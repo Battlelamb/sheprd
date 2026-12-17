@@ -39,22 +39,36 @@ pub const LOOKUPS_PER_MINUTE: u32 = 6_000;
 /// shared CA issuance limit.
 #[derive(Debug, Default)]
 pub(crate) struct AcmeHosts {
-    first_seen: HashMap<HostLabel, Instant>,
+    first_seen: HashMap<HostLabel, (Instant, std::net::IpAddr)>,
 }
 
 impl AcmeHosts {
     /// Returns whether `host` may publish a DNS-01 challenge at `now` under
     /// `limit`, recording it on first admission within [`ACME_HOST_WINDOW`].
-    pub(crate) fn allow(&mut self, host: HostLabel, now: Instant, limit: usize) -> bool {
+    pub(crate) fn allow(
+        &mut self,
+        host: HostLabel,
+        now: Instant,
+        limit: usize,
+        address: std::net::IpAddr,
+    ) -> bool {
+        let source = crate::bucket::source_key(address);
         self.first_seen
-            .retain(|_, first| now.saturating_duration_since(*first) < ACME_HOST_WINDOW);
+            .retain(|_, (first, _)| now.saturating_duration_since(*first) < ACME_HOST_WINDOW);
         if self.first_seen.contains_key(&host) {
             return true;
         }
-        if self.first_seen.len() >= limit {
+        if self.first_seen.len() >= limit
+            || self
+                .first_seen
+                .values()
+                .filter(|(_, owner)| *owner == source)
+                .count()
+                >= (limit / 4).max(2)
+        {
             return false;
         }
-        self.first_seen.insert(host, now);
+        self.first_seen.insert(host, (now, source));
         true
     }
 }
@@ -92,9 +106,22 @@ impl Hub {
         if listener.generation != generation {
             return Status::Offline;
         }
-        if on && !listener.web && state.web_hosts.len() >= self.limits.max_web_hosts {
-            return Status::Busy;
+        if on && !listener.web {
+            let source = crate::bucket::source_key(listener.address);
+            let used = state
+                .web_hosts
+                .values()
+                .filter_map(|route| state.listeners.get(route))
+                .filter(|l| crate::bucket::source_key(l.address) == source)
+                .count();
+            let limit = self.limits.max_web_hosts;
+            if state.web_hosts.len() >= limit || used >= (limit / 4).max(2) {
+                return Status::Busy;
+            }
         }
+        let Some(listener) = state.listeners.get_mut(&route) else {
+            return Status::Offline;
+        };
         listener.web = on;
         if on {
             state.web_hosts.insert(host, route);
@@ -134,10 +161,12 @@ impl Hub {
         };
         let now = Instant::now();
         let host = HostLabel::of(&route);
-        if !state
-            .acme_hosts
-            .allow(host, now, self.limits.max_acme_hosts_per_week)
-        {
+        if !state.acme_hosts.allow(
+            host,
+            now,
+            self.limits.max_acme_hosts_per_week,
+            listener.address,
+        ) {
             return Status::Busy;
         }
         listener.acme = Some((value, now));

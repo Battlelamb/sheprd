@@ -4,6 +4,7 @@ use super::*;
 
 mod briefs;
 mod choose;
+mod client;
 mod connect;
 mod daemon;
 mod find;

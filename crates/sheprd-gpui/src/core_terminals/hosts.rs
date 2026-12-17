@@ -684,52 +684,17 @@ impl SheprdWindow {
                 hub.connect(super::Start::Join);
             }
         }
-        let scrollback = self.config.herdr_2_scrollback;
-        let wants_sheprd = cfg!(unix)
-            && (self.config.terminal_backend == crate::config::TerminalBackend::Sheprd
-                || self.core_terminals.wanted.iter().any(|w| {
-                    w.host == Host::Local && w.backend == crate::config::TerminalBackend::Sheprd
-                })
-                || self.core_terminals.tabs.values().any(|shown| {
-                    shown.host == Host::Local
-                        && shown
-                            .panes
-                            .terminals()
-                            .into_iter()
-                            .any(TerminalId::is_sheprd)
-                }));
-        self.core_terminals.sheprd_hub.set_scrollback(scrollback);
-        let sheprd_was_ready = self.core_terminals.sheprd_hub.is_ready();
-        if self.core_terminals.sheprd_hub.poll() {
-            changed = true;
-            if sheprd_was_ready
-                && self
-                    .core_terminals
-                    .sheprd_backend_of(&Host::Local)
-                    .is_none()
-            {
-                self.stale_sheprd_views(cx);
-            }
-            if let Some(error) = self.core_terminals.sheprd_hub.unavailable_error() {
-                let (here, others) = std::mem::take(&mut self.core_terminals.wanted)
-                    .into_iter()
-                    .partition::<VecDeque<_>, _>(|wanted| {
-                    wanted.host == Host::Local
-                        && wanted.backend == crate::config::TerminalBackend::Sheprd
-                });
-                self.core_terminals.wanted = others;
-                for wanted in &here {
-                    if let Some(tx) = &wanted.notify {
-                        let _ = tx.send(Err(error.to_string()));
-                    }
-                }
-                if let Some(wanted) = here.into_iter().next() {
-                    self.core_unavailable(wanted.purpose, &error, window, cx);
-                }
+        // A host whose spaces hold Herdr 2 tabs is joined from the start, as
+        // a Herdr 1 host connects, so it shows online with its load before
+        // one of its tabs is opened. A failed join waits its retry.
+        for host in self.saved_core_hosts(cx) {
+            if let Some(hub) = self.core_hub(&host) {
+                hub.connect(super::Start::Join);
             }
         }
-        if wants_sheprd {
-            self.core_terminals.sheprd_hub.ensure_connected(scrollback);
+        let scrollback = self.config.herdr_2_scrollback;
+        if self.poll_sheprd_hub(scrollback, window, cx) {
+            changed = true;
         }
         for host in self.core_terminals.hosts() {
             let Some(hub) = self.core_terminals.hub_of_mut(&host) else {
@@ -778,6 +743,39 @@ impl SheprdWindow {
         }
     }
 
+    /// The enabled remote hosts with a saved tab of herdr-core terminals,
+    /// whose core the window joins without waiting for that tab to show.
+    pub(super) fn saved_core_hosts(&self, cx: &gpui::App) -> Vec<Host> {
+        let Some(store) = cx.try_global::<crate::browser::Store>() else {
+            return Vec::new();
+        };
+        self.endpoints
+            .iter()
+            .filter(|endpoint| {
+                endpoint.enabled
+                    && !endpoint.suspended()
+                    && endpoint.connection.target.is_remote()
+                    && !matches!(
+                        endpoint.connection.target,
+                        ConnectTarget::Socket(_) | ConnectTarget::Demo { .. }
+                    )
+            })
+            .map(crate::browser::scope)
+            .filter(|scope| {
+                store.in_scope(scope).any(|tab| {
+                    matches!(
+                        &tab.location,
+                        Some(crate::browser::Location::CoreTerminal { panes, .. })
+                            if panes.terminals().iter().any(|terminal| {
+                                !terminal.is_tmux() && !terminal.is_rex()
+                            })
+                    )
+                })
+            })
+            .map(Host::Remote)
+            .collect()
+    }
+
     /// Marks every Herdr 2 view of `host`, the stand-in shell's included, as
     /// on a link that ended, so each attaches again once the hub has a core.
     fn stale_core_views(&mut self, host: &Host, cx: &mut Context<Self>) {
@@ -807,28 +805,6 @@ impl SheprdWindow {
         }
     }
 
-    /// Marks every local `sheprd-acp daemon` terminal view as stale when the
-    /// daemon connection drops, so each re-attaches once the daemon reconnects.
-    fn stale_sheprd_views(&mut self, cx: &mut Context<Self>) {
-        let terminals = &self.core_terminals;
-        let fallback = match &terminals.fallback {
-            super::fallback::Fallback::Shown(_, view) if view.read(cx).terminal().is_sheprd() => {
-                Some(view.clone())
-            }
-            _ => None,
-        };
-        let views: Vec<_> = terminals
-            .views
-            .iter()
-            .filter(|((tab, id), _)| terminals.host_of(*tab) == Host::Local && id.is_sheprd())
-            .map(|(_, view)| view.clone())
-            .chain(fallback)
-            .collect();
-        for view in views {
-            view.update(cx, |view, cx| view.set_stale(cx));
-        }
-    }
-
     /// Takes `core`, a link a start made to the core it restarted or found
     /// restarted (`super::heal`), as this computer's. The views on the old
     /// link are marked stale first: it may have ended before a poll saw it,
@@ -841,7 +817,7 @@ impl SheprdWindow {
     /// Tells the user why a terminal wanted for `purpose` did not start. A
     /// new tab on a host without herdr-core is made by the host's Herdr
     /// instead, as it was before Herdr 2.
-    fn core_unavailable(
+    pub(super) fn core_unavailable(
         &mut self,
         purpose: Purpose,
         error: &Error,

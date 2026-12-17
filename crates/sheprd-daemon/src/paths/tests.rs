@@ -105,6 +105,77 @@ fn windows_pipes_isolate_users_and_state_roots() {
 }
 
 #[test]
+fn windows_pipe_names_canonicalize_relative_verbatim_and_unc_paths() {
+    let cwd = Some(r"C:\Users\Alice\work");
+    let expected = r"c:\users\alice\work\state";
+    for spelling in [
+        r".\state",
+        "state",
+        r".\nested\..\state\",
+        r"..\work\state",
+        r"C:state",
+        r"\Users\Alice\work\state",
+        r"C:\Users\Alice\work\state",
+        "c:/users/alice/work/state/",
+        r"\\?\C:\Users\Alice\work\.\nested\..\state",
+    ] {
+        assert_eq!(
+            normalize_windows_root_key_with(spelling, cwd),
+            expected,
+            "spelling `{spelling}` failed to normalize"
+        );
+    }
+
+    let unc_expected = r"\\server\share\state";
+    for spelling in [
+        r"\\server\share\state",
+        r"\\SERVER\SHARE\a\..\state\",
+        r"\\?\UNC\server\share\state/",
+        "//server/share/./state",
+    ] {
+        assert_eq!(
+            normalize_windows_root_key_with(spelling, cwd),
+            unc_expected,
+            "UNC spelling `{spelling}` failed to normalize"
+        );
+    }
+}
+
+#[test]
+fn windows_pipe_names_match_across_relative_absolute_and_creation() {
+    let sid = "S-1-5-21-1001";
+    let tmp = tempfile::tempdir().unwrap();
+    let state_dir = tmp.path().join("state");
+    let dotted = tmp.path().join("sub").join("..").join("state");
+
+    // Before `state` exists, dotted and direct paths must map to the exact same pipes.
+    let daemon_before = daemon_socket_path_windows(&dotted, sid);
+    let pty_before = pty_socket_path_windows(&dotted, sid, "term-1");
+
+    fs::create_dir(&state_dir).unwrap();
+
+    // After `state` exists (where `canonicalize` resolves the leaf too), pipes must match.
+    assert_eq!(daemon_before, daemon_socket_path_windows(&state_dir, sid));
+    assert_eq!(
+        pty_before,
+        pty_socket_path_windows(&state_dir, sid, "term-1")
+    );
+
+    // Relative path anchored at current working directory matches the absolute path.
+    let cwd = std::env::current_dir().unwrap();
+    let rel = Path::new("sheprd-relative-state-check");
+    let abs = cwd.join(rel);
+    assert_eq!(
+        daemon_socket_path_windows(rel, sid),
+        daemon_socket_path_windows(&abs, sid)
+    );
+    assert_eq!(
+        pty_socket_path_windows(rel, sid, "term-1"),
+        pty_socket_path_windows(&abs, sid, "term-1")
+    );
+}
+
+#[test]
 fn unix_socket_paths_respect_sun_path_limits_for_max_length_ids() {
     let root = Path::new("/home/alice/.local/state/sheprd/daemon");
     let long_a = "a".repeat(MAX_PATH_ID_LEN);

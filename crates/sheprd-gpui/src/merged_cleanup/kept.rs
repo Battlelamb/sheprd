@@ -152,7 +152,7 @@ impl SheprdWindow {
         let Some(candidate) = found else {
             return;
         };
-        self.merged_cleanup.kept.probe = Some(Probe::start(candidate, target, cx));
+        self.merged_cleanup.kept.probe = Some(self.start_removal_probe(candidate, target, cx));
     }
 
     fn finish_kept_merged_probe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -218,7 +218,7 @@ impl SheprdWindow {
                 self.merged_cleanup.kept.ledger.settle(candidate, None);
             }
             Ok(Action::Remove) => {
-                let (id, path) = (workspace.id.clone(), workspace.cwd.clone());
+                let (id, path) = (workspace.id.clone(), report.checkout);
                 // A removal that is refused, such as for files that appeared
                 // after the check, is tried again later, never with force.
                 self.merged_cleanup

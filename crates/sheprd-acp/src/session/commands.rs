@@ -498,7 +498,22 @@ impl<R: FnMut(Update)> Session<R> {
             shown,
         } = outgoing;
         self.show_prompt(&shown, files, sent, images, guest.clone());
-        let request = wire::PromptRequest::new(session.clone(), blocks);
+        let mut request = wire::PromptRequest::new(session.clone(), blocks);
+        if self.config.harness == Some(sheprd_chat_protocol::Agent::Codex) {
+            // Only the session knows which text came from the composer. For
+            // an attachment alone, use its display name, never its contents.
+            let typed = sheprd_chat_protocol::assist::typed(&shown, files);
+            let words = if typed.trim().is_empty() {
+                &shown
+            } else {
+                typed
+            };
+            if let Some(title) = crate::herdr::naming::title(words) {
+                let mut meta = serde_json::Map::new();
+                meta.insert(crate::codex::PROMPT_TITLE.to_owned(), title.into());
+                request.meta = Some(meta);
+            }
+        }
         if self.request("session/prompt", &request, Pending::Prompt) {
             // Queueing starts the local record. Only the agent's response
             // can retire the durable copy of an incoming handoff.

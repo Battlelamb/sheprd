@@ -58,6 +58,8 @@ workspace-dialog-its-daemon-chooses = Its daemon chooses the checkout.
 # Delete worktree checkout.
 workspace-dialog-merged = Pull request #{ $number } was merged.
 workspace-dialog-force-removes = This force removes the checkout folder:
+workspace-dialog-shared-worktree = “{ $workspace }” also uses this worktree. Deleting it removes the files for both spaces.
+workspace-dialog-shared-worktrees = { $count } other spaces use this worktree. Deleting it removes the files for all of them.
 workspace-dialog-removes = This removes the checkout folder:
 workspace-dialog-path-pending = Waiting for the daemon to name the checkout...
 workspace-dialog-force-note = Modified and untracked files, including submodule contents, are discarded. The branch is not deleted. The Herdr workspace will close.

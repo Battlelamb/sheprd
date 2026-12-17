@@ -12,6 +12,7 @@ fn systemd_unit_uses_kill_mode_process_and_quotes_exe_path() {
     assert!(unit.contains("KillMode=process"));
     assert!(unit.contains("Restart=on-failure"));
     assert!(unit.contains("WantedBy=default.target"));
+    assert!(!unit.contains("After=default.target"));
     assert_eq!(
         systemd_unit_path(Path::new("/home/alice/.config")),
         Path::new("/home/alice/.config/systemd/user").join(SYSTEMD_UNIT_NAME)

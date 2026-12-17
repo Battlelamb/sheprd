@@ -50,15 +50,8 @@ async fn run(
         // This route has no data before the application proof. Accepting a Noise
         // initiator here grants only the chance to prove the capability/key.
         let responder = Responder::session(&route.tunnel, id.as_bytes())?;
-        let mut tunnel = Tunnel(
-            stream::accept(
-                join(incoming.recv, incoming.send),
-                &route.tunnel,
-                responder,
-                |_| true,
-            )
-            .await?,
-        );
+        let mut tunnel =
+            Tunnel(stream::accept(join(incoming.recv, incoming.send), responder, |_| true).await?);
         let bytes = io::read(&mut tunnel.0.io, MAX_REQUEST_BYTES).await?;
         if let Some(grant) = bootstrap {
             let claim: proof::Join = serde_json::from_slice(&bytes)?;

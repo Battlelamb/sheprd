@@ -161,6 +161,9 @@ pub(crate) struct ChatPane {
     /// How much of the composer palette shows, as it opens and
     /// closes with [`Menu::Shortcuts`].
     pub(crate) shortcuts: crate::motion::Toggle,
+    /// How much of the saved drafts popover shows, as it opens and closes with
+    /// [`Menu::Drafts`].
+    pub(crate) drafts_menu: crate::motion::Toggle,
     /// Shortcut IDs staged while the palette stays open, recorded
     /// once it closes so MostUsed ordering does not jump rows mid-selection.
     pub(crate) pending_shortcut_uses: Vec<String>,
@@ -324,6 +327,7 @@ impl ChatPane {
             session: Session::default(),
             view_stale: false,
             shortcuts: Default::default(),
+            drafts_menu: Default::default(),
             pending_shortcut_uses: Vec::new(),
             steps: Default::default(),
             stream_priority: sheprd_chat_protocol::mux::Priority::Background,
@@ -478,6 +482,7 @@ impl ChatPane {
         self.menu = None;
         self.menu_search = None;
         self.shortcuts.set(false, crate::motion::now(), false);
+        self.drafts_menu.set(false, crate::motion::now(), false);
         if error.permanent()
             || (self.target.existing.is_some()
                 && matches!(error, Error::Bye(sheprd_chat_protocol::ByeReason::Exiting)))
@@ -650,6 +655,9 @@ pub(crate) struct Chats {
     /// The session the chat being started by the call in progress
     /// continues; set only around one start, as `brief` is.
     pub(crate) resume: Option<super::resume::Resume>,
+    /// Extra CLI flags (such as `--mcp-server` or `--load`) for the single
+    /// local chat start in progress; cleared immediately after launch.
+    pub(crate) extra_args: Vec<String>,
     /// The herdr-core agent moving into a chat, one at a time with the above.
     pub(crate) converting_core: Option<super::convert::CoreJob>,
     /// Last attachment decision logged for the daemon's focused pane.

@@ -85,13 +85,23 @@ pub(super) fn fold(
 }
 
 fn flush(
-    (key, _, members): (String, u8, Vec<Entry>),
+    (key, depth, members): (String, u8, Vec<Entry>),
     workspaces: &[Workspace],
     dormant: &impl Fn(usize) -> bool,
     collapsed: &HashSet<String>,
     folded: &mut Folded,
 ) {
+    // A shared checkout and its nested spaces must never be split by
+    // activity on just one row. Keep these groups visible together.
+    let shared: HashSet<_> = members
+        .windows(2)
+        .filter(|pair| pair[1].1 > depth + 1)
+        .map(|pair| pair[0].0)
+        .collect();
     let older = |entry: &Entry| {
+        if entry.1 > depth + 1 || shared.contains(&entry.0) {
+            return false;
+        }
         workspaces[entry.0]
             .worktree
             .as_ref()

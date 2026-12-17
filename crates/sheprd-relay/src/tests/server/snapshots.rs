@@ -1,10 +1,7 @@
 use super::*;
-use crate::{
-    client,
-    limits::{DEFAULT_PRIVATE_STATIC_SHARE_DURATION, DEFAULT_PUBLIC_STATIC_SHARE_DURATION},
-    serve::bind_quic,
-    wire::static_delete_hash,
-};
+use crate::limits::{DEFAULT_PRIVATE_STATIC_SHARE_DURATION, DEFAULT_PUBLIC_STATIC_SHARE_DURATION};
+#[cfg(feature = "client")]
+use crate::{client, serve::bind_quic, wire::static_delete_hash};
 use axum::{body::Body, extract::connect_info::MockConnectInfo, http::Request};
 use http_body_util::BodyExt;
 use tower::ServiceExt;

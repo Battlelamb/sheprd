@@ -11,7 +11,7 @@ fn parses_pty_holder_with_options_and_command() {
         "/tmp/state",
         "--socket",
         "/tmp/state/ptys/term-42.sock",
-        "--scrollback-dir",
+        "--scrollback",
         "/tmp/state/scrollback/term-42",
         "--boot-id",
         "boot-1",
@@ -23,6 +23,8 @@ fn parses_pty_holder_with_options_and_command() {
         "40",
         "--env",
         "FOO=bar=baz",
+        "--restore-banner",
+        "restored after reboot",
         "--announce-ready",
         "--no-detach",
         "--restore-banner",
@@ -58,6 +60,10 @@ fn parses_pty_holder_with_options_and_command() {
         Some("── restored after reboot ──")
     );
     assert_eq!(opts.env, vec![("FOO".to_owned(), "bar=baz".to_owned())]);
+    assert_eq!(
+        opts.restore_banner.as_deref(),
+        Some("restored after reboot")
+    );
     assert_eq!(opts.argv, vec!["/bin/sh", "-c", "echo hi"]);
 }
 
@@ -92,4 +98,26 @@ fn parses_pty_exec_command() {
         }
     );
     assert_eq!(parse(args(&["pty-exec", "--"])), Err(Error::EmptyCommand));
+}
+
+#[test]
+fn parses_pty_holder_scrollback_alias_and_restore_banner() {
+    let parsed = parse(args(&[
+        "pty-holder",
+        "--id",
+        "term-revive",
+        "--scrollback",
+        "/tmp/sb",
+        "--restore-banner",
+        "── restored after reboot · /repo ──",
+    ]))
+    .unwrap();
+    let Parsed::PtyHolder(opts) = parsed else {
+        panic!("expected PtyHolder, got {parsed:?}");
+    };
+    assert_eq!(opts.scrollback_dir, Some(PathBuf::from("/tmp/sb")));
+    assert_eq!(
+        opts.restore_banner.as_deref(),
+        Some("── restored after reboot · /repo ──")
+    );
 }

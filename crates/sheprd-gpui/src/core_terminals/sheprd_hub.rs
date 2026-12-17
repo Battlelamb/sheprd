@@ -130,3 +130,88 @@ impl SheprdHub {
         false
     }
 }
+
+impl crate::SheprdWindow {
+    /// Polls the local `sheprd-acp daemon` hub, marks views stale if it dropped,
+    /// drains failed pending `Sheprd` launches, and starts connecting on demand.
+    pub(super) fn poll_sheprd_hub(
+        &mut self,
+        scrollback: usize,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let mut changed = false;
+        let wants_sheprd = cfg!(unix)
+            && (self.config.terminal_backend == crate::config::TerminalBackend::Sheprd
+                || self.core_terminals.wanted.iter().any(|w| {
+                    w.host == super::Host::Local
+                        && w.backend == crate::config::TerminalBackend::Sheprd
+                })
+                || self.core_terminals.tabs.values().any(|shown| {
+                    shown.host == super::Host::Local
+                        && shown
+                            .panes
+                            .terminals()
+                            .into_iter()
+                            .any(sheprd_backend::TerminalId::is_sheprd)
+                }));
+        self.core_terminals.sheprd_hub.set_scrollback(scrollback);
+        let sheprd_was_ready = self.core_terminals.sheprd_hub.is_ready();
+        if self.core_terminals.sheprd_hub.poll() {
+            changed = true;
+            if sheprd_was_ready
+                && self
+                    .core_terminals
+                    .sheprd_backend_of(&super::Host::Local)
+                    .is_none()
+            {
+                self.stale_sheprd_views(cx);
+            }
+            if let Some(error) = self.core_terminals.sheprd_hub.unavailable_error() {
+                let (here, others) = std::mem::take(&mut self.core_terminals.wanted)
+                    .into_iter()
+                    .partition::<std::collections::VecDeque<_>, _>(|wanted| {
+                    wanted.host == super::Host::Local
+                        && wanted.backend == crate::config::TerminalBackend::Sheprd
+                });
+                self.core_terminals.wanted = others;
+                for wanted in &here {
+                    if let Some(tx) = &wanted.notify {
+                        let _ = tx.send(Err(error.to_string()));
+                    }
+                }
+                if let Some(wanted) = here.into_iter().next() {
+                    self.core_unavailable(wanted.purpose, &error, window, cx);
+                }
+            }
+        }
+        if wants_sheprd {
+            self.core_terminals.sheprd_hub.ensure_connected(scrollback);
+        }
+        changed
+    }
+
+    /// Marks every local `sheprd-acp daemon` terminal view as stale when the
+    /// daemon connection drops, so each re-attaches once the daemon reconnects.
+    fn stale_sheprd_views(&mut self, cx: &mut gpui::Context<Self>) {
+        let terminals = &self.core_terminals;
+        let fallback = match &terminals.fallback {
+            super::fallback::Fallback::Shown(_, view) if view.read(cx).terminal().is_sheprd() => {
+                Some(view.clone())
+            }
+            _ => None,
+        };
+        let views: Vec<_> = terminals
+            .views
+            .iter()
+            .filter(|((tab, id), _)| {
+                terminals.host_of(*tab) == super::Host::Local && id.is_sheprd()
+            })
+            .map(|(_, view)| view.clone())
+            .chain(fallback)
+            .collect();
+        for view in views {
+            view.update(cx, |view, cx| view.set_stale(cx));
+        }
+    }
+}

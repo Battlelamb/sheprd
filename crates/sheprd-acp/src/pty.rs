@@ -10,6 +10,7 @@ pub(crate) mod osc;
 pub(crate) mod revive;
 #[cfg(unix)]
 pub(crate) mod unix;
+pub(crate) mod windows;
 
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 

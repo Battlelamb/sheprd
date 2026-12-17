@@ -171,6 +171,7 @@ impl Connection {
             },
             Closer {
                 closed: self.closed,
+                pipe: self.pipe,
             },
         ))
     }
@@ -230,6 +231,15 @@ pub struct Writer {
     pipe: Arc<End>,
 }
 
+impl Writer {
+    /// Windows named-pipe writes do not expose a native per-write timeout;
+    /// callers bound writes via [`Closer::close`], which cancels pending I/O
+    /// with `CancelIoEx`.
+    pub fn set_timeout(&mut self, _timeout: Option<Duration>) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 impl Write for Writer {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if self.closed.load(Ordering::Acquire) {
@@ -247,18 +257,22 @@ impl Write for Writer {
 
 pub struct Closer {
     closed: Arc<AtomicBool>,
+    pipe: Arc<End>,
 }
 
 impl Closer {
-    /// Ends the connection both ways: the reader sees the end of the stream
-    /// and further writes fail. The pipe itself closes with its last handle.
+    /// Ends the connection both ways: the reader sees the end of the stream,
+    /// any pending synchronous write on the pipe is cancelled via `CancelIoEx`,
+    /// and further writes fail.
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
+        security::cancel_io(self.pipe.as_handle());
     }
 
     pub fn try_clone(&self) -> io::Result<Self> {
         Ok(Self {
             closed: Arc::clone(&self.closed),
+            pipe: Arc::clone(&self.pipe),
         })
     }
 }

@@ -79,6 +79,7 @@ sheprd-mcp = { optional = true, features = ["gateway"], workspace = true }
 # A borrowed GitHub token on the control socket, redacted in `Debug`.
 secrecy.workspace              = true
 sheprd-apns                    = { optional = true, workspace = true }
+sheprd-bots.workspace          = true
 sheprd-chat-protocol.workspace = true
 sheprd-credentials.workspace = true
 sheprd-client.workspace        = true

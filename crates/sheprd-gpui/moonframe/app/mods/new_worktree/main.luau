@@ -14,7 +14,8 @@
 
 local SHEPRD = "provider:sheprd"
 local WINDOW = "new_worktree"
-local SIZE = { width = 720, height = 500 }
+local HEADER = 34 -- crate::titlebar::HEIGHT
+local SIZE = { width = 720, height = 500 + HEADER }
 local WHERE = 250
 
 local function send(what: string, extra: { [string]: any }?)
@@ -44,7 +45,6 @@ local function segment(
 	enabled: boolean,
 	msg: any,
 	theme: any,
-	radius: number,
 	pad_x: number,
 	pad_y: number,
 	hint: string?
@@ -55,16 +55,13 @@ local function segment(
 		cursor = if enabled then "pointer" else nil,
 		msg = if enabled then msg else nil, to = if enabled then SHEPRD else nil,
 		style = {
-			gap = 5, padding = { x = pad_x, y = pad_y }, radius = radius, border = "all",
-			border_color = if on then theme.accent else "#00000000",
+			gap = 5, padding = { x = pad_x, y = pad_y }, radius = 4,
 			background = if on then theme.surface else nil,
-			shadow = if on then "small" else nil,
 			opacity = if enabled or on then 1 else 0.45,
 		},
 		ui.text {
 			label,
-			weight = if on then "semibold" else "medium",
-			tone = if on then nil else "muted",
+			weight = if on then "semibold" else "normal",
 		},
 		if count ~= nil then ui.text { tostring(count), size = "small", tone = "muted" } else false,
 	}
@@ -216,15 +213,12 @@ end
 local function backends(nw: any, theme: any)
 	local track = {
 		align = "center", wrap = true, hug = true,
-		style = {
-			gap = 2, padding = 2, radius = 7,
-			background = "secondary", border = "all", border_color = theme.active,
-		},
+		style = { gap = 0, padding = 2, radius = 8, background = theme.active },
 	}
 	for _, backend in nw.backends do
 		table.insert(track, segment(
 			backend.label, nil, backend.on, backend.enabled,
-			send("backend", { key = backend.key }), theme, 5, 11, 3
+			send("backend", { key = backend.key }), theme, 11, 3
 		))
 	end
 	local hint = nw.backend_hint or nw.t3_note
@@ -271,16 +265,13 @@ end
 local function tabs(nw: any, theme: any)
 	local track = {
 		align = "center", shrink = false,
-		style = {
-			gap = 2, padding = 2, radius = 8,
-			background = "secondary", border = "all", border_color = theme.active,
-		},
+		style = { gap = 0, padding = 2, radius = 8, background = theme.active },
 	}
 	for _, tab in nw.tabs do
 		local clickable = tab.enabled and (not tab.selected or nw.review ~= nil)
 		table.insert(track, segment(
 			tab.label, tab.count, tab.selected, clickable,
-			send("tab", { key = tab.key }), theme, 6, 10, 4, tab.hint
+			send("tab", { key = tab.key }), theme, 10, 4, tab.hint
 		))
 	end
 	return ui.row(track)
@@ -365,7 +356,7 @@ end
 
 return mod {
 	title = "New worktree",
-	window = { size = SIZE, min_size = SIZE },
+	window = { size = SIZE, min_size = SIZE, titlebar = "hidden", traffic_lights = { x = 9, y = 9 } },
 	subscribe = { "provider/sheprd_new_worktree" },
 	-- Nothing is kept across launches: a dialog's session id is only
 	-- unique within one, so a prompt kept from before could match a new one.
@@ -430,8 +421,8 @@ return mod {
 			gap = "none", grow = true, style = { background = "card" },
 			keys = shortcuts,
 			ui.row {
-				width = 0, height = 0, shrink = false,
-				ui.view { name = "worktree_window", id = "lifecycle", props = session },
+				height = if app.window.titlebar == "hidden" then HEADER else 0, shrink = false,
+				ui.view { name = "worktree_window", id = "header", props = session },
 			},
 			ui.row {
 				align = "center", gap = "normal", shrink = false,

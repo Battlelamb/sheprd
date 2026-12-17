@@ -87,6 +87,134 @@ fn error_preserves_sources_and_diagnostics() {
 }
 
 #[test]
+fn volatile_boot_id_reuses_valid_existing_value_without_writing() {
+    use std::cell::Cell;
+
+    assert_eq!(WINDOWS_VOLATILE_ENV_KEY, "Volatile Environment");
+    assert_eq!(WINDOWS_BOOT_ID_VALUE, "SHEPRD_BOOT_ID");
+
+    let writes = Cell::new(0usize);
+    let id = resolve_volatile_boot_id(
+        || Ok(Some("  win-boot-1234\r\n".to_owned())),
+        |_| {
+            writes.set(writes.get() + 1);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(id.as_str(), "win-boot-1234");
+    assert_eq!(writes.get(), 0);
+}
+
+#[test]
+fn volatile_boot_id_creates_and_persists_when_missing_or_corrupt() {
+    use std::cell::RefCell;
+
+    let store: RefCell<Option<String>> = RefCell::new(None);
+    let created = resolve_volatile_boot_id(
+        || Ok(store.borrow().clone()),
+        |value| {
+            *store.borrow_mut() = Some(value.to_owned());
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(store.borrow().as_deref(), Some(created.as_str()));
+
+    // A second call returns the persisted boot ID unchanged.
+    let reused = resolve_volatile_boot_id(
+        || Ok(store.borrow().clone()),
+        |_| panic!("should not rewrite a valid volatile boot id"),
+    )
+    .unwrap();
+    assert_eq!(reused, created);
+
+    // A corrupted/whitespace value is replaced with a fresh valid boot ID.
+    *store.borrow_mut() = Some("   bad value with spaces\x00".to_owned());
+    let healed = resolve_volatile_boot_id(
+        || Ok(store.borrow().clone()),
+        |value| {
+            *store.borrow_mut() = Some(value.to_owned());
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_ne!(healed, created);
+    assert_eq!(store.borrow().as_deref(), Some(healed.as_str()));
+}
+
+#[test]
+fn volatile_boot_id_locked_serializes_concurrent_callers_to_one_id() {
+    use std::sync::{
+        Arc, Barrier, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let lock_path = dir.path().join("nested").join("boot_id.lock");
+    let shared_reg: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let writes = Arc::new(AtomicUsize::new(0));
+    let threads = 8usize;
+    let barrier = Arc::new(Barrier::new(threads));
+
+    let handles: Vec<_> = (0..threads)
+        .map(|_| {
+            let lock_path = lock_path.clone();
+            let shared_reg = Arc::clone(&shared_reg);
+            let writes = Arc::clone(&writes);
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                resolve_volatile_boot_id_locked(
+                    &lock_path,
+                    || Ok(shared_reg.lock().unwrap().clone()),
+                    |value| {
+                        // Small sleep magnifies any missing lock window.
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        writes.fetch_add(1, Ordering::SeqCst);
+                        *shared_reg.lock().unwrap() = Some(value.to_owned());
+                        Ok(())
+                    },
+                )
+                .unwrap()
+            })
+        })
+        .collect();
+
+    let results: Vec<BootId> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    let first = &results[0];
+    assert!(results.iter().all(|id| id == first));
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn volatile_boot_id_propagates_read_and_write_errors() {
+    let read_err = resolve_volatile_boot_id(
+        || {
+            Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "access denied",
+            )))
+        },
+        |_| panic!("must not write after a hard read failure"),
+    )
+    .unwrap_err();
+    assert!(read_err.to_string().contains("access denied"));
+
+    let write_err = resolve_volatile_boot_id(
+        || Ok(None),
+        |_| {
+            Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "readonly key",
+            )))
+        },
+    )
+    .unwrap_err();
+    assert!(write_err.to_string().contains("readonly key"));
+}
+
+#[test]
 fn cached_or_init_returns_single_winning_value_under_concurrency() {
     use std::sync::{
         Arc, Barrier,

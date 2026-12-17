@@ -5,7 +5,7 @@ use super::{
     process::{Group, Supervisor},
 };
 use crate::{
-    MAX_MESSAGE,
+    MAX_GATEWAY_MESSAGE, MAX_MESSAGE,
     client::{SavedCredential, http},
     line,
 };
@@ -25,6 +25,12 @@ use std::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(15);
+/// Cold `npx` launches (for example `@playwright/mcp` or `@browsermcp/mcp`)
+/// may download packages on first run before replying to `initialize`.
+const STDIO_INIT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Browser automation tool calls (navigation, screenshots, waits) routinely
+/// take longer than an HTTP metadata query.
+const STDIO_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const HTTP_TOOL_TTL: Duration = Duration::from_secs(60);
 
 fn observe(message: &Value, changes: &AtomicU64) {
@@ -49,16 +55,37 @@ impl Process {
     ) -> Result<Self> {
         r.server.check_command()?;
         let server = &r.server;
-        let mut cmd = sheprd_client::new_command(server.command.as_deref().ok_or(Error::Invalid)?);
+        let path = sheprd_client::local_path::local_path();
+        let raw_command = server.command.as_deref().ok_or(Error::Invalid)?;
+        // On Windows, bare `npx` (e.g. synced from macOS/Linux) needs `.cmd`/`.exe`
+        // resolution so `CreateProcessW` launches the wrapper cleanly.
+        #[cfg(windows)]
+        let resolved = if Path::new(raw_command).components().count() == 1 {
+            super::presets::resolve_command_in(raw_command, &path)
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        let mut cmd = match &resolved {
+            Some(found) => sheprd_client::new_command(found),
+            None => sheprd_client::new_command(raw_command),
+        };
+        #[cfg(not(windows))]
+        let mut cmd = sheprd_client::new_command(raw_command);
         cmd.args(&server.args)
             .current_dir(cwd)
             .env_clear()
-            .env("PATH", sheprd_client::local_path::local_path());
+            .env("PATH", &path);
         for name in [
             "HOME",
             "USER",
             "TMPDIR",
             "LANG",
+            "DISPLAY",
+            "XAUTHORITY",
+            "WAYLAND_DISPLAY",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
             "USERPROFILE",
             "SystemRoot",
             "TEMP",
@@ -117,7 +144,8 @@ impl Process {
                 loop {
                     let result = (|| -> Result<Value> {
                         for _ in 0..64 {
-                            if line::read(&mut stdout, &mut bytes, MAX_MESSAGE)? != line::Line::Read
+                            if line::read(&mut stdout, &mut bytes, MAX_GATEWAY_MESSAGE)?
+                                != line::Line::Read
                             {
                                 return Err(Error::Remote);
                             }
@@ -170,11 +198,11 @@ impl Process {
             })?;
         Ok(process)
     }
-    fn send(&self, payload: Value) -> Result<Value> {
+    fn send(&self, payload: Value, timeout: Duration) -> Result<Value> {
         self.send.try_send(payload).map_err(|_| Error::Remote)?;
         let reply = self
             .recv
-            .recv_timeout(TIMEOUT)
+            .recv_timeout(timeout)
             .map_err(|_| Error::Timeout)??;
         redact(&reply, self.secrets.values())?;
         Ok(reply)
@@ -242,7 +270,7 @@ impl Upstream {
             tools: Vec::new(),
             credential,
         };
-        let init = this.request(
+        let init = this.request_with_timeout(
             config,
             r,
             "initialize",
@@ -250,6 +278,7 @@ impl Upstream {
             "protocolVersion":crate::PROTOCOL_VERSIONS[0],
             "clientInfo":{"name":"sheprd","version":env!("CARGO_PKG_VERSION")},"capabilities":{}
             }),
+            STDIO_INIT_TIMEOUT,
         )?;
         let version = init["protocolVersion"].as_str().ok_or(Error::Remote)?;
         if !crate::PROTOCOL_VERSIONS.contains(&version) {
@@ -259,6 +288,7 @@ impl Upstream {
         this.send(
             r,
             &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            STDIO_CALL_TIMEOUT,
         )?;
         this.refresh(config, r)?;
         Ok(this)
@@ -328,9 +358,19 @@ impl Upstream {
         method: &str,
         params: Value,
     ) -> Result<Value> {
+        self.request_with_timeout(config, r, method, params, STDIO_CALL_TIMEOUT)
+    }
+    fn request_with_timeout(
+        &mut self,
+        config: &Config,
+        r: &Record,
+        method: &str,
+        params: Value,
+        stdio_timeout: Duration,
+    ) -> Result<Value> {
         self.id += 1;
         let payload = json!({"jsonrpc":"2.0","method":method,"id":self.id,"params":params});
-        let reply = match self.send(r, &payload) {
+        let reply = match self.send(r, &payload, stdio_timeout) {
             Err(Error::Client(crate::client::Error::Authentication))
                 if r.server.auth == Auth::Oauth =>
             {
@@ -338,7 +378,7 @@ impl Upstream {
                     config.credential(r, self.credential.as_ref().map(super::TokenId::of))?;
                 // The replacement grant can expose a different inventory.
                 self.changes.fetch_add(1, Ordering::Relaxed);
-                self.send(r, &payload)?
+                self.send(r, &payload, stdio_timeout)?
             }
             other => other?,
         };
@@ -347,9 +387,9 @@ impl Upstream {
         }
         reply.get("result").cloned().ok_or(Error::Remote)
     }
-    fn send(&mut self, r: &Record, payload: &Value) -> Result<Value> {
+    fn send(&mut self, r: &Record, payload: &Value, stdio_timeout: Duration) -> Result<Value> {
         match &mut self.transport {
-            Transport::Stdio(child) => child.send(payload.clone()),
+            Transport::Stdio(child) => child.send(payload.clone(), stdio_timeout),
             Transport::Http { agent, session } => {
                 let mut headers = Vec::new();
                 let bearer;

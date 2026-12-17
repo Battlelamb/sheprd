@@ -1,0 +1,133 @@
+name: Relay distribution
+
+on:
+  pull_request:
+    # ready_for_review starts the run a draft skipped.
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/relay-release.yml'
+      - 'crates/sheprd-relay/**'
+      - 'deploy/relay/**'
+      - 'scripts/relay_*.py'
+      - 'scripts/test_relay*.py'
+      - 'website/site/relay/**'
+      - 'Package.swift'
+      - 'android/core-relay/**'
+      - 'android/gradle/libs.versions.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing lightweight relay-vX.Y.Z tag on the current main SHA
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: relay-distribution-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  clients:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Check deployment and promotion without credentials
+        run: |
+          python3 scripts/test_relay_deploy.py
+          python3 scripts/test_relay_dist.py
+          python3 scripts/relay_dist.py target/bundles "sha256:$(printf '%064d' 0)"
+          mkdir target/clients target/compose
+          tar xf target/bundles/relay-clients.tar.gz -C target/clients
+          tar xf target/bundles/relay-compose.tar.gz -C target/compose
+          cd target/compose
+          sudo bash init.sh relay.example.org
+          sudo docker compose config --quiet
+      - name: Verify packaged clients against the Rust listener
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          cargo build --locked -p sheprd-relay --no-default-features --features client-ws,testing --example local_relay
+          export RELAY_FIXTURE="$PWD/target/debug/examples/local_relay"
+          node --test target/clients/typescript/test.mjs
+          npm exec --yes --package=typescript@5.9.3 -- tsc --noEmit --strict --target es2022 target/clients/typescript/relay.ts
+          android/gradlew -p target/clients/kotlin test jar
+      - name: Dry-run crates.io publication
+        run: cargo publish --dry-run --locked --no-verify -p sheprd-relay --registry crates-io
+
+  swift:
+    if: github.event.pull_request.draft != true
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test && swift test --package-path crates/sheprd-relay/swift
+      - name: Resolve the root package by revision from an external Swift application
+        run: |
+          mkdir -p "$RUNNER_TEMP/client/Sources"
+          cd "$RUNNER_TEMP/client"
+          cat > Package.swift <<EOF
+          // swift-tools-version: 6.0
+          import PackageDescription
+          let package = Package(name: "Consumer", platforms: [.macOS(.v13)],
+            dependencies: [.package(url: "file://$GITHUB_WORKSPACE", revision: "$GITHUB_SHA")],
+            targets: [.executableTarget(name: "Consumer", dependencies: [
+              .product(name: "RelayClient", package: "${GITHUB_WORKSPACE##*/}")
+            ], path: "Sources")])
+          EOF
+          echo 'import RelayClient; print(try RelayAddress("relay.example.org"))' > Sources/main.swift
+          swift build
+
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.repository == 'sheprd-labs/sheprd' && github.actor == 'penso' && github.triggering_actor == 'penso'
+    needs: [clients, swift]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: relay-release
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v2.6.5'
+      - name: Require the full app CI including the isolated relay package check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release/check-ci.py "$GITHUB_SHA"
+      - run: cargo package --locked --no-verify -p sheprd-relay --registry crates-io
+      - name: Authenticate to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Verify image signature for commit, publish crate and promote digest
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          RELAY_TAG: ${{ inputs.tag }}
+        run: python3 scripts/relay_release.py

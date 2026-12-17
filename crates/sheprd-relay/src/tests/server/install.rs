@@ -13,6 +13,7 @@ use tower::ServiceExt;
 fn relay(on: bool) -> (axum::Router, Arc<Hub>) {
     let options = Options {
         install_links: on,
+        listen_token: Some("unit-test-listen-token".into()),
         public_host: Some("relay.example".into()),
         ..Options::default()
     };
@@ -50,9 +51,30 @@ async fn install_links_are_off_unless_turned_on() {
         let (status, _, _) = get(&app, &format!("{}?{QUERY}", link(&route))).await;
         assert_eq!(status, if on { 200 } else { 404 });
     }
+    assert!(matches!(
+        app(
+            &Options {
+                install_links: true,
+                ..Options::default()
+            },
+            None
+        ),
+        Err(crate::Error::InstallNeedsToken)
+    ));
+    let (router, _) = relay(true);
+    let (status, _, bytes) = get(
+        &router,
+        &format!("{}?b=example.app&v=1&t=Demo", link(&route)),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let page = String::from_utf8(bytes).unwrap();
+    assert!(!page.contains("Sheprd"));
+    assert!(page.contains("does not verify"));
     // Without a public name, no link could name the relay.
     let options = Options {
         install_links: true,
+        listen_token: Some("unit-test-listen-token".into()),
         ..Options::default()
     };
     let (app, _) = app(&options, None).unwrap();

@@ -79,6 +79,7 @@ pub(super) struct MergedHost<'a> {
     pub(super) selected: bool,
     pub(super) sessions: Sessions,
     pub(super) session: sheprd_session::Session,
+    pub(super) sharing: crate::shared_checkout::HostSharing,
     pub(super) entries: Vec<(usize, bool)>,
     pub(super) backends: Vec<WorkspaceBackend>,
     pub(super) pr_urls: Vec<Option<String>>,
@@ -109,6 +110,7 @@ pub(super) struct MergedProject {
     pub(super) fold_key: String,
     pub(super) folded: bool,
     pub(super) multi_host: bool,
+    pub(super) inline_backend: bool,
     pub(super) batches: Vec<MergedBatch>,
 }
 
@@ -150,6 +152,7 @@ impl<'a> MergedPlan<'a> {
                 endpoint,
                 selected: index == window.selected_endpoint,
                 sessions,
+                sharing: crate::shared_checkout::HostSharing::of_sessions([&session]),
                 session,
                 entries,
                 backends,
@@ -204,7 +207,15 @@ impl<'a> MergedPlan<'a> {
             let fold_key = format!("merged:{project_id}");
             let folded = show_header && window.collapsed_repos.contains(&fold_key);
             let multi_host = first_meta.host_count > 1;
-            let multi_backend = first_meta.backend_count > 1;
+            // Backend subheaders would split a linked checkout between
+            // keepers. Show backend labels inline for that project instead.
+            let multi_backend = first_meta.backend_count > 1
+                && !indices.iter().any(|&i| {
+                    let item = &flat_refs[i];
+                    let host = &hosts[item.host_pos];
+                    crate::worktree_identity::is_linked(&host.session.workspaces[item.ws_index])
+                        && host.sharing.mark(0, item.ws_index).is_some()
+                });
 
             let batches = if folded {
                 Vec::new()
@@ -256,6 +267,7 @@ impl<'a> MergedPlan<'a> {
                 fold_key,
                 folded,
                 multi_host,
+                inline_backend: !hide_host && first_meta.backend_count > 1 && !multi_backend,
                 batches,
             });
         }

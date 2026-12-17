@@ -3,13 +3,158 @@
 use super::{
     ACP_COMMAND, AGENT, Action, BRIEF, ENDPOINT, FOLDER, INSTRUCTIONS, KEY, MEMORY, MESSAGE, MODEL,
     NAME, PERSON, PROVIDER_KEY, SKILL,
+    coordinator::{CoordinatorAction, PanelMode},
 };
-use crate::{SheprdWindow, config::corners, i18n::fl};
+use crate::{
+    SheprdWindow, config::Theme, config::corners, i18n::fl, multiline_input::MultilineInput,
+};
 use gpui::{prelude::*, *};
 use sheprd_remote_control::bots::Backend;
 
+pub(super) fn col() -> Div {
+    div().flex().flex_col().gap_2()
+}
+
+pub(super) fn wrap_row() -> Div {
+    div().flex().flex_wrap().gap_2()
+}
+
+pub(super) fn between_row() -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_2()
+}
+
+pub(super) fn card(t: &Theme) -> Div {
+    col().p_3().bg(rgb(t.surface)).rounded(px(corners::CONTROL))
+}
+
+pub(super) fn empty_card(t: &Theme, message: &'static str) -> Div {
+    card(t).text_color(rgb(t.subtext())).child(message)
+}
+
+pub(super) fn muted(t: &Theme, text: impl Into<SharedString>) -> Div {
+    div().text_color(rgb(t.subtext())).child(text.into())
+}
+
+pub(super) fn badge(size: f32, fill: u32, ink: u32, label: impl Into<SharedString>) -> Div {
+    div()
+        .px_2()
+        .py_0p5()
+        .bg(rgb(fill))
+        .text_color(rgb(ink))
+        .rounded(px(corners::CONTROL))
+        .text_size(px(size - 1.))
+        .child(label.into())
+}
+
+pub(super) fn section_heading(size: f32, label: &'static str) -> Div {
+    div()
+        .text_size(px(size + 3.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(label)
+}
+
+pub(super) fn input_box(bg: u32, min_h: f32, input: Entity<MultilineInput>) -> Div {
+    div()
+        .p_2()
+        .min_h(px(min_h))
+        .bg(rgb(bg))
+        .rounded(px(corners::CONTROL))
+        .child(input)
+}
+
 impl SheprdWindow {
+    pub(super) fn coord_button(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        action: CoordinatorAction,
+        primary: bool,
+        disabled: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let t = &self.theme;
+        let (fill, ink) = if disabled {
+            (t.surface, t.subtext())
+        } else if primary {
+            let p = t.primary();
+            (p, t.text_on(p))
+        } else {
+            (t.active, t.foreground)
+        };
+        let el = div()
+            .id(id.into())
+            .px_3()
+            .py_1()
+            .bg(rgb(fill))
+            .text_color(rgb(ink))
+            .rounded(px(corners::CONTROL))
+            .child(label.into());
+        if disabled {
+            el
+        } else {
+            el.cursor_pointer()
+                .hover(move |s| s.bg(rgb(if primary { fill } else { t.surface })))
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.coordinator_action(action.clone(), cx)),
+                )
+        }
+    }
+    /// Mode switch shared by Coordinator and Shared/Text views in the Bots sidebar.
+    pub(super) fn render_bot_mode_switch(&self, cx: &Context<Self>) -> Div {
+        let t = &self.theme;
+        let mode = self.bots.mode;
+        let needs_you = self.bots.coordinator.total_needs_you();
+        let coord_label = if needs_you > 0 {
+            format!("Coordinator ({needs_you})")
+        } else {
+            "Coordinator".to_owned()
+        };
+        let tab = |id: &'static str, label: String, active: bool, target: PanelMode| {
+            let fill = if active { t.primary() } else { t.active };
+            let ink = if active {
+                t.text_on(fill)
+            } else {
+                t.foreground
+            };
+            div()
+                .id(id)
+                .flex_1()
+                .px_2()
+                .py_1()
+                .bg(rgb(fill))
+                .text_color(rgb(ink))
+                .rounded(px(corners::CONTROL))
+                .cursor_pointer()
+                .text_center()
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_bot_panel_mode(target, cx)))
+        };
+        div()
+            .flex()
+            .gap_2()
+            .child(tab(
+                "bots-mode-coordinator",
+                coord_label,
+                mode == PanelMode::Coordinator,
+                PanelMode::Coordinator,
+            ))
+            .child(tab(
+                "bots-mode-shared",
+                "Shared / Text".to_owned(),
+                mode == PanelMode::Shared,
+                PanelMode::Shared,
+            ))
+    }
+
     pub(crate) fn render_bots(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.bots.mode == PanelMode::Coordinator {
+            return self.render_coordinator_bots(cx);
+        }
         let t = &self.theme;
         let page = &self.bots;
         if page.inputs.is_empty() {
@@ -72,6 +217,7 @@ impl SheprdWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(fl!("sidebar-activity-bots")),
             )
+            .child(self.render_bot_mode_switch(cx))
             .child(button("This computer".into(), Action::List));
         if let Some(bot) = page.selected {
             nav = nav

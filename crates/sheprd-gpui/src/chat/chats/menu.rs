@@ -15,6 +15,8 @@ pub(crate) enum Menu {
     Settings,
     /// The person's text shortcuts, from the composer's button.
     Shortcuts,
+    /// Unsent drafts across all chats, from the composer's drafts button.
+    Drafts,
     /// The automations that can run on this chat's pull request.
     Automations,
     /// Earlier sessions of the chat's project, from `/resume`.

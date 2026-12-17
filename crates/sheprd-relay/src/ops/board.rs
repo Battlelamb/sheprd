@@ -281,9 +281,9 @@ async fn live_stats<S: Site>(State(board): State<Board<S>>, headers: HeaderMap) 
     let Some(place) = board.live.open() else {
         return hardened(StatusCode::SERVICE_UNAVAILABLE.into_response());
     };
-    let site = board.site;
     let (events, keep_alive) = live::events(place, expires, move || {
-        serde_json::to_string(&site.stats()).unwrap_or_default()
+        signed_in(&board, &headers)
+            .then(|| serde_json::to_string(&board.site.stats()).unwrap_or_default())
     });
     hardened(Sse::new(events).keep_alive(keep_alive).into_response())
 }

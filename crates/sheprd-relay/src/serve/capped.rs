@@ -156,6 +156,7 @@ pub struct Held {
     _caller: Caller,
     _permit: OwnedSemaphorePermit,
     deadline: Pin<Box<Sleep>>,
+    write_deadline: Option<Pin<Box<Sleep>>>,
     idle: Duration,
     /// Whether anything was written back yet: until then, the caller is
     /// still sending its first request, held to [`QUIET`].
@@ -174,6 +175,7 @@ impl Held {
             _caller: caller,
             _permit: permit,
             deadline: Box::pin(sleep(QUIET)),
+            write_deadline: None,
             idle,
             answered: false,
             stream,
@@ -186,6 +188,21 @@ impl Held {
         if self.answered {
             self.deadline.as_mut().reset(Instant::now() + self.idle);
         }
+    }
+
+    // A slow reader must not pin a response indefinitely by making
+    // intermittent progress. Only a completed flush starts a new budget.
+    fn check_write(&mut self, context: &mut Context<'_>) -> io::Result<()> {
+        let timer = self
+            .write_deadline
+            .get_or_insert_with(|| Box::pin(sleep(QUIET)));
+        if timer.as_mut().poll(context).is_ready() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "write did not flush in time",
+            ));
+        }
+        Ok(())
     }
 
     fn expired(&mut self, context: &mut Context<'_>) -> bool {
@@ -223,6 +240,7 @@ impl AsyncWrite for Held {
         context: &mut Context<'_>,
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
+        self.check_write(context)?;
         let written = Pin::new(&mut self.stream).poll_write(context, bytes);
         if let Poll::Ready(Ok(count)) = written
             && count > 0
@@ -234,7 +252,11 @@ impl AsyncWrite for Held {
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream).poll_flush(context)
+        let result = Pin::new(&mut self.stream).poll_flush(context);
+        if result.is_ready() {
+            self.write_deadline = None;
+        }
+        result
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -246,6 +268,7 @@ impl AsyncWrite for Held {
         context: &mut Context<'_>,
         buffers: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
+        self.check_write(context)?;
         let written = Pin::new(&mut self.stream).poll_write_vectored(context, buffers);
         if let Poll::Ready(Ok(count)) = written
             && count > 0

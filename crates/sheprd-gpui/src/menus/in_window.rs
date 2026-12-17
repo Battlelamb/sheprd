@@ -168,7 +168,7 @@ impl OpenMenu {
 
 // While crossing another row diagonally toward an open child, allow time to
 // reach it. Straight up/down movement and presses always switch immediately.
-fn towards_child(from: Point<Pixels>, to: Point<Pixels>, child: Bounds<Pixels>) -> bool {
+pub(crate) fn towards_child(from: Point<Pixels>, to: Point<Pixels>, child: Bounds<Pixels>) -> bool {
     let edge = if from.x < child.left() {
         child.left()
     } else {

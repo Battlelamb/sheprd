@@ -22,13 +22,13 @@ pub(crate) fn with_card(image: &str) -> axum::response::Response {
     let tags = format!(
         r#"<meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="{image}">
-  <meta name="twitter:image:alt" content="Preview of a shared Sheprd conversation">
+  <meta name="twitter:image:alt" content="Preview of a shared conversation">
   <meta property="og:image" content="{image}">
   <meta property="og:image:secure_url" content="{image}">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Preview of a shared Sheprd conversation">"#
+  <meta property="og:image:alt" content="Preview of a shared conversation">"#
     );
     page(INDEX.replacen(SMALL_CARD, &tags, 1))
 }

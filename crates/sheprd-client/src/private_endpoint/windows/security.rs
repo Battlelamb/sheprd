@@ -23,7 +23,10 @@ use windows_sys::Win32::{
         TOKEN_MANDATORY_LABEL, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, TokenIntegrityLevel,
         TokenOwner, TokenUser,
     },
-    System::Threading::{GetCurrentProcess, OpenProcessToken},
+    System::{
+        IO::CancelIoEx,
+        Threading::{GetCurrentProcess, OpenProcessToken},
+    },
 };
 
 /// Memory the system allocated for an out parameter, freed with `LocalFree`.
@@ -195,4 +198,14 @@ pub fn owner_sid(handle: BorrowedHandle<'_>) -> io::Result<String> {
     let sid = unsafe { sid_string(owner) };
     drop(descriptor);
     sid
+}
+
+/// Cancels any pending I/O issued by this process on `handle` (such as a
+/// blocked synchronous named-pipe write when a peer stops reading).
+pub(super) fn cancel_io(handle: BorrowedHandle<'_>) {
+    // SAFETY: `handle` is borrowed for the duration of the call, and a null
+    // `OVERLAPPED` pointer cancels every pending operation on that handle.
+    unsafe {
+        CancelIoEx(handle.as_raw_handle(), ptr::null());
+    }
 }

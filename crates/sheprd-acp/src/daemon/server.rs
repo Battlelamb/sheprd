@@ -186,6 +186,9 @@ pub(crate) struct SharedDaemon {
     pub started_at: Instant,
     pub pty_launcher: Arc<dyn PtyLauncher>,
     pub chat_launcher: Arc<dyn ChatLauncher>,
+    pub auto_continue_on_reboot: bool,
+    pub threads_dir: Option<std::path::PathBuf>,
+    pub previous_shutdown_kind: ShutdownKind,
     pub shutting_down: AtomicBool,
     pub shutdown_signal: ShutdownSignal,
     pub shutdown_kind: Mutex<Option<ShutdownKind>>,
@@ -520,6 +523,9 @@ impl DaemonHandle {
             started_at: Instant::now(),
             pty_launcher: config.pty_launcher,
             chat_launcher: config.chat_launcher,
+            auto_continue_on_reboot: config.revival.auto_continue_on_reboot,
+            threads_dir: config.revival.threads_dir.clone(),
+            previous_shutdown_kind,
             shutting_down: AtomicBool::new(false),
             shutdown_signal: ShutdownSignal::default(),
             shutdown_kind: Mutex::new(None),
@@ -686,7 +692,7 @@ fn accept_loop(listener: Listener, daemon: Arc<SharedDaemon>) {
 
 fn serve_client(connection: Connection, daemon: Arc<SharedDaemon>) -> Result<()> {
     let (mut reader, writer, closer) = connection.split()?;
-    reader.set_timeout(Some(HELLO_TIMEOUT))?;
+    super::pty::set_read_timeout(&mut reader, Some(HELLO_TIMEOUT))?;
     let mut reader = BufReader::new(reader);
     let mut writer = BufWriter::new(writer);
 
@@ -702,7 +708,7 @@ fn serve_client(connection: Connection, daemon: Arc<SharedDaemon>) -> Result<()>
             },
         ));
     }
-    reader.get_mut().set_timeout(None)?;
+    super::pty::set_read_timeout(reader.get_mut(), None)?;
 
     let (sub_id, welcome_seq, event_rx) = {
         let mut state = daemon.lock_state();

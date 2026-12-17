@@ -136,23 +136,25 @@ pub(crate) fn spawn_detached_holder(spec: DetachedHolderSpec) -> Result<Detached
         .arg(&spec.scrollback_dir)
         .arg("--boot-id")
         .arg(spec.boot_id.as_str())
-        .arg("--cwd")
-        .arg(&spec.cwd)
         .arg("--cols")
         .arg(spec.cols.to_string())
         .arg("--rows")
         .arg(spec.rows.to_string())
-        .arg("--announce-ready");
+        .arg("--announce-ready")
+        .current_dir(&spec.cwd);
 
+    // Pass terminal environment through the child process's private environ
+    // (restricted to the owning user) rather than argv (`/proc/<pid>/cmdline`).
     for (key, value) in &spec.env {
-        command.arg("--env").arg(format!("{key}={value}"));
+        command.env(key, value);
     }
     if !spec.argv.is_empty() {
         command.arg("--").args(&spec.argv);
     }
 
-    // Do NOT set `process_group(0)` here: leaving the child out of its own
-    // process group guarantees `setsid()` succeeds inside `pty-holder`.
+    // On Unix do NOT set `process_group(0)` here: leaving the child out of its
+    // own process group guarantees `setsid()` succeeds inside `pty-holder`.
+    // On Windows detachment happens via `CreateProcessW` creation flags.
     // Pipe stdout briefly to receive this exact child's `READY <pty_pid>` line
     // so a duplicate/failing launch can never be mistaken for an existing holder.
     command
@@ -160,7 +162,12 @@ pub(crate) fn spawn_detached_holder(spec: DetachedHolderSpec) -> Result<Detached
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
 
-    let mut child = command.spawn().map_err(|source| Error::Spawn {
+    #[cfg(windows)]
+    let spawn_result = crate::daemon::pty::spawn_detached(&mut command);
+    #[cfg(not(windows))]
+    let spawn_result = command.spawn();
+
+    let mut child = spawn_result.map_err(|source| Error::Spawn {
         program: binary.to_string_lossy().into_owned(),
         source,
     })?;

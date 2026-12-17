@@ -371,7 +371,7 @@ fn three_pane_keeps_native_left_sidebar_and_shows_ios_style_scoped_agents() {
         .unwrap_or_else(|| panic!("missing worktrees view"));
     let mut wt_regions = Vec::new();
     regions(wt_view, &mut wt_regions);
-    assert_eq!(wt_regions, vec!["sidebar_title", "worktrees"]);
+    assert_eq!(wt_regions, vec!["worktrees"]);
 
     // Middle pane defaults to Recent sort (newest first), shows title + `host · preview` (3 lines) + time,
     // and omits harness names, project names, worktree names, PR/diff counts, and inline Settle buttons.

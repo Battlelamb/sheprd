@@ -78,6 +78,7 @@ pub(crate) struct HolderConfig {
     /// Detach into a fresh OS session on startup (true for normal `pty-holder` runs).
     pub detach: bool,
     pub env: Vec<(String, String)>,
+    /// Optional post-reboot restore banner to append after sanitizing existing scrollback.
     pub restore_banner: Option<String>,
     pub rows: u16,
     pub scrollback_dir: PathBuf,
@@ -106,7 +107,7 @@ enum HolderEvent {
     ClientDisconnected(u64),
     PtyEof,
     PtyOutput(Vec<u8>),
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg(unix)]
     Terminate,
 }
 
@@ -136,43 +137,44 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
     let (cols, rows) = normalize_dimensions(config.cols, config.rows);
     prepare_socket_path(&config.socket_path)?;
 
+    // Claim the endpoint BEFORE modifying scrollback or spawning the child
+    // command so a bind race or invalid socket path never runs the command.
+    // The accept loop starts only after scrollback and PTY startup succeed, so
+    // no client receives HolderHello from a failed launch.
+    let listener = Listener::bind(&config.socket_path).map_err(|source| {
+        if source.kind() == std::io::ErrorKind::AddrInUse {
+            Error::AlreadyListening {
+                path: config.socket_path.clone(),
+            }
+        } else {
+            Error::Bind {
+                path: config.socket_path.clone(),
+                source,
+            }
+        }
+    })?;
+    let _socket_guard = SocketGuard(config.socket_path.clone());
+
+    if let Some(banner) = &config.restore_banner {
+        super::revive::prepare_revived_scrollback_with_banner(&config.scrollback_dir, banner)?;
+    }
+
     let mut ring_log = RingLog::open(&config.scrollback_dir)?;
-    let mut ring_changed = false;
-    if !ring_log.is_empty() {
-        // A new PTY child is starting over pre-existing scrollback (post-reboot
-        // revival). Reset any terminal modes left behind by the dead process
-        // (alternate screen, mouse tracking, bracketed paste, etc.) before
-        // writing the restore banner or fresh shell output, while ordinary live
-        // attaches to a running holder preserve active modes.
+    if config.restore_banner.is_none() && !ring_log.is_empty() {
+        // Banner-less revival over pre-existing scrollback (e.g. AutoRestart):
+        // clear stale modes left by the dead process before fresh shell output.
         let tail = ring_log
             .read_tail(REPLAY_RESET_SUFFIX.len())
             .unwrap_or_default();
         if tail.as_slice() != REPLAY_RESET_SUFFIX {
             let _ = ring_log.append(REPLAY_RESET_SUFFIX);
-            ring_changed = true;
+            let _ = ring_log.flush();
         }
-    }
-    if let Some(banner) = config
-        .restore_banner
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let clean: String = banner.chars().filter(|ch| !ch.is_control()).collect();
-        if !clean.is_empty() {
-            let line = format!("\r\n\x1b[2m{clean}\x1b[0m\r\n");
-            let _ = ring_log.append(line.as_bytes());
-            ring_changed = true;
-        }
-    }
-    if ring_changed {
-        let _ = ring_log.flush();
     }
     let osc_token = generate_osc7577_token();
 
     // Spawn the PTY child BEFORE blocking SIGTERM/SIGHUP so the child shell
-    // inherits the standard unblocked signal mask, and BEFORE binding the
-    // listening socket so clients never connect to an uninitialized holder.
+    // inherits the standard unblocked signal mask.
     let host = super::host::spawn(PtySpawnConfig {
         argv: config.argv,
         cols,
@@ -184,12 +186,6 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
         rows,
         session_helper: config.session_helper,
     })?;
-
-    let listener = Listener::bind(&config.socket_path).map_err(|source| Error::Bind {
-        path: config.socket_path.clone(),
-        source,
-    })?;
-    let _socket_guard = SocketGuard(config.socket_path.clone());
 
     let (events_tx, events_rx) = bounded::<HolderEvent>(EVENT_QUEUE);
     let pty_input = PtyInputQueue::default();
@@ -360,6 +356,7 @@ impl HolderState {
                 }
                 keep_running
             }
+            #[cfg(unix)]
             HolderEvent::Terminate => {
                 self.flush_ring_log();
                 self.pty_input.close();
@@ -700,6 +697,7 @@ impl HolderState {
         }
     }
 
+    #[cfg(unix)]
     fn disconnect_all_clients(&mut self) {
         for slot in std::mem::take(&mut self.clients).into_values() {
             drop(slot.tx);
@@ -781,14 +779,35 @@ fn spawn_accept_loop(
     thread::Builder::new()
         .name("pty-holder-accept".to_owned())
         .spawn(move || {
-            while let Ok(connection) = listener.accept() {
-                if spawn_client_io(connection, &tx, pty_input.clone(), shutdown_rx.clone()).is_err()
-                {
-                    continue;
+            loop {
+                match listener.accept() {
+                    Ok(connection) => {
+                        let _ = spawn_client_io(
+                            connection,
+                            &tx,
+                            pty_input.clone(),
+                            shutdown_rx.clone(),
+                        );
+                    }
+                    Err(error) if is_transient_accept_error(&error) => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
                 }
             }
         })?;
     Ok(())
+}
+
+fn is_transient_accept_error(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::WouldBlock
+    )
 }
 
 fn spawn_client_io(

@@ -249,6 +249,33 @@ async fn a_dial_key_no_device_sent_is_refused_at_the_relay() {
 }
 
 #[test]
+fn concurrent_first_loads_keep_one_identity_and_reject_extra_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        let loads: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    keys::Keys::load_or_create(dir.path()).unwrap()
+                })
+            })
+            .collect();
+        for load in loads {
+            let loaded = load.join().unwrap();
+            let stored = keys::Keys::load_or_create(dir.path()).unwrap();
+            assert_eq!(loaded.route(), stored.route());
+            assert_eq!(loaded.tunnel.identity(), stored.tunnel.identity());
+        }
+    });
+    std::fs::write(dir.path().join("relay/tunnel-keys.bin"), [0; 97]).unwrap();
+    assert!(matches!(
+        keys::Keys::load_or_create(dir.path()),
+        Err(Error::StoredKey)
+    ));
+}
+
+#[test]
 fn keys_are_kept_across_restarts() {
     let dir = tempfile::tempdir().unwrap();
     let first = Relays::load(dir.path(), Vec::new()).unwrap();

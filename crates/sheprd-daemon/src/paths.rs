@@ -308,20 +308,192 @@ fn check_unix_socket_len(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Stable 64-bit FNV-1a digest of a Windows state root path, normalized across
-/// slash styles, trailing separators, and ASCII case.
+/// Stable 64-bit FNV-1a digest of a Windows state root path, resolved to one
+/// canonical absolute form so relative paths (`.\state`), absolute paths,
+/// `\\?\` verbatim prefixes, 8.3 short names, slash styles, and case variants
+/// all produce the exact same named-pipe identity.
 fn windows_root_hash(root: &Path) -> String {
-    let normalized = root
-        .to_string_lossy()
-        .replace('/', r"\")
-        .trim_end_matches('\\')
-        .to_ascii_lowercase();
+    let normalized = resolve_windows_root_key(root);
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in normalized.as_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{hash:016x}")
+}
+
+fn resolve_windows_root_key(root: &Path) -> String {
+    // On non-Windows hosts, synthetic Windows paths in unit tests (e.g.
+    // `C:\Users\alice\...` or `\\server\share\...`) are already absolute
+    // Windows paths and must not be anchored to the Unix working directory.
+    #[cfg(not(windows))]
+    {
+        let raw = root.to_string_lossy();
+        if is_windows_absolute_str(&raw) {
+            return normalize_windows_root_key_with(&raw, None);
+        }
+    }
+
+    let resolved = resolve_filesystem_root(root);
+    normalize_windows_root_key_with(&resolved.to_string_lossy(), None)
+}
+
+fn resolve_filesystem_root(root: &Path) -> PathBuf {
+    let abs = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+    let cleaned = lexical_clean_path(&abs);
+    canonicalize_deepest_ancestor(&cleaned)
+}
+
+fn lexical_clean_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn canonicalize_deepest_ancestor(path: &Path) -> PathBuf {
+    let mut existing = path;
+    let mut tail = Vec::new();
+    loop {
+        if let Ok(canonical) = fs::canonicalize(existing) {
+            let mut resolved = canonical;
+            for component in tail.into_iter().rev() {
+                resolved.push(component);
+            }
+            return resolved;
+        }
+        let Some(name) = existing.file_name() else {
+            return path.to_path_buf();
+        };
+        tail.push(name.to_os_string());
+        match existing.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => existing = parent,
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+fn is_windows_absolute_str(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 2 && matches!((bytes[0], bytes[1]), (b'\\', b'\\') | (b'/', b'/')) {
+        return true;
+    }
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+}
+
+fn strip_windows_verbatim_prefix(path: &str) -> String {
+    let lower = path.to_ascii_lowercase();
+    if lower.starts_with(r"\\?\unc\") {
+        format!(r"\\{}", &path[8..])
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        path.to_owned()
+    }
+}
+
+/// Pure cross-platform normalizer converting Windows path spellings (including
+/// relative paths anchored to `cwd`, drive-root relative paths, UNC paths,
+/// `\\?\` verbatim prefixes, `.`/`..`, slash styles, and ASCII case) into one
+/// canonical lowercase backslash key.
+fn normalize_windows_root_key_with(raw: &str, cwd: Option<&str>) -> String {
+    let raw_bs = strip_windows_verbatim_prefix(&raw.replace('/', r"\"));
+    let anchored = if let Some(cwd_raw) = cwd {
+        let cwd_bs = strip_windows_verbatim_prefix(&cwd_raw.replace('/', r"\"));
+        let bytes = raw_bs.as_bytes();
+        if is_windows_absolute_str(&raw_bs) {
+            raw_bs
+        } else if raw_bs.starts_with('\\') {
+            // Drive-root relative (`\state`): inherit drive prefix from `cwd` if present.
+            let cwd_bytes = cwd_bs.as_bytes();
+            if cwd_bytes.len() >= 2 && cwd_bytes[0].is_ascii_alphabetic() && cwd_bytes[1] == b':' {
+                format!("{}{}", &cwd_bs[..2], raw_bs)
+            } else {
+                raw_bs
+            }
+        } else if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            // Drive-relative (`C:state`): anchor to `cwd` if on the same drive.
+            let cwd_bytes = cwd_bs.as_bytes();
+            if cwd_bytes.len() >= 2
+                && cwd_bytes[0].eq_ignore_ascii_case(&bytes[0])
+                && cwd_bytes[1] == b':'
+            {
+                format!("{}\\{}", cwd_bs.trim_end_matches('\\'), &raw_bs[2..])
+            } else {
+                raw_bs
+            }
+        } else {
+            format!("{}\\{}", cwd_bs.trim_end_matches('\\'), raw_bs)
+        }
+    } else {
+        raw_bs
+    };
+
+    let lower = anchored.to_ascii_lowercase();
+    let (prefix, rest) = if let Some(unc) = lower.strip_prefix(r"\\") {
+        let mut parts = unc.split('\\').filter(|s| !s.is_empty());
+        match (parts.next(), parts.next()) {
+            (Some(server), Some(share)) => {
+                let tail: Vec<&str> = parts.collect();
+                (format!(r"\\{server}\{share}"), tail)
+            }
+            _ => (r"\\".to_owned(), Vec::new()),
+        }
+    } else if lower.len() >= 2
+        && lower.as_bytes()[0].is_ascii_alphabetic()
+        && lower.as_bytes()[1] == b':'
+    {
+        let tail = lower[2..].split('\\').filter(|s| !s.is_empty()).collect();
+        (lower[..2].to_owned(), tail)
+    } else if let Some(rooted) = lower.strip_prefix('\\') {
+        let tail = rooted.split('\\').filter(|s| !s.is_empty()).collect();
+        (r"\".to_owned(), tail)
+    } else {
+        let tail = lower.split('\\').filter(|s| !s.is_empty()).collect();
+        (String::new(), tail)
+    };
+
+    let mut stack: Vec<&str> = Vec::new();
+    for seg in rest {
+        match seg {
+            "." => {}
+            ".." => {
+                stack.pop();
+            }
+            other => stack.push(other),
+        }
+    }
+
+    if prefix == r"\" {
+        if stack.is_empty() {
+            r"\".to_owned()
+        } else {
+            format!(r"\{}", stack.join(r"\"))
+        }
+    } else if prefix.is_empty() {
+        stack.join(r"\")
+    } else if stack.is_empty() {
+        if prefix.len() == 2 && prefix.ends_with(':') {
+            format!(r"{prefix}\")
+        } else {
+            prefix
+        }
+    } else {
+        format!(r"{prefix}\{}", stack.join(r"\"))
+    }
 }
 
 #[cfg(unix)]

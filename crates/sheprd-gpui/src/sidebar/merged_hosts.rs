@@ -228,6 +228,19 @@ impl SheprdWindow {
     /// notifies immediately, and persists off the UI thread.
     pub(crate) fn toggle_merge_hosts(&mut self, cx: &mut Context<Self>) {
         let next = self.config.sidebar_style.merge_hosts.cycle();
+        self.set_merge_hosts(next, cx);
+    }
+
+    /// Sets `[sidebar] merge_hosts` directly to `next`, notifies immediately,
+    /// and persists off the UI thread.
+    pub(crate) fn set_merge_hosts(
+        &mut self,
+        next: crate::config::MergeHosts,
+        cx: &mut Context<Self>,
+    ) {
+        if self.config.sidebar_style.merge_hosts == next {
+            return;
+        }
         self.config.sidebar_style.merge_hosts = next;
         if cx.has_global::<InitialAppearance>() {
             cx.global_mut::<InitialAppearance>()

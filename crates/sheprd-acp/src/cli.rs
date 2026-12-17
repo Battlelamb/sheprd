@@ -8,6 +8,7 @@ use std::{
 
 use crate::{agents::Agent, mirror::transcript::TranscriptAgent};
 
+mod client;
 mod daemon;
 mod display;
 mod library;
@@ -67,6 +68,8 @@ pub enum Error {
         names = crate::steer_hook::Target::NAMES
     )]
     InvalidSteerTarget(String),
+    #[error("`{0}` is not a valid bot slug")]
+    InvalidBotSlug(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -94,6 +97,8 @@ pub(crate) enum Parsed {
     T3(T3Options),
     /// Run or manage the native `sheprd-acp` session daemon.
     Daemon(crate::daemon::Command),
+    /// Interactive terminal/SSH client or scriptable daemon CLI command.
+    Client(crate::terminal_ux::ClientCommand),
     /// List or stream this host's desktop displays and attached ADB Android devices.
     Display(crate::display::Command),
     /// List the agents installed here, one name per line or as JSON with
@@ -114,6 +119,10 @@ pub(crate) enum Parsed {
     ThreadMcp(sheprd_chat_protocol::thread::ThreadId),
     /// Serve right-sidebar panel tools for a chat endpoint over MCP on stdio.
     RailMcp(sheprd_chat_protocol::EndpointId),
+    /// Serve coordinator-bot tools over MCP on stdio.
+    BotMcp(crate::bot_mcp::Options),
+    /// Print a coordinator bot's system preamble to stdout.
+    BotPreamble(crate::bot_mcp::PreambleOptions),
     Gateway(String),
     /// Pop any pending hook-steered prompts from the active chat endpoint.
     SteerPop(crate::steer_hook::PopOptions),
@@ -254,8 +263,26 @@ Usage:
                          (Sheprd runs this over SSH for remote chats)
   sheprd-acp multiplex    Carry many chats' connections over stdin and stdout
                          at once (Sheprd runs this over one SSH channel)
-  sheprd-acp daemon [serve [--state-dir DIR] [--no-auto-continue] | status [--json] | stop | install-service | uninstall-service]
+  sheprd-acp daemon [serve [--state-dir DIR] [--no-auto-continue] | status [--json] | stop | install-service | uninstall-service | shell-init powershell|bash|zsh|fish]
                         Run or manage the native Sheprd session daemon.
+  sheprd-acp [a|attach [TARGET]]
+                        Open the interactive fuzzy switcher (or attach directly).
+  sheprd-acp ls [--json]
+                        List daemon workspaces, shells, and chats.
+  sheprd-acp new [sh|AGENT] [--cwd DIR] [--label NAME] [--no-attach] [--json]
+                        Create a daemon shell or chat and attach.
+  sheprd-acp capture ID [--lines N] [--max-bytes N] [--json]
+                        Capture recent scrollback or transcript lines.
+  sheprd-acp send ID TEXT [--no-newline] [--json]
+                        Send input bytes to a shell or a prompt to a chat.
+  sheprd-acp wait ID --until idle|blocked|exit [--timeout SECS] [--json]
+                        Wait until a shell or chat reaches the requested state.
+  sheprd-acp kill ID [--delete] [--json]
+                        Kill a shell or archive/delete a chat.
+  sheprd-acp pin ID --policy auto|confirm|shell [--json]
+                        Set a shell's post-reboot revival policy.
+  sheprd-acp ssh HOST [TARGET]
+                        Connect to a remote host's daemon over multiplex v3.
   sheprd-acp display list [--json]
                         List this host's desktop displays and ADB Android devices.
   sheprd-acp display stream --target host[:ID]|android:SERIAL [--width W] [--quality Q] [--fps F]
@@ -334,6 +361,11 @@ Usage:
   sheprd-acp thread-mcp --thread ID
                         Serve thread ID's conversation to its agent over MCP
                         on stdin/stdout, read-only (chats start it themselves).
+  sheprd-acp bot-mcp --bot SLUG [--root DIR]
+                        Serve coordinator bot SLUG's home and work store over
+                        MCP on stdin/stdout (uses SHEPRD_BOTS_ROOT if set).
+  sheprd-acp bot-preamble --bot SLUG [--root DIR] [--first-run]
+                        Print coordinator bot SLUG's system preamble to stdout.
   sheprd-acp steer-pop [--format antigravity|claude|copilot|gemini|plain] [--endpoint ID] [--session-id ID]
                         Pop pending steered prompts from SHEPRD_CHAT_ENDPOINT
                         for the active agent session and print hook output.
@@ -451,6 +483,42 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
             args.next();
             return daemon::parse(args);
         }
+        Some("a" | "attach") => {
+            args.next();
+            return client::parse_attach(args);
+        }
+        Some("ls") => {
+            args.next();
+            return client::parse_ls(args);
+        }
+        Some("new") => {
+            args.next();
+            return client::parse_new(args);
+        }
+        Some("capture") => {
+            args.next();
+            return client::parse_capture(args);
+        }
+        Some("send") => {
+            args.next();
+            return client::parse_send(args);
+        }
+        Some("wait") => {
+            args.next();
+            return client::parse_wait(args);
+        }
+        Some("kill") => {
+            args.next();
+            return client::parse_kill(args);
+        }
+        Some("pin") => {
+            args.next();
+            return client::parse_pin(args);
+        }
+        Some("ssh") => {
+            args.next();
+            return client::parse_ssh(args);
+        }
         Some("display") => {
             args.next();
             return display::parse(args);
@@ -560,6 +628,14 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some(crate::rail_mcp::COMMAND) => {
             args.next();
             return crate::rail_mcp::parse(args).map(Parsed::RailMcp);
+        }
+        Some(crate::bot_mcp::COMMAND) => {
+            args.next();
+            return crate::bot_mcp::parse(args);
+        }
+        Some(crate::bot_mcp::PREAMBLE_COMMAND) => {
+            args.next();
+            return crate::bot_mcp::parse_preamble(args);
         }
         Some(crate::steer_hook::POP_COMMAND) => {
             args.next();

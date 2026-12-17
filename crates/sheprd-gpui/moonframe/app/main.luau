@@ -475,7 +475,10 @@ return mod {
 
 	update = function(state, msg)
 		if type(msg) ~= "table" then return end
-		if msg.left then
+		if msg.dashboard ~= nil then
+			state.dashboard = msg.dashboard == true
+			return state, { { to = "dashboard", msg = { visible = state.dashboard } } }
+		elseif msg.left then
 			state.activity_bar = msg.activity_bar
 			state.build = msg.build
 			state.devices = msg.devices or 0
@@ -809,10 +812,15 @@ return mod {
 		local show_status = if is_custom then (meta.show_status_bar ~= false) else true
 		local act_w = if show_activity then state.activity_bar else 0
 
+		local moondata = app.capabilities and app.capabilities.moondata
 		local status_row = if show_status then ui.row {
 			height = state.status_bar, shrink = false, gap = "none",
 			style = { background = theme.surface },
 			ui.column { grow = true, gap = "none", ui.mount "status" },
+			if moondata then ui.button {
+				label = "Dashboard", icon = "layout-grid", small = true, variant = "ghost",
+				tooltip = "Worktrees and GitHub health", msg = { dashboard = not state.dashboard },
+			} else false,
 		} else false
 
 		local workspace_row
@@ -977,6 +985,14 @@ return mod {
 						status_row,
 					},
 				},
+			}
+		end
+
+		if moondata and state.dashboard then
+			workspace_row = ui.hsplit {
+				id = "moondata-dashboard",
+				ui.pane { min = 300, workspace_row },
+				ui.pane { size = 420, min = 340, fixed = true, ui.mount "dashboard" },
 			}
 		end
 

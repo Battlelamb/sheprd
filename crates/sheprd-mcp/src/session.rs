@@ -14,6 +14,7 @@ const MAX_QUOTED_NAME: usize = 128;
 
 pub(crate) struct Session {
     info: ServerInfo,
+    max_message: usize,
     /// Set once `initialize` succeeded; `None` before. The client inside is
     /// `None` when it gave no name.
     client: Option<Option<ClientInfo>>,
@@ -23,9 +24,15 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    #[cfg(test)]
     pub(crate) fn new(info: ServerInfo) -> Self {
+        Self::with_limit(info, MAX_MESSAGE)
+    }
+
+    pub(crate) fn with_limit(info: ServerInfo, max_message: usize) -> Self {
         Self {
             info,
+            max_message: max_message.max(MAX_MESSAGE),
             client: None,
             listing: None,
         }
@@ -35,7 +42,7 @@ impl Session {
         self.client.is_some()
     }
 
-    /// The response to `request`, encoded within [`MAX_MESSAGE`]: checked
+    /// The response to `request`, encoded within `self.max_message`: checked
     /// whole, ID and envelope included, whatever produced it.
     pub(crate) fn answer(&mut self, request: Request, handler: &mut impl Handler) -> Value {
         let id = request.id.clone();
@@ -43,12 +50,12 @@ impl Session {
             Ok(result) => jsonrpc::result(&id, result),
             Err(failure) => jsonrpc::error(Some(&id), &failure),
         };
-        if encoded_len(&response) <= MAX_MESSAGE {
+        if encoded_len(&response) <= self.max_message {
             return response;
         }
         let failure = Failure::new(
             INTERNAL_ERROR,
-            format!("The answer exceeds {MAX_MESSAGE} bytes"),
+            format!("The answer exceeds {} bytes", self.max_message),
         );
         jsonrpc::error(Some(&id), &failure)
     }
@@ -61,7 +68,7 @@ impl Session {
             ("initialize", Some(_)) => Err(Failure::new(INVALID_REQUEST, "Already initialized")),
             (_, None) => Err(Failure::new(INVALID_REQUEST, "Not initialized")),
             ("tools/list", Some(_)) => list(&params, handler, &mut self.listing),
-            ("tools/call", Some(client)) => call(params, client.clone(), handler),
+            ("tools/call", Some(client)) => call(params, client.clone(), handler, self.max_message),
             _ => Err(Failure::new(METHOD_NOT_FOUND, "Method not found")),
         }
     }
@@ -169,6 +176,7 @@ fn call(
     mut params: Map<String, Value>,
     client: Option<ClientInfo>,
     handler: &mut impl Handler,
+    max_message: usize,
 ) -> Result<Value, Failure> {
     let Some(Value::String(name)) = params.remove("name") else {
         return Err(Failure::new(INVALID_PARAMS, "name must be a string"));
@@ -188,9 +196,9 @@ fn call(
         .call_value(call)
         .map_err(|_| Failure::new(INVALID_PARAMS, format!("Unknown tool: {quoted}")))?;
     // Leave room for the envelope around the result.
-    if encoded_len(&value) > MAX_MESSAGE - 1024 {
+    if encoded_len(&value) > max_message - 1024 {
         let error = ToolResult::error(format!(
-            "The answer exceeds {MAX_MESSAGE} bytes; ask for less, such as with a limit"
+            "The answer exceeds {max_message} bytes; ask for less, such as with a limit"
         ));
         value = serde_json::to_value(&error)
             .map_err(|_| Failure::new(INTERNAL_ERROR, "Could not encode the result"))?;

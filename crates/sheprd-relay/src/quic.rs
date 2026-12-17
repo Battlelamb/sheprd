@@ -109,8 +109,8 @@ pub async fn run(endpoint: Endpoint, hub: Arc<Hub>) {
             let Ok(connection) = incoming.await else {
                 return;
             };
-            if hub.is_banned(connection.remote_address().ip()) {
-                close_banned(&connection, &hub);
+            if hub.is_banned(address) {
+                close_banned(&connection, &hub, address);
                 return;
             }
             // A ban that evicts ends the whole connection, not only its
@@ -120,7 +120,7 @@ pub async fn run(endpoint: Endpoint, hub: Arc<Hub>) {
                 loop {
                     match notices.recv().await {
                         Ok(()) | Err(RecvError::Lagged(_)) => {
-                            if hub.is_evicted(connection.remote_address().ip()) {
+                            if hub.is_evicted(address) {
                                 return;
                             }
                         }
@@ -128,10 +128,10 @@ pub async fn run(endpoint: Endpoint, hub: Arc<Hub>) {
                     }
                 }
             };
-            let window = Window::new(connection.clone());
+            let window = Window::new(connection.clone(), address);
             tokio::select! {
                 () = serve(connection.clone(), window, Arc::clone(&hub)) => {}
-                () = banned => close_banned(&connection, &hub),
+                () = banned => close_banned(&connection, &hub, address),
             }
             drop((permit, base));
         });
@@ -140,11 +140,8 @@ pub async fn run(endpoint: Endpoint, hub: Arc<Hub>) {
 
 /// Closes a banned peer's connection, saying why and for how long
 /// ([`crate::ban`]).
-fn close_banned(connection: &Connection, hub: &Hub) {
-    let reason = hub
-        .ban(connection.remote_address().ip())
-        .map(|ban| ban.encode())
-        .unwrap_or_default();
+fn close_banned(connection: &Connection, hub: &Hub, address: std::net::IpAddr) {
+    let reason = hub.ban(address).map(|ban| ban.encode()).unwrap_or_default();
     connection.close(VarInt::from_u32(wire::code::BANNED), reason.as_bytes());
 }
 
@@ -171,11 +168,11 @@ async fn stream(
 ) {
     // Checked on every stream too, so nothing slips in between a ban and
     // its connection closing.
-    if hub.is_banned(connection.remote_address().ip()) {
+    let address = window.address;
+    if hub.is_banned(address) {
         let _ = send.reset(VarInt::from_u32(wire::code::BANNED));
         return;
     }
-    let address = connection.remote_address().ip();
     let request = match timeout(REQUEST_TIMEOUT, read_request(&mut recv)).await {
         Ok(Ok(request)) => request,
         // Bytes that are not a request: fishy.
@@ -185,9 +182,8 @@ async fn stream(
         }
         // The peer gave up on the stream, which a client may do.
         Ok(Err(Unread::Closed)) => return,
-        // A stream held open with no request: a slow probe.
+        // A slow network is not evidence of abuse.
         Err(_) => {
-            hub.offend(address, Offense::Probe);
             return reply_and_end(&mut send, Status::Malformed).await;
         }
     };
@@ -314,7 +310,7 @@ async fn publish_static(
         Err(status) => return reply_and_end(&mut send, status).await,
     };
     let total = payload_size.saturating_add(card_size);
-    let reading = hub.large_messages();
+    let reading = Arc::clone(&hub.uploads);
     if !reading.hold(total) {
         return reply_and_end(&mut send, Status::Busy).await;
     }
@@ -342,7 +338,6 @@ async fn publish_static(
         Ok(Ok(body)) => body,
         Ok(Err(_)) => return,
         Err(_) => {
-            hub.offend(address, Offense::Probe);
             return reply_and_end(&mut send, Status::Timeout).await;
         }
     };
@@ -408,6 +403,7 @@ pub(crate) struct Messages {
     bytes: Vec<u8>,
     budget: Option<Arc<Reading>>,
     held: usize,
+    skipping: usize,
 }
 
 impl Messages {
@@ -418,16 +414,32 @@ impl Messages {
             bytes: Vec::new(),
             budget: Some(budget),
             held: 0,
+            skipping: 0,
         }
     }
 
-    /// Adds `chunk`, then takes every whole message now buffered. `None`
-    /// when the bytes are not messages, more than one could hold, or a
-    /// large one finds the shared budget spent.
+    #[cfg(all(test, feature = "server"))]
     pub(crate) fn take(&mut self, chunk: &[u8]) -> Option<Vec<Message>> {
+        self.decode(chunk)?
+            .into_iter()
+            .collect::<Result<_, _>>()
+            .ok()
+    }
+
+    /// Skip exactly a refused card's declared body, across arbitrary reads.
+    pub(crate) fn decode(&mut self, chunk: &[u8]) -> Option<Vec<Result<Message, Status>>> {
         let mut messages = Vec::new();
         let mut chunk = chunk;
         loop {
+            if self.skipping > 0 {
+                let n = self.skipping.min(chunk.len());
+                self.skipping -= n;
+                chunk = &chunk[n..];
+                if self.skipping != 0 {
+                    return Some(messages);
+                }
+                messages.push(Err(Status::Busy));
+            }
             // Never buffer past what the message being read needs, so a
             // large message's reservation bounds what is held.
             let wanted = match Message::parse(&self.bytes).ok()? {
@@ -439,7 +451,7 @@ impl Messages {
                         self.bytes.shrink_to(MAX_SMALL_MESSAGE);
                     }
                     self.release();
-                    messages.push(message);
+                    messages.push(Ok(message));
                     continue;
                 }
                 Parse::Need(total) if total <= MAX_MESSAGE => total,
@@ -447,8 +459,11 @@ impl Messages {
             };
             if wanted > MAX_SMALL_MESSAGE && self.held < wanted {
                 let more = wanted - self.held;
-                if !self.budget.as_ref().is_some_and(|budget| budget.hold(more)) {
-                    return None;
+                if !self.budget.as_ref()?.hold(more) {
+                    self.skipping = wanted - self.bytes.len();
+                    self.bytes.clear();
+                    self.release();
+                    continue;
                 }
                 self.held = wanted;
                 // Exactly what was held, never doubled by growth.
@@ -512,14 +527,18 @@ async fn listen(
         tokio::select! {
             incoming = registration.incoming.recv() => {
                 let Some(incoming) = incoming else {
-                    hub.metrics.listen(Listen::Replaced);
-                    let _ = send.reset(VarInt::from_u32(wire::code::REPLACED));
+                    let code = match (&mut registration.removed).await {
+                        Ok(crate::hub::Removal::Banned) => wire::code::BANNED,
+                        Ok(crate::hub::Removal::Revoked) => wire::code::REVOKED,
+                        Err(_) => { hub.metrics.listen(Listen::Replaced); wire::code::REPLACED }
+                    };
+                    let _ = send.reset(VarInt::from_u32(code));
                     return;
                 };
                 let Some(accepted) = hub.accept(incoming.session) else {
                     continue;
                 };
-                // Out of buffer budget, the dial is left to time out.
+                // Dropping the acceptance sender reports Busy.
                 let Some(widened) = window.widen(&hub) else {
                     continue;
                 };
@@ -562,11 +581,16 @@ async fn listen(
                     return;
                 };
                 // Bytes that are not messages: stop listening.
-                let Some(taken) = messages.take(&chunk.bytes) else {
+                let Some(taken) = messages.decode(&chunk.bytes) else {
                     return;
                 };
                 for message in taken {
-                    if !reply(&mut send, broker::apply(&hub, &registration, message)).await {
+                    let status = match message {
+                        Ok(message) => broker::apply(&hub, &registration, message),
+                        Err(status) if registration.allow_message() => status,
+                        Err(_) => Status::Limited,
+                    };
+                    if !reply(&mut send, status).await {
                         return;
                     }
                 }

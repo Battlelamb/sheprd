@@ -60,6 +60,7 @@ fn a_slash_groups_agent_commands_before_shortcuts() {
         [
             Completion::Command(&transcript.commands[0]),
             Completion::Command(&transcript.commands[1]),
+            Completion::Suggestions,
             Completion::Shortcut(&shortcuts[0]),
             Completion::Shortcut(&shortcuts[1]),
         ]
@@ -87,7 +88,7 @@ fn only_a_lone_slash_word_opens_the_list() {
 }
 
 #[test]
-fn the_slash_list_shows_a_bounded_number_of_shortcuts() {
+fn the_slash_list_returns_all_matching_shortcuts_without_truncation() {
     let shortcuts: Vec<_> = (0..12)
         .map(|index| shortcut(&format!("s{index}"), "", "text"))
         .collect();
@@ -97,7 +98,7 @@ fn the_slash_list_shows_a_bounded_number_of_shortcuts() {
             .iter()
             .filter(|row| matches!(row, Completion::Shortcut(_)))
             .count(),
-        2
+        12
     );
 }
 
@@ -235,4 +236,24 @@ fn suggestions_opens_locally_even_with_a_matching_command_or_shortcut() {
         [Completion::Suggestions]
     );
     assert!(completions(&[], &transcript, "/suggestions extra", true).is_empty());
+}
+
+#[test]
+fn applied_sends_a_shortcut_only_when_nothing_else_is_drafted() {
+    assert_eq!(
+        applied("", true, "Please continue"),
+        ("Please continue".into(), true)
+    );
+    assert_eq!(
+        applied("   ", true, "Please continue"),
+        ("Please continue".into(), true)
+    );
+    assert_eq!(
+        applied("", false, "Please continue"),
+        ("Please continue".into(), false)
+    );
+    assert_eq!(
+        applied("Look at main.rs.", true, "Please continue"),
+        ("Look at main.rs. Please continue".into(), false)
+    );
 }

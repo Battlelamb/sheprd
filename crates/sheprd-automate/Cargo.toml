@@ -15,10 +15,13 @@ workspace = true
 sheprd-automation           = { features = ["engine"], workspace = true }
 # The desktop's terminal backend choice, and tmux as one of them.
 sheprd-backend.workspace    = true
+sheprd-bots.workspace       = true
 sheprd-chat-protocol.workspace = true
 sheprd-client.workspace     = true
 sheprd-core-client.workspace = true
 sheprd-daemon.workspace     = true
+sheprd-memory.workspace     = true
+sheprd-traces.workspace     = true
 # Revalidate the phone's workspace on the local control socket before a queued run.
 sheprd-remote-control.workspace = true
 sheprd-tmux.workspace       = true

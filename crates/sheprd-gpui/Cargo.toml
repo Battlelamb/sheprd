@@ -31,6 +31,7 @@ gix.workspace                  = true
 # default features off, so no Luau is built here.
 sheprd-announcements.workspace  = true
 sheprd-automation.workspace     = true
+sheprd-bots.workspace           = true
 sheprd-chat-protocol.workspace  = true
 sheprd-backend.workspace        = true
 sheprd-client.workspace         = true
@@ -192,6 +193,8 @@ moonframe = ["dep:async-channel", "dep:futures-lite", "dep:moonframe", "moonfram
 # read from `moonframe/app` in this checkout so saving a file reloads it, and
 # the sparkles' agent edits it there. `just run-moonframe` builds it.
 moonframe-studio = ["moonframe"]
+# Development layout with the Moondata process provider and filtered topics.
+moondata = ["moonframe-studio", "moonframe/moondata"]
 # With `moonframe`: writes the window's rendered frame to `MOONFRAME_CAPTURE`,
 # for checks where the session has no screen recording permission.
 moonframe-capture = ["moonframe", "moonframe/capture"]

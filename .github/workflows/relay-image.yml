@@ -44,7 +44,7 @@ permissions: {}
 
 concurrency:
   group: relay-image-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Pull requests: build and check both architectures; nothing is pushed,
@@ -182,8 +182,8 @@ jobs:
           for arch in amd64 arm64; do
             sources+=("$image@$(cat "digests/$arch")")
           done
-          tag="$image:sha-${GITHUB_SHA::12}"
-          docker buildx imagetools create --tag "$image:latest" --tag "$tag" "${sources[@]}"
+          tag="$image:staging-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker buildx imagetools create --tag "$tag" "${sources[@]}"
           digest=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -r .digest)
           case $digest in sha256:*) ;; *) echo "no digest: $digest" >&2; exit 1 ;; esac
           {
@@ -205,6 +205,12 @@ jobs:
           subject-name: ${{ steps.manifest.outputs.image }}
           subject-digest: ${{ steps.manifest.outputs.digest }}
           push-to-registry: true
+      - name: Promote the signed index
+        env:
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+          IMAGE: ${{ steps.manifest.outputs.image }}
+        run: |
+          docker buildx imagetools create --tag "$IMAGE:sha-${GITHUB_SHA::12}" --tag "$IMAGE:latest" "$IMAGE@$DIGEST"
       - name: Summary
         env:
           DIGEST: ${{ steps.manifest.outputs.digest }}

@@ -24,6 +24,11 @@ fn herdr_tab_panes(snapshot: &ClientShellSnapshot, tab_id: &str) -> Vec<String> 
 }
 
 fn core_tab_terminals(view: &SheprdWindow, tab: &Tab) -> Vec<String> {
+    // The lock inspector controls local leases. An SSH core can reuse the
+    // very same terminal IDs, but it has its own control socket and leases.
+    if !tab.scope.is_local() {
+        return Vec::new();
+    }
     let mut terminals = Vec::new();
     if let Some((panes, _)) = view.core_terminals.tab_layout(tab.id) {
         for terminal in panes.terminals() {
@@ -99,11 +104,13 @@ impl SheprdWindow {
         let Some(table) = cx.try_global::<LockTable>() else {
             return false;
         };
-        let daemon = self.selected_herdr_daemon();
+        let Some(daemon) = self.selected_herdr_daemon() else {
+            return false;
+        };
         let panes = herdr_tab_panes(snapshot, tab_id);
         let pane_refs: Vec<&str> = panes.iter().map(String::as_str).collect();
         !table
-            .tab_summary(daemon.as_deref(), &pane_refs, &[], Instant::now())
+            .tab_summary(Some(&daemon), &pane_refs, &[], Instant::now())
             .is_empty()
     }
 
@@ -116,10 +123,10 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<LockBadge> {
         let table = cx.try_global::<LockTable>()?;
-        let daemon = self.selected_herdr_daemon();
+        let daemon = self.selected_herdr_daemon()?;
         let panes = herdr_tab_panes(snapshot, tab_id);
         let pane_refs: Vec<&str> = panes.iter().map(String::as_str).collect();
-        let summary = table.tab_summary(daemon.as_deref(), &pane_refs, &[], Instant::now());
+        let summary = table.tab_summary(Some(&daemon), &pane_refs, &[], Instant::now());
         if summary.is_empty() {
             return None;
         }
@@ -127,7 +134,7 @@ impl SheprdWindow {
         let tooltip = format_lock_tooltip(&summary);
         let target = LockInspectTarget {
             tab_label: tab_label.to_owned(),
-            daemon,
+            daemon: Some(daemon),
             panes,
             terminals: Vec::new(),
         };

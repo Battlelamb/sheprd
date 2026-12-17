@@ -199,7 +199,7 @@ impl SheprdWindow {
                     matches!(&option.kind, OptionKind::Select { choices, .. }
                         if choices.len() > SEARCHABLE)
                 }),
-            Menu::Shortcuts | Menu::Resume | Menu::Suggestions(_) => true,
+            Menu::Shortcuts | Menu::Drafts | Menu::Resume | Menu::Suggestions(_) => true,
             Menu::Agent
             | Menu::HomeHosts
             | Menu::HomeModes
@@ -209,25 +209,31 @@ impl SheprdWindow {
         };
         let was_shortcuts = pane.menu == Some(Menu::Shortcuts);
         let shortcuts = opening && menu == Menu::Shortcuts;
+        let drafts = opening && menu == Menu::Drafts;
         let resume = menu == Menu::Resume;
         let suggestions = matches!(menu, Menu::Suggestions(_));
-        // The composer palette keeps its field while it fades out.
-        let keep_search = !opening && menu == Menu::Shortcuts;
+        // Animated popovers keep their field while they fade out.
+        let keep_search = !opening && matches!(menu, Menu::Shortcuts | Menu::Drafts);
+        let now = crate::motion::now();
         if shortcuts {
             pane.palette = Default::default();
+            pane.palette.focus = Some(cx.focus_handle());
             pane.completion = 0;
         } else if was_shortcuts {
             pane.palette.dismissed = true;
         }
         pane.menu = opening.then_some(menu);
-        pane.shortcuts.set(shortcuts, crate::motion::now(), false);
+        pane.shortcuts.set(shortcuts, now, false);
+        pane.drafts_menu.set(drafts, now, false);
         let search = (opening && long).then(|| {
             let input = cx.new(|cx| {
                 let mut input = SearchInput::new(cx);
                 // The menu draws the field's frame.
                 input.set_frameless(cx);
                 input.set_appearance(font, theme, cx);
-                if suggestions {
+                if drafts {
+                    input.set_placeholder_with(|| fl!("chat-drafts-search"), cx);
+                } else if suggestions {
                     input.set_placeholder_with(|| fl!("chat-suggestions-search"), cx);
                 } else if resume {
                     input.set_placeholder_with(|| fl!("chat-resume-search"), cx);
@@ -241,6 +247,7 @@ impl SheprdWindow {
                 &input,
                 move |this, _, _: &crate::search_input::Changed, cx| {
                     if shortcuts && let Some(pane) = this.chats.pane_mut(&key) {
+                        pane.palette.submenu_active = true;
                         pane.reset_palette_selection();
                     }
                     this.redraw_terminal(cx);
@@ -254,12 +261,16 @@ impl SheprdWindow {
         if !keep_search {
             pane.menu_search = search;
         }
-        let focus = match pane.menu_search.as_ref().filter(|_| pane.menu.is_some()) {
-            Some((input, _)) => Some(input.read(cx).focus.clone()),
-            None => pane
-                .composer
-                .as_ref()
-                .map(|input| input.read(cx).focus.clone()),
+        let focus = if shortcuts {
+            pane.palette.focus.clone()
+        } else {
+            match pane.menu_search.as_ref().filter(|_| pane.menu.is_some()) {
+                Some((input, _)) => Some(input.read(cx).focus.clone()),
+                None => pane
+                    .composer
+                    .as_ref()
+                    .map(|input| input.read(cx).focus.clone()),
+            }
         };
         if let Some(focus) = focus {
             window.focus(&focus, cx);
@@ -644,11 +655,13 @@ impl SheprdWindow {
         )
     }
 
-    /// The menu `menu` opens, over the top of the chat.
+    /// The menu `menu` opens, anchored to the composer.
     pub(super) fn render_chat_menu(
         &self,
         chat: &ChatPane,
         menu: &Menu,
+        below: bool,
+        height: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
@@ -658,6 +671,7 @@ impl SheprdWindow {
             div()
                 .id(("chat-menu-row", index))
                 .debug_selector(move || format!("chat-menu-row-{index}"))
+                .flex_none()
                 .flex()
                 .flex_col()
                 .px(px(8.))
@@ -670,6 +684,7 @@ impl SheprdWindow {
         };
         let heading = |text: &str| {
             div()
+                .flex_none()
                 .px(px(8.))
                 .pt(px(6.))
                 .pb(px(2.))
@@ -687,6 +702,7 @@ impl SheprdWindow {
                 }),
             )
         };
+        let mut header: Vec<AnyElement> = Vec::new();
         let mut rows: Vec<AnyElement> = Vec::new();
         match menu {
             Menu::Agent => rows.extend(self.chat_agent_rows(chat, row, cx)),
@@ -694,6 +710,7 @@ impl SheprdWindow {
             Menu::HomeHosts
             | Menu::HomeModes
             | Menu::Shortcuts
+            | Menu::Drafts
             | Menu::Automations
             | Menu::Resume
             | Menu::Suggestions(_) => {
@@ -729,15 +746,16 @@ impl SheprdWindow {
                 let OptionKind::Select { choices, current } = &option.kind else {
                     return div().into_any_element();
                 };
-                rows.push(heading(&option.name).into_any_element());
+                header.push(heading(&option.name).into_any_element());
                 let query = chat
                     .menu_search
                     .as_ref()
                     .map(|(search, _)| search.read(cx).text().to_owned())
                     .unwrap_or_default();
                 if let Some(search) = chat.menu_search.as_ref().map(|(search, _)| search.clone()) {
-                    rows.push(
+                    header.push(
                         div()
+                            .flex_none()
                             .debug_selector(|| "chat-menu-search".into())
                             .mx(px(4.))
                             .mb(px(4.))
@@ -854,11 +872,14 @@ impl SheprdWindow {
                 }
             }
         }
-        // Over the composer, whose foot holds the buttons that open it.
+        let max = super::composer::popover_max_height(chat, below, height, px(360.), cx);
         div()
             .absolute()
-            .when(chat.long_form.open, |frame| frame.bottom(px(66.)))
-            .when(!chat.long_form.open, |frame| frame.bottom(relative(1.)))
+            .when(below, |frame| frame.top_0().max_h_full().flex().flex_col())
+            .when(!below && chat.long_form.open, |frame| frame.bottom(px(66.)))
+            .when(!below && !chat.long_form.open, |frame| {
+                frame.bottom(relative(1.))
+            })
             .left(px(12.))
             .right(px(12.))
             .max_w(px(360.))
@@ -868,17 +889,28 @@ impl SheprdWindow {
                     .debug_selector(|| "chat-menu".into())
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .p(px(4.))
-                    .max_h(px(360.))
-                    .overflow_y_scroll()
+                    .max_h(max)
+                    .overflow_hidden()
                     .rounded(px(corners::CONTROL))
                     .border_1()
                     .border_color(rgb(theme.active))
                     .bg(rgb(theme.surface))
                     .shadow_md()
-                    .children(rows),
+                    .children(header)
+                    .child(
+                        div()
+                            .id("chat-menu-rows")
+                            .debug_selector(|| "chat-menu-rows".into())
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .overflow_y_scroll()
+                            .children(rows),
+                    ),
             )
             .into_any_element()
     }

@@ -18,9 +18,8 @@ use std::sync::{Arc, Mutex};
 /// A connection's window each way while it carries no session.
 pub const BASE: u32 = 64 * 1024;
 /// What each session adds to its connection's windows, and the most one
-/// stream may have in flight: 2 MiB passes a session's 4 MiB/s limit over
-/// a 500 ms round trip.
-pub const SESSION: u32 = 2 * 1024 * 1024;
+/// stream may have in flight. Budget 1 MiB per QUIC-to-QUIC session.
+pub const SESSION: u32 = 256 * 1024;
 
 /// The buffer budget a connection takes before its handshake, for both
 /// of its base windows.
@@ -32,14 +31,17 @@ pub fn base_cost() -> u64 {
 /// One connection's windows, sized to the sessions it carries.
 #[derive(Debug)]
 pub struct Window {
+    // Retry-validated identity. Quinn's current path can still be provisional.
+    pub(super) address: std::net::IpAddr,
     connection: Connection,
     sessions: Mutex<u32>,
 }
 
 impl Window {
     #[must_use]
-    pub fn new(connection: Connection) -> Arc<Self> {
+    pub fn new(connection: Connection, address: std::net::IpAddr) -> Arc<Self> {
         Arc::new(Self {
+            address,
             connection,
             sessions: Mutex::new(0),
         })
@@ -47,9 +49,9 @@ impl Window {
 
     /// Widens the windows for one more session, while the result lives;
     /// `None` when the hub's budget, or this caller's share of it, cannot
-    /// cover it. Counted against the connection's current address.
+    /// cover it. Counted against the connection's original address.
     pub fn widen(self: &Arc<Self>, hub: &Arc<Hub>) -> Option<Widened> {
-        let address = self.connection.remote_address().ip();
+        let address = self.address;
         let buffer = hub.reserve_buffer(address, 2 * u64::from(SESSION))?;
         self.change(|sessions| sessions.saturating_add(1));
         Some(Widened {

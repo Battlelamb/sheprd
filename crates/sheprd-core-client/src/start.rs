@@ -44,6 +44,18 @@ fn server(
     configure: impl FnOnce(&mut Command),
     timeout: Duration,
 ) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        // Keep the higher limit local to the core. Pass the path and all
+        // arguments verbatim, and exec so the timeout still owns the child.
+        let limits = sheprd_client::core_bridge::CORE_FILE_LIMIT;
+        let mut shell = sheprd_client::new_command("/bin/sh");
+        shell
+            .args(["-c", &format!("{limits}\nexec \"$@\""), "sh"])
+            .arg(binary);
+        shell
+    };
+    #[cfg(not(target_os = "macos"))]
     let mut command = sheprd_client::new_command(binary);
     command
         .args(["server", verb, "--json"])

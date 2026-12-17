@@ -331,3 +331,47 @@ fn v3_priority_lanes_deliver_high_priority_and_stream_zero_before_background() {
     host.shutdown();
     client_q.shutdown();
 }
+
+#[test]
+fn closing_stream_with_queued_background_data_never_disconnects_sibling_streams() {
+    use sheprd_chat_protocol::mux::Priority;
+
+    let (h_in, c_out) = io::pipe().unwrap();
+    let (c_in, h_out) = io::pipe().unwrap();
+    let host = V3Mux::host(MAX_STREAMS);
+    let client = V3Mux::client();
+    let h_send = host.clone();
+    let h_recv = host.clone();
+    let c_recv = client.clone();
+    thread::spawn(move || h_send.send_loop(h_out));
+    thread::spawn(move || h_recv.receive_loop(h_in));
+    thread::spawn(move || c_recv.receive_loop(c_in));
+    client.wait_hello(Duration::from_secs(5)).unwrap();
+
+    // Queue Data + Close on a background stream BEFORE starting client.send_loop
+    // so both frames sit in the outbound queue simultaneously.
+    let bg = client.open(OpenTarget::Chat(id(ECHO))).unwrap();
+    let hi = client.open(OpenTarget::Chat(id(ECHO))).unwrap();
+    bg.set_priority(Priority::Background);
+    hi.set_priority(Priority::High);
+    bg.clone().write_all(b"final-bg-output").unwrap();
+    bg.close();
+    hi.clone().write_all(b"sibling-still-alive").unwrap();
+
+    let c_send = client.clone();
+    thread::spawn(move || c_send.send_loop(c_out));
+
+    let (_, mut h_bg) = host.accept().unwrap();
+    let (_, mut h_hi) = host.accept().unwrap();
+    let mut bg_received = Vec::new();
+    h_bg.read_to_end(&mut bg_received).unwrap();
+    assert_eq!(bg_received, b"final-bg-output");
+
+    let mut hi_received = [0u8; 19];
+    h_hi.read_exact(&mut hi_received).unwrap();
+    assert_eq!(&hi_received, b"sibling-still-alive");
+
+    hi.close();
+    client.shutdown();
+    host.shutdown();
+}

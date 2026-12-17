@@ -18,8 +18,10 @@ chrono.workspace              = true
 crossbeam-channel.workspace   = true
 crossterm.workspace           = true
 image.workspace               = true
+nucleo-matcher.workspace      = true
 percent-encoding.workspace    = true
 sheprd-backend = { optional = true, workspace = true }
+sheprd-bots.workspace          = true
 sheprd-chat-protocol.workspace = true
 sheprd-client.workspace        = true
 sheprd-core-client.workspace   = true
@@ -56,6 +58,15 @@ sheprd-mods.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 sysinfo.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+], workspace = true }
 
 [features]
 default = ["tmux"]

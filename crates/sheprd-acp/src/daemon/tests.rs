@@ -1,6 +1,7 @@
 //! Shared headless test fixtures for `sheprd-acp daemon` tests.
 
 mod reboot;
+mod recovery_queue;
 mod restart;
 mod rpc;
 mod rpc_recovery;
@@ -45,6 +46,7 @@ use super::{
 pub(super) struct FakeHolderState {
     pub alive: AtomicBool,
     pub connections_accepted: AtomicUsize,
+    pub disconnect_on_next_input: AtomicBool,
     pub inputs: Mutex<Vec<Vec<u8>>>,
     pub resizes: Mutex<Vec<(u16, u16)>>,
     pub scrollback: Mutex<Vec<u8>>,
@@ -55,6 +57,7 @@ impl FakeHolderState {
         Self {
             alive: AtomicBool::new(true),
             connections_accepted: AtomicUsize::new(0),
+            disconnect_on_next_input: AtomicBool::new(false),
             inputs: Mutex::new(Vec::new()),
             resizes: Mutex::new(Vec::new()),
             scrollback: Mutex::new(scrollback),
@@ -67,6 +70,7 @@ pub(super) struct FakePtyLauncher {
     pub spawns: Mutex<Vec<SpawnPtySpec>>,
     pub holders: Mutex<HashMap<TerminalId, Arc<FakeHolderState>>>,
     pub spawn_delay: Duration,
+    pub immediate_exit_code: Mutex<Option<i32>>,
     active_spawns: AtomicUsize,
     pub peak_concurrent_spawns: AtomicUsize,
 }
@@ -78,6 +82,7 @@ impl FakePtyLauncher {
             spawns: Mutex::new(Vec::new()),
             holders: Mutex::new(HashMap::new()),
             spawn_delay: Duration::ZERO,
+            immediate_exit_code: Mutex::new(None),
             active_spawns: AtomicUsize::new(0),
             peak_concurrent_spawns: AtomicUsize::new(0),
         })
@@ -89,6 +94,7 @@ impl FakePtyLauncher {
             spawns: Mutex::new(Vec::new()),
             holders: Mutex::new(HashMap::new()),
             spawn_delay: delay,
+            immediate_exit_code: Mutex::new(None),
             active_spawns: AtomicUsize::new(0),
             peak_concurrent_spawns: AtomicUsize::new(0),
         })
@@ -141,6 +147,7 @@ impl PtyLauncher for FakePtyLauncher {
             ring_seq: 0,
         };
         let sock = spec.socket_path.clone();
+        let immediate_exit = *self.immediate_exit_code.lock().unwrap();
         let state_bg = Arc::clone(&state);
         thread::spawn(move || {
             while state_bg.alive.load(Ordering::Acquire) {
@@ -163,9 +170,23 @@ impl PtyLauncher for FakePtyLauncher {
                     if write_hello(&mut writer, &hello).is_err() {
                         return;
                     }
+                    if let Some(code) = immediate_exit {
+                        let _ = write_to_daemon(
+                            &mut writer,
+                            &HolderToDaemon::Exited {
+                                code: Some(code),
+                                signal: None,
+                            },
+                        );
+                        st.alive.store(false, Ordering::Release);
+                        return;
+                    }
                     while let Ok(Some(msg)) = read_from_daemon(&mut reader) {
                         match msg {
                             DaemonToHolder::Input { bytes } => {
+                                if st.disconnect_on_next_input.swap(false, Ordering::SeqCst) {
+                                    break;
+                                }
                                 st.inputs.lock().unwrap().push(bytes);
                             }
                             DaemonToHolder::Resize { cols, rows, .. } => {
@@ -243,8 +264,10 @@ pub(super) struct FakeChatLauncher {
     pub workers: Mutex<HashMap<EndpointId, Arc<FakeChatWorkerState>>>,
     pub fail_native_resume_once: AtomicBool,
     pub fail_post_welcome_resume_once: AtomicBool,
+    pub initial_queued: Mutex<Vec<String>>,
     pub stay_starting_once: AtomicBool,
     pub reject_prompt_once: AtomicBool,
+    pub queue_full_once_after_prompts: Mutex<Option<usize>>,
 }
 
 impl FakeChatLauncher {
@@ -258,8 +281,10 @@ impl FakeChatLauncher {
             workers: Mutex::new(HashMap::new()),
             fail_native_resume_once: AtomicBool::new(false),
             fail_post_welcome_resume_once: AtomicBool::new(false),
+            initial_queued: Mutex::new(Vec::new()),
             stay_starting_once: AtomicBool::new(false),
             reject_prompt_once: AtomicBool::new(false),
+            queue_full_once_after_prompts: Mutex::new(None),
         })
     }
 
@@ -323,6 +348,8 @@ impl ChatLauncher for FakeChatLauncher {
             .clone()
             .unwrap_or_else(|| format!("sess-{}", spec.thread_id));
         let title = spec.title.clone();
+        let initial_queued = self.initial_queued.lock().unwrap().clone();
+        let mut queue_full_after = self.queue_full_once_after_prompts.lock().unwrap().take();
         let st_bg = Arc::clone(&state);
         thread::spawn(move || {
             while st_bg.alive.load(Ordering::Acquire) {
@@ -336,6 +363,8 @@ impl ChatLauncher for FakeChatLauncher {
                 let agent_name = agent_name.clone();
                 let session_id = session_id.clone();
                 let title = title.clone();
+                let initial_queued = initial_queued.clone();
+                let mut queue_full_limit = queue_full_after.take();
                 let st = Arc::clone(&st_bg);
                 thread::spawn(move || {
                     let Ok((reader, writer, _closer)) = conn.split() else {
@@ -359,6 +388,18 @@ impl ChatLauncher for FakeChatLauncher {
                     let mut transcript = Transcript::new(agent_name);
                     transcript.status = st.status.lock().unwrap().clone();
                     transcript.permissions = st.permissions.lock().unwrap().clone();
+                    transcript.queued = initial_queued
+                        .iter()
+                        .map(|text| sheprd_chat_protocol::Queued {
+                            edit_token: None,
+                            attachments: Vec::new(),
+                            guest: None,
+                            held: false,
+                            id: sheprd_chat_protocol::CommandId::random(),
+                            steered: false,
+                            text: text.clone(),
+                        })
+                        .collect();
                     transcript.entries = st.entries.lock().unwrap().clone();
                     transcript.session = Some(SessionInfo {
                         restored_entries: std::collections::BTreeMap::new(),
@@ -393,14 +434,24 @@ impl ChatLauncher for FakeChatLauncher {
                             },
                         );
                     }
+                    let mut seq = 1u64;
                     while let Ok(Some(sheprd_chat_protocol::ClientMessage::Command {
                         command,
                         id,
                     })) = read_chat_frame(&mut reader)
                     {
+                        let mut emit_idle_after_ack = false;
                         let rejected = if reject_prompt && matches!(command, Command::Prompt { .. })
                         {
                             Some(sheprd_chat_protocol::Rejection::EmptyPrompt)
+                        } else if matches!(command, Command::Prompt { .. })
+                            && queue_full_limit.is_some_and(|limit| {
+                                st.received_prompts.lock().unwrap().len() >= limit
+                            })
+                        {
+                            queue_full_limit = None;
+                            emit_idle_after_ack = true;
+                            Some(sheprd_chat_protocol::Rejection::QueueFull)
                         } else {
                             if let Command::Prompt { ref text, .. } = command {
                                 st.received_prompts.lock().unwrap().push(text.clone());
@@ -409,6 +460,21 @@ impl ChatLauncher for FakeChatLauncher {
                             None
                         };
                         let _ = write_chat_frame(&mut writer, &ServerMessage::Ack { id, rejected });
+                        if emit_idle_after_ack {
+                            seq += 1;
+                            let _ = write_chat_frame(
+                                &mut writer,
+                                &ServerMessage::Change {
+                                    cursor: sheprd_chat_protocol::Cursor {
+                                        epoch: cursor.epoch,
+                                        seq,
+                                    },
+                                    change: sheprd_chat_protocol::Change::Status {
+                                        status: Status::Idle,
+                                    },
+                                },
+                            );
+                        }
                     }
                 });
             }

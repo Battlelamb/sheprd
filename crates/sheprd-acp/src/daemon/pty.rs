@@ -59,18 +59,49 @@ impl AttachedHolder {
     /// Splits `connection` and reads the initial [`HolderHello`].
     pub(crate) fn from_connection(connection: Connection) -> Result<Self> {
         let (mut reader, writer, closer) = connection.split()?;
-        reader.set_timeout(Some(HOLDER_HELLO_TIMEOUT))?;
+        set_read_timeout(&mut reader, Some(HOLDER_HELLO_TIMEOUT))?;
         let mut reader = BufReader::new(reader);
         let hello = read_hello(&mut reader)
             .map_err(Error::Core)?
             .ok_or_else(|| Error::HolderProtocol("holder closed before HolderHello".to_owned()))?;
-        reader.get_mut().set_timeout(None)?;
+        set_read_timeout(reader.get_mut(), None)?;
         Ok(Self {
             hello,
             reader,
             writer: BufWriter::new(writer),
             closer,
         })
+    }
+
+    /// Sends a non-preserving shutdown command to a probed live holder and
+    /// closes the socket without spawning a supervision reader thread.
+    pub(crate) fn shutdown_and_close(mut self) {
+        let _ = write_to_holder(
+            &mut self.writer,
+            &DaemonToHolder::Shutdown {
+                preserve_shell: false,
+            },
+        );
+        self.closer.close();
+    }
+}
+
+/// Applies or clears a read timeout on a private-endpoint reader.
+///
+/// On macOS/BSD, `setsockopt(SO_RCVTIMEO)` returns `EINVAL` (`InvalidInput`)
+/// once the peer has already closed a Unix domain socket — even when buffered
+/// frames (such as `HolderHello` + `Exited` from a short-lived command) are
+/// still waiting to be read. Because reads on a peer-closed socket cannot block
+/// indefinitely, `InvalidInput` is treated as a no-op so trailing frames are
+/// never lost.
+pub(crate) fn set_read_timeout(
+    reader: &mut sheprd_client::private_endpoint::Reader,
+    timeout: Option<Duration>,
+) -> io::Result<()> {
+    match reader.set_timeout(timeout) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
@@ -134,13 +165,21 @@ impl PtyLauncher for ProcessPtyLauncher {
         if let Some(banner) = &spec.restore_banner {
             command.arg("--restore-banner").arg(banner);
         }
+        // Pass session environment through the child's private process
+        // environment rather than argv (`--env`), so secrets never appear in
+        // world-readable process listings (`/proc/<pid>/cmdline`).
         for (key, value) in &spec.env {
             command.env(key, value);
         }
         if !spec.argv.is_empty() {
             command.arg("--").args(&spec.argv);
         }
-        detach_process_group(&mut command);
+        // On Unix, `pty-holder` itself calls `setsid()` to create a detached
+        // session; calling `process_group(0)` here would prevent `setsid()`.
+        // On Windows, spawn with Job-Object breakaway + fallback flags.
+        #[cfg(windows)]
+        let _child = spawn_detached(&mut command).map_err(|source| Error::PtyLaunch { source })?;
+        #[cfg(not(windows))]
         let _child = command
             .spawn()
             .map_err(|source| Error::PtyLaunch { source })?;
@@ -157,14 +196,7 @@ impl PtyLauncher for ProcessPtyLauncher {
 pub(crate) fn probe_holder_socket(socket_path: &Path) -> Result<Option<AttachedHolder>> {
     let connection = match Connection::connect(socket_path, Duration::from_millis(300)) {
         Ok(connection) => connection,
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) =>
-        {
-            return Ok(None);
-        }
+        Err(error) if is_endpoint_unavailable(&error) => return Ok(None),
         Err(error) => return Err(Error::Io(error)),
     };
     AttachedHolder::from_connection(connection).map(Some)
@@ -188,9 +220,28 @@ pub(crate) fn wait_and_connect_holder(
                     socket_path.display()
                 )));
             }
+            Err(Error::Io(ref err)) if is_pipe_busy(err) && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(15));
+            }
             Err(error) => return Err(error),
         }
     }
+}
+
+/// Returns `true` when `error` indicates a local socket or Windows named pipe
+/// has no live listener accepting connections.
+pub(crate) fn is_endpoint_unavailable(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused | io::ErrorKind::BrokenPipe
+    )
+}
+
+/// Returns `true` when `error` is Windows `ERROR_PIPE_BUSY` (`231`), indicating
+/// all named-pipe instances are momentarily occupied during a reconnect race.
+pub(crate) fn is_pipe_busy(error: &io::Error) -> bool {
+    const WINDOWS_ERROR_PIPE_BUSY: i32 = 231;
+    error.raw_os_error() == Some(WINDOWS_ERROR_PIPE_BUSY)
 }
 
 type ScrollbackWaiter = Arc<Mutex<Option<Sender<Result<Vec<u8>>>>>>;
@@ -204,35 +255,33 @@ pub(crate) struct HolderHandle {
     pending_scrollback: ScrollbackWaiter,
 }
 
-impl HolderHandle {
-    /// Starts the background reader thread for `attached` and forwards metadata
-    /// and exit events to `events`.
-    pub(crate) fn attach(
-        attached: AttachedHolder,
-        events: Sender<HolderEvent>,
-    ) -> Result<Arc<Self>> {
-        let AttachedHolder {
-            hello,
-            mut reader,
-            writer,
-            closer,
-        } = attached;
-        let connection_id = NEXT_HOLDER_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
-        let detached_cleanly = Arc::new(AtomicBool::new(false));
-        let pending_scrollback: ScrollbackWaiter = Arc::new(Mutex::new(None));
-        let handle = Arc::new(Self {
-            connection_id,
-            writer: Mutex::new(writer),
-            closer: closer.try_clone()?,
-            detached_cleanly: Arc::clone(&detached_cleanly),
-            pending_scrollback: Arc::clone(&pending_scrollback),
-        });
-        let terminal_id = hello.terminal_id.clone();
+/// Staged reader returned by [`HolderHandle::prepare`].
+///
+/// The background reader thread is NOT spawned until [`HolderObserver::start`]
+/// is called, guaranteeing the daemon persists the terminal record and inserts
+/// the [`HolderHandle`] BEFORE any `Meta`, `Exited`, or `Disconnected` events
+/// can reach the supervisor loop.
+pub(crate) struct HolderObserver {
+    connection_id: u64,
+    terminal_id: TerminalId,
+    reader: BufReader<sheprd_client::private_endpoint::Reader>,
+    detached_cleanly: Arc<AtomicBool>,
+    pending_scrollback: ScrollbackWaiter,
+}
+
+impl HolderObserver {
+    /// Spawns the background reader thread forwarding metadata and exit events
+    /// to `events`.
+    pub(crate) fn start(mut self, events: Sender<HolderEvent>) -> Result<()> {
+        let connection_id = self.connection_id;
+        let terminal_id = self.terminal_id;
+        let detached_cleanly = self.detached_cleanly;
+        let pending_scrollback = self.pending_scrollback;
         thread::Builder::new()
             .name(format!("daemon-pty-{}", terminal_id.as_str()))
             .spawn(move || {
                 let mut scrollback_buf: Vec<u8> = Vec::new();
-                while let Ok(Some(message)) = read_from_holder(&mut reader) {
+                while let Ok(Some(message)) = read_from_holder(&mut self.reader) {
                     match message {
                         HolderToDaemon::Output { .. } => {}
                         HolderToDaemon::Meta(meta) => {
@@ -284,7 +333,39 @@ impl HolderHandle {
                     clean_detach: detached_cleanly.load(Ordering::Acquire),
                 });
             })?;
-        Ok(handle)
+        Ok(())
+    }
+}
+
+impl HolderHandle {
+    /// Prepares a [`HolderHandle`] and staged [`HolderObserver`] for `attached`
+    /// without starting the reader thread yet. Callers must register the
+    /// terminal record and handle first, then call [`HolderObserver::start`].
+    pub(crate) fn prepare(attached: AttachedHolder) -> Result<(Arc<Self>, HolderObserver)> {
+        let AttachedHolder {
+            hello,
+            reader,
+            writer,
+            closer,
+        } = attached;
+        let connection_id = NEXT_HOLDER_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
+        let detached_cleanly = Arc::new(AtomicBool::new(false));
+        let pending_scrollback: ScrollbackWaiter = Arc::new(Mutex::new(None));
+        let handle = Arc::new(Self {
+            connection_id,
+            writer: Mutex::new(writer),
+            closer: closer.try_clone()?,
+            detached_cleanly: Arc::clone(&detached_cleanly),
+            pending_scrollback: Arc::clone(&pending_scrollback),
+        });
+        let observer = HolderObserver {
+            connection_id,
+            terminal_id: hello.terminal_id,
+            reader,
+            detached_cleanly,
+            pending_scrollback,
+        };
+        Ok((handle, observer))
     }
 
     pub(crate) fn send(&self, message: &DaemonToHolder) -> Result<()> {
@@ -361,6 +442,19 @@ impl HolderHandle {
     }
 }
 
+/// Windows `CreateProcessW` creation flags for fully detached background
+/// holders and workers: new process group, no inherited console, breakaway from
+/// the parent's Job Object (so stopping/upgrading the daemon or Task Scheduler
+/// job never kills live shells or chats), and no console window.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) const WINDOWS_DETACHED_FLAGS: u32 =
+    0x0000_0200 | 0x0000_0008 | 0x0100_0000 | 0x0800_0000;
+
+/// Fallback Windows creation flags used when the parent's Job Object disallows
+/// `CREATE_BREAKAWAY_FROM_JOB` (`ERROR_ACCESS_DENIED`).
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) const WINDOWS_DETACHED_FALLBACK_FLAGS: u32 = 0x0000_0200 | 0x0000_0008 | 0x0800_0000;
+
 /// Puts `command` in its own detached process group/session so killing or
 /// upgrading `sheprd-acp daemon` never terminates the child.
 pub(crate) fn detach_process_group(command: &mut std::process::Command) {
@@ -370,11 +464,36 @@ pub(crate) fn detach_process_group(command: &mut std::process::Command) {
     }
     #[cfg(windows)]
     {
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        std::os::windows::process::CommandExt::creation_flags(
-            command,
-            CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS,
-        );
+        std::os::windows::process::CommandExt::creation_flags(command, WINDOWS_DETACHED_FLAGS);
+    }
+}
+
+/// Spawns `command` detached from the parent process group / Windows Job Object.
+///
+/// On Windows, first spawns with [`WINDOWS_DETACHED_FLAGS`] (including
+/// `CREATE_BREAKAWAY_FROM_JOB`). If the parent runs inside a restricted Job
+/// Object that denies breakaway (`ERROR_ACCESS_DENIED`), retries once with
+/// [`WINDOWS_DETACHED_FALLBACK_FLAGS`].
+pub(crate) fn spawn_detached(
+    command: &mut std::process::Command,
+) -> io::Result<std::process::Child> {
+    detach_process_group(command);
+    #[cfg(windows)]
+    {
+        match command.spawn() {
+            Ok(child) => Ok(child),
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                std::os::windows::process::CommandExt::creation_flags(
+                    command,
+                    WINDOWS_DETACHED_FALLBACK_FLAGS,
+                );
+                command.spawn()
+            }
+            Err(error) => Err(error),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        command.spawn()
     }
 }

@@ -174,10 +174,29 @@ pub(crate) fn prepare_revived_scrollback(scrollback_dir: &Path, plan: &RevivalPl
     prepare_revived_scrollback_with_segment_size(scrollback_dir, plan, DEFAULT_SEGMENT_BYTES)
 }
 
+/// Rewrites `scrollback_dir`'s ring-log so pre-reboot output is sanitized via
+/// [`sanitize_replay`] and followed by a dim ANSI-formatted `raw_banner` line.
+pub(crate) fn prepare_revived_scrollback_with_banner(
+    scrollback_dir: &Path,
+    raw_banner: &str,
+) -> Result<u64> {
+    let clean = strip_control(raw_banner);
+    let formatted = (!clean.is_empty()).then(|| format!("\r\n\x1b[2m{clean}\x1b[0m\r\n"));
+    prepare_revived_scrollback_raw(scrollback_dir, formatted.as_deref(), DEFAULT_SEGMENT_BYTES)
+}
+
 /// [`prepare_revived_scrollback`] with a custom segment size cap (for tests).
 pub(crate) fn prepare_revived_scrollback_with_segment_size(
     scrollback_dir: &Path,
     plan: &RevivalPlan,
+    segment_bytes: u64,
+) -> Result<u64> {
+    prepare_revived_scrollback_raw(scrollback_dir, plan.banner.as_deref(), segment_bytes)
+}
+
+fn prepare_revived_scrollback_raw(
+    scrollback_dir: &Path,
+    banner: Option<&str>,
     segment_bytes: u64,
 ) -> Result<u64> {
     let prior_raw = if scrollback_dir.exists() {
@@ -202,7 +221,7 @@ pub(crate) fn prepare_revived_scrollback_with_segment_size(
         if !sanitized.is_empty() {
             staged.append(&sanitized)?;
         }
-        if let Some(banner) = &plan.banner {
+        if let Some(banner) = banner {
             staged.append(banner.as_bytes())?;
         }
         staged.flush()?;

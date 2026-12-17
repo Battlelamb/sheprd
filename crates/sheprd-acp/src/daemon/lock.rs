@@ -124,15 +124,3 @@ pub(crate) fn stop_process_and_wait(pid: u32, timeout: std::time::Duration) {
         }
     }
 }
-
-/// Terminates `pid` and its child process tree on Windows so failed creates or
-/// `DeleteChat` never leave detached chat workers running in the background.
-#[cfg(windows)]
-pub(crate) fn stop_process_and_wait(pid: u32, _timeout: std::time::Duration) {
-    let _ = sheprd_client::new_command("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-}

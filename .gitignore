@@ -1,4 +1,9 @@
 /target/
+/.build/
+/.swiftpm/
+/deploy/relay/bans/
+/deploy/relay/quic/
+/deploy/relay/compose.env
 /dist/
 .DS_Store
 

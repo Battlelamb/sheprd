@@ -11,9 +11,11 @@ Sheprd updates itself from inside the app, through whatever installed it: Homebr
 
 ## How the updater works
 
-Release builds check for a new version when they start, every hour while idle, and when you ask. To check now, choose **Sheprd > Check for Updates...**, or open **app updates** from the sidebar menu. When an update is available, the version label in the status bar changes; the panel does not take focus on its own.
+Release builds check for a new version when they start, every hour while idle, and when you ask. To check now, choose **Sheprd > Check for Updates...**, or open **app updates** from the sidebar menu. By default, Sheprd highlights **Update available** in the bottom-right corner and waits. Click it to review the release and update when you’re ready.
 
-Installing is always your decision. **Download** and **Install Update** are separate approvals. Closing the panel does not cancel a download; use **Cancel** for that. The panel shows download progress, or an animated bar for steps without a known percentage.
+To let Sheprd download, install, and restart automatically, turn on **Settings > General > Automatically install updates**.
+
+With manual updates, **Download** and **Install Update** are separate approvals. Closing the panel does not cancel a download; use **Cancel** for that. The panel shows download progress, or an animated bar for steps without a known percentage.
 
 Updating the app never stops or upgrades the terminal daemon. Your terminals and agents keep running through the restart.
 

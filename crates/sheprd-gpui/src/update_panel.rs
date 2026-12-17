@@ -43,23 +43,87 @@ pub(crate) fn scroll_thumb(
     ))
 }
 
-/// The bar over what `scroll` tracks, for its positioned parent. Painted after
-/// the content lays out, so the thumb follows this frame's scroll position
-/// rather than the previous one's.
-fn scroll_bar(scroll: &ScrollHandle, theme: &crate::config::Theme, width: f32) -> Canvas<()> {
-    let thumb = rgba((theme.muted << 8) | crate::scrollbar::ALPHA);
+/// Lay out the hit area after the list, so the first frame and every wheel
+/// event use the very same thumb for painting and dragging.
+fn scroll_bar(
+    id: &'static str,
+    scroll: &ScrollHandle,
+    theme: &crate::config::Theme,
+    config: &crate::config::Config,
+) -> impl IntoElement {
+    let muted = theme.muted;
+    let width = config.scrollbar_width.rest();
+    let grab_width = px(config
+        .scrollbar_grab_width
+        .pixels()
+        .max(width + crate::scrollbar::INSET));
     let handle = scroll.clone();
     canvas(
-        |_, _, _| (),
-        move |_, (), window, _| {
-            if let Some(bounds) = scroll_thumb(
-                handle.bounds(),
-                handle.offset().y,
-                handle.max_offset().y,
-                width,
-            ) {
-                window.paint_quad(fill(bounds, thumb).corner_radii(px(width / 2.)));
-            }
+        move |_, window, cx| {
+            let view = handle.bounds();
+            let thumb = scroll_thumb(view, handle.offset().y, handle.max_offset().y, width)?;
+            let grip = Bounds::new(
+                point(view.right() - grab_width, thumb.top()),
+                size(grab_width, thumb.size.height),
+            );
+            let hitbox = window.insert_hitbox(grip, HitboxBehavior::BlockMouseExceptScroll);
+            let grab = window.use_keyed_state(id, cx, |_, _| None::<Pixels>);
+            Some((thumb, hitbox, grab, handle))
+        },
+        move |_, bar, window, cx| {
+            let Some((thumb, hitbox, grab, handle)) = bar else {
+                return;
+            };
+            let alpha = if grab.read(cx).is_some() {
+                crate::scrollbar::HOVER_ALPHA
+            } else {
+                crate::scrollbar::ALPHA
+            };
+            window.paint_quad(fill(thumb, rgba((muted << 8) | alpha)).corner_radii(px(width / 2.)));
+
+            let pressed = grab.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble
+                    && event.button == MouseButton::Left
+                    && hitbox.is_hovered(window)
+                {
+                    pressed.write(cx, Some(event.position.y - thumb.top()));
+                    cx.stop_propagation();
+                }
+            });
+            // Keep following the pointer outside the narrow grip, even over
+            // the other column. A missed release must not start a later drag.
+            let moving = grab.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let Some(offset) = *moving.read(cx) else {
+                    return;
+                };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    moving.write(cx, None);
+                    return;
+                }
+                let view = handle.bounds();
+                let travel = view.size.height - thumb.size.height;
+                if travel > px(0.) {
+                    let top = event.position.y - offset - view.top();
+                    let fraction = (top / travel).clamp(0., 1.);
+                    handle.set_offset(point(handle.offset().x, -handle.max_offset().y * fraction));
+                    window.refresh();
+                }
+                cx.stop_propagation();
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture
+                    && event.button == MouseButton::Left
+                    && grab.read(cx).is_some()
+                {
+                    grab.write(cx, None);
+                    cx.stop_propagation();
+                }
+            });
         },
     )
     .absolute()
@@ -122,7 +186,7 @@ fn release_notes_section(
                             &config.terminal,
                         )),
                 )
-                .child(scroll_bar(scroll, theme, width)),
+                .child(scroll_bar("update-notes-thumb", scroll, theme, config)),
         )
 }
 

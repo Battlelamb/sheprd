@@ -2591,6 +2591,8 @@ only after a host is chosen, on the background worker.
    worktree goes there: the checkout it once left (see below), else the
    repository if it is open, matched by normalized Git remote (`origin` first,
    then any remote) or, only when this repository has no remotes, by name.
+   Multiple matching projects prompt for a choice by Git directory. Changing
+   hosts discards the previous review and its file selections.
    Otherwise Teleport sets it up: a checkout of the same repository at the same
    place under the home directory (`~/code/app`) is opened as a space; failing
    that, the repository is cloned there from `origin` without prompting, or,
@@ -2610,8 +2612,18 @@ index so the source checkout, index and branch are not modified. The branch is
 set to the source's commit, fast-forwarding a branch already there but never
 overwriting one that diverged. The destination's `herdr worktree create` checks
 it out under the same name, then the staged index and working tree are restored exactly, binary files
-included. Ignored files such as `.env` and build output stay behind, and so do
-submodule contents.
+included. Submodule contents and ignored files stay behind by default.
+
+**Choose ignored files to copy…** runs an optional Python 3 helper on the
+hosts. The review lists paths and sizes only, all unchecked. It skips whole
+ignored folders, linked files, nested repositories, the root `.envrc` managed
+by Teleport, and files over 1 MiB. Up to 64 entries are offered, with 8 MiB
+allowed per move. File identity and ignore rules are checked again at capture.
+Selected bytes travel outside Git through the script pipes. After restore,
+before programs launch, the helper checks destination ignore rules and creates
+private files exclusively (0600). A conflict stops the move before source
+retirement. The destination checkout may remain. Moves opened by command or
+including ignored files need a click or F6 then Enter to confirm.
 
 When `origin` is on GitHub and the destination cannot reach it by itself (no
 SSH key there, or an unknown host key), the review says so and the move lends

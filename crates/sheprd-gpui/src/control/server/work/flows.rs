@@ -297,11 +297,11 @@ pub(super) fn teleport<'a>(
             "Teleport cannot move work to {label}: it is disabled, the same machine, or not reachable by script"
         ));
     };
-    teleport.review_host(&id);
+    teleport.review_from_command(&id);
     cx.notify();
     bring_forward(window, cx);
     Response::done(format!(
-        "Reviewing the move of {branch} to {label}; press Enter in Sheprd to teleport it"
+        "Reviewing the move of {branch} to {label}; confirm in Sheprd with F6 then Enter"
     ))
 }
 

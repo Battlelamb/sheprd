@@ -72,6 +72,19 @@ pub fn resolve(
     host: &HostRepositories,
     cancelled: &AtomicBool,
 ) -> Result<Candidate> {
+    destinations(source, host, cancelled)?
+        .into_iter()
+        .next()
+        .ok_or(Error::WorkspaceGone)
+}
+
+/// All matching open projects, strongest match first. A return checkout or
+/// a fresh arrival is always the sole option.
+pub fn destinations(
+    source: &Source,
+    host: &HostRepositories,
+    cancelled: &AtomicBool,
+) -> Result<Vec<Candidate>> {
     let own = git::remotes(
         &source.place.host,
         std::slice::from_ref(&source.repo_key),
@@ -87,17 +100,15 @@ pub fn resolve(
         &source.repo_label,
         cancelled,
     )?;
-    let candidates = discover_host(
+    let mut candidates = discover_host(
         host,
         &identity,
         &origin,
         source.branch.as_deref(),
         cancelled,
     )?;
-    candidates
-        .into_iter()
-        .min_by_key(Candidate::rank)
-        .ok_or(Error::WorkspaceGone)
+    candidates.sort_by_key(Candidate::rank);
+    Ok(candidates)
 }
 
 fn discover_host(

@@ -34,6 +34,9 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 /// How long a link stays open after the phone asks for it: room to tap
 /// Install, and for iOS to retry.
 pub(crate) const WINDOW: Duration = Duration::from_secs(crate::control::INSTALL_LINK_SECS);
+/// How long a new link waits for a private relay that serves links to
+/// acknowledge its dial key before an open relay that already has is used.
+const PRIVATE_GRACE: Duration = Duration::from_secs(3);
 /// Links open at once; the oldest closes first.
 const MAX_OPEN: usize = 4;
 /// What the secret's derivation names, ahead of the file.
@@ -256,14 +259,22 @@ impl Relays {
     /// any open one, then the nearest.
     #[cfg(test)]
     pub(crate) fn install_relay(&self) -> Option<Endpoint> {
-        self.pick_install_relay(None)
+        self.pick_install_relay(None).map(|(endpoint, _)| endpoint)
     }
 
-    fn install_relay_for(&self, dial: &Key) -> Option<Endpoint> {
+    /// The relay to give the link with dial key `dial` on, among those that
+    /// have acknowledged it, and whether it is private.
+    fn install_relay_for(&self, dial: &Key) -> Option<(Endpoint, bool)> {
         self.pick_install_relay(Some(dial))
     }
 
-    fn pick_install_relay(&self, dial: Option<&Key>) -> Option<Endpoint> {
+    /// Whether a private relay serves links, acknowledged keys or not.
+    fn private_install_relay_serves(&self) -> bool {
+        self.pick_install_relay(None)
+            .is_some_and(|(_, private)| private)
+    }
+
+    fn pick_install_relay(&self, dial: Option<&Key>) -> Option<(Endpoint, bool)> {
         let serving = self
             .install_relays
             .lock()
@@ -289,11 +300,13 @@ impl Relays {
                 let near = rtt.get(name).copied().unwrap_or(Duration::MAX);
                 (!private, near)
             })
-            .map(|(_, endpoint, _)| endpoint)
+            .map(|(_, endpoint, private)| (endpoint, private))
     }
 
     /// Opens the link of the shared file `key`, holding `app`, on the
-    /// nearest relay that serves links, waiting up to `wait` for one: the
+    /// relay [`Self::pick_install_relay`] prefers among those that serve
+    /// links and have acknowledged its dial key, waiting up to `wait` for
+    /// one (and up to [`PRIVATE_GRACE`] of it for a private one): the
     /// open link is what makes relays that stood by listen. Returns
     /// [`Refusal::NoRelay`] when none serves them by then, closing the link
     /// again, or [`Refusal::Full`] when `room` is zero.
@@ -315,9 +328,18 @@ impl Relays {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs())
             .saturating_add(WINDOW.as_secs());
-        let until = Instant::now() + wait;
+        let start = Instant::now();
+        let until = start + wait;
+        // Each relay acknowledges the new dial key on its own, so an open
+        // relay may do so before a private one: give the private one a
+        // moment before settling for the open one.
+        let prefer_private_until = start + wait.min(PRIVATE_GRACE);
         let relay = loop {
-            if let Some(relay) = self.install_relay_for(&dial) {
+            if let Some((relay, private)) = self.install_relay_for(&dial)
+                && (private
+                    || Instant::now() >= prefer_private_until
+                    || !self.private_install_relay_serves())
+            {
                 break relay;
             }
             if Instant::now() >= until {

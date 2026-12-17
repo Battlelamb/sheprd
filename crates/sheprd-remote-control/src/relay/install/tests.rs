@@ -196,6 +196,52 @@ fn links_prefer_a_private_relay_over_a_nearer_open_one() {
 }
 
 #[test]
+fn a_new_link_waits_for_a_private_relay_to_acknowledge_its_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let private = Endpoint::parse("https://private.example").unwrap();
+    let token = crate::control::relays::ListenToken::parse("private-listen-token").unwrap();
+    crate::app::relay_tokens::set(dir.path(), &private, Some(token)).unwrap();
+    let relays = std::sync::Arc::new(Relays::load(dir.path(), Vec::new()).unwrap());
+    let open = Endpoint::parse("https://open.example").unwrap();
+    let app = App {
+        bundle: "org.sheprd.remote".into(),
+        version: "1".into(),
+        title: "Sheprd".into(),
+        platform: Platform::Android,
+    };
+    let key_of = |file: &str| {
+        sheprd_relay::client::public(&sheprd_relay::route::install_dial_key(
+            &relays.install_secret(file),
+        ))
+    };
+    // The open relay acknowledges the new link's key at once; the private
+    // one still names only its older list, and catches up a moment later.
+    let (first, second) = (key_of("a-Sheprd.apk"), key_of("b-Sheprd.apk"));
+    relays.set_install_keys(&private, Vec::new());
+    relays.set_install_keys(&open, vec![first]);
+    let acknowledge = {
+        let relays = std::sync::Arc::clone(&relays);
+        let private = private.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            relays.set_install_keys(&private, vec![first]);
+        })
+    };
+    let link = relays
+        .install_link("a-Sheprd.apk", &app, 4, Duration::from_secs(10))
+        .unwrap();
+    acknowledge.join().unwrap();
+    assert!(link.page.starts_with("https://private.example/install/"));
+    // A private relay that never acknowledges does not hold the link past
+    // the wait: the open relay serves it.
+    relays.set_install_keys(&open, vec![first, second]);
+    let link = relays
+        .install_link("b-Sheprd.apk", &app, 4, Duration::from_millis(200))
+        .unwrap();
+    assert!(link.page.starts_with("https://open.example/install/"));
+}
+
+#[test]
 fn android_install_link_points_at_app_apk_and_marks_platform() {
     let (_dir, relays) = relays();
     let app = App {

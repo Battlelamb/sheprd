@@ -23,6 +23,7 @@ fn the_mark_takes_one_mark_on_the_first_line() {
     let layout = SidebarMetrics::for_mode(crate::config::LayoutMode::default());
     let mark = line_height(&font) + glyph_width(&font);
     let alone = shared(None);
+    assert!(!alone.checkout_marks(), "the link stays on the name line");
     for details in [false, true] {
         assert_eq!(alone.width(&font, &layout, details), mark);
         assert_eq!(alone.lines(&layout, details), 1, "no line of its own");

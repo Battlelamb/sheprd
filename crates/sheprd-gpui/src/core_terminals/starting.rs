@@ -193,7 +193,7 @@ impl SheprdWindow {
     /// gets no fallback shell, so its failure must not leave the space it
     /// was made for behind empty. Done here, not by the waiter, because the
     /// caller may have hung up or timed out before the start failed.
-    fn forget_unstarted_space(
+    pub(super) fn forget_unstarted_space(
         &mut self,
         purpose: &Purpose,
         window: &mut Window,

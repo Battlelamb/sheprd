@@ -7,7 +7,7 @@
 // i18n: migrated
 
 use super::super::chats::ChatPane;
-use crate::{SheprdWindow, i18n::fl, notifications::safe_text};
+use crate::{SheprdWindow, config::mix, i18n::fl, notifications::safe_text};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{
     Choice, Command, ConfigOption, OptionCategory, OptionKind, OptionValue, Status, Transcript,
@@ -160,20 +160,19 @@ impl SheprdWindow {
     /// the tooltip says everything.
     pub(super) fn render_chat_credit(&self, chat: &ChatPane, cx: &App) -> Option<Stateful<Div>> {
         let estimate = crate::usage::credit::estimate(cx)?;
-        let line = line(&credit(chat.session.transcript(), &estimate, "")?);
+        let credit = credit(chat.session.transcript(), &estimate, "")?;
+        let line = line(&credit);
         let text = SharedString::from(line.hint.join("\n"));
         let (foreground, surface) = (self.theme.foreground, self.theme.surface);
         let subtext = self.theme.subtext();
         let hues = super::Hues::of(&self.theme);
-        let row = div()
-            .id("chat-credit")
-            .debug_selector(|| "chat-credit".into())
-            .px(px(4.))
+        // The tooltip belongs to the figures, not the day's bars, whose own
+        // label answers the pointer.
+        let summary = div()
+            .id("chat-credit-summary")
             .min_w_0()
             .flex()
             .items_center()
-            .text_size(self.chat_small_text())
-            .text_color(rgb(subtext))
             .child(div().min_w_0().truncate().child(line.parts.join(" · ")))
             .children(line.pace.map(|(pace_text, tone)| {
                 let color = match tone {
@@ -187,15 +186,48 @@ impl SheprdWindow {
                     .items_center()
                     .child(" · ")
                     .child(div().text_color(rgb(color)).child(pace_text))
+            }))
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::menu::SettingsHint {
+                    text: text.clone(),
+                    foreground,
+                    surface,
+                })
+                .into()
+            });
+        let row = div()
+            .id("chat-credit")
+            .debug_selector(|| "chat-credit".into())
+            .px(px(4.))
+            .min_w_0()
+            .flex()
+            .items_center()
+            .text_size(self.chat_small_text())
+            .text_color(rgb(subtext))
+            .child(summary)
+            .children(credit.day.map(|day| {
+                let theme = &self.theme;
+                // The slot takes only the room the text leaves and clips
+                // the rest, so in a narrow chat the oldest hours give way
+                // rather than drawing over the text.
+                div()
+                    .debug_selector(|| "chat-credit-day-slot".into())
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .justify_end()
+                    .child(day::DayBars {
+                        id: format!("chat-credit-day-{}", chat.target.pane_id).into(),
+                        day,
+                        text_size: self.chat_small_text(),
+                        bright: theme.primary(),
+                        dim: mix(theme.background, subtext, 45),
+                        label: theme.muted,
+                        hovered_label: foreground,
+                    })
             }));
-        Some(row.tooltip(move |_, cx| {
-            cx.new(|_| crate::menu::SettingsHint {
-                text: text.clone(),
-                foreground,
-                surface,
-            })
-            .into()
-        }))
+        Some(row)
     }
 
     /// A factor beside a model or thinking level choice in its menu.
@@ -294,5 +326,6 @@ impl SheprdWindow {
     }
 }
 
+mod day;
 #[cfg(test)]
 mod tests;

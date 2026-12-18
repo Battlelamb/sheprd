@@ -50,6 +50,10 @@ object RowText {
         }
     }
 
+    /** Rail presence means unread, even if the agent has no active status. */
+    fun unreadRail(status: Home.AgentStatus, unread: Boolean): Home.AgentStatus? =
+        if (unread) railStatus(status) ?: Home.AgentStatus.DONE else null
+
     /**
      * Whether a linked chat has not received its first prompt yet: no title,
      * no first prompt, no reply, no turn timestamps, and not waiting or working.

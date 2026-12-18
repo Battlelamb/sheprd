@@ -462,6 +462,7 @@ fn chat_credit_matches_the_mobile_fixture() {
             resets_in: "3d 12h".into(),
             exhausted: false,
         }),
+        day: None,
     };
     check("chat_credit", &credit);
     let read: ChatCredit =

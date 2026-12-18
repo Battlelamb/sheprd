@@ -71,10 +71,10 @@ sidebar-word-under-minute = <1m
 sidebar-spoken-separator = {", "}
 sidebar-spoken-linked-worktree = linked worktree
 sidebar-spoken-closed-folder = closed folder
-# What a screen reader adds for a workspace on a main checkout another one
+# What a screen reader adds for a workspace on a checkout another one
 # shares, and while agents work in both at once.
-sidebar-spoken-shared-checkout = shares a main checkout
-sidebar-spoken-shared-checkout-contended = shares a main checkout with a working agent
+sidebar-spoken-shared-checkout = shares a checkout
+sidebar-spoken-shared-checkout-contended = shares a checkout with a working agent
 sidebar-spoken-connected = connected
 sidebar-spoken-disconnected = disconnected
 # How many of a device's agents work; $count reads like "2/5".
@@ -139,10 +139,8 @@ sidebar-coordinator-row = Coordinator: { $row }
 sidebar-origin-created-from = Created from { $identifier }: { $title }
 sidebar-origin-created-from-id = Created from { $identifier }
 
-# Hovering the link mark on a workspace row whose folder is a repository's
-# main checkout that an earlier workspace already works in: not a linked
-# worktree of its own. $workspace is the other workspace's name.
-sidebar-shared-checkout-hint = Not a linked worktree: this works in the same folder as { $workspace }, so both see the same files and branch. Right-click it for a worktree of its own.
+# Hovering the link mark. $workspace is the other space's name.
+sidebar-shared-checkout-hint = This space shares files and a branch with { $workspace }. Right-click to create a separate worktree.
 # The same, while agents work in this workspace and in the other one at once,
 # so their changes can overwrite each other's.
 sidebar-shared-checkout-contended-hint = Agents work here and in { $workspace } at once, in the same folder: their changes can overwrite each other's. Right-click it for a worktree of its own.

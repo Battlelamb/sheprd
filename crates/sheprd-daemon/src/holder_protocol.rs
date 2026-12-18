@@ -13,7 +13,7 @@
 use std::io::{self, Read, Write};
 
 use serde::{Deserialize, Serialize};
-pub use sheprd_backend::{Process, PromptMark, ResumeReport, TerminalId};
+pub use sheprd_backend::{AgentStatus, Process, PromptMark, ResumeReport, TerminalId};
 
 use crate::{Error, Result, boot::BootId};
 
@@ -45,8 +45,16 @@ pub struct HolderHello {
     pub ring_seq: u64,
 }
 
-/// Incremental terminal metadata extracted by `pty-holder` (OSC 7/2/133/7577 and
-/// foreground process inspection).
+/// Program status reported via OSC 7501 inside a terminal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramStatusUpdate {
+    pub state: AgentStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reporter: Option<String>,
+}
+
+/// Incremental terminal metadata extracted by `pty-holder` (OSC 7/2/133/7501/7577
+/// and foreground process inspection).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalMetaUpdate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,6 +67,8 @@ pub struct TerminalMetaUpdate {
     pub osc133: Option<PromptMark>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fg_process: Option<Process>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_status: Option<ProgramStatusUpdate>,
 }
 
 /// Messages sent from `pty-holder` to `sheprd-acp daemon`.

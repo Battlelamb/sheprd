@@ -45,7 +45,13 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             agent,
             pane,
             prompt: None,
+            no_push: false,
         } => start_new(&caller, agent, Destination::Tab(pane), None, cx).answer(cx),
+        ChatOp::New {
+            prompt: None,
+            no_push: true,
+            ..
+        } => Response::error(ErrorCode::InvalidRequest, "A muted launch requires a brief"),
         ChatOp::NewSpace { .. } => Response::error(
             ErrorCode::Failed,
             "A new space is answered once its chat tab opens",
@@ -521,30 +527,32 @@ pub(super) fn serve_parked(
         return switch::serve_parked(caller, agent, model, pane, incoming, watches, cx);
     }
     let timeout = Duration::from_secs(op.wait_seconds());
-    let (agent, destination, prompt) = match op {
+    let (agent, destination, prompt, no_push) = match op {
         ChatOp::New {
             agent,
             pane,
             prompt: Some(prompt),
-        } => (agent, Destination::Tab(pane), Some(prompt)),
+            no_push,
+        } => (agent, Destination::Tab(pane), Some(prompt), no_push),
         ChatOp::NewSpace {
             agent,
             label,
             prompt,
-        } => (agent, Destination::Space(label), prompt),
+            no_push,
+        } => (agent, Destination::Space(label), prompt, no_push),
         op => {
             incoming.respond(serve(Call { caller, op }, cx));
             return;
         }
     };
-    if prompt.as_deref().is_some_and(|text| !valid_brief(text)) {
+    if (no_push && prompt.is_none()) || prompt.as_deref().is_some_and(|text| !valid_brief(text)) {
         incoming.respond(Response::error(
             ErrorCode::InvalidRequest,
             format!("A brief is text of at most {MAX_BRIEF} bytes"),
         ));
         return;
     }
-    let written = prompt.map(|prompt| write_brief(&caller, prompt, cx));
+    let written = prompt.map(|prompt| write_brief(&caller, prompt, no_push, cx));
     let mut opening: Option<Box<Opening>> = None;
     let mut copied: Option<brief_copy::Slot> = None;
     let abandon = brief_copy::Abandon::default();
@@ -580,7 +588,7 @@ pub(super) fn serve_parked(
     );
 }
 
-fn write_brief(caller: &Caller, prompt: String, cx: &mut App) -> brief_copy::Slot {
+fn write_brief(caller: &Caller, prompt: String, no_push: bool, cx: &mut App) -> brief_copy::Slot {
     let parent = callers_pane(caller).and_then(|key| {
         let handle = window_for(caller, cx).ok()?;
         handle
@@ -607,6 +615,7 @@ fn write_brief(caller: &Caller, prompt: String, cx: &mut App) -> brief_copy::Slo
             // the host's before a copy goes there.
             let mut brief = Brief::write(&prompt, None)?;
             brief.parent = parent;
+            brief.no_push = no_push;
             if let Some(owner) = &brief.parent {
                 let task = sheprd_chat_protocol::brief::DelegatedTask::new(owner.clone(), &prompt);
                 brief.report_launch(Some(task.label));

@@ -475,7 +475,9 @@ impl CoreTerminalView {
                     notification,
                 });
             }
-            if self.screen.failure.is_some() && self.terminal().is_tmux() {
+            if self.screen.failure.is_some()
+                && (self.terminal().is_tmux() || self.terminal().is_sheprd())
+            {
                 self.stale = true;
                 self.tmux_retry =
                     Some(std::time::Instant::now() + std::time::Duration::from_secs(5));

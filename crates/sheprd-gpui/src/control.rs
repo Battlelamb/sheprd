@@ -42,6 +42,32 @@ pub(crate) use sheprd_control_protocol::protocol;
 use sheprd_control_protocol::socket;
 use std::path::{Path, PathBuf};
 
+/// Removes all control characters (including ANSI/OSC/CSI escapes) and bounds
+/// length so untrusted daemon diagnostics cannot inject escape sequences into
+/// a caller's terminal.
+pub(crate) fn sanitize_daemon_message(text: &str, max_bytes: usize) -> String {
+    let mut cleaned = String::with_capacity(text.len().min(max_bytes));
+    for ch in text.chars() {
+        let ch = if matches!(ch, '\n' | '\r' | '\t') {
+            ' '
+        } else if ch.is_control() {
+            continue;
+        } else {
+            ch
+        };
+        if cleaned.len() + ch.len_utf8() > max_bytes {
+            break;
+        }
+        cleaned.push(ch);
+    }
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "Daemon refused the request".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 /// The command that reloads a caller's pages, for the notes prompt.
 pub(crate) fn reload_command() -> String {
     static COMMAND: std::sync::OnceLock<String> = std::sync::OnceLock::new();

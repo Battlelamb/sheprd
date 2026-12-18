@@ -76,7 +76,7 @@ struct ReadMenuButton: View {
     }
 }
 
-/// The accent dot in the unread menu and in place of a row’s chevron.
+/// The accent dot beside the unread count in the toolbar.
 struct UnreadDot: View {
     var unread: Bool
     var side: CGFloat = 10

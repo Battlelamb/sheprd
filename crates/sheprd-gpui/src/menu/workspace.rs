@@ -9,6 +9,7 @@ mod herdr_request;
 mod kept;
 mod kept_request;
 mod kept_worktrees;
+mod launch;
 mod new_worktree_form;
 pub(super) mod popover;
 mod removal_progress;
@@ -584,10 +585,7 @@ impl SheprdWindow {
         true
     }
 
-    /// The actions this workspace offers, in the order the popover shows them
-    /// and arrow keys walk them: the header's mute toggle, the tile grid row
-    /// by row (work, then moving or leaving), the plain rows, and the
-    /// destructive action last.
+    /// Available commands. The popover layout determines display and keyboard order.
     pub(super) fn workspace_items(&self) -> Vec<(WorkspaceMenuAction, Label)> {
         use WorkspaceMenuAction::Dialog;
         let Some(target) = &self.menu.target else {
@@ -615,6 +613,7 @@ impl SheprdWindow {
             );
             items.extend(self.workspace_fold_item(target));
             items.extend(self.teleport_items());
+            self.add_workspace_launchers(&mut items);
             return items;
         }
         let mut items = vec![if target.muted {
@@ -669,6 +668,7 @@ impl SheprdWindow {
                 Label::DELETE_WORKTREE,
             ));
         }
+        self.add_workspace_launchers(&mut items);
         items
     }
 
@@ -877,20 +877,36 @@ impl SheprdWindow {
     }
 
     pub(super) fn workspace_menu_actions(&self) -> Vec<WorkspaceMenuAction> {
-        let mut actions: Vec<_> = self
-            .workspace_items()
-            .into_iter()
-            .map(|(action, _)| action)
-            .collect();
-        let retained_pr = self
-            .menu
-            .target
-            .as_ref()
-            .is_some_and(|target| target.retained && target.retained_pr.is_some());
-        if (self.pr_signed_in() || retained_pr) && self.menu.pr.value.is_some() {
-            actions.push(WorkspaceMenuAction::PullRequest);
+        let items = self.workspace_items();
+        let retained = self.menu.target.as_ref().filter(|target| target.retained);
+        let pr = (self.pr_signed_in() || retained.is_some_and(|t| t.retained_pr.is_some()))
+            && self.menu.pr.value.is_some();
+        let card = pr.then_some(WorkspaceMenuAction::PullRequest);
+        let copy = self
+            .workspace_branch()
+            .map(|_| WorkspaceMenuAction::CopyBranch);
+        if retained.is_some() {
+            return copy
+                .into_iter()
+                .chain(items.into_iter().map(|item| item.0))
+                .chain(card)
+                .collect();
         }
-        actions
+        let (tiles, rows) = popover::layout(&items);
+        items
+            .into_iter()
+            .map(|item| item.0)
+            .filter(|a| a.in_header())
+            .chain(copy)
+            .chain(
+                tiles
+                    .into_iter()
+                    .filter(|tile| tile.enabled)
+                    .map(|tile| tile.action),
+            )
+            .chain(card)
+            .chain(rows.into_iter().map(|item| item.0))
+            .collect()
     }
 
     /// The rows an explicit close would leave behind: the closed workspaces'
@@ -939,7 +955,10 @@ impl SheprdWindow {
                 }
                 self.dismiss_menu(window, cx);
             }
-            WorkspaceMenuAction::Dialog(action) => self.open_workspace_dialog(action, window, cx),
+            WorkspaceMenuAction::Dialog(action) => {
+                self.menu.inline_rename = action == WorkspaceAction::Rename;
+                self.open_workspace_dialog(action, window, cx);
+            }
             WorkspaceMenuAction::Collapse | WorkspaceMenuAction::Expand => {
                 self.toggle_selected_group(cx)
             }
@@ -956,6 +975,9 @@ impl SheprdWindow {
                 }
                 self.dismiss_menu(window, cx);
             }
+            WorkspaceMenuAction::CopyBranch => self.copy_workspace_branch(cx),
+            WorkspaceMenuAction::NewChat => self.launch_workspace_chat(window, cx),
+            WorkspaceMenuAction::RevealFolder => self.reveal_workspace_folder(window, cx),
             WorkspaceMenuAction::PullRequest => self.open_workspace_pr(cx),
             WorkspaceMenuAction::Teleport => self.open_teleport(window, cx),
             WorkspaceMenuAction::GoToTeleported => self.go_to_teleported(window, cx),

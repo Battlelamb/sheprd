@@ -71,6 +71,12 @@ pub(super) fn should_retry_kill(error: &super::Error) -> bool {
     if matches!(
         error,
         super::Error::Core(sheprd_core_client::Error::Refused { .. })
+            | super::Error::Daemon(sheprd_daemon::Error::Rpc {
+                code: sheprd_daemon::protocol::RpcErrorCode::NotFound
+                    | sheprd_daemon::protocol::RpcErrorCode::InvalidRequest
+                    | sheprd_daemon::protocol::RpcErrorCode::Unsupported,
+                ..
+            })
     ) {
         return false;
     }
@@ -246,7 +252,9 @@ impl SheprdWindow {
                 self.core_terminals
                     .owner(&host, &terminal, self.config.herdr_2_scrollback)
             else {
-                if !terminal.is_tmux()
+                if terminal.is_sheprd() {
+                    self.ensure_sheprd_connected(&host);
+                } else if !terminal.is_tmux()
                     && let Some(hub) = self.core_hub(&host)
                 {
                     hub.connect_restored();
@@ -303,7 +311,9 @@ impl SheprdWindow {
                 self.core_terminals
                     .owner(&host, &terminal, self.config.herdr_2_scrollback)
             else {
-                if !terminal.is_tmux()
+                if terminal.is_sheprd() {
+                    self.ensure_sheprd_connected(&host);
+                } else if !terminal.is_tmux()
                     && let Some(hub) = self.core_hub(&host)
                 {
                     hub.connect(Start::Join);
@@ -438,6 +448,12 @@ impl SheprdWindow {
             .tabs
             .iter()
             .filter_map(|(tab, shown)| {
+                // A copy another window saved over since this one read it
+                // holds old names: it must not title the tab with them.
+                let stored = cx.try_global::<Store>()?.get(*tab)?.location.as_ref();
+                if shown.saved.is_some() && shown.saved.as_ref() != stored {
+                    return None;
+                }
                 let title = self.core_tab_title(*tab, shown, cx);
                 // A pane's name left over from when it was in use goes, even
                 // before the pane now in use has a title of its own.
@@ -689,13 +705,25 @@ impl SheprdWindow {
                 .core_terminals
                 .owner(&host, &terminal, self.config.herdr_2_scrollback)
                 .is_none()
-                && let Some(hub) = self.core_hub(&host)
-                && !terminal.is_tmux()
             {
-                hub.connect(Start::Join);
+                if terminal.is_sheprd() {
+                    self.ensure_sheprd_connected(&host);
+                } else if !terminal.is_tmux()
+                    && let Some(hub) = self.core_hub(&host)
+                {
+                    hub.connect(Start::Join);
+                }
             }
-            // Ends it now, or puts it back to wait for the core.
-            if self.core_terminals.hub_of(&host).is_some() {
+            // Ends it now, or puts it back to wait for its backend.
+            if terminal.is_sheprd() {
+                if self.sheprd_supported_on(&host) {
+                    self.end_core_terminal(&host, terminal);
+                } else if let Host::Remote(scope) = &host
+                    && self.saved_target(scope).is_none()
+                {
+                    unreached.push((host, terminal));
+                }
+            } else if self.core_terminals.hub_of(&host).is_some() {
                 self.end_core_terminal(&host, terminal);
             } else {
                 unreached.push((host, terminal));
@@ -740,6 +768,10 @@ impl SheprdWindow {
                 .is_some()
             {
                 self.end_core_terminal(&host, terminal);
+            } else if terminal.is_sheprd() {
+                if self.ensure_sheprd_connected(&host) {
+                    waiting.push((host, terminal));
+                }
             } else if let Some(hub) = self.core_hub(&host) {
                 if !terminal.is_tmux() && !terminal.is_rex() {
                     hub.connect(Start::Join);
@@ -764,6 +796,9 @@ impl SheprdWindow {
             .is_some()
         {
             return true;
+        }
+        if terminal.is_sheprd() {
+            return !self.ensure_sheprd_connected(host);
         }
         let Some(hub) = self.core_hub(host) else {
             return true;

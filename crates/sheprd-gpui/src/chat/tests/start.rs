@@ -192,6 +192,44 @@ pub(super) fn local_window(
 }
 
 #[gpui::test]
+fn worktree_chat_uses_the_clicked_checkout_not_an_inactive_shell(cx: &mut gpui::TestAppContext) {
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            local_window(view, &peer, cx);
+            let id = view.endpoints[0].id.clone();
+            view.chats.agents.record(&id, vec![Agent::Claude]);
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            let mut checkout = crate::sidebar::layout_tests::snapshot(5)
+                .workspaces
+                .remove(4);
+            checkout.active_tab_id = "active".into();
+            snapshot.workspaces.push(checkout);
+            for (tab, cwd) in [
+                ("active", "/trees/sidebar-child/src"),
+                ("inactive", "/other-repo"),
+            ] {
+                let mut pane = snapshot.panes[0].clone();
+                pane.workspace_id = "w4".into();
+                pane.pane_id = format!("w4:{tab}");
+                pane.tab_id = tab.into();
+                pane.focused = false;
+                pane.foreground_cwd = Some(cwd.into());
+                snapshot.panes.push(pane);
+            }
+            view.open_workspace_menu("w4", Default::default(), window, cx);
+        });
+        full_draw(window, cx).clear(cx);
+    });
+    let chat = cx.debug_bounds("workspace-menu-New Chat").unwrap();
+    cx.simulate_click(chat.center(), Default::default());
+    let tab = peer.request();
+    assert_eq!(tab["params"]["workspace_id"], "w4");
+    assert_eq!(tab["params"]["cwd"], "/trees/sidebar-child");
+}
+
+#[gpui::test]
 fn a_chat_carries_the_configured_pi_program_in_its_environment(cx: &mut gpui::TestAppContext) {
     let mut peer = MockPeer::advertising(&["tab.create"]);
     let (view, cx) = status_bar_fixture(cx);

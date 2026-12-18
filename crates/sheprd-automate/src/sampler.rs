@@ -15,6 +15,7 @@ use crate::{
     paths::Paths,
     process::Meter,
     runner::{now, start_of_day},
+    sheprd::SheprdDrive,
     store::{AgentRow, Store},
     tmux::TmuxDrive,
     usage,
@@ -117,6 +118,10 @@ impl Sampler {
         let sessions = has(Terminals::Tmux)
             .then(|| tmux.terminals().ok())
             .flatten();
+        let sheprd = SheprdDrive::new();
+        let sheprd_terminals = has(Terminals::Sheprd)
+            .then(SheprdDrive::running_terminals)
+            .flatten();
         for mut agent in agents {
             let key = (agent.run, agent.position);
             let look = match agent.terminals {
@@ -132,6 +137,10 @@ impl Sampler {
                 Terminals::Tmux => sessions
                     .as_deref()
                     .map(|sessions| look_tmux(&tmux, sessions, &agent.pane))
+                    .unwrap_or_default(),
+                Terminals::Sheprd => sheprd_terminals
+                    .as_deref()
+                    .map(|terms| look_sheprd(&sheprd, terms, &agent.pane))
                     .unwrap_or_default(),
             };
             let since = if agent.existing {
@@ -246,6 +255,23 @@ fn look_tmux(tmux: &TmuxDrive, sessions: &[TerminalInfo], id: &str) -> Look {
         gone,
         quiet: crate::tmux::quiet(session),
         root: (!gone).then(|| tmux.root_pid(id)).flatten(),
+        session: None,
+    }
+}
+
+/// A Sheprd daemon terminal: removed or exited is gone; its chat reports idle/done.
+fn look_sheprd(sheprd: &SheprdDrive, terminals: &[TerminalInfo], id: &str) -> Look {
+    let Some(term) = terminals.iter().find(|term| term.id.as_str() == id) else {
+        return Look {
+            gone: true,
+            ..Look::default()
+        };
+    };
+    let gone = !crate::sheprd::live(term);
+    Look {
+        gone,
+        quiet: crate::sheprd::quiet(term),
+        root: (!gone).then(|| sheprd.root_pid(id)).flatten(),
         session: None,
     }
 }

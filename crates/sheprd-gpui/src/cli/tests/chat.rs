@@ -148,6 +148,7 @@ fn chat_new_names_a_built_in_agent() {
         assert_eq!(
             command(&["chat", "new", agent.name()]),
             ControlCommand::Chat(ChatCommand::New {
+                no_push: false,
                 agent: Some(*agent),
                 pane: None,
                 brief: None,
@@ -157,6 +158,7 @@ fn chat_new_names_a_built_in_agent() {
     assert_eq!(
         command(&["chat", "new", "--pane", "w1:p2", "codex"]),
         ControlCommand::Chat(ChatCommand::New {
+            no_push: false,
             agent: Some(sheprd_chat_protocol::Agent::Codex),
             pane: Some("w1:p2".into()),
             brief: None,
@@ -170,6 +172,7 @@ fn chat_new_names_a_built_in_agent() {
     assert_eq!(
         command(&["chat", "new", "--pane", "w1:p2"]),
         ControlCommand::Chat(ChatCommand::New {
+            no_push: false,
             agent: None,
             pane: Some("w1:p2".into()),
             brief: None,
@@ -276,4 +279,24 @@ fn suggestions_list_one_chats_prompts() {
         ControlCommand::Chat(ChatCommand::Suggestions { pane: None })
     );
     assert!(parse(&["chat", "suggestions", "send"]).is_err());
+}
+
+#[test]
+fn chat_push_is_explicit_and_targeted() {
+    use sheprd_chat_protocol::inbox::Action;
+    for (value, action) in [("off", Action::MutePush), ("on", Action::UnmutePush)] {
+        assert_eq!(
+            command(&["chat", "push", value, "--pane", "core:t7"]),
+            ControlCommand::Chat(ChatCommand::Inbox {
+                pane: Some("core:t7".into()),
+                action: Some(action),
+                until_ms: None
+            })
+        );
+    }
+    assert!(matches!(
+        command(&["chat", "push"]),
+        ControlCommand::Chat(ChatCommand::Inbox { action: None, .. })
+    ));
+    assert!(parse(&["chat", "push", "toggle"]).is_err());
 }

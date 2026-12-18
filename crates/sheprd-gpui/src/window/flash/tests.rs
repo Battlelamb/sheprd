@@ -132,3 +132,136 @@ fn a_sticky_flash_on_a_page_can_be_closed(cx: &mut TestAppContext) {
         "a brief flash stays in the toolbar line"
     );
 }
+
+#[gpui::test]
+fn hovering_a_flash_pauses_expiry_and_resumes_with_grace(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update(cx, |view, cx| {
+        let flash = Flash::success("Pulled main")
+            .with_detail("herdr-gpui")
+            .with_icon("icons/git-branch.svg");
+        assert_eq!(flash.icon_path(), "icons/git-branch.svg");
+        assert_eq!(flash.inline_text(), "Pulled main · herdr-gpui");
+        assert_eq!(flash.duration(), DETAIL_DURATION);
+
+        view.show_flash(flash, cx);
+        let start = Instant::now();
+        view.set_flash_hovered(true, start);
+        assert!(
+            !view.tick_flash(start + Duration::from_secs(30)),
+            "a hovered flash must not expire"
+        );
+        assert!(view.flash.is_some());
+
+        let left = start + Duration::from_secs(30);
+        view.set_flash_hovered(false, left);
+        assert!(
+            !view.tick_flash(left + Duration::from_millis(500)),
+            "unhovering keeps remaining time / grace"
+        );
+        let expires = view
+            .flash
+            .as_ref()
+            .map(|(_, expires)| *expires)
+            .expect("active flash");
+        assert!(view.tick_flash(expires));
+        assert!(view.flash.is_none());
+    });
+}
+
+#[gpui::test]
+fn pointer_hover_replacement_leave_and_click_drive_the_flash_capsule(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.simulate_resize(gpui::size(px(1000.), px(640.)));
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            window.refresh();
+            let _ = cx.update_window(window.window_handle(), |_, window, cx| {
+                let _ = window.draw(cx);
+            });
+        });
+    };
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.snapshot = None;
+            view.live.missing_installation = true;
+            let (scope, workspace) = view.browser_key().expect("focused workspace");
+            let tab = crate::browser::Store::update(cx, |store| {
+                store.open_editor_tab(scope, &workspace, crate::browser::Editor::VsCode, None)
+            })
+            .expect("editor tab");
+            view.show_browser_tab(tab, window, cx);
+            view.show_flash(
+                Flash::success("Pulled main")
+                    .with_detail("herdr-gpui")
+                    .with_icon("icons/git-branch.svg"),
+                cx,
+            );
+        });
+    });
+    draw(cx);
+
+    let capsule = cx.debug_bounds("flash").expect("rendered flash capsule");
+    assert!(cx.debug_bounds("flash-icon").is_some());
+    assert!(cx.debug_bounds("flash-detail").is_some());
+
+    // Moving the pointer onto the capsule pauses expiry.
+    cx.simulate_mouse_move(capsule.center(), None, gpui::Modifiers::default());
+    draw(cx);
+    view.update(cx, |view, _| {
+        assert!(view.flash_motion.hovered);
+        assert!(
+            !view.tick_flash(Instant::now() + Duration::from_secs(30)),
+            "a hovered capsule must not expire"
+        );
+        assert!(view.flash.is_some());
+    });
+
+    // Replacing the flash in place while hovered keeps it paused.
+    view.update(cx, |view, cx| {
+        view.show_flash(
+            Flash::success("Pulled 2 branches")
+                .with_detail("herdr-gpui · main, feat")
+                .with_icon("icons/git-branch.svg"),
+            cx,
+        );
+        assert!(view.flash_motion.hovered);
+        assert!(
+            !view.tick_flash(Instant::now() + Duration::from_secs(30)),
+            "a replacement flash stays paused while the pointer remains over it"
+        );
+    });
+    draw(cx);
+
+    // Moving the pointer away resumes expiry with the remaining duration/grace.
+    let outside = gpui::point(px(10.), px(10.));
+    assert!(!capsule.contains(&outside));
+    cx.simulate_mouse_move(outside, None, gpui::Modifiers::default());
+    draw(cx);
+    view.update(cx, |view, _| {
+        assert!(!view.flash_motion.hovered);
+        let expires = view
+            .flash
+            .as_ref()
+            .map(|(_, expires)| *expires)
+            .expect("active flash");
+        assert!(view.tick_flash(expires));
+        assert!(view.flash.is_none());
+    });
+
+    // Clicking a transient capsule dismisses it immediately into its fade-out.
+    view.update(cx, |view, cx| {
+        view.show_flash(Flash::success("Copied"), cx);
+    });
+    draw(cx);
+    let capsule = cx.debug_bounds("flash").expect("rendered flash capsule");
+    cx.simulate_click(capsule.center(), gpui::Modifiers::default());
+    view.update(cx, |view, _| {
+        assert!(
+            view.flash.is_none(),
+            "clicking a transient flash dismisses it"
+        );
+        let (leaving, _) = view.flash_shown().expect("dismissed flash fades out");
+        assert_eq!(leaving.text, "Copied");
+    });
+}

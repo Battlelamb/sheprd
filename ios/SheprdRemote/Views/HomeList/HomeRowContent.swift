@@ -19,7 +19,7 @@ final class HomeRowContent {
         var title: String
         var unread: Bool
         var boldTitle: Bool? = nil
-        /// The leading status rail's status, none while idle or unknown.
+        /// The unread marker, colored by status.
         var rail: Home.AgentStatus?
         /// The rail is dashed: only background work goes on.
         var dashedRail = false
@@ -50,6 +50,7 @@ final class HomeRowContent {
         case none
         /// How long ago it last answered (`LastAnswer.label`).
         case time(String, unread: Bool)
+        case status(Home.AgentStatus)
     }
 
     struct Part: Equatable {
@@ -163,7 +164,8 @@ final class HomeRowContent {
         }
         let tags = item.workspace.rowLabels(agent: item.chat.labels)
         var face = Face(
-            title: title, unread: item.unread, rail: line.rail, dashedRail: line.dashedRail, line: line,
+            title: title, unread: item.unread, rail: (line.rail ?? .idle).unreadRail(unread: item.unread),
+            dashedRail: item.unread && line.dashedRail, line: line,
             drafted: item.drafted, trailing: trailing, symbol: symbol, detail: detail, place: place,
             detailPrimary: item.unread, pill: pill, tags: tags, markdown: true
         )
@@ -179,19 +181,21 @@ final class HomeRowContent {
     private static func agent(_ item: TerminalItem, id: String, grouped: Bool, showsComputer: Bool, pill: Pill?, row: HomeRow, now: Date, luau: LuauAgents?) -> HomeRowContent {
         let detail = RowText.terminalPreview(of: item, showsWorkspace: !grouped)
         let place = Self.place(item.computer, item.workspace, shows: !grouped, showsComputer: showsComputer)
-        let rail = Self.rail(item.agent?.status ?? .unknown)
+        let status = item.agent?.status ?? .unknown
         var trailing = Trailing.none
-        if !item.needsYou, !item.working, let date = item.changed {
+        if item.needsYou || item.working {
+            trailing = .status(status)
+        } else if let date = item.changed {
             trailing = .time(LastAnswer.label(date, now: now), unread: item.unread)
         }
         let tags = item.workspace.rowLabels(agent: item.agent?.labels)
         var face = Face(
-            title: item.title, unread: item.unread, rail: rail,
+            title: item.title, unread: item.unread, rail: status.unreadRail(unread: item.unread),
             trailing: trailing, symbol: terminalSymbol, detail: detail, place: place,
             detailPrimary: item.unread, pill: pill, tags: tags
         )
         luau?.bind(&face, terminal: true)
-        face.accessibility = spoken(face, status: rail?.label, lastAnswer: item.changed)
+        face.accessibility = spoken(face, status: status == .idle || status == .unknown ? nil : status.label, lastAnswer: item.changed)
         return HomeRowContent(
             id: id, face: face, status: row.status, route: item.route, read: row.readTarget, favorite: row.favoriteTarget,
             close: item.closeTarget, summarize: nil, card: nil
@@ -205,14 +209,6 @@ final class HomeRowContent {
         return showsComputer ? [name, Part(text: computer.name)] : [name]
     }
 
-    /// The status `StatusRail` draws for `status`: none while idle or unknown.
-    private static func rail(_ status: Home.AgentStatus) -> Home.AgentStatus? {
-        switch status {
-        case .blocked, .working, .done: status
-        case .idle, .unknown: nil
-        }
-    }
-
     /// Use the final layout so VoiceOver follows edited text and omitted footer slots.
     private static func spoken(_ face: Face, status: String?, lastAnswer: Date?) -> String {
         var words: [String] = []
@@ -220,7 +216,7 @@ final class HomeRowContent {
         words.append(face.markdown ? RowMarkdown.plain(face.title) : face.title)
         if let status { words.append(status) }
         if face.drafted { words.append(String(localized: "Draft not sent")) }
-        if face.trailing != .none, let lastAnswer {
+        if case .time = face.trailing, let lastAnswer {
             words.append(String(localized: "Last answered \(lastAnswer.formatted(.relative(presentation: .named)))"))
         }
         words.append(face.markdown ? RowMarkdown.plain(face.detail) : String(localized: "Terminal: \(face.detail)"))
@@ -262,11 +258,12 @@ final class HomeRowContent {
         return (title, detail, place)
     }
 
-    /// The text of the trailing time.
+    /// The time or terminal status beside the title.
     var trailingText: String? {
         switch face.trailing {
         case .none: nil
         case let .time(text, _): text
+        case let .status(status): status.label
         }
     }
 
@@ -317,7 +314,7 @@ struct HomeRowLayout {
     var tags: [CGRect] = []
     /// The button last in the row, empty without one.
     var button = CGRect.zero
-    /// The centered unread dot or disclosure chevron.
+    /// The centered disclosure chevron.
     var accessory = CGRect.zero
     /// Where the separator under the row starts: under the text.
     var separator: CGFloat = 0
@@ -328,22 +325,15 @@ struct HomeRowLayout {
         let text = content.text(style)
         let textX = leading
         let chevronSize = style.chevron?.size ?? .zero
-        // Keep the same text width when the read state changes.
-        let dotSide = HomeRowStyle.dotSide
-        let accessoryWidth = max(chevronSize.width, dotSide)
-        let accessoryX = width - trailing - accessoryWidth
+        let accessoryX = width - trailing - chevronSize.width
         let right = accessoryX - HomeRowStyle.chevronGap
         let available = max(right - textX, 0)
         separator = textX
 
-        // Only the draft pencil and timestamp share the title’s line.
+        // The draft pencil and time or terminal status share the title’s line.
         var used: CGFloat = 0
-        var timeWidth: CGFloat = 0
         let timeFont = Self.timeFont(face, style)
-        switch face.trailing {
-        case .none: break
-        case let .time(text, _): timeWidth = TextMeasure.width(text, font: timeFont)
-        }
+        let timeWidth = content.trailingText.map { TextMeasure.width($0, font: timeFont) } ?? 0
         if timeWidth > 0 { used += timeWidth + HomeRowStyle.itemGap }
         let draftSize = face.drafted ? (style.art.symbol("pencil.circle.fill", font: style.footnote)?.size ?? .zero) : .zero
         if face.drafted { used += draftSize.width + HomeRowStyle.itemGap }
@@ -431,11 +421,7 @@ struct HomeRowLayout {
                 x: textX, y: contentEnd + HomeRowStyle.buttonGap, width: min(buttonSize.width, available), height: buttonSize.height
             )
         }
-        let size = face.unread ? CGSize(width: dotSide, height: dotSide) : chevronSize
-        accessory = CGRect(
-            x: accessoryX + (accessoryWidth - size.width) / 2, y: (height - size.height) / 2,
-            width: size.width, height: size.height
-        )
+        accessory = CGRect(origin: CGPoint(x: accessoryX, y: (height - chevronSize.height) / 2), size: chevronSize)
     }
 
     static let pillVertical: CGFloat = 2
@@ -444,7 +430,7 @@ struct HomeRowLayout {
     static func timeFont(_ face: HomeRowContent.Face, _ style: HomeRowStyle) -> UIFont {
         switch face.trailing {
         case .time(_, unread: true): style.timeBold
-        case .time(_, unread: false), .none: style.time
+        case .time(_, unread: false), .status, .none: style.time
         }
     }
 

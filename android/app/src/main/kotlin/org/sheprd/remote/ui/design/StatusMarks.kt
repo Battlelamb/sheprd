@@ -166,11 +166,12 @@ fun StatusRail(
     modifier: Modifier = Modifier,
     asking: Boolean = false,
     dashed: Boolean = false,
+    label: String? = null,
     differentiateWithoutColor: Boolean = rememberDifferentiateWithoutColor(),
 ) {
     val shown = RowText.railStatus(status, asking) ?: return
     val color = shown.token().current
-    val label = if (dashed) "Still running" else shown.label
+    val description = label ?: if (dashed) "Still running" else shown.label
     if (differentiateWithoutColor) {
         val icon = when (shown) {
             Home.AgentStatus.BLOCKED -> Icons.Rounded.Error
@@ -178,14 +179,14 @@ fun StatusRail(
             Home.AgentStatus.DONE -> Icons.Rounded.CheckCircle
             Home.AgentStatus.IDLE, Home.AgentStatus.UNKNOWN -> return
         }
-        Icon(imageVector = icon, contentDescription = label, tint = color, modifier = modifier.size(Tokens.Icon.xs))
+        Icon(imageVector = icon, contentDescription = description, tint = color, modifier = modifier.size(Tokens.Icon.xs))
     } else {
         Box(
             modifier = modifier
                 .width(Tokens.Size.statusRail)
                 .clip(RoundedCornerShape(50))
                 .then(if (dashed) Modifier.drawBehind { drawDashes(color) } else Modifier.background(color))
-                .semantics { contentDescription = label },
+                .semantics { contentDescription = description },
         )
     }
 }
@@ -220,18 +221,6 @@ fun WorkspaceMark(workspace: Home.Workspace, modifier: Modifier = Modifier) {
     }
 }
 
-/** The unread dot shown in place of an agent row’s disclosure chevron. */
-@Composable
-fun InlineUnreadDot(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .size(Tokens.Size.unreadDot)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primary)
-            .semantics { contentDescription = "Unread" },
-    )
-}
-
 @Preview(name = "Status marks")
 @Composable
 private fun StatusMarksPreview() {
@@ -242,7 +231,6 @@ private fun StatusMarksPreview() {
             Home.AgentStatus.entries.forEach { StatusRail(it, Modifier.height(32.dp), differentiateWithoutColor = false) }
             Home.AgentStatus.entries.forEach { StatusRail(it, differentiateWithoutColor = true) }
             StatusRail(Home.AgentStatus.WORKING, Modifier.height(32.dp), dashed = true, differentiateWithoutColor = false)
-            InlineUnreadDot()
         }
     }
 }

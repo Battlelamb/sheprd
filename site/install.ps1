@@ -143,11 +143,22 @@
   }
 
   $repo = 'sheprd-labs/sheprd'
-  $os = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
-  $arch = switch ($os) {
+  # Windows PowerShell 5.1 can resolve unqualified RuntimeInformation::OSArchitecture
+  # to $null without assembly qualification, and under x86/x64 emulation on ARM64 .NET Framework
+  # can report the emulated architecture instead of the host OS. The Machine registry value
+  # reports the host OS architecture (AMD64, ARM64, x86) directly.
+  $os = try { [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine') } catch { $null }
+  if (-not $os) {
+    $os = try { [System.Runtime.InteropServices.RuntimeInformation, mscorlib]::OSArchitecture.ToString() } catch { $null }
+  }
+  if (-not $os) {
+    $os = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+  }
+  $arch = switch ("$os".Trim()) {
+    'AMD64' { 'x86_64' }
     'X64' { 'x86_64' }
-    'Arm64' { 'aarch64' }
-    default { throw "Sheprd has no Windows build for $os" }
+    'ARM64' { 'aarch64' }
+    default { throw "Sheprd has no Windows build for $(if ($os) { $os } else { 'unknown architecture' })" }
   }
 
   # The latest release is always the newest stable one; betas are prereleases.

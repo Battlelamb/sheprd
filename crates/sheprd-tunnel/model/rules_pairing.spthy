@@ -1,0 +1,199 @@
+/*
+ * Pairing mode (spec section 4, mode byte 0x02). Included by tunnel_v2.spthy.
+ *
+ * The numbering of h, ck and k follows rules_session.spthy. Pairing has no
+ * skem in message 1, so there is no h4, ck3 or k3: ek1 and s_i are sealed
+ * under k2. Message 2 adds the psk token, which gives ck10, k10 and h11.
+ */
+
+// The listener offers a pairing: a fresh secret S, shown out of band (a QR
+// code or a link) with its X25519 key and its identity's fingerprint. The
+// out-of-band channel is authentic; whether it is also private is the
+// adversary's choice (Reveal_Pairing_Secret).
+rule Pairing_Offer:
+  let
+    pkR = 'g'^~ltkR
+    ekR = kempk(~dkR)
+  in
+  [ !Static(~ltkR, ~dkR), Fr(~s) ]
+  --[ Offered(pkR, ekR, ~s) ]->
+  [ !OfferShown(pkR, Fingerprint(pkR, ekR), ~s)
+  , !OfferOpen(~ltkR, ~dkR, ~s)
+  , !PairingSecret(~s) ]
+
+rule Reveal_Pairing_Secret:
+  [ !PairingSecret(~s) ] --[ RevealPairingSecret(~s) ]-> [ Out(~s) ]
+
+// 4.1 and 4.2: the dialer writes message 1. It holds its static keys, the
+// listener's X25519 key, the fingerprint fp as an opaque value, and S.
+rule Dial_Pairing:
+  let
+    pkI  = 'g'^~ltkI
+    ekI  = kempk(~dkI)
+    // 4.1
+    h0   = h('SheprdTunnel2_Pairing_25519_MLKEM768_ChaChaPoly_SHA256')
+    ck0  = h0
+    h1   = MixHash(h0, <'sheprd-tunnel/v2', 'pairing', $route, fp>)
+    h2   = MixHash(h1, pkR)
+    // e
+    epkI = 'g'^~ei
+    h3   = MixHash(h2, epkI)
+    ck1  = MixKeyCk(ck0, epkI)
+    // es
+    ck2  = MixKeyCk(ck1, pkR^~ei)
+    k2   = MixKeyK(ck1, pkR^~ei)
+    // e1
+    ek1  = kempk(~dk1)
+    c2   = Encrypt(k2, '0', h3, ek1)
+    h5   = MixHashCt(h3, c2)
+    // s
+    c3   = Encrypt(k2, '1', h5, pkI)
+    h6   = MixHashCt(h5, c3)
+    // ss
+    ck4  = MixKeyCk(ck2, pkR^~ltkI)
+    k4   = MixKeyK(ck2, pkR^~ltkI)
+    // payload
+    c4   = Encrypt(k4, '0', h6, <'0x02', $purpose, ekI>)
+    h7   = MixHashCt(h6, c4)
+  in
+  [ !Static(~ltkI, ~dkI), !OfferShown(pkR, fp, ~s), Fr(~ei), Fr(~dk1) ]
+  --[ DialerStart('pairing', pkI, pkR)
+    , DialerStartEph(pkI, epkI, 'none') ]->
+  [ Out(<epkI, c2, c3, c4>)
+  , DialerWaitPairing(~ltkI, ~dkI, pkR, fp, ~s, ~ei, ~dk1, ck4, h7, $route, $purpose)
+  , !EphDH(epkI, ~ei), !DHSecret(epkI, ~ei)
+  , !EphKEM(ek1, ~dk1), !KEMSecret(ek1, ~dk1) ]
+
+// 4.3, 4.4, 4.5: the dialer reads message 2, checks ek_r against the
+// fingerprint, derives the keys and sends the confirmation record.
+rule Dial_Pairing_Finish:
+  let
+    pkI  = 'g'^~ltkI
+    ekI  = kempk(~dkI)
+    epkI = 'g'^~ei
+    ek1  = kempk(~dk1)
+    // e
+    h8   = MixHash(h7, epkR)
+    ck5  = MixKeyCk(ck4, epkR)
+    // ee
+    ck6  = MixKeyCk(ck5, epkR^~ei)
+    // se
+    ck7  = MixKeyCk(ck6, epkR^~ltkI)
+    k7   = MixKeyK(ck6, epkR^~ltkI)
+    // ekem1
+    c5   = Encrypt(k7, '0', h8, kemenc(K2, ek1))
+    h9   = MixHashCt(h8, c5)
+    ck8  = MixKeyCk(ck7, K2)
+    k8   = MixKeyK(ck7, K2)
+    // skem
+    c6   = Encrypt(k8, '0', h9, kemenc(K3, ekI))
+    h10  = MixHashCt(h9, c6)
+    ck9  = MixKeyCk(ck8, K3)
+    // psk
+    ck10 = MixKeyAndHashCk(ck9, pskof(~s))
+    h11  = MixHash(h10, MixKeyAndHashT(ck9, pskof(~s)))
+    k10  = MixKeyAndHashK(ck9, pskof(~s))
+    // payload
+    c7   = Encrypt(k10, '0', h11, <'0x02', ekR>)
+    hash = MixHashCt(h11, c7)
+    // "require H(label ‖ s_r public ‖ ek_r) = the fingerprint it was given":
+    // the state fact below only matches when the stored value is this one.
+    fp   = Fingerprint(pkR, ekR)
+    // 4.4
+    ckf  = MixKeyCk(ck10, hash)
+    kd   = SplitD(ckf)
+    kl   = SplitL(ckf)
+    ctx  = <'pairing', route, purpose, pkI, ekI, pkR, ekR>
+  in
+  [ DialerWaitPairing(~ltkI, ~dkI, pkR, fp, ~s, ~ei, ~dk1, ck4, h7, route, purpose)
+  , In(<epkR, c5, c6, c7>) ]
+  --[ DialerDone(ctx, hash, kd, kl)
+    , DialerEphs(hash, epkI, ek1, 'none', epkR, K2, K3)
+    , DialerSecret(hash, ~s)
+    , DialerMinV2(pkI, pkR) ]->
+  [ Out(Record(kd, '0', 'CONFIRM', 'none'))
+  , DialerSendKey(hash, kd), DialerRecvKey(hash, kl)
+  , !SessionKeys(hash, kd, kl) ]
+
+// 4.2, "Listener, on message 1", for the offer showing S: pending.
+rule Listen_Pairing_Read:
+  let
+    pkR  = 'g'^~ltkR
+    ekR  = kempk(~dkR)
+    // 4.1
+    h0   = h('SheprdTunnel2_Pairing_25519_MLKEM768_ChaChaPoly_SHA256')
+    ck0  = h0
+    h1   = MixHash(h0, <'sheprd-tunnel/v2', 'pairing', $route, Fingerprint(pkR, ekR)>)
+    h2   = MixHash(h1, pkR)
+    // e
+    h3   = MixHash(h2, epkI)
+    ck1  = MixKeyCk(ck0, epkI)
+    // es
+    ck2  = MixKeyCk(ck1, epkI^~ltkR)
+    k2   = MixKeyK(ck1, epkI^~ltkR)
+    // e1
+    c2   = Encrypt(k2, '0', h3, ek1)
+    h5   = MixHashCt(h3, c2)
+    // s
+    c3   = Encrypt(k2, '1', h5, pkI)
+    h6   = MixHashCt(h5, c3)
+    // ss
+    ck4  = MixKeyCk(ck2, pkI^~ltkR)
+    k4   = MixKeyK(ck2, pkI^~ltkR)
+    // payload
+    c4   = Encrypt(k4, '0', h6, <'0x02', purpose, ekI>)
+    h7   = MixHashCt(h6, c4)
+    m1   = <epkI, c2, c3, c4>
+  in
+  [ !OfferOpen(~ltkR, ~dkR, ~s), In(m1) ]
+  --[ ListenerPending('pairing', pkR, pkI, m1) ]->
+  [ ListenerPendingPairing(~ltkR, ~dkR, ~s, $route, purpose, pkI, ekI, epkI, ek1, ck4, h7, m1) ]
+
+// 4.2 step 3 and 4.3: any dialer may proceed. The listener encapsulates to
+// the ek_i the message carried, mixes the psk, and is unconfirmed.
+rule Listen_Pairing_Accept:
+  let
+    pkR  = 'g'^~ltkR
+    ekR  = kempk(~dkR)
+    // e
+    epkR = 'g'^~er
+    h8   = MixHash(h7, epkR)
+    ck5  = MixKeyCk(ck4, epkR)
+    // ee
+    ck6  = MixKeyCk(ck5, epkI^~er)
+    // se
+    ck7  = MixKeyCk(ck6, pkI^~er)
+    k7   = MixKeyK(ck6, pkI^~er)
+    // ekem1
+    ct2  = kemenc(~K2, ek1)
+    c5   = Encrypt(k7, '0', h8, ct2)
+    h9   = MixHashCt(h8, c5)
+    ck8  = MixKeyCk(ck7, ~K2)
+    k8   = MixKeyK(ck7, ~K2)
+    // skem
+    ct3  = kemenc(~K3, ekI)
+    c6   = Encrypt(k8, '0', h9, ct3)
+    h10  = MixHashCt(h9, c6)
+    ck9  = MixKeyCk(ck8, ~K3)
+    // psk
+    ck10 = MixKeyAndHashCk(ck9, pskof(~s))
+    h11  = MixHash(h10, MixKeyAndHashT(ck9, pskof(~s)))
+    k10  = MixKeyAndHashK(ck9, pskof(~s))
+    // payload
+    c7   = Encrypt(k10, '0', h11, <'0x02', ekR>)
+    hash = MixHashCt(h11, c7)
+    // 4.4
+    ckf  = MixKeyCk(ck10, hash)
+    kd   = SplitD(ckf)
+    kl   = SplitL(ckf)
+    ctx  = <'pairing', route, purpose, pkI, ekI, pkR, ekR>
+  in
+  [ ListenerPendingPairing(~ltkR, ~dkR, ~s, route, purpose, pkI, ekI, epkI, ek1, ck4, h7, m1)
+  , Fr(~er), Fr(~K2), Fr(~K3) ]
+  --[ ListenerAnswered(ctx, hash, kd, kl)
+    , ListenerAnsweredMsg1(hash, m1) ]->
+  [ Out(<epkR, c5, c6, c7>)
+  , ListenerUnconfirmed(ctx, hash, kd, kl, epkI, ek1, 'none', epkR, ~K2, ~K3, ~s, m1)
+  , !EphDH(epkR, ~er), !DHSecret(epkR, ~er)
+  , !Encaps(ct2, ~K2), !Encaps(ct3, ~K3)
+  , !SessionKeys(hash, kd, kl) ]

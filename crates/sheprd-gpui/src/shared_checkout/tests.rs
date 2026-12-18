@@ -210,3 +210,5 @@ fn a_shell_that_left_the_checkout_shares_nothing() {
     let sharing = HostSharing::of_sessions([&session(workspaces)]);
     assert_eq!(marks(&sharing, 0, 2), [None, None]);
 }
+
+mod linked;

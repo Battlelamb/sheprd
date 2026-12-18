@@ -121,7 +121,7 @@ impl<R: FnMut(Update)> Session<R> {
                 self.inbox.continuing = false;
             }
             // A selection made before new input must not hide the new input.
-            state = State::empty(state.session, state.revision);
+            state = state.reset(state.session, state.revision);
             self.publish_inbox(state);
         }
     }
@@ -193,6 +193,13 @@ impl<R: FnMut(Update)> Session<R> {
             Action::RequestFailover(target) if edit.until_ms.is_none() => {
                 return self.request_failover(s, target);
             }
+            Action::MutePush | Action::UnmutePush => {
+                let enabled = Some(edit.action == Action::UnmutePush);
+                if s.push_enabled == enabled {
+                    return Ok(());
+                }
+                s.push_enabled = enabled;
+            }
             Action::Settle if can_defer && self.inbox_quiet() && !s.limited => s.settled = true,
             Action::Snooze if can_defer => {
                 s.until_ms = Some(
@@ -256,6 +263,8 @@ impl<R: FnMut(Update)> Session<R> {
             }
             _ => return Err(Rejection::NotReady),
         }
+        // A generic Undo from the control socket must never change delivery.
+        // Mobile bulk undo sends the explicit inverse with the new revision.
         self.inbox.undo = matches!(
             edit.action,
             Action::Settle | Action::Wake | Action::Snooze | Action::UntilReset

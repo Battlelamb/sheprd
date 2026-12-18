@@ -1,6 +1,9 @@
 chat-credit-per-prompt = { $amount }/프롬프트
 chat-credit-chat = 이 채팅 { $amount }
 chat-credit-hour = 최근 1시간 { $amount }
+chat-credit-day = 24시간 { $amount }
+chat-credit-day-hour = { $time } · { $amount }
+chat-credit-day-now = 지금 · { $amount }
 chat-credit-pace = { $window ->
     [weekly] 주간 크레딧의 { $rate } 속도
     [monthly] 월간 크레딧의 { $rate } 속도

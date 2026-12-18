@@ -76,6 +76,7 @@ fn a_new_chat_names_a_known_agent_and_needs_herdr_acp(cx: &mut gpui::TestAppCont
     cx.cx.update(|cx| {
         let unknown = serve(
             call(ChatOp::New {
+                no_push: false,
                 agent: Some("cursor".into()),
                 pane: None,
                 prompt: None,
@@ -90,6 +91,7 @@ fn a_new_chat_names_a_known_agent_and_needs_herdr_acp(cx: &mut gpui::TestAppCont
     cx.cx.update(|cx| {
         let missing = serve(
             call(ChatOp::New {
+                no_push: false,
                 agent: Some("claude".into()),
                 pane: None,
                 prompt: None,
@@ -197,5 +199,27 @@ fn palette_commands_and_suggestions_read_only_the_target_chat(cx: &mut gpui::Tes
                 },
             }
         );
+    });
+}
+
+#[gpui::test]
+fn chat_push_does_not_guess_a_different_target(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    switch::attach_gemini_pane(&view, cx);
+    cx.cx.update(|cx| {
+        for (pane, expected) in [
+            ("missing", ErrorCode::NotFound),
+            ("p1", ErrorCode::Unsupported),
+        ] {
+            let response = serve(
+                call(ChatOp::Inbox {
+                    pane: Some(pane.into()),
+                    action: None,
+                    until_ms: None,
+                }),
+                cx,
+            );
+            assert_eq!(code(&response), Some(expected));
+        }
     });
 }

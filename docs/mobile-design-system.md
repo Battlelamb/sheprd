@@ -173,9 +173,9 @@ the same change.
 | Component | Use |
 |---|---|
 | `AgentIcon` | An agent's tile, small 20, medium 28 (rows), large 40, with an optional `StatusBadge` for blocked, working, or done. |
-| `UnreadDot` (iOS), `InlineUnreadDot` (Android) | In chat and terminal agent rows, the 8-point accent dot replaces the trailing chevron while unread. Center both in the same space so the title and preview keep their width. Keep the semibold title and spoken unread label. |
-| `WorkingOrbit`, `StatusRail`, `WorkspaceMark` | Status: the turning arc, the 3.5 rail at a row's leading edge, the 10 mark beside a workspace. |
-| `StatusLine`, `StatusGlyph` | A chat row’s status and clock are right-aligned in the caption footer below the preview. With multiple computers, truncate the workspace before the hostname. Keep the PR badge before the status. Move status to its own trailing line if needed. A 13 glyph leads the words for working and for how long, a question, a sign-in, a failure, work left running, finished, or idle. The rules and words are `ChatStatusLine` on iOS and `ChatRowStatus` on Android, kept in step. A row signed out or failed adds a secondary button, Sign in or Restart agent. `StatusRail` is dashed while only background work runs. |
+| `UnreadDot` (iOS) | Beside the unread count in the Home toolbar. |
+| `WorkingOrbit`, `StatusRail`, `WorkspaceMark` | The turning arc, the 3.5 leading rail, and the 10 mark beside a workspace. Chat and terminal agent rows show a rail only when unread. Use the status color, falling back to teal for idle or unknown. Keep the semibold unread title, spoken “Unread” and usual disclosure chevron. Working and blocked terminal agents show their status in the timestamp slot. |
+| `StatusLine`, `StatusGlyph` | A chat row’s status and clock are right-aligned in the caption footer below the preview. With multiple computers, truncate the workspace before the hostname. Keep the PR badge before the status. Move status to its own trailing line if needed. A 13 glyph leads the words for working and for how long, a question, a sign-in, a failure, work left running, finished, or idle. The rules and words are `ChatStatusLine` on iOS and `ChatRowStatus` on Android, kept in step. A row signed out or failed adds a secondary button, Sign in or Restart agent. The footer still identifies background work after the row is read. |
 | `Pill` | Tinted (tone at 15%), filled (selected filters), or neutral. Tapping a label on an agent filters Home by that name across agent and shared worktree labels. Tap the same label or the filter’s × to clear it. |
 | `EditableLabelPill` | In Manage labels, tap the name to rename it or the × to remove it. Keep both actions accessible separately. Use the same case-insensitive tint as the row and the Add picker. |
 | `UncommittedMark`, `RepositoryAvatar` | The gold pencil tile and a repository's white initial on its solid. |
@@ -190,7 +190,7 @@ the same change.
 | `ReviewDestination` | GitHub account, repository, pull number and commit in a write confirmation. |
 | `ReviewThreadLabel` | Hosted file and line with the open, resolved and outdated states. |
 | `BannerCard` | Offers, notices, and tips: tinted card, icon tile, title, body, up to two actions. |
-| `Toast` | A capsule above the navigation: state glyph or spinner, title, detail, at most one action. |
+| `Toast` | A capsule above the navigation: state glyph or spinner inside a 15%-tinted circular well (`Tokens.Opacity.tint`), title, optional detail, optional linear progress bar for long work, and at most one action. Brief confirmations use `compact` mode so the capsule hugs its content; in-progress work and alerts span the width. |
 | `TabHeader`, `SearchPill` | Android: the one 48 row heading every tab. The pill (40) holds the search and, inside it, the list's sort, filter, or fold buttons; voice and the account follow. |
 | `CompactSwitch` | Android: picks between a screen's lists (PRs, Issues) ahead of its filter chips, at their height (32). |
 | `FloatingTabBar` | Android phones: the tabs as icons in a capsule over the list, and New Workspace as a round button under the thumb. iOS keeps the system tab bar, with `AskAccessory` above it. |

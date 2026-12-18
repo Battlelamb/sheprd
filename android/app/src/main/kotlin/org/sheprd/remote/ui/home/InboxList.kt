@@ -66,7 +66,12 @@ private suspend fun FleetController.applyInbox(job: Job): Job? {
             val edit = checkNotNull(job.edit)
             val result = client.editInbox(key.pane, edit, token)
             if (job.action != InboxAction.UNDO && result.session == edit.session && result.revision == edit.revision + 1) {
-                return Job(job.item, InboxAction.UNDO, result.edit("undo"))
+                val inverse = when (job.action) {
+                    InboxAction.MUTE_PUSH -> InboxAction.UNMUTE_PUSH
+                    InboxAction.UNMUTE_PUSH -> InboxAction.MUTE_PUSH
+                    else -> InboxAction.UNDO
+                }
+                return Job(job.item, InboxAction.UNDO, result.edit(inverse.wire))
             }
         }
     }
@@ -156,6 +161,9 @@ internal fun InboxList(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 ChatAgentRow(chat, 2, 1, onClick = ::toggle)
+                                if (chat.chat.summary?.inbox?.pushEnabled == false) {
+                                    Text("Push notifications muted", style = MaterialTheme.typography.labelMedium)
+                                }
                                 chat.chat.summary?.inbox?.untilMs?.let { Text(inboxDate(it), style = MaterialTheme.typography.labelMedium) }
                             }
                             if (!chat.needsYou) Checkbox(checked, onCheckedChange = { toggle() })
@@ -164,16 +172,26 @@ internal fun InboxList(
                 }
             }
             if (progress != null) {
-                Toast(progress.orEmpty(), ToastLead.Progress)
+                Toast(progress.orEmpty(), ToastLead.Progress, compact = true)
             } else {
                 outcome?.let {
-                    Toast(it, ToastLead.Glyph(if (failures.isEmpty()) Icons.Rounded.Check else Icons.Rounded.Warning, MaterialTheme.colorScheme.primary),
-                        actionLabel = if (undo.isNotEmpty()) "Undo" else null, onAction = if (undo.isEmpty()) null else ({ runJobs(undo) }),
-                        onClick = { outcome = null })
+                    Toast(
+                        it,
+                        ToastLead.Glyph(
+                            if (failures.isEmpty()) Icons.Rounded.Check else Icons.Rounded.Warning,
+                            if (failures.isEmpty()) Tokens.Status.idle.current else Tokens.Tone.held.current,
+                        ),
+                        compact = undo.isEmpty(),
+                        actionLabel = if (undo.isNotEmpty()) "Undo" else null,
+                        onAction = if (undo.isEmpty()) null else ({ runJobs(undo) }),
+                        onClick = { outcome = null },
+                    )
                 }
                 if (chosen.isNotEmpty()) {
                     InboxSelectionBar(chosen.count { it.allowsInbox(InboxAction.SNOOZE) }, chosen.count { it.allowsInbox(InboxAction.SETTLE) },
-                        chosen.count { it.unread }, chosen.count { it.allowsInbox(InboxAction.WAKE) }, request.folder == InboxFolder.SETTLED) {
+                        chosen.count { it.unread }, chosen.count { it.allowsInbox(InboxAction.WAKE) }, request.folder == InboxFolder.SETTLED,
+                        chosen.count { it.allowsInbox(InboxAction.MUTE_PUSH) },
+                        chosen.count { it.allowsInbox(InboxAction.UNMUTE_PUSH) }) {
                         if (it == InboxAction.SNOOZE) picking = true else submit(it)
                     }
                 }

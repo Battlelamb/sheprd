@@ -244,12 +244,11 @@ private fun IconPrefixedPreview(
     )
 }
 
-/** Shared compact card container with a leading status rail and uniform text edge across active and idle rows. */
+/** Shared compact card container with a leading unread rail and uniform text edge across active and idle rows. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AgentRowCard(
     status: Home.AgentStatus,
-    asking: Boolean,
     unread: Boolean,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
@@ -261,7 +260,7 @@ internal fun AgentRowCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val differentiateWithoutColor = rememberDifferentiateWithoutColor()
-    val railStatus = RowText.railStatus(status, asking)
+    val railStatus = RowText.unreadRail(status, unread)
     val haptics = LocalHapticFeedback.current
     val clickModifier = if (onLongClick != null) {
         Modifier.combinedClickable(
@@ -284,8 +283,8 @@ internal fun AgentRowCard(
             if (railStatus != null) {
                 if (differentiateWithoutColor) {
                     StatusRail(
-                        status = status,
-                        asking = asking,
+                        status = railStatus,
+                        label = "Unread",
                         dashed = dashedRail,
                         differentiateWithoutColor = true,
                         modifier = Modifier
@@ -299,8 +298,8 @@ internal fun AgentRowCard(
                             .padding(start = 6.dp, top = 10.dp, bottom = 10.dp),
                     ) {
                         StatusRail(
-                            status = status,
-                            asking = asking,
+                            status = railStatus,
+                            label = "Unread",
                             dashed = dashedRail,
                             differentiateWithoutColor = false,
                             modifier = Modifier
@@ -328,23 +327,19 @@ internal fun AgentRowCard(
                 modifier = Modifier.align(Alignment.CenterEnd).padding(end = Tokens.Space.m).size(Tokens.Icon.sm),
                 contentAlignment = Alignment.Center,
             ) {
-                if (unread) {
-                    InlineUnreadDot()
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                )
             }
         }
     }
 }
 
 /**
- * Compact chat row without a leading LLM logo: slim leading status rail,
- * trailing unread dot or chevron, title + timestamp, full-width preview, and a footer
+ * Compact chat row without a leading LLM logo: slim leading unread rail,
+ * trailing chevron, title + timestamp, full-width preview, and a footer
  * ending in [StatusLine]. Grouping by workspace hides the place labels. A
  * chat that waits for a sign-in, or whose agent can be restarted, has the
  * button for it: signing in is done in the chat, and [onRestart] restarts.
@@ -389,7 +384,6 @@ fun ChatAgentRow(
         AgentRowCard(
             unread = item.unread,
             status = status.rail ?: Home.AgentStatus.IDLE,
-            asking = false,
             dashedRail = status.dashedRail,
             onClick = onClick,
             onLongClick = if (hasMenu) ({ menuOpen = true }) else null,
@@ -524,7 +518,7 @@ fun ChatAgentRow(
 
 /**
  * Compact terminal-agent row without a leading LLM logo: slim leading status
- * rail, trailing unread dot or chevron, timestamp, terminal-prefixed full-width preview,
+ * rail, trailing chevron, timestamp, terminal-prefixed full-width preview,
  * and a quiet metadata footer that collapses when grouped by workspace.
  */
 @Composable
@@ -555,7 +549,6 @@ fun TerminalAgentRow(
         AgentRowCard(
             unread = item.unread,
             status = item.agent?.status ?: Home.AgentStatus.UNKNOWN,
-            asking = item.needsYou,
             onClick = onClick,
             onLongClick = if (hasMenu) ({ menuOpen = true }) else null,
             shape = shape,
@@ -576,7 +569,15 @@ fun TerminalAgentRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (!item.needsYou && !item.working) {
+                val status = item.agent?.status
+                if (status != null && (item.needsYou || item.working)) {
+                    Text(
+                        text = status.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = status.ink().current,
+                        maxLines = 1,
+                    )
+                } else {
                     val time = relativeTimeLabel(item.changedMs)
                     if (time.isNotEmpty()) {
                         Text(

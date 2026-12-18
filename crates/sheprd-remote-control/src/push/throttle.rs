@@ -40,6 +40,14 @@ struct Recent {
 }
 
 impl Throttle {
+    pub(crate) fn discard(&mut self, pane: &str) {
+        for recent in self.chats.values_mut() {
+            if recent.pending.as_ref().is_some_and(|n| n.pane == pane) {
+                recent.pending = None;
+            }
+        }
+    }
+
     /// Offers a push at `now_ms`: returns it when it may go now, holds it
     /// back (replacing an older held one for the chat), or drops it once the
     /// hourly cap is reached.

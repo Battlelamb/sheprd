@@ -347,6 +347,9 @@ fn run_detail(state: Shared, id: i64) -> Result<Value> {
                     report::Terminals::Tmux => {
                         format!("tmux:{}", p.strip_prefix("tmux:").unwrap_or(p))
                     }
+                    report::Terminals::Sheprd => {
+                        format!("sheprd:{}", p.strip_prefix("sheprd:").unwrap_or(p))
+                    }
                     report::Terminals::Herdr => p.to_owned(),
                 };
                 destination(&layout, &key, step)

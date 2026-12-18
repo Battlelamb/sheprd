@@ -12204,6 +12204,9 @@ dependencies = [
  "crossbeam-channel",
  "crossterm",
  "image",
+ "nix 0.32.0",
+ "nucleo-matcher",
+ "percent-encoding",
  "ratatui",
  "rustix",
  "serde",
@@ -12211,14 +12214,17 @@ dependencies = [
  "sha2 0.11.3",
  "sheprd-automation",
  "sheprd-backend",
+ "sheprd-bots",
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
+ "sheprd-daemon",
  "sheprd-library",
  "sheprd-mcp",
  "sheprd-memory",
  "sheprd-mods",
  "sheprd-t3",
+ "sheprd-terminal",
  "sheprd-tmux",
  "sheprd-traces",
  "sheprd-vcs",
@@ -12229,6 +12235,7 @@ dependencies = [
  "unicode-width",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -12278,11 +12285,15 @@ dependencies = [
  "sha2 0.11.3",
  "sheprd-automation",
  "sheprd-backend",
+ "sheprd-bots",
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
+ "sheprd-daemon",
+ "sheprd-memory",
  "sheprd-remote-control",
  "sheprd-tmux",
+ "sheprd-traces",
  "sheprd-usage",
  "sysinfo 0.39.6",
  "tempfile",
@@ -12318,6 +12329,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheprd-bots"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.38",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sheprd-memory",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
+ "uuid",
+]
+
+[[package]]
 name = "sheprd-chat-protocol"
 version = "0.1.0"
 dependencies = [
@@ -12326,6 +12353,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sheprd-machine-screen",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
@@ -12428,6 +12456,7 @@ dependencies = [
 name = "sheprd-daemon"
 version = "0.1.0"
 dependencies = [
+ "crossbeam-channel",
  "rusqlite",
  "rustix",
  "serde",
@@ -12436,6 +12465,7 @@ dependencies = [
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-session",
+ "sheprd-terminal",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
@@ -12580,12 +12610,14 @@ dependencies = [
  "sheprd-announcements",
  "sheprd-automation",
  "sheprd-backend",
+ "sheprd-bots",
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-commands",
  "sheprd-control-protocol",
  "sheprd-core-client",
  "sheprd-credentials",
+ "sheprd-daemon",
  "sheprd-demo",
  "sheprd-diagnostics",
  "sheprd-github",
@@ -12704,6 +12736,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheprd-machine-screen"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sheprd-mcp"
 version = "0.1.0"
 dependencies = [
@@ -12784,6 +12824,7 @@ dependencies = [
  "sheprd-backend",
  "sheprd-client",
  "sheprd-core-client",
+ "sheprd-daemon",
  "sheprd-i18n",
  "sheprd-session",
  "tempfile",
@@ -13015,10 +13056,12 @@ dependencies = [
  "sheprd-apns",
  "sheprd-automation",
  "sheprd-backend",
+ "sheprd-bots",
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
  "sheprd-credentials",
+ "sheprd-daemon",
  "sheprd-github",
  "sheprd-library",
  "sheprd-mcp",

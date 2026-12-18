@@ -24,6 +24,7 @@ impl ChatSpace {
             .map(|id| TerminalBackend::owner(&id))
             .unwrap_or(match view.config.terminal_backend {
                 TerminalBackend::Tmux => TerminalBackend::Tmux,
+                TerminalBackend::Sheprd => TerminalBackend::Sheprd,
                 _ => TerminalBackend::Core,
             });
         let args = validate(CreateArgs {

@@ -9,7 +9,7 @@ import UIKit
 /// places them at frames worked out once per row and width
 /// (`HomeRowLayout`): no Auto Layout, no text measured, and no picture
 /// drawn while scrolling. Labels are tappable. The status rail, PR badge,
-/// unread dot, chevron, and separator are bare layers showing cached
+/// chevron, and separator are bare layers showing cached
 /// bitmaps, which a cell going in and out of reuse does not have to tell
 /// about traits, visibility, or touches. The status line's glyph is one
 /// too, turned by Core Animation while the chat works. A row with a button
@@ -129,9 +129,7 @@ final class HomeRowCell: UITableViewCell {
             rail.contents = nil
             rail.backgroundColor = nil
         }
-        disclosure.contents = face.unread ? nil : style.chevronImage?.cgImage
-        disclosure.backgroundColor = face.unread ? tintColor.resolvedColor(with: traits).cgColor : nil
-        disclosure.cornerRadius = face.unread ? HomeRowStyle.dotSide / 2 : 0
+        disclosure.contents = style.chevronImage?.cgImage
         title.attributedText = text.title
         title.numberOfLines = style.titleLines
         labels.show(face.tags, in: contentView, style: style)
@@ -147,6 +145,7 @@ final class HomeRowCell: UITableViewCell {
         if face.drafted { draft.contents = style.art.painted("pencil.circle.fill", font: style.footnote, color: tintColor)?.cgImage }
         time.font = HomeRowLayout.timeFont(face, style)
         switch face.trailing {
+        case let .status(status): time.textColor = UIColor(status.ink)
         case .time(_, unread: true): time.textColor = tintColor
         case .time(_, unread: false), .none: time.textColor = .secondaryLabel
         }

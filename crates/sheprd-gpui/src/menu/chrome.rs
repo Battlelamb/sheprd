@@ -318,6 +318,11 @@ impl SheprdWindow {
         !footer_anchored
             && !matches!(page, Page::Usage(_) | Page::Application)
             && !page.pointer_anchored()
+            && !self.inline_workspace_rename(page)
+    }
+
+    fn inline_workspace_rename(&self, page: Page) -> bool {
+        self.menu.inline_rename && page == Page::Dialog(WorkspaceAction::Rename)
     }
 
     /// Draws `page`: the open menu, or with `leaving` the one that just
@@ -343,14 +348,15 @@ impl SheprdWindow {
         // Context menus open where the pointer asked for them. A dialog is a
         // modal decision, not a continuation of the row it came from, so it
         // centres over a dimmed window the way the Herdr TUI's dialogs do.
-        let pointer_anchored = page.pointer_anchored();
+        let inline_rename = self.inline_workspace_rename(page);
+        let pointer_anchored = page.pointer_anchored() || inline_rename;
         let dims = self.menu_dims();
         let now = crate::motion::now();
         let shown = leaving.unwrap_or_else(|| self.menu.appear.panel(now));
         let lift = super::appear::Appear::offset(dims, shown);
         let rises = page == Page::Devices && !session_modal;
         // The worktree popover widens for captions a language makes longer.
-        let popover = (page == Page::Workspace)
+        let popover = (page == Page::Workspace || inline_rename)
             .then(|| self.workspace_popover_width(window, (viewport.width - px(24.)).max(px(0.))));
         let mut panel = div()
             .id("menu-panel")

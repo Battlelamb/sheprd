@@ -255,9 +255,12 @@ pub fn execute_prompt_agent(
                     core.prompt_existing(target, prompt, idle_only, wait.is_some(), until)?;
                     ("agent".to_owned(), None)
                 }
-                // A tmux chat would have been found above.
+                // A tmux or sheprd chat would have been found above.
                 Drive::Tmux(_) => {
                     return Err(crate::tmux::Error::NotChat(target.to_owned()).into());
+                }
+                Drive::Sheprd(_) => {
+                    return Err(crate::sheprd::Error::NotChat(target.to_owned()).into());
                 }
             };
             (target.to_owned(), harness, String::new(), baseline)
@@ -657,7 +660,7 @@ fn snapshot_pane_tokens(
 ) -> Option<Tokens> {
     let session = match drive {
         Drive::Herdr(herdr) => herdr.pane_agent(pane).ok().and_then(|a| a.agent_session),
-        Drive::HerdrCore(_) | Drive::Tmux(_) => None,
+        Drive::HerdrCore(_) | Drive::Tmux(_) | Drive::Sheprd(_) => None,
     };
     usage::tokens(
         harness,
@@ -761,6 +764,7 @@ fn launch_one(
             // Refused before a checkout is made for an agent that cannot
             // be prompted.
             Drive::Tmux(_) => return Err(crate::tmux::Error::TerminalAgent.into()),
+            Drive::Sheprd(_) => return Err(crate::sheprd::Error::TerminalAgent.into()),
         },
         AgentMode::Chat => {
             let acp = chat::find_program().ok_or(Error::Chat(chat::Error::ProgramMissing))?;
@@ -794,6 +798,23 @@ fn launch_one(
                 Drive::Tmux(tmux) => {
                     let checkout = HerdrCore::create_worktree(repo, branch, base, until)?;
                     let terminal = tmux.start_chat_in_dir(
+                        &checkout,
+                        harness,
+                        &[],
+                        &label,
+                        None,
+                        &acp,
+                        &endpoint,
+                    )?;
+                    (
+                        terminal,
+                        checkout.to_string_lossy().into_owned(),
+                        Some(endpoint),
+                    )
+                }
+                Drive::Sheprd(sheprd) => {
+                    let checkout = HerdrCore::create_worktree(repo, branch, base, until)?;
+                    let terminal = sheprd.start_chat_in_dir(
                         &checkout,
                         harness,
                         &[],
@@ -883,6 +904,7 @@ fn deliver_turns_tracking_first(
             Drive::Herdr(herdr) => herdr.prompt(pane, prompt, wait_duration)?,
             Drive::HerdrCore(core) => core.prompt(pane, prompt, wait_duration.is_some(), until)?,
             Drive::Tmux(_) => return Err(crate::tmux::Error::NotChat(pane.to_owned()).into()),
+            Drive::Sheprd(_) => return Err(crate::sheprd::Error::NotChat(pane.to_owned()).into()),
         }
     }
     Ok(true)

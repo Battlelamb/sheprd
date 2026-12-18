@@ -8,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.Executors
 
 class TunnelVectorTests {
     @Serializable
@@ -109,6 +110,7 @@ class TunnelVectorTests {
         assertArrayEquals(hex(v.first), first)
         val (transport, hash) = initiator.finish(hex(v.answer))
         assertArrayEquals(hex(v.handshakeHash), hash)
+        assertThrows(Tunnel.Failure.Closed::class.java) { initiator.finish(hex(v.answer)) }
         replay(v.records, transport)
     }
 
@@ -144,6 +146,7 @@ class TunnelVectorTests {
             ephemeral = Tunnel.X25519KeyPair(hex(v.dialerEphemeral)),
         )
         assertThrows(Tunnel.Failure.Handshake::class.java) { initiator.finish(tampered) }
+        assertThrows(Tunnel.Failure.Closed::class.java) { initiator.finish(hex(v.answer)) }
 
         val (stranger, _) = Tunnel.Initiator.pairing(
             local = Tunnel.X25519KeyPair(hex(v.dialerStatic)),
@@ -154,6 +157,56 @@ class TunnelVectorTests {
             ephemeral = Tunnel.X25519KeyPair(hex(v.dialerEphemeral)),
         )
         assertThrows(Tunnel.Failure.Handshake::class.java) { stranger.finish(hex(v.answer)) }
+    }
+
+    private fun start(v: PairingVector, key: ByteArray = hex(v.listenerPublic)) = Tunnel.Initiator.pairing(
+        local = Tunnel.X25519KeyPair(hex(v.dialerStatic)),
+        listenerX25519 = key,
+        listenerFingerprint = hex(v.listenerFingerprint),
+        route = hex(v.route),
+        secret = hex(v.secret),
+        ephemeral = Tunnel.X25519KeyPair(hex(v.dialerEphemeral)),
+    ).first
+
+    @Test
+    fun answerLengthAndLowOrderPoints() {
+        val v = json.decodeFromString<PairingVector>(fixtureFile("pairing").readText())
+        val answer = hex(v.answer)
+        for (size in listOf(48, 50)) {
+            val initiator = start(v)
+            assertThrows(Tunnel.Failure.Malformed::class.java) { initiator.finish(answer.copyOf(size)) }
+            assertThrows(Tunnel.Failure.Closed::class.java) { initiator.finish(answer) }
+        }
+        val session = json.decodeFromString<SessionVector>(fixtureFile("session").readText())
+        for (point in listOf(ByteArray(32), ByteArray(32).also { it[0] = 1 })) {
+            val identity = hex(session.listenerIdentity).also { point.copyInto(it) }
+            assertThrows(Tunnel.Failure.Identity::class.java) { Tunnel.Identity.fromBytes(identity) }
+            assertThrows(Tunnel.Failure.Identity::class.java) { start(v, point) }
+            val initiator = start(v)
+            val bad = answer.copyOf().also { point.copyInto(it) }
+            assertThrows(Tunnel.Failure.Identity::class.java) { initiator.finish(bad) }
+            assertThrows(Tunnel.Failure.Closed::class.java) { initiator.finish(answer) }
+        }
+    }
+
+    @Test
+    fun concurrentFinishAndSealShareState() {
+        val v = json.decodeFromString<PairingVector>(fixtureFile("pairing").readText())
+        val initiator = start(v)
+        val answer = hex(v.answer)
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            val transports = List(16) {
+                pool.submit<Tunnel.Transport?> {
+                    try { initiator.finish(answer).first } catch (_: Tunnel.Failure.Closed) { null }
+                }
+            }.mapNotNull { it.get() }
+            val transport = transports.single()
+            val records = List(64) { pool.submit<ByteArray> { transport.seal(byteArrayOf(1)) } }
+            assertEquals(64, records.map { it.get().toList() }.toSet().size)
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test

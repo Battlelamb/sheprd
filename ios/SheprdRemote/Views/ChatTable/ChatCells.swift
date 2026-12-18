@@ -298,7 +298,7 @@ final class ChatQuoteCell: UITableViewCell, UIContextMenuInteractionDelegate {
 
 /// Turn prompt heading cell: vertical tint bar, optional picture/spoken labels,
 /// heading text, and optional prompts-only meta + chevron.
-final class ChatPromptCell: UITableViewCell {
+final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
     static let reuseID = "ChatPrompt"
 
     private let barLayer = makeStaticLayer()
@@ -317,7 +317,8 @@ final class ChatPromptCell: UITableViewCell {
     private var pictures = 0
     private var spoken = false
     private var hasMeta = false
-    private var hasWords = true
+    private(set) var promptToCopy: String?
+    private var hasWords: Bool { promptToCopy != nil }
     private var bottomPadding: CGFloat = 12
     private var style: ChatRowStyle?
 
@@ -364,6 +365,7 @@ final class ChatPromptCell: UITableViewCell {
         metaLabel.textColor = .secondaryLabel
         metaLabel.lineBreakMode = .byTruncatingTail
 
+        contentView.addInteraction(UIContextMenuInteraction(delegate: self))
         headingLabel.numberOfLines = 0
         headingLabel.lineBreakMode = .byWordWrapping
 
@@ -395,7 +397,8 @@ final class ChatPromptCell: UITableViewCell {
 
         let (words, pics) = PromptPictures.split(PastedEnvelope.unwrap(text))
         pictures = pics
-        hasWords = !words.isEmpty
+        // Keep the original words, including formatting syntax the heading renders.
+        promptToCopy = words.isEmpty ? nil : words
         hasMeta = promptsOnly && collapsedMeta != nil
 
         let scale = traitCollection.displayScale
@@ -412,8 +415,14 @@ final class ChatPromptCell: UITableViewCell {
             photoLabel.text = pics == 1 ? "Picture" : "\(pics) pictures"
         }
 
-        headingLabel.isHidden = words.isEmpty
-        if !words.isEmpty {
+        headingLabel.isHidden = !hasWords
+        headingLabel.accessibilityCustomActions = promptToCopy.map { text in
+            [UIAccessibilityCustomAction(name: "Copy prompt") { _ in
+                UIPasteboard.general.string = text
+                return true
+            }]
+        }
+        if hasWords {
             let attr = style.attributedPlainSized(words, textStyle: .title3, weight: .semibold, color: .label)
             if currentHeading !== attr {
                 currentHeading = attr
@@ -440,6 +449,20 @@ final class ChatPromptCell: UITableViewCell {
         }
 
         setNeedsLayout()
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let promptToCopy else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            UIMenu(children: [
+                UIAction(title: "Copy prompt", image: UIImage(systemName: "doc.on.doc")) { _ in
+                    UIPasteboard.general.string = promptToCopy
+                },
+            ])
+        }
     }
 
     override func layoutSubviews() {

@@ -5,15 +5,16 @@
 //! delegating frame encoding and decoding directly to `sheprd_chat_protocol`.
 
 use std::{
+    collections::BTreeMap,
     fmt,
     io::{Read, Write},
     str::FromStr,
 };
 
 use serde::{Deserialize, Serialize};
-pub use sheprd_backend::{ResumeCommand, TerminalId};
+pub use sheprd_backend::{Process, ResumeCommand, TerminalId};
 pub use sheprd_chat_protocol::{Agent, ClientKind, CommandId, EndpointId, thread::ThreadId};
-pub use sheprd_session::spaces::{Edit, Spaces};
+pub use sheprd_session::spaces::{Edit, Spaces, Workspace};
 
 use crate::{Error, Result, boot::BootId};
 
@@ -233,6 +234,7 @@ pub struct Welcome {
 /// Client-to-daemon Stream 0 frame envelope.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
+#[allow(clippy::large_enum_variant)]
 pub enum ClientFrame {
     Hello(Hello),
     Request(Request),
@@ -278,6 +280,8 @@ pub enum Op {
         boot_policy: BootPolicy,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        labels: BTreeMap<String, String>,
     },
     KillTerminal {
         id: TerminalId,
@@ -313,9 +317,20 @@ pub enum Op {
         prompt: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume_session_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        continue_from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        find_file: Option<String>,
     },
     WakeChat {
         thread_id: ThreadId,
+    },
+    RenameChat {
+        thread_id: ThreadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
     },
     ArchiveChat {
         thread_id: ThreadId,
@@ -469,6 +484,8 @@ pub struct TerminalRecord {
     pub workspace_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
     pub cwd: String,
     #[serde(default)]
     pub argv: Vec<String>,
@@ -478,6 +495,10 @@ pub struct TerminalRecord {
     pub rows: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreground: Option<Process>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reporter: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub osc7577: Option<ResumeCommand>,
     #[serde(default)]

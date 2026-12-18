@@ -23,6 +23,7 @@ type Inventory = Result<Vec<TerminalInfo>, super::Error>;
 #[derive(Default)]
 struct Listed {
     core: Option<Inventory>,
+    sheprd: Option<Inventory>,
     tmux: Option<Inventory>,
 }
 
@@ -72,11 +73,14 @@ impl Infos {
     pub(super) fn named(&self, id: &TerminalId) -> Option<&TerminalInfo> {
         self.get(id).or_else(|| {
             // Only old core saves can hold a name in place of an address.
-            if id.is_tmux() || id.is_rex() {
+            if id.is_tmux() || id.is_rex() || id.is_sheprd() {
                 return None;
             }
             self.known.values().find(|info| {
-                !info.id.is_tmux() && !info.id.is_rex() && info.name.as_deref() == Some(id.as_str())
+                !info.id.is_tmux()
+                    && !info.id.is_rex()
+                    && !info.id.is_sheprd()
+                    && info.name.as_deref() == Some(id.as_str())
             })
         })
     }
@@ -111,7 +115,7 @@ impl Infos {
     /// Only records whose labels can be read or modified through herdr-core.
     pub(super) fn core_terminals(&self) -> impl Iterator<Item = &TerminalInfo> {
         self.all()
-            .filter(|info| !info.id.is_tmux() && !info.id.is_rex())
+            .filter(|info| !info.id.is_tmux() && !info.id.is_rex() && !info.id.is_sheprd())
     }
 
     /// When the list known was asked for; none before the first.
@@ -231,7 +235,7 @@ impl Infos {
         let mut missing: HashSet<_> = self
             .known
             .keys()
-            .filter(|id| !id.is_tmux() && !id.is_rex())
+            .filter(|id| !id.is_tmux() && !id.is_rex() && !id.is_sheprd())
             .cloned()
             .collect();
         for info in list {
@@ -243,7 +247,8 @@ impl Infos {
             self.known.remove(id);
             changed = true;
         }
-        self.fresh.retain(|id| id.is_tmux() || id.is_rex());
+        self.fresh
+            .retain(|id| id.is_tmux() || id.is_rex() || id.is_sheprd());
         self.read = Some(asked);
         self.lists += 1;
         changed
@@ -300,6 +305,7 @@ impl Infos {
         &mut self,
         core: Option<Provider>,
         tmux: Option<Provider>,
+        sheprd: Option<Provider>,
         now: Instant,
     ) -> bool {
         let mut changed = false;
@@ -308,8 +314,23 @@ impl Infos {
             match pending.try_recv() {
                 Ok(listed) => {
                     let mut succeeded = false;
-                    for (tmux, result) in [(false, listed.core), (true, listed.tmux)] {
-                        if tmux {
+                    #[derive(Clone, Copy, PartialEq, Eq)]
+                    enum Bucket {
+                        Core,
+                        Tmux,
+                        Sheprd,
+                    }
+                    let belongs = |id: &TerminalId, bucket: Bucket| match bucket {
+                        Bucket::Core => !id.is_rex() && !id.is_tmux() && !id.is_sheprd(),
+                        Bucket::Tmux => id.is_tmux(),
+                        Bucket::Sheprd => id.is_sheprd(),
+                    };
+                    for (bucket, result) in [
+                        (Bucket::Core, listed.core),
+                        (Bucket::Tmux, listed.tmux),
+                        (Bucket::Sheprd, listed.sheprd),
+                    ] {
+                        if bucket == Bucket::Tmux {
                             if let Some(outcome) = result.as_ref() {
                                 let next = if outcome.is_ok() {
                                     TmuxState::Available
@@ -318,7 +339,9 @@ impl Infos {
                                 };
                                 changed |= self.set_tmux_state(next);
                             }
-                        } else if result.as_ref().is_some_and(Result::is_ok) {
+                        } else if bucket == Bucket::Core
+                            && result.as_ref().is_some_and(Result::is_ok)
+                        {
                             self.core_read = Some(asked);
                         }
                         match result {
@@ -327,7 +350,7 @@ impl Infos {
                                 let mut missing: HashSet<_> = self
                                     .known
                                     .keys()
-                                    .filter(|id| !id.is_rex() && id.is_tmux() == tmux)
+                                    .filter(|id| belongs(id, bucket))
                                     .cloned()
                                     .collect();
                                 for info in list {
@@ -339,7 +362,7 @@ impl Infos {
                                     self.known.remove(id);
                                     changed = true;
                                 }
-                                self.fresh.retain(|id| id.is_rex() || id.is_tmux() != tmux);
+                                self.fresh.retain(|id| !belongs(id, bucket));
                             }
                             Some(Err(error)) => tracing::debug!(%error, "Could not list terminals"),
                             None => {}
@@ -358,7 +381,7 @@ impl Infos {
         let due = self
             .last
             .is_none_or(|last| now.duration_since(last) >= EVERY);
-        if (core.is_some() || tmux.is_some()) && self.pending.is_none() && due {
+        if (core.is_some() || tmux.is_some() || sheprd.is_some()) && self.pending.is_none() && due {
             self.last = Some(now);
             let (send, receive) = sync_channel(1);
             // Where each tmux shell was last seen, so only one that moved is
@@ -374,6 +397,7 @@ impl Infos {
                 .spawn(move || {
                     let _ = send.send(Listed {
                         core: core.map(|b| b.terminals()),
+                        sheprd: sheprd.map(|b| b.terminals()),
                         tmux: tmux.map(|b| {
                             let listed = b.terminals();
                             if let Ok(list) = &listed {

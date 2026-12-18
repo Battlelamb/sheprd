@@ -3,6 +3,10 @@
 //! an owner chat or see host endpoints, commands, or credentials.
 
 mod acp;
+mod coordinator;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod coordinator_tests;
 mod credentials;
 mod model;
 mod proxy;
@@ -16,10 +20,14 @@ mod store;
 mod tests;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+pub use coordinator::{CoordinatorDetail, CoordinatorSummary, try_send_live_bot_prompt};
 use p256::ecdsa::VerifyingKey;
 #[cfg(any(feature = "server", test))]
 use p256::ecdsa::{Signature, signature::Verifier};
 use serde::{Deserialize, Serialize};
+use sheprd_bots::{
+    DreamConfig, ItemUpdate, LookAroundConfig, NewTrigger, NewWait, SuggestionState,
+};
 use std::{
     net::IpAddr,
     path::Path,
@@ -60,6 +68,8 @@ pub enum Error {
     Sandbox,
     #[error("Could not verify the host clock")]
     Clock,
+    #[error(transparent)]
+    Coordinator(#[from] sheprd_bots::Error),
 }
 
 type Result<T> = std::result::Result<T, Error>;
@@ -245,6 +255,10 @@ pub struct View {
     pub providers: Vec<ProviderStatus>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<AgentInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coordinators: Vec<CoordinatorSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator: Option<CoordinatorDetail>,
 }
 
 #[derive(Deserialize)]
@@ -288,6 +302,123 @@ pub enum Owner {
         #[serde(default)]
         bot: Option<Uuid>,
     },
+    CoordinatorList,
+    CoordinatorCreate {
+        name: String,
+        #[serde(default)]
+        slug: Option<String>,
+        #[serde(default)]
+        agent: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        observed_repos: Option<Vec<String>>,
+        #[serde(default)]
+        soul: Option<String>,
+    },
+    CoordinatorRead {
+        slug: String,
+    },
+    CoordinatorDelete {
+        slug: String,
+    },
+    CoordinatorUpdateConfig {
+        slug: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        agent: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        observed_repos: Option<Vec<String>>,
+        #[serde(default)]
+        paused: Option<bool>,
+        #[serde(default)]
+        dream: Option<DreamConfig>,
+        #[serde(default)]
+        look_around: Option<LookAroundConfig>,
+    },
+    CoordinatorSaveSoul {
+        slug: String,
+        content: String,
+    },
+    CoordinatorSaveMemory {
+        slug: String,
+        content: String,
+    },
+    CoordinatorUndoMemory {
+        slug: String,
+    },
+    CoordinatorForgetMemory {
+        slug: String,
+        query: String,
+    },
+    CoordinatorAnswerItem {
+        slug: String,
+        number: i64,
+        answer: String,
+        #[serde(default)]
+        expected_version: Option<i64>,
+        #[serde(default)]
+        expected_ask: Option<String>,
+    },
+    CoordinatorUpdateItem {
+        slug: String,
+        number: i64,
+        update: ItemUpdate,
+    },
+    CoordinatorSetSuggestion {
+        slug: String,
+        id: Uuid,
+        state: SuggestionState,
+    },
+    CoordinatorCreateTrigger {
+        slug: String,
+        trigger: NewTrigger,
+    },
+    CoordinatorToggleTrigger {
+        slug: String,
+        id: Uuid,
+        enabled: bool,
+    },
+    CoordinatorDeleteTrigger {
+        slug: String,
+        id: Uuid,
+    },
+    CoordinatorCreateWait {
+        slug: String,
+        wait: NewWait,
+    },
+    CoordinatorCancelWait {
+        slug: String,
+        id: Uuid,
+    },
+}
+
+impl Owner {
+    const fn is_coordinator(&self) -> bool {
+        matches!(
+            self,
+            Self::CoordinatorList
+                | Self::CoordinatorCreate { .. }
+                | Self::CoordinatorRead { .. }
+                | Self::CoordinatorDelete { .. }
+                | Self::CoordinatorUpdateConfig { .. }
+                | Self::CoordinatorSaveSoul { .. }
+                | Self::CoordinatorSaveMemory { .. }
+                | Self::CoordinatorUndoMemory { .. }
+                | Self::CoordinatorForgetMemory { .. }
+                | Self::CoordinatorAnswerItem { .. }
+                | Self::CoordinatorUpdateItem { .. }
+                | Self::CoordinatorSetSuggestion { .. }
+                | Self::CoordinatorCreateTrigger { .. }
+                | Self::CoordinatorToggleTrigger { .. }
+                | Self::CoordinatorDeleteTrigger { .. }
+                | Self::CoordinatorCreateWait { .. }
+                | Self::CoordinatorCancelWait { .. }
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -602,22 +733,51 @@ pub fn owner(dir: &Path, action: Owner) -> Result<View> {
 }
 
 fn owner_with(dir: &Path, action: Owner, creds: &credentials::Credentials) -> Result<View> {
-    let mut view = match action {
-        Owner::List => store::read(dir, |db, at| db.view(None, at))?,
-        Owner::Read { bot } => store::read(dir, |db, at| db.view(Some(Scope::Owner(bot)), at))?,
-        Owner::Chat { bot, request } => {
-            chat(dir, Scope::Owner(bot), request, |runtime, turns, q| {
-                model::answer(runtime, turns, q, creds)
-            })?
-        }
-        Owner::SetKey { provider, key, bot } => {
-            creds.set(provider, &key)?;
-            match bot {
-                Some(id) => store::read(dir, |db, at| db.view(Some(Scope::Owner(id)), at))?,
-                None => store::read(dir, |db, at| db.view(None, at))?,
+    owner_with_bots_root(dir, None, action, creds)
+}
+
+fn owner_with_bots_root(
+    dir: &Path,
+    bots_root: Option<&Path>,
+    action: Owner,
+    creds: &credentials::Credentials,
+) -> Result<View> {
+    let mut view = if action.is_coordinator() {
+        let root = match bots_root {
+            Some(path) => path.to_path_buf(),
+            None => coordinator::bots_root()?,
+        };
+        coordinator::handle(&root, action)?
+    } else {
+        match action {
+            Owner::List => {
+                let mut view = store::read(dir, |db, at| db.view(None, at))?;
+                let root = match bots_root {
+                    Some(path) => Ok(path.to_path_buf()),
+                    None => coordinator::bots_root(),
+                };
+                if let Ok(root) = root
+                    && let Ok(summaries) = coordinator::list_summaries(&root)
+                {
+                    view.coordinators = summaries;
+                }
+                view
             }
+            Owner::Read { bot } => store::read(dir, |db, at| db.view(Some(Scope::Owner(bot)), at))?,
+            Owner::Chat { bot, request } => {
+                chat(dir, Scope::Owner(bot), request, |runtime, turns, q| {
+                    model::answer(runtime, turns, q, creds)
+                })?
+            }
+            Owner::SetKey { provider, key, bot } => {
+                creds.set(provider, &key)?;
+                match bot {
+                    Some(id) => store::read(dir, |db, at| db.view(Some(Scope::Owner(id)), at))?,
+                    None => store::read(dir, |db, at| db.view(None, at))?,
+                }
+            }
+            change => store::write(dir, |db, at| db.change(change, at))?,
         }
-        change => store::write(dir, |db, at| db.change(change, at))?,
     };
     view.providers = creds.statuses();
     view.agents = acp::installed_agents();

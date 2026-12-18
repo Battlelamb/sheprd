@@ -51,6 +51,7 @@ fn a_brief_is_only_answered_once_written(cx: &mut gpui::TestAppContext) {
     cx.cx.update(|cx| {
         let response = serve(
             call(ChatOp::New {
+                no_push: false,
                 agent: Some("claude".into()),
                 pane: None,
                 prompt: Some("Fix the relay".into()),

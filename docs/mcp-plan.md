@@ -148,6 +148,7 @@ Acting (no change without the user's say where the CLI asks today):
 | --- | --- | --- |
 | `browser_open` | `browser open` | URL or absolute file; `placement` tab or beside |
 | `browser_navigate`, `browser_reload` | `browser navigate\|reload` | |
+| `chat_push` | `chat push [on\|off] --pane ID` | Give `pane` from `chat_status` and `enabled` as a boolean. Omit `enabled` to inspect `inbox.push_enabled`. Changes require desktop confirmation within one minute. |
 | `code_open` | `code open FILE[:LINE]` | read-only tab |
 | `notes_set` | `notes set` | the caller's checkout |
 | `memory_add`, `memory_pin`, `memory_forget` | `memory add\|pin\|forget` | refuses secrets as the CLI does; `memory_forget` has `destructiveHint` |

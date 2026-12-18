@@ -24,7 +24,7 @@ use crate::{
 use rows::{CHAT_COLUMNS, RawChatRow, RawTerminalRow, TERMINAL_COLUMNS};
 
 /// Current SQLite schema version recorded in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Maximum retained idempotency receipts in `command_receipts`.
 pub const MAX_COMMAND_RECEIPTS: usize = 2_048;
@@ -149,6 +149,11 @@ impl Store {
             }
             if tx_version < 1 {
                 tx.execute_batch(SCHEMA_V1)?;
+            }
+            if tx_version < 2 {
+                tx.execute_batch(
+                    "ALTER TABLE terminals ADD COLUMN labels_json TEXT NOT NULL DEFAULT '{}';",
+                )?;
             }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
@@ -326,6 +331,7 @@ impl Store {
     pub fn upsert_terminal(&self, record: &TerminalRecord) -> Result<()> {
         let argv_json = serde_json::to_string(&record.argv)?;
         let env_json = serde_json::to_string(&record.env)?;
+        let labels_json = serde_json::to_string(&record.labels)?;
         let osc7577_json = record
             .osc7577
             .as_ref()
@@ -335,8 +341,8 @@ impl Store {
             "INSERT INTO terminals (
                 id, workspace_id, label, cwd, argv_json, env_json, cols, rows, title,
                 osc7577_json, boot_policy, run_state, last_boot_id, holder_pid, exit_code,
-                updated_at, closed
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                updated_at, closed, labels_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
             ON CONFLICT(id) DO UPDATE SET
                 workspace_id = excluded.workspace_id,
                 label = excluded.label,
@@ -353,7 +359,8 @@ impl Store {
                 holder_pid = excluded.holder_pid,
                 exit_code = excluded.exit_code,
                 updated_at = excluded.updated_at,
-                closed = excluded.closed",
+                closed = excluded.closed,
+                labels_json = excluded.labels_json",
         )?;
         stmt.execute(params![
             record.id.as_str(),
@@ -373,6 +380,7 @@ impl Store {
             record.exit_code.map(i64::from),
             record.updated_at,
             i64::from(record.closed),
+            labels_json,
         ])?;
         Ok(())
     }

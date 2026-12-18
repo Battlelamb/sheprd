@@ -26,7 +26,7 @@ public final class RelayProxy: @unchecked Sendable {
     private let queue = DispatchQueue(label: "sheprd.relay.proxy")
     /// The connections carried now, at most `maxSessions`; touched on
     /// `queue` only.
-    private var connections: [ObjectIdentifier: NWConnection] = [:]
+    private var connections: [ObjectIdentifier: (NWConnection, Task<Void, Never>)] = [:]
     /// Set by `stop`, on `queue`: nothing is carried after.
     private var stopped = false
 
@@ -83,7 +83,10 @@ public final class RelayProxy: @unchecked Sendable {
         listener.cancel()
         queue.async {
             self.stopped = true
-            for connection in self.connections.values { connection.cancel() }
+            for (connection, task) in self.connections.values {
+                connection.cancel()
+                task.cancel()
+            }
         }
     }
 
@@ -101,63 +104,72 @@ public final class RelayProxy: @unchecked Sendable {
             return
         }
         let id = ObjectIdentifier(connection)
-        connections[id] = connection
         connection.start(queue: queue)
         let open = open
-        Task {
+        let task = Task {
             defer { queue.async { self.connections[id] = nil } }
             guard let session = try? await open() else {
                 connection.cancel()
                 return
             }
-            await Self.carry(connection, session)
+            await withTaskCancellationHandler {
+                await Self.carry(connection, session)
+            } onCancel: {
+                // The TCP reader may already have finished after local EOF.
+                Task { await session.abort() }
+            }
         }
+        connections[id] = (connection, task)
     }
 
-    /// Carries bytes both ways until either direction ends, then ends the
-    /// other. Cancelling a task does not wake a direction waiting on the
-    /// connection or the socket, so each is ended at its source: a
-    /// cancelled connection completes its pending receive, and a closed
-    /// session fails its pending one. Only then can both be awaited.
+    /// A clean EOF ends only that direction. On failure wake both pending
+    /// reads at their source, since task cancellation alone does not.
     private static func carry(_ connection: NWConnection, _ session: any RelayCarried) async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await upstream(connection, session) }
-            group.addTask { await downstream(session, connection) }
-            await group.next()
-            connection.cancel()
-            await session.close()
+        await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { try await upstream(connection, session) }
+            group.addTask { try await downstream(session, connection) }
+            do {
+                while try await group.next() != nil {}
+                await session.close()
+                connection.cancel()
+            } catch {
+                connection.forceCancel()
+                await session.abort()
+            }
         }
     }
 
     /// What the app writes goes to the computer.
-    private static func upstream(_ connection: NWConnection, _ session: any RelayCarried) async {
-        while let data = await receive(connection) {
-            if (try? await session.send(data)) == nil { return }
+    private static func upstream(_ connection: NWConnection, _ session: any RelayCarried) async throws {
+        while true {
+            let (data, complete) = try await receive(connection)
+            if let data, !data.isEmpty { try await session.send(data) }
+            if complete {
+                try await session.finishSending()
+                return
+            }
         }
     }
 
     /// What the computer sends goes to the app.
-    private static func downstream(_ session: any RelayCarried, _ connection: NWConnection) async {
-        while let data = try? await session.receive() {
-            let sent: Bool = await withCheckedContinuation { continuation in
-                connection.send(content: data, completion: .contentProcessed { error in
-                    continuation.resume(returning: error == nil)
+    private static func downstream(_ session: any RelayCarried, _ connection: NWConnection) async throws {
+        while true {
+            let data = try await session.receive()
+            let context: NWConnection.ContentContext = data == nil ? .finalMessage : .defaultMessage
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                connection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
                 })
             }
-            if !sent { return }
+            if data == nil { return }
         }
     }
 
-    private static func receive(_ connection: NWConnection) async -> Data? {
-        await withCheckedContinuation { continuation in
+    private static func receive(_ connection: NWConnection) async throws -> (Data?, Bool) {
+        try await withCheckedThrowingContinuation { continuation in
             connection.receive(minimumIncompleteLength: 1, maximumLength: Tunnel.Transport.maxData) { data, _, complete, error in
-                if let data, !data.isEmpty {
-                    continuation.resume(returning: data)
-                } else if complete || error != nil {
-                    continuation.resume(returning: nil)
-                } else {
-                    continuation.resume(returning: Data())
-                }
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume(returning: (data, complete)) }
             }
         }
     }
@@ -168,6 +180,8 @@ public final class RelayProxy: @unchecked Sendable {
 protocol RelayCarried: Sendable {
     func send(_ data: Data) async throws
     func receive() async throws -> Data?
+    func finishSending() async throws
+    func abort() async
     func close() async
 }
 

@@ -39,6 +39,7 @@ pub(crate) struct Brief {
     pub(crate) copy: Option<Copy>,
     /// The file holds a search to look for, not a brief.
     pub(crate) find: bool,
+    pub(crate) no_push: bool,
 }
 
 impl Brief {
@@ -75,6 +76,7 @@ impl Brief {
             parent: None,
             copy: None,
             find,
+            no_push: false,
         })
     }
 
@@ -133,6 +135,9 @@ impl Brief {
     pub(crate) fn option(&self) -> &'static str {
         if self.find {
             sheprd_chat_protocol::find::FILE_OPTION
+        } else if self.no_push {
+            // The host probes this exact option before copying a brief.
+            "--muted-brief-file"
         } else {
             FILE_OPTION
         }

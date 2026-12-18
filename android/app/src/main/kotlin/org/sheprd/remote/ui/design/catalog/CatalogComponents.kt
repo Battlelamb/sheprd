@@ -17,9 +17,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Home
@@ -94,7 +96,6 @@ import org.sheprd.remote.ui.design.CompactSwitch
 import org.sheprd.remote.ui.design.FloatingTab
 import org.sheprd.remote.ui.design.FloatingTabBar
 import org.sheprd.remote.ui.design.IconCircleButton
-import org.sheprd.remote.ui.design.InlineUnreadDot
 import org.sheprd.remote.ui.design.LibraryCard
 import org.sheprd.remote.ui.design.LibraryRow
 import org.sheprd.remote.ui.design.LibraryTile
@@ -157,7 +158,7 @@ internal fun StatusPage() {
             WorkingOrbit(color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    CatalogSection("Status rail · color, then Color Correction") {
+    CatalogSection("Unread rail · color, then Color Correction") {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xl), verticalAlignment = Alignment.CenterVertically) {
             statuses.forEach { StatusRail(it, Modifier.height(36.dp), differentiateWithoutColor = false) }
             StatusRail(Home.AgentStatus.WORKING, Modifier.height(36.dp), dashed = true, differentiateWithoutColor = false)
@@ -205,7 +206,6 @@ internal fun StatusPage() {
             UncommittedMark()
             RepositoryAvatar("sheprd")
             RepositoryAvatar("moonframe", size = Tokens.Size.agentIconLarge)
-            InlineUnreadDot()
         }
     }
 }
@@ -525,6 +525,8 @@ internal fun SurfacesPage() {
         }
     }
     CatalogSection("Toasts") {
+        Toast("Pulled main", ToastLead.Glyph(Icons.Rounded.AccountTree, Tokens.Status.idle.current), detail = "herdr-gpui", compact = true)
+        Toast("Copied to clipboard", ToastLead.Glyph(Icons.Rounded.Check, Tokens.Status.done.current), compact = true)
         Toast("studio is offline", ToastLead.Glyph(Icons.Rounded.WifiOff, Tokens.Tone.held.current), detail = "Last seen 4 min ago")
         Toast("Creating relay-fix", ToastLead.Progress, detail = "Git is checking out files · 3 s", progress = 0.4f)
         Toast("relay-fix is ready", ToastLead.Glyph(Icons.Rounded.CheckCircle, Tokens.Status.idle.current), actionLabel = "Open", onAction = {})

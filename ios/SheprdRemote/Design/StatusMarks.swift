@@ -54,6 +54,15 @@ extension Home.AgentStatus {
         }
     }
 
+    /// Presence means unread. Use the finished color when there is no active status.
+    func unreadRail(unread: Bool) -> Self? {
+        guard unread else { return nil }
+        switch self {
+        case .blocked, .working, .done: return self
+        case .idle, .unknown: return .done
+        }
+    }
+
     /// The shape used alongside or in place of color when Differentiate
     /// Without Color is enabled: none while idle or unknown.
     var railSymbol: String? {
@@ -136,25 +145,25 @@ private struct RailLine: Shape {
 /// slightly further for the glyph when Differentiate Without Color is on.
 private struct LeadingStatusRailModifier: ViewModifier {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
-    var status: Home.AgentStatus
+    var status: Home.AgentStatus?
     var dashed: Bool
-    var spoken: Bool
 
     func body(content: Content) -> some View {
         content.overlay(alignment: differentiateWithoutColor ? .topLeading : .leading) {
-            StatusRail(status: status, dashed: dashed)
-                .accessibilityHidden(!spoken)
-                .padding(.vertical, differentiateWithoutColor ? 4 : 2)
-                .offset(x: differentiateWithoutColor ? -16 : -11)
+            if let status {
+                StatusRail(status: status, dashed: dashed)
+                    .accessibilityLabel("Unread")
+                    .padding(.vertical, differentiateWithoutColor ? 4 : 2)
+                    .offset(x: differentiateWithoutColor ? -16 : -11)
+            }
         }
     }
 }
 
 extension View {
-    /// A `StatusRail` in this row's leading margin; not `spoken` in a row
-    /// whose `StatusLine` already says it.
-    func leadingStatusRail(status: Home.AgentStatus, dashed: Bool = false, spoken: Bool = true) -> some View {
-        modifier(LeadingStatusRailModifier(status: status, dashed: dashed, spoken: spoken))
+    /// The row announces its status separately from the unread marker.
+    func leadingStatusRail(status: Home.AgentStatus, unread: Bool, dashed: Bool = false) -> some View {
+        modifier(LeadingStatusRailModifier(status: status.unreadRail(unread: unread), dashed: dashed))
     }
 }
 

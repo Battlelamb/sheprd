@@ -8,6 +8,8 @@ pub enum TerminalBackend {
     Core,
     #[serde(rename = "tmux")]
     Tmux,
+    #[serde(rename = "sheprd")]
+    Sheprd,
 }
 
 impl TerminalBackend {
@@ -23,11 +25,17 @@ impl TerminalBackend {
     }
 
     pub fn owner(id: &crate::TerminalId) -> Self {
-        if id.is_tmux() { Self::Tmux } else { Self::Core }
+        if id.is_sheprd() {
+            Self::Sheprd
+        } else if id.is_tmux() {
+            Self::Tmux
+        } else {
+            Self::Core
+        }
     }
 
     pub fn parse(name: &str) -> Option<Self> {
-        [Self::Herdr, Self::Core, Self::Tmux]
+        [Self::Herdr, Self::Core, Self::Tmux, Self::Sheprd]
             .into_iter()
             .find(|choice| choice.name() == name)
     }
@@ -37,6 +45,7 @@ impl TerminalBackend {
             Self::Herdr => "herdr",
             Self::Core => "herdr-core",
             Self::Tmux => "tmux",
+            Self::Sheprd => "sheprd",
         }
     }
 }
@@ -55,9 +64,10 @@ impl WorktreeBackend {
     pub const HERDR: Self = Self::Terminal(TerminalBackend::Herdr);
     pub const CORE: Self = Self::Terminal(TerminalBackend::Core);
     pub const TMUX: Self = Self::Terminal(TerminalBackend::Tmux);
+    pub const SHEPRD: Self = Self::Terminal(TerminalBackend::Sheprd);
 
     pub fn parse(name: &str) -> Option<Self> {
-        [Self::HERDR, Self::CORE, Self::TMUX, Self::T3]
+        [Self::HERDR, Self::CORE, Self::TMUX, Self::SHEPRD, Self::T3]
             .into_iter()
             .find(|choice| choice.name() == name)
     }
@@ -75,6 +85,7 @@ impl WorktreeBackend {
             Self::HERDR => "Herdr 1",
             Self::CORE => "Herdr 2",
             Self::TMUX => "tmux",
+            Self::SHEPRD => "Sheprd",
             Self::T3 => "T3 Code",
         }
     }

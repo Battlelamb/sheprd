@@ -10,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod local_socket;
+
 fn owner(pane: &str) -> OwnerKey {
     OwnerKey {
         daemon: Some("/tmp/herdr.sock".into()),
@@ -486,75 +488,54 @@ fn local_sessions_with_different_daemons_share_lock_scope(cx: &mut gpui::TestApp
         ..Default::default()
     };
 
-    let (ep_a, ep_b, ep_core) = cx.update(|cx| {
-        (
-            super::endpoint_for(&caller_a, cx),
-            super::endpoint_for(&caller_b, cx),
-            super::endpoint_for(&caller_core, cx),
-        )
-    });
-    assert_eq!(ep_a, "local");
-    assert_eq!(ep_b, "local");
-    assert_eq!(ep_core, "local");
-
-    let mut table = LockTable::default();
-    let now = Instant::now();
-    let owner_a = OwnerKey::from_caller(&caller_a).unwrap();
-    let owner_b = OwnerKey::from_caller(&caller_b).unwrap();
-    let owner_core = OwnerKey::from_caller(&caller_core).unwrap();
-    assert_ne!(owner_a, owner_b);
-
-    assert!(matches!(
-        table.try_claim(
-            ClaimRequest {
-                endpoint: ep_a,
-                owner: owner_a.clone(),
-                owner_meta: meta("Session A", "working"),
-                paths: vec![path("/repo/shared.rs")],
-                provenance: LockProvenance::Hook,
-                reason: None,
-                ttl: Duration::from_secs(60),
-                waiter_sequence: None,
-            },
-            now,
-        ),
-        ClaimOutcome::Granted(_)
-    ));
-
-    // Second local Herdr session and local herdr-core terminal must both conflict.
-    for (ep, owner_key) in [(ep_b.clone(), owner_b.clone()), (ep_core, owner_core)] {
+    use crate::control::{
+        protocol::{
+            ErrorCode, Response,
+            locks::{LockOp, Reply},
+        },
+        server, socket,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shared.rs");
+    let address = socket::test_address();
+    let listener = socket::Server::bind(&address.path).unwrap();
+    let mut state = server::State::default();
+    let mut claim = |caller| {
+        let op = LockOp::Claim {
+            paths: vec![path.display().to_string()],
+            wait_seconds: 0,
+            provenance: LockProvenance::Hook,
+            reason: None,
+        };
+        local_socket::dispatch(cx, &listener, &mut state, caller, op)
+            .join()
+            .unwrap()
+    };
+    assert!(
+        matches!(claim(caller_a.clone()), Response::Lock { reply: Reply::Claimed { locks, .. } } if locks[0].endpoint == "local")
+    );
+    for caller in [caller_b.clone(), caller_core] {
         assert!(matches!(
-            table.try_claim(
-                ClaimRequest {
-                    endpoint: ep,
-                    owner: owner_key,
-                    owner_meta: meta("Other", "working"),
-                    paths: vec![path("/repo/shared.rs")],
-                    provenance: LockProvenance::Hook,
-                    reason: None,
-                    ttl: Duration::from_secs(60),
-                    waiter_sequence: None,
-                },
-                now,
-            ),
-            ClaimOutcome::Conflict { .. }
+            claim(caller),
+            Response::Error {
+                code: ErrorCode::Busy,
+                ..
+            }
         ));
     }
 
-    // Unlock ownership checks must compare the full OwnerKey including daemon,
-    // so Session B's matching `w_1:p1` still requires confirmation.
-    let shared = [path("/repo/shared.rs")];
-    let (matches_a, owns_a) = table.matching_for_unlock("local", Some(&owner_a), &shared, now);
-    assert_eq!(matches_a.len(), 1);
-    assert!(owns_a, "owning session must be recognized as full owner");
-
-    let (matches_b, owns_b) = table.matching_for_unlock("local", Some(&owner_b), &shared, now);
-    assert_eq!(matches_b.len(), 1);
-    assert!(
-        !owns_b,
-        "other local daemon with same pane_id must not bypass unlock confirmation"
-    );
-    let _ = ep_b;
+    // Matching pane IDs on different daemons must not bypass unlock confirmation.
+    let shared = [canonicalize_for_lock(&path).unwrap()];
+    cx.update(|cx| {
+        let table = cx.default_global::<LockTable>();
+        for (caller, expected) in [(caller_a, true), (caller_b, false)] {
+            let owner = OwnerKey::from_caller(&caller).unwrap();
+            let (locks, owns) =
+                table.matching_for_unlock("local", Some(&owner), &shared, Instant::now());
+            assert_eq!(locks.len(), 1);
+            assert_eq!(owns, expected);
+        }
+    });
 }
 
 #[test]

@@ -26,3 +26,9 @@ fn a_brief_flag_without_its_value_or_an_unknown_writer_is_refused() {
         Err(Error::UnknownAgent("eliza".to_owned()))
     );
 }
+
+#[test]
+fn push_mute_is_opt_in_at_launch() {
+    assert!(!run(&["claude", "--brief-file", "file"]).muted_brief);
+    assert!(run(&["claude", "--muted-brief-file", "file"]).muted_brief);
+}

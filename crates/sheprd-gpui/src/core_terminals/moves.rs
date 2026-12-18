@@ -74,6 +74,7 @@ impl SheprdWindow {
                 place: fl!("pane-menu-new-workspace"),
             });
         }
+        let moving_sheprd = terminal.is_sheprd();
         moves.extend(
             store
                 .in_workspace(&scope, &workspace)
@@ -83,6 +84,10 @@ impl SheprdWindow {
                         &other.location,
                         Some(Location::CoreTerminal { panes, observe: false, .. })
                             if panes.count() < super::panes::MAX_PANES
+                                && panes
+                                    .terminals()
+                                    .into_iter()
+                                    .all(|pane| pane.is_sheprd() == moving_sheprd)
                     )
                 })
                 .map(|other| Move {

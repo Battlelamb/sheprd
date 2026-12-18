@@ -44,17 +44,27 @@ Herdr 2 reports an agent's session through Sheprd's session reporter for that ag
 
 A workspace Sheprd keeps for Herdr 2 or tmux, with no Herdr workspace behind it, teleports the same way, on this computer or on an SSH host or cloud device. Work lands in such a workspace on a host where new workspaces use Herdr 2 or tmux (that setting is on, or Herdr is not installed there): Sheprd adds the worktree with Git under `~/.herdr/worktrees/<repository>/<branch>`, where Herdr would, and opens every tab in Herdr 2 or tmux. A tab of more than 16 panes cannot open there, and the review says so.
 
-Ignored files such as `.env` and build output stay behind, and so do submodule contents, environment variables, shell history, background jobs, and unsaved editor buffers.
+Ignored files stay behind unless you select them during review. Submodule contents, environment variables, shell history, background jobs, and unsaved editor buffers stay behind.
 
 Teleport works on the local session, saved SSH hosts, and Coder, Daytona, and Railway cloud devices, in either direction. It does not create a cloud machine or install Herdr.
 
 ### Steps
 
-1. **Choose a host.** Every other enabled host is listed, connected or not. Sheprd then finds where the worktree goes there: a checkout it once left, else the repository if it is open there, matched by Git remote. Otherwise it opens a checkout at the same place under the home directory (`~/code/app`), clones from `origin`, or, when that host cannot reach `origin`, copies the repository from this machine.
+1. **Choose a host.** Every other enabled host is listed, connected or not. Sheprd then finds where the worktree goes there: a checkout it once left, else the repository if it is open there, matched by Git remote. If several open projects match, choose one by its Git directory. If none match, it opens a checkout at the same place under the home directory (`~/code/app`), clones from `origin`, or, when that host cannot reach `origin`, copies the repository from this machine.
 2. **Review.** The dialog lists the branch, unpushed commits, changed and untracked files, and what each pane becomes. The destination's branch must be absent or behind this one, and not checked out there.
 3. **Teleport.** Closing the dialog does not stop a move in progress; its result arrives as a flash, and success switches to the new workspace on the destination.
 
-From the command line, `sheprd teleport --to HOST` opens the dialog for your linked worktree, reviewing that host. You confirm in the app.
+From the command line, `sheprd teleport --to HOST` opens the dialog for your linked worktree, reviewing that host. Click the confirmation button in the app or press F6 followed by Enter.
+
+### Bring local configuration
+
+In **Review**, click **Choose ignored files to copy…** and tick individual files such as `.env` or `config/master.key`. The list starts unchecked. Check the destination before sharing secrets. **Change host** clears the selection. When the project needs cloning or copying, **Add project and teleport** does both in one move.
+
+With the keyboard, use ↑ or ↓ to highlight **Choose ignored files to copy…** and press Space to scan. Use the arrows to move between files and Space to check or uncheck each one. Press F6 to focus the confirmation button, then Enter to start the move. Backspace returns to the host list and clears your choices.
+
+The optional picker needs Python 3 on both hosts. It lists up to 64 regular files, up to 1 MiB each and 8 MiB selected in total. Whole ignored directories such as `node_modules/`, symlinks, hard links, and the root `.envrc` are excluded.
+
+Selected files are copied privately into the destination worktree before programs restart. They must still be ignored on both hosts. Existing files are never replaced, including when teleporting back. Leave those files unchecked. If a copy fails, the source keeps running, but the destination worktree may already exist.
 
 ### Agent sessions
 

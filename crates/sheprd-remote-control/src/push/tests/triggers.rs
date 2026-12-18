@@ -400,3 +400,28 @@ fn inbox_defer_skips_routine_finish_but_not_questions() {
     };
     assert!(decide(&CHAT, &before, &question, Privacy::Generic).is_some());
 }
+
+#[test]
+fn push_mute_suppresses_turns_and_questions_but_keeps_clears() {
+    let mut before = transcript_with_answer("done");
+    before.inbox = Some(sheprd_chat_protocol::inbox::State {
+        push_enabled: Some(false),
+        ..Default::default()
+    });
+    let ask = permission(4, "Allow?");
+    let question = Change::PermissionAsked {
+        permission: ask.clone(),
+    };
+    for change in [question, turn(TurnEnd::Done)] {
+        assert!(decide(&CHAT, &before, &change, Privacy::Excerpt).is_none());
+    }
+    let resolved = Change::PermissionResolved { id: ask.id };
+    before.permissions = vec![ask];
+    assert!(
+        decide(&CHAT, &before, &resolved, Privacy::Generic)
+            .unwrap()
+            .clear
+    );
+    before.inbox.as_mut().unwrap().push_enabled = Some(true);
+    assert!(decide(&CHAT, &before, &turn(TurnEnd::Done), Privacy::Generic).is_some());
+}

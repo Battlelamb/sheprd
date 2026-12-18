@@ -1,7 +1,10 @@
 package org.sheprd.remote.ui.design
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,8 +12,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -23,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -41,9 +49,11 @@ sealed interface ToastLead {
 }
 
 /**
- * A capsule above the navigation that reports a state or a step: its lead,
- * a title, an optional detail (such as "Cloning · 3 s"), and at most one
- * action. Work that lasts over a second shows its step and elapsed time here.
+ * A capsule above the navigation that reports a state or a step: its lead
+ * inside a soft tinted well, a title, an optional detail (such as "Cloning · 3 s"),
+ * and at most one action. Set [compact] for brief confirmations (such as
+ * "Pulled main" or "Copied") so the capsule hugs its content instead of
+ * spanning the width.
  */
 @Composable
 fun Toast(
@@ -55,6 +65,8 @@ fun Toast(
     detailMaxLines: Int = 1,
     /** How far the work is, 0 to 1: a thin bar under the detail. */
     progress: Float? = null,
+    /** Hugs its content width for brief confirmations instead of filling the row. */
+    compact: Boolean = false,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
@@ -63,15 +75,46 @@ fun Toast(
         Row(
             modifier = Modifier
                 .sizeIn(minHeight = Tokens.Size.tapTargetAndroid)
-                .padding(start = Tokens.Space.xl, end = if (actionLabel != null) Tokens.Space.xs else Tokens.Space.xl, top = Tokens.Space.s, bottom = Tokens.Space.s),
+                .padding(
+                    start = Tokens.Space.m,
+                    end = if (actionLabel != null) Tokens.Space.xs else Tokens.Space.xl,
+                    top = Tokens.Space.s,
+                    bottom = Tokens.Space.s,
+                ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) Tokens.Space.m else Tokens.Space.l),
         ) {
             when (lead) {
-                is ToastLead.Glyph -> Icon(lead.icon, contentDescription = null, tint = lead.tone, modifier = Modifier.size(Tokens.Icon.md))
-                ToastLead.Progress -> CircularProgressIndicator(Modifier.size(Tokens.Icon.md), strokeWidth = 2.dp)
+                is ToastLead.Glyph -> Box(
+                    modifier = Modifier
+                        .size(Tokens.Size.agentIconMedium)
+                        .clip(CircleShape)
+                        .background(lead.tone.copy(alpha = Tokens.Opacity.tint)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(lead.icon, contentDescription = null, tint = lead.tone, modifier = Modifier.size(Tokens.Icon.sm))
+                }
+                ToastLead.Progress -> Box(
+                    modifier = Modifier
+                        .size(Tokens.Size.agentIconMedium)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = Tokens.Opacity.tint)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (rememberReduceMotion()) {
+                        CircularProgressIndicator(
+                            progress = { (progress ?: 0.72f).coerceIn(0.18f, 1f) },
+                            modifier = Modifier.size(Tokens.Icon.sm),
+                            strokeWidth = 2.dp,
+                            trackColor = Color.Transparent,
+                        )
+                    } else {
+                        CircularProgressIndicator(Modifier.size(Tokens.Icon.sm), strokeWidth = 2.dp)
+                    }
+                }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            val textModifier = if (compact) Modifier.widthIn(max = 260.dp) else Modifier.weight(1f)
+            Column(textModifier, verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (detail != null) {
                     Text(
@@ -98,13 +141,14 @@ fun Toast(
     }
     // A capsule at one line; a wrapped detail keeps the same corners.
     val shape = RoundedCornerShape(Tokens.Size.tapTargetAndroid / 2 + Tokens.Space.s)
+    val border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     val surfaceModifier = modifier
-        .fillMaxWidth()
+        .then(if (compact) Modifier else Modifier.fillMaxWidth())
         .semantics { liveRegion = LiveRegionMode.Polite }
     if (onClick != null) {
-        Surface(onClick = onClick, modifier = surfaceModifier, shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 3.dp) { content() }
+        Surface(onClick = onClick, modifier = surfaceModifier, shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh, border = border, shadowElevation = 3.dp) { content() }
     } else {
-        Surface(modifier = surfaceModifier, shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 3.dp) { content() }
+        Surface(modifier = surfaceModifier, shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh, border = border, shadowElevation = 3.dp) { content() }
     }
 }
 
@@ -113,6 +157,8 @@ fun Toast(
 private fun ToastPreview() {
     SheprdTheme {
         Column(Modifier.padding(Tokens.Space.xl), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+            Toast("Pulled main", ToastLead.Glyph(Icons.Rounded.AccountTree, Tokens.Status.idle.current), detail = "herdr-gpui", compact = true)
+            Toast("Copied to clipboard", ToastLead.Glyph(Icons.Rounded.Check, Tokens.Status.done.current), compact = true)
             Toast("studio is offline", ToastLead.Glyph(Icons.Rounded.WifiOff, Tokens.Tone.held.current), detail = "Last seen 4 min ago")
             Toast("Creating relay-fix", ToastLead.Progress, detail = "Git is checking out files · 3 s", progress = 0.4f)
             Toast("relay-fix is ready", ToastLead.Glyph(Icons.Rounded.CheckCircle, Tokens.Status.idle.current), actionLabel = "Open", onAction = {})

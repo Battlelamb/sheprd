@@ -265,3 +265,69 @@ fn a_setup_script_for_a_creation_the_user_left_runs_behind_them(cx: &mut gpui::T
         })
     });
 }
+
+/// Finishing the archive-script check without finding one changes the line's
+/// text in place instead of removing it, so the centered delete modal never
+/// jumps or resizes.
+#[gpui::test]
+fn delete_dialog_keeps_its_size_when_no_archive_script_is_found(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    cx.simulate_resize(gpui::size(gpui::px(800.), gpui::px(600.)));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.status = crate::state::ConnectionStatus::Connected;
+            view.open_workspace_menu("w1", Default::default(), window, cx);
+            view.menu.page = Some(crate::menu::Page::Dialog(WorkspaceAction::DeleteWorktree));
+            view.menu.deletion = Some(Deletion::new(Some("list".into()), false));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let pending_panel = cx.debug_bounds("menu-panel").unwrap();
+    assert!(cx.debug_bounds("dialog-archive-script").is_some());
+
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.menu.deletion = Some(Deletion {
+                path: Some(dir.path().to_str().unwrap().into()),
+                root: Some("/repo".into()),
+                archive: ArchiveCheck::Reading,
+                ..Deletion::new(None, false)
+            });
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let checking_panel = cx.debug_bounds("menu-panel").unwrap();
+    assert!(cx.debug_bounds("dialog-archive-script").is_some());
+    assert_eq!(checking_panel, pending_panel);
+
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.menu.deletion.as_mut().unwrap().archive = ArchiveCheck::Unread;
+            view.read_archive_script(cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let settled_panel = cx.debug_bounds("menu-panel").unwrap();
+    assert!(cx.debug_bounds("dialog-archive-script").is_some());
+    assert_eq!(settled_panel, checking_panel);
+    assert!(cx.update(|_, cx| view.read(cx).menu.deletion.as_ref().unwrap().ready()));
+
+    // A worktree.toml with only another script still settles to the same line.
+    crate::worktree_scripts::tests::write_scripts(dir.path(), "[scripts]\nsetup = \"npm ci\"\n");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.menu.deletion.as_mut().unwrap().archive = ArchiveCheck::Unread;
+            view.read_archive_script(cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("dialog-archive-script").is_some());
+    assert_eq!(cx.debug_bounds("menu-panel").unwrap(), checking_panel);
+}

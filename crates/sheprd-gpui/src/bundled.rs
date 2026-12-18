@@ -8,6 +8,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// File name of the bundled `sheprd-acp` binary on this platform.
+pub(crate) const SHEPRD_ACP: &str = if cfg!(windows) {
+    "sheprd-acp.exe"
+} else {
+    "sheprd-acp"
+};
+
 /// `program`, a file name with the platform's extension, beside this app's
 /// executable or on `PATH` (searched first for herdr-core).
 /// Blocking: run it off the UI thread.

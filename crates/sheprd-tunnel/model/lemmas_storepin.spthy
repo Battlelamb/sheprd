@@ -1,0 +1,98 @@
+/*
+ * Sessions and pairing together, where a pairing leaves a pin that later
+ * sessions use. Included by tunnel_v2.spthy with -D=STOREPIN, which needs
+ * -D=SESSION and -D=PAIRING.
+ *
+ * Every [reuse] lemma is hidden from the lemmas here, so they stand on
+ * their own. The session ones are about a pinned dialer whose keys the
+ * model generated; with STOREPIN a pin can hold keys the adversary chose,
+ * for which they are false as written, and a lemma proven from a false one
+ * is worth nothing. The others are hidden because they have not been proven
+ * in this configuration. Do not prove the lemmas of lemmas_session.spthy
+ * with STOREPIN.
+ */
+
+// A listener holds the authentic pin (pkI, ekI) of an honest device. Is
+// every session it establishes under the X25519 key pkI that device's, when
+// X25519 is broken? The pin the session used may carry another ML-KEM key
+// (ekP), left by a pairing in which the adversary presented pkI.
+lemma storepin_session_under_pinned_x25519_key_pq
+  [ hide_lemma=listener_established_once
+  , hide_lemma=session_kci_dialer_keys_stolen_pq
+  , hide_lemma=session_kci_dialer_keys_stolen_cl
+  , hide_lemma=session_kci_listener_keys_stolen_pq
+  , hide_lemma=session_kci_listener_keys_stolen_cl
+  , hide_lemma=pairing_listener_auth_by_secret_both
+  , hide_lemma=pairing_dialer_auth_by_secret_both
+  , heuristic={pq} ]:
+  "All route purpose pkI ekI ekP pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3
+       #i #a #p.
+      ListenerEstablished(<'session', route, purpose, pkI, ekP, pkR, ekR>,
+                          hash, kd, kl) @ i
+    & ListenerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & Registered(pkI, ekI) @ a
+    & Pinned(pkR, pkI, ekI) @ p
+    & MLKEMSound()
+    & not (Ex #r. RevealStaticKEM(ekI) @ r & #r < #i)
+    & not (Ex #r. RevealEncaps(K3) @ r & #r < #i)
+    & not (Ex #r. RevealSessionKeys(hash) @ r & #r < #i)
+    ==> Ex #j. DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>,
+                          hash, kd, kl) @ j
+             & #j < #i"
+
+// The first half of how it fails, on its own: the adversary (X25519 broken,
+// a pairing secret of the listener known to it, nothing else stolen) pairs
+// under the honest device's X25519 key with an ML-KEM key of its own. The
+// listener then holds two pins for that X25519 key. The honest device never
+// dials.
+lemma storepin_adversary_adds_pin_under_pinned_x25519_key_pq
+  [ hide_lemma=listener_established_once
+  , hide_lemma=session_kci_dialer_keys_stolen_pq
+  , hide_lemma=session_kci_dialer_keys_stolen_cl
+  , hide_lemma=session_kci_listener_keys_stolen_pq
+  , hide_lemma=session_kci_listener_keys_stolen_cl
+  , hide_lemma=pairing_listener_auth_by_secret_both
+  , hide_lemma=pairing_dialer_auth_by_secret_both
+  , heuristic={pq} ]:
+  exists-trace
+  "Ex pkI ekI ekP pkR #a #p #s.
+      Registered(pkI, ekI) @ a
+    & Pinned(pkR, pkI, ekI) @ p
+    & PinAdded(pkR, pkI, ekP) @ s & not (ekP = ekI)
+    & not (Ex m x y #d. DialerStart(m, x, y) @ d)
+    & MLKEMSound()
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// All of how it fails: after pairing as above, the adversary holds a
+// session under that X25519 key, using the pin it added. The formula is the
+// negation of storepin_session_under_pinned_x25519_key_pq with more
+// conjuncts, so a trace for it is a counterexample to that lemma.
+lemma storepin_adversary_pairs_under_pinned_x25519_key_pq
+  [ hide_lemma=listener_established_once
+  , hide_lemma=session_kci_dialer_keys_stolen_pq
+  , hide_lemma=session_kci_dialer_keys_stolen_cl
+  , hide_lemma=session_kci_listener_keys_stolen_pq
+  , hide_lemma=session_kci_listener_keys_stolen_cl
+  , hide_lemma=pairing_listener_auth_by_secret_both
+  , hide_lemma=pairing_dialer_auth_by_secret_both
+  , heuristic={pq} ]:
+  exists-trace
+  "Ex route purpose pkI ekI ekP pkR ekR hash kd kl #i #a #p #s.
+      ListenerEstablished(<'session', route, purpose, pkI, ekP, pkR, ekR>,
+                          hash, kd, kl) @ i
+    & Registered(pkI, ekI) @ a
+    & Pinned(pkR, pkI, ekI) @ p
+    & PinAdded(pkR, pkI, ekP) @ s & not (ekP = ekI)
+    & not (Ex m x y #d. DialerStart(m, x, y) @ d)
+    & MLKEMSound()
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"

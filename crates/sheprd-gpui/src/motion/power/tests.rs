@@ -294,3 +294,42 @@ fn linux_power_profiles_variant_parsing_and_live_sysfs_smoke() {
 fn the_power_reads() {
     let _ = macos::read();
 }
+
+#[gpui::test]
+fn the_reason_names_what_stills_motion(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        assert_eq!(still_reason(cx), None, "nothing read yet");
+        set_policy(StillMotion::Auto, cx);
+        set_system(false, cx);
+        set_power(Power::default(), cx);
+        assert_eq!(still_reason(cx), None, "plugged in");
+
+        set_power(
+            Power {
+                on_battery: false,
+                low_power: true,
+            },
+            cx,
+        );
+        assert_eq!(still_reason(cx), Some(Still::LowPower));
+
+        set_power(
+            Power {
+                on_battery: true,
+                low_power: false,
+            },
+            cx,
+        );
+        assert_eq!(still_reason(cx), Some(Still::Battery));
+
+        set_policy(StillMotion::Always, cx);
+        assert_eq!(still_reason(cx), Some(Still::Always));
+
+        set_system(true, cx);
+        assert_eq!(still_reason(cx), Some(Still::System), "the system first");
+
+        set_system(false, cx);
+        set_policy(StillMotion::Never, cx);
+        assert_eq!(still_reason(cx), None, "never for power");
+    });
+}

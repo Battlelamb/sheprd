@@ -11,6 +11,7 @@ import org.sheprd.model.InboxAction
 @Composable
 internal fun InboxSelectionBar(
     snooze: Int, settle: Int, read: Int, wake: Int, reopen: Boolean,
+    mute: Int = 0, unmute: Int = 0,
     perform: (InboxAction) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -25,6 +26,10 @@ internal fun InboxSelectionBar(
         Box {
             TextButton(onClick = { menu = true }) { Text("More") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (mute > 0) DropdownMenuItem(text = { Text("Mute push notifications ($mute)") },
+                    onClick = { menu = false; perform(InboxAction.MUTE_PUSH) })
+                if (unmute > 0) DropdownMenuItem(text = { Text("Unmute push notifications ($unmute)") },
+                    onClick = { menu = false; perform(InboxAction.UNMUTE_PUSH) })
                 listOf("Mark unread" to InboxAction.UNREAD, "Favorite" to InboxAction.FAVORITE,
                     "Unfavorite" to InboxAction.UNFAVORITE).forEach { (title, action) ->
                     DropdownMenuItem(text = { Text(title) }, onClick = { menu = false; perform(action) })

@@ -6,9 +6,10 @@
 //! its outcome as a flash, because stopping halfway would strand work.
 
 use super::text;
-use unclaimed::Unclaimed;
+mod files;
+mod keys;
+mod projects;
 mod recovery;
-
 mod unclaimed;
 use crate::teleport::{
     error::{Error, Step},
@@ -26,6 +27,7 @@ use crate::{
     progress::{self, Progress},
     window::Flash,
 };
+use files::Scan;
 use gpui::{prelude::*, *};
 use sheprd_backend::TerminalBackend;
 use sheprd_session::Keeper;
@@ -37,8 +39,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use unclaimed::Unclaimed;
 
 enum Event {
+    Projects(Vec<Candidate>),
+    Scanned(Result<crate::teleport::ignored::Files, Error>),
     Reviewed(Result<Box<(Candidate, Review)>, Error>),
     Step(Step),
     Moved(Result<Outcome, Error>),
@@ -46,6 +51,7 @@ enum Event {
 
 enum Stage {
     Choosing,
+    Projects(Vec<Candidate>),
     Reviewing(Place),
     Ready(Candidate, Box<Review>),
     Moving(Candidate, Option<Step>),
@@ -92,9 +98,13 @@ pub(crate) struct Teleport {
     /// Every host the worktree could go to, listed without probing any.
     hosts: Vec<HostRepositories>,
     stage: Stage,
-    /// The highlighted host. Nothing is chosen for the user: a move to the
+    scan: Scan,
+    from_command: bool,
+    /// The highlighted host, project, scan link or file. Nothing is chosen for the user: a move to the
     /// wrong machine is costly, so the list starts without a selection.
     selected: Option<usize>,
+    scroll: ScrollHandle,
+    file_scroll: ScrollHandle,
     cancelled: Arc<AtomicBool>,
     events: mpsc::Receiver<Event>,
     /// The app's Herdr 2 tabs moving with the workspace, and the panes
@@ -135,9 +145,10 @@ impl Teleport {
     #[cfg(any(windows, test))]
     pub(crate) fn progress(&self) -> Option<Progress> {
         match &self.stage {
+            Stage::Ready(..) if matches!(self.scan, Scan::Pending) => Some(Progress::Busy),
             Stage::Reviewing(_) => Some(Progress::Busy),
             Stage::Moving(_, step) => Some(Progress::Working(step.map_or(0., Step::progress))),
-            Stage::Choosing | Stage::Ready(..) | Stage::Failed(_) => None,
+            Stage::Choosing | Stage::Projects(_) | Stage::Ready(..) | Stage::Failed(_) => None,
         }
     }
 
@@ -150,7 +161,11 @@ impl Teleport {
             label,
             hosts,
             stage: Stage::Choosing,
+            scan: Scan::Idle,
+            from_command: false,
             selected: None,
+            scroll: ScrollHandle::new(),
+            file_scroll: ScrollHandle::new(),
             cancelled: Arc::new(AtomicBool::new(false)),
             events,
             closing: Vec::new(),
@@ -232,6 +247,16 @@ impl Teleport {
             .any(|host| host.place.endpoint_id == endpoint_id)
     }
 
+    pub(crate) fn review_from_command(&mut self, endpoint_id: &str) {
+        self.from_command = true;
+        self.review_host(endpoint_id);
+    }
+
+    fn needs_focus(&self) -> bool {
+        matches!(self.stage, Stage::Ready(..))
+            && (self.from_command || self.selected.is_some() || self.includes_files())
+    }
+
     /// Choose the host `endpoint_id` and start its review at once.
     pub(crate) fn review_host(&mut self, endpoint_id: &str) {
         self.selected = self
@@ -239,29 +264,6 @@ impl Teleport {
             .iter()
             .position(|host| host.place.endpoint_id == endpoint_id);
         self.review();
-    }
-
-    fn review(&mut self) {
-        let Stage::Choosing = &self.stage else {
-            return;
-        };
-        let Some(host) = self
-            .selected
-            .and_then(|index| self.hosts.get(index))
-            .cloned()
-        else {
-            return;
-        };
-        let source = self.source.clone();
-        let place = host.place.clone();
-        self.restart(move |sender, cancelled| {
-            let reviewed = job::resolve(&source, &host, cancelled).and_then(|candidate| {
-                let review = job::review(&source, &candidate, cancelled)?;
-                Ok(Box::new((candidate, review)))
-            });
-            let _ = sender.send(Event::Reviewed(reviewed));
-        });
-        self.stage = Stage::Reviewing(place);
     }
 
     /// Starts the move. Should its window close first, `unclaimed` takes
@@ -299,9 +301,39 @@ impl Teleport {
     /// Apply finished work. Returns a completed move's outcome once.
     fn poll(&mut self) -> (bool, Option<Result<Outcome, Error>>) {
         let mut changed = false;
-        while let Ok(event) = self.events.try_recv() {
+        loop {
+            let event = match self.events.try_recv() {
+                Ok(event) => event,
+                Err(mpsc::TryRecvError::Disconnected) if matches!(self.scan, Scan::Pending) => {
+                    self.scan = Scan::Failed(Error::WorkerStopped.localize());
+                    changed = true;
+                    break;
+                }
+                Err(_) => break,
+            };
             changed = true;
             match event {
+                Event::Projects(projects) => {
+                    self.stage = Stage::Projects(projects);
+                    self.selected = None;
+                }
+                Event::Scanned(result) => {
+                    if let Stage::Ready(_, review) = &mut self.stage {
+                        self.scan = match result {
+                            Ok(files) => {
+                                if files.entries().is_empty() {
+                                    self.selected = None;
+                                }
+                                review.ignored = files;
+                                Scan::Ready
+                            }
+                            Err(error) => Scan::Failed(error.localize()),
+                        };
+                        if self.selected.is_some() {
+                            self.scroll.scroll_to_item(keys::FILE_SECTION);
+                        }
+                    }
+                }
                 Event::Reviewed(Ok(reviewed)) => {
                     let (candidate, review) = *reviewed;
                     if let Stage::Reviewing(_) = &self.stage {
@@ -489,40 +521,6 @@ impl SheprdWindow {
         }
     }
 
-    pub(crate) fn teleport_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        cx.stop_propagation();
-        window.prevent_default();
-        let Some(teleport) = &mut self.teleport else {
-            self.dismiss_menu(window, cx);
-            return;
-        };
-        match event.keystroke.key.as_str() {
-            "escape" => self.dismiss_menu(window, cx),
-            "up" | "down" => {
-                if let Stage::Choosing = &teleport.stage
-                    && !teleport.hosts.is_empty()
-                {
-                    let count = teleport.hosts.len();
-                    let up = event.keystroke.key == "up";
-                    teleport.selected = Some(match teleport.selected {
-                        None if up => count - 1,
-                        None => 0,
-                        Some(index) if up => (index + count - 1) % count,
-                        Some(index) => (index + 1) % count,
-                    });
-                    cx.notify();
-                }
-            }
-            "enter" => self.submit_teleport(window, cx),
-            _ => {}
-        }
-    }
-
     fn submit_teleport(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let room = cx.try_global::<Store>().map_or(usize::MAX, Store::room);
         let unclaimed = cx.default_global::<Unclaimed>().clone();
@@ -540,8 +538,11 @@ impl SheprdWindow {
             return;
         };
         match &teleport.stage {
-            Stage::Choosing => teleport.review(),
+            Stage::Choosing | Stage::Projects(_) => teleport.review(),
             Stage::Ready(candidate, review) => {
+                if !teleport.can_confirm() {
+                    return;
+                }
                 let (Some(destination), Some(source_scope)) = (destination, source_scope) else {
                     return;
                 };
@@ -625,6 +626,7 @@ impl SheprdWindow {
                     body = body.child(
                         div()
                             .id(("teleport-host", index))
+                            .flex_none()
                             .debug_selector(move || format!("teleport-host-{index}"))
                             .px(px(10.))
                             .py(px(6.))
@@ -663,13 +665,19 @@ impl SheprdWindow {
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                if let Some(teleport) = &mut this.teleport {
+                                if let Some(teleport) = &mut this.teleport
+                                    && matches!(teleport.stage, Stage::Choosing)
+                                {
                                     teleport.selected = Some(index);
+                                    this.submit_teleport(window, cx);
                                 }
-                                this.submit_teleport(window, cx);
                             })),
                     );
                 }
+                (fl!("teleport-review"), teleport.selected.is_some())
+            }
+            Stage::Projects(projects) => {
+                body = self.render_projects(body, projects, teleport.selected, cx);
                 (fl!("teleport-review"), teleport.selected.is_some())
             }
             Stage::Reviewing(place) => {
@@ -680,8 +688,12 @@ impl SheprdWindow {
             }
             Stage::Ready(candidate, review) => {
                 let state = &review.state;
-                body = body
-                    .child(line(text::destination(candidate)))
+                let mut intro = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .flex_none()
+                    .child(line(text::destination(candidate)).font_weight(FontWeight::SEMIBOLD))
                     .child(line(fl!(
                         "teleport-state",
                         branch = review.branch.as_str(),
@@ -689,16 +701,19 @@ impl SheprdWindow {
                         changed = state.changed,
                         untracked = state.untracked
                     )));
+                if let job::Destination::Open { repository, .. } = &candidate.destination {
+                    intro = intro.child(line(repository.key.clone()).text_color(muted));
+                }
                 match review.github {
                     GitHubAccess::Direct => {}
                     GitHubAccess::Token => {
-                        body = body.child(line(fl!(
+                        intro = intro.child(line(fl!(
                             "teleport-github-token",
                             host = candidate.place.label.as_str()
                         )));
                     }
                     GitHubAccess::Unavailable => {
-                        body = body.child(
+                        intro = intro.child(
                             line(fl!(
                                 "teleport-github-unavailable",
                                 host = candidate.place.label.as_str()
@@ -708,8 +723,12 @@ impl SheprdWindow {
                     }
                 }
                 if review.reason == Some(MatchReason::Name) {
-                    body = body.child(line(fl!("teleport-name-only")).text_color(danger));
+                    intro = intro.child(line(fl!("teleport-name-only")).text_color(danger));
                 }
+                body = body
+                    .child(intro)
+                    .child(self.render_ignored_files(teleport, review, cx));
+                let mut details = div().flex().flex_col().gap(px(8.)).flex_none();
                 for (index, tab) in review.tabs.iter().enumerate() {
                     let number = index + 1;
                     let mut title = match &tab.label {
@@ -723,11 +742,11 @@ impl SheprdWindow {
                         }
                     };
                     match tab.into {
-                        TerminalBackend::Herdr => {}
+                        TerminalBackend::Herdr | TerminalBackend::Sheprd => {}
                         TerminalBackend::Core => title = fl!("teleport-tab-herdr-2", tab = title),
                         TerminalBackend::Tmux => title = fl!("teleport-tab-tmux", tab = title),
                     }
-                    body = body.child(
+                    details = details.child(
                         div()
                             .pt(px(4.))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -735,7 +754,7 @@ impl SheprdWindow {
                     );
                     for pane in &tab.panes {
                         let missing = matches!(pane.action, Action::Missing(_));
-                        body = body.child(
+                        details = details.child(
                             div()
                                 .pl(px(12.))
                                 .truncate()
@@ -744,8 +763,15 @@ impl SheprdWindow {
                         );
                     }
                 }
-                body = body.child(line(fl!("teleport-left-behind")).text_color(subtext));
-                (fl!("teleport-title"), true)
+                details = details.child(line(fl!("teleport-left-behind")).text_color(subtext));
+                body = body.child(details);
+                let primary = match candidate.destination {
+                    job::Destination::Arrive(crate::teleport::provision::Arrival::Clone {
+                        ..
+                    }) => fl!("teleport-add-project"),
+                    _ => fl!("teleport-title"),
+                };
+                (primary, teleport.can_confirm())
             }
             Stage::Moving(candidate, step) => {
                 body = body
@@ -816,17 +842,18 @@ impl SheprdWindow {
                             )
                             .child(div().truncate().text_color(muted).child(fl!(
                                 "teleport-subtitle",
+                                project = teleport.source.repo_label.as_str(),
                                 worktree = teleport.label.as_str(),
                                 host = teleport.source.place.label.as_str()
                             ))),
                     ),
             )
             .child(
-                div()
-                    .id("teleport-body")
+                body.id("teleport-body")
+                    .debug_selector(|| "teleport-body".into())
                     .max_h(px(420.))
                     .overflow_y_scroll()
-                    .child(body),
+                    .track_scroll(&teleport.scroll),
             )
             .child(
                 div()
@@ -837,6 +864,25 @@ impl SheprdWindow {
                     .py(px(12.))
                     .border_t_1()
                     .border_color(rgb(theme.active))
+                    .when(
+                        matches!(teleport.stage, Stage::Projects(_) | Stage::Ready(..)),
+                        |footer| {
+                            footer.child(
+                                button("teleport-back")
+                                    .border_color(rgb(theme.active))
+                                    .hover(|button| button.bg(rgb(theme.active)))
+                                    .child(fl!("teleport-change-host"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        if let Some(teleport) = &mut this.teleport {
+                                            teleport.choose_again();
+                                            window.focus(&this.menu.focus, cx);
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                        },
+                    )
                     .child(
                         button("teleport-cancel")
                             .border_color(rgb(theme.active))
@@ -859,6 +905,9 @@ impl SheprdWindow {
                                 rgb(theme.active)
                             })
                             .text_color(if armed { rgb(theme.foreground) } else { muted })
+                            .when(armed && teleport.needs_focus(), |button| {
+                                self.explicit_confirmation(button)
+                            })
                             .child(primary)
                             .when(!armed, |button| {
                                 button.opacity(0.4).cursor(CursorStyle::OperationNotAllowed)

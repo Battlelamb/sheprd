@@ -131,6 +131,11 @@ settings-sidebar-host-colours = 主机配色
 settings-sidebar-host-colours-description = 为主机标题及其工作区、工作树和智能体设置颜色。
 settings-indicators-edge-rail = 边缘状态条
 settings-indicators-edge-rail-description = 在工作中、等待处理或已完成的行前显示状态条，适用于各种状态图标。
+settings-indicators-still = 指示器没有动画
+settings-indicators-still-system = 系统开启了减少动态效果，因此工作中的旋转图标和边缘光保持静止。
+settings-indicators-still-always = 省电设置为始终，因此工作中的旋转图标和边缘光保持静止。要恢复动画，请在配置的 [power] 中将 still_motion 设为 "auto" 或 "never"。
+settings-indicators-still-low-power = 省电模式已开启，因此工作中的旋转图标和边缘光保持静止。要恢复动画，请关闭省电模式，或在配置的 [power] 中设置 still_motion = "never"。
+settings-indicators-still-battery = 正在使用电池供电，为节省电量，工作中的旋转图标和边缘光保持静止。要恢复动画，请接通电源，或在配置的 [power] 中设置 still_motion = "never"。
 settings-indicators-sets = 图标
 settings-indicators-sets-description = 选择圆点、实心、轮廓、方块、波形、盲文或 Orca 状态图标。工作中状态会播放动画。
 settings-fonts-terminal = 终端
@@ -275,3 +280,4 @@ settings-tabs-terminal-backend = 终端后端
 settings-tabs-backend-herdr = Herdr 1
 settings-tabs-backend-core = Herdr 2
 settings-tabs-backend-tmux = tmux
+settings-tabs-backend-sheprd = Sheprd

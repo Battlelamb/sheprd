@@ -184,3 +184,41 @@ fn a_move_reads_what_another_window_saved_first(cx: &mut TestAppContext) {
     assert_eq!(tabs(cx), before);
     assert_eq!(panes_of(cx, tab), Some(vec!["a".into()]));
 }
+
+#[gpui::test]
+fn move_picker_never_mixes_sheprd_and_core_panes_in_one_tab(cx: &mut TestAppContext) {
+    let (view, cx, core_tab) = window_with_split(cx, &["t1"]);
+    let (sheprd_tab, second_core_tab) = cx.update(|_, cx| {
+        let (scope, workspace) = view.read(cx).browser_key().unwrap();
+        let sheprd_loc = Location::core_terminal(Panes::single(id("sheprd-1")), false);
+        let core_loc = Location::core_terminal(Panes::single(id("t2")), false);
+        Store::update(cx, |store| {
+            let s = store
+                .open(scope.clone(), &workspace, Some(sheprd_loc), None)
+                .unwrap();
+            let c = store.open(scope, &workspace, Some(core_loc), None).unwrap();
+            (s, c)
+        })
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.sync_core_views(cx);
+            let core_moves = view.core_moves(core_tab, &id("t1"), cx);
+            assert!(
+                core_moves
+                    .iter()
+                    .any(|m| m.destination == Destination::Tab(second_core_tab))
+            );
+            assert!(
+                !core_moves
+                    .iter()
+                    .any(|m| m.destination == Destination::Tab(sheprd_tab))
+            );
+
+            // Attempted cross-backend move is rejected cleanly.
+            view.move_core_pane(core_tab, id("t1"), Destination::Tab(sheprd_tab), window, cx);
+        });
+    });
+    assert_eq!(panes_of(cx, core_tab), Some(vec!["t1".into()]));
+    assert_eq!(panes_of(cx, sheprd_tab), Some(vec!["sheprd-1".into()]));
+}

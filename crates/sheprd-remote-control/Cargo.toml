@@ -35,6 +35,7 @@ server = [
     "dep:mdns-sd",
     "sheprd-automation/client",
     "dep:sheprd-backend",
+    "dep:sheprd-daemon",
     "dep:sheprd-session",
     "dep:percent-encoding",
     "dep:pulldown-cmark",
@@ -78,6 +79,7 @@ sheprd-mcp = { optional = true, features = ["gateway"], workspace = true }
 # A borrowed GitHub token on the control socket, redacted in `Debug`.
 secrecy.workspace              = true
 sheprd-apns                    = { optional = true, workspace = true }
+sheprd-bots.workspace          = true
 sheprd-chat-protocol.workspace = true
 sheprd-credentials.workspace = true
 sheprd-client.workspace        = true
@@ -141,6 +143,7 @@ rustls         = { optional = true, workspace = true }
 sheprd-automation.workspace = true
 sheprd-backend = { optional = true, workspace = true }
 sheprd-core-client.workspace = true
+sheprd-daemon = { optional = true, workspace = true }
 sheprd-session = { optional = true, workspace = true }
 # `share-open`: the shared-session guest protocol the browser viewer runs.
 sheprd-share-viewer = { optional = true, workspace = true }

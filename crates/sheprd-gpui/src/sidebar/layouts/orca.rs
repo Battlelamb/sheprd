@@ -213,6 +213,7 @@ impl RowLayout for Orca {
         let dirty = badge.as_ref().is_some_and(|badge| badge.dirty);
         let teleported = badge.as_ref().is_some_and(|badge| badge.teleported);
         let muted = badge.as_ref().is_some_and(|badge| badge.muted);
+        let shared = badge.as_ref().and_then(|badge| badge.shared.as_ref());
         let read_only = badge.as_ref().is_some_and(|badge| badge.read_only);
         let dirty_size = (line * 0.7).round();
         let worktree = parts::worktree(label, &icon, dirty_size);
@@ -258,6 +259,10 @@ impl RowLayout for Orca {
                 })
                 .when(read_only, |text| {
                     let mark = parts::read_only(label, dirty_size, theme);
+                    text.fixed(dirty_size, parts::first_line(dirty_size, mark, cx))
+                })
+                .when_some(shared, |text, shared| {
+                    let mark = shared.element(label, dirty_size, theme);
                     text.fixed(dirty_size, parts::first_line(dirty_size, mark, cx))
                 })
                 .when(muted, |text| {
@@ -327,6 +332,9 @@ impl RowLayout for Orca {
             })
             .when(read_only, |line| {
                 line.fixed(dirty_size, parts::read_only(label, dirty_size, theme))
+            })
+            .when_some(shared, |line, shared| {
+                line.fixed(dirty_size, shared.element(label, dirty_size, theme))
             })
             .when(muted, |line| {
                 line.fixed(dirty_size, parts::muted(label, dirty_size, theme))

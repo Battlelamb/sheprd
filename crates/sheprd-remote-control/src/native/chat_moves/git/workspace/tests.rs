@@ -13,7 +13,8 @@ fn fixture() -> anyhow::Result<(tempfile::TempDir, Resolved)> {
     fs::write(cwd.join(".gitignore"), ".env\nignored\n")?;
     git.text(&["add", "."])?;
     git.text(&["commit", "-m", "base"])?;
-    Ok((temp, claim::resolve(cwd.to_str().unwrap(), "main")?))
+    let path = cwd.to_str().ok_or(Error::Repository)?;
+    Ok((temp, claim::resolve(path, "main")?))
 }
 
 #[test]

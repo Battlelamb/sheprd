@@ -173,8 +173,24 @@ class ServerDeployTest {
         assertEquals(sizes, DropletSizing.search(sizes, "  "))
         assertEquals(listOf("c-8"), DropletSizing.search(sizes, "Fast").map { it.slug })
         assertEquals(listOf("c-60"), DropletSizing.search(sizes, "120 GB").map { it.slug })
-        assertEquals(listOf("s-4vcpu-8gb"), DropletSizing.search(sizes, "basic").map { it.slug })
+        assertEquals(
+            listOf("s-1vcpu-2gb", "s-2vcpu-4gb", "s-4vcpu-8gb"),
+            DropletSizing.search(sizes, "basic").map { it.slug },
+        )
         assertEquals(emptyList<DropletSize>(), DropletSizing.search(sizes, "nothing"))
+    }
+
+    @Test
+    fun smallerPresetsAreAvailableBeforeSignInAndMatchRegionalSizes() {
+        val sizes = ServerPreset.entries.map { it.fallbackSize() }
+        val regional = DropletSizing.sizesForRegion(sizes, "nyc3")
+        assertEquals(sizes.take(2), regional.take(2))
+        val starter = DropletSizing.search(regional, "Starter").single()
+        assertEquals("1 vCPU · 2 GB · 50 GB SSD", starter.specs)
+        assertEquals("$12/mo", starter.monthlyPrice)
+        val small = DropletSizing.search(regional, "Small").single()
+        assertEquals("2 vCPU · 4 GB · 80 GB SSD", small.specs)
+        assertEquals("$24/mo", small.monthlyPrice)
     }
 
     @Test

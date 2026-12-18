@@ -98,6 +98,32 @@ struct Aside {
 }
 
 impl super::Chats {
+    /// A chat can still be running while the window has set its connection
+    /// aside. Keep it eligible for origin lookups until discovery drops it.
+    pub(crate) fn origin_candidates(&self) -> impl Iterator<Item = &ChatPane> {
+        self.panes().chain(
+            self.resting
+                .panes
+                .iter()
+                .map(|(pane, _)| pane)
+                .filter(|pane| self.is_foreground_target(&pane.target)),
+        )
+    }
+
+    pub(crate) fn launching_chat(&self, key: &str) -> Option<&ChatPane> {
+        self.origin_candidates()
+            .find(|pane| pane.target.pane_id == key)
+    }
+
+    pub(crate) fn creator_of(&self, child: &ChatPane) -> Option<&ChatPane> {
+        let creator = child.session.transcript().creator.as_deref()?;
+        self.origin_candidates().find(|pane| {
+            pane.chat_target == creator
+                && pane.target.route == child.target.route
+                && pane.target.endpoint != child.target.endpoint
+        })
+    }
+
     /// Releases textures/pages of panes outside `targets`, resting those still
     /// in `known` and dropping the rest. Returns whether the pane count fell.
     pub(super) fn detach_unmatched(
@@ -421,3 +447,44 @@ impl super::Chats {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;
+
+#[cfg(test)]
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_resting_creator_is_found_but_a_reused_pane_is_not() {
+    use crate::chat::{Route, Surface};
+    use sheprd_chat_protocol::{Cursor, EndpointId, ServerMessage, Transcript, VERSION};
+    let target = |pane: &str| Target {
+        endpoint: EndpointId::random(),
+        existing: None,
+        pane_id: pane.into(),
+        route: Route::Local,
+        surface: Surface::Herdr,
+    };
+    let mut chats = super::Chats::default();
+    let parent = ChatPane::new(target("p1"));
+    let mut transcript = Transcript::new("Codex");
+    transcript.creator = Some(parent.chat_target.clone());
+    let mut child = ChatPane::new(target("p2"));
+    child.session.begin();
+    child
+        .session
+        .receive(ServerMessage::Welcome {
+            agent: "Codex".into(),
+            pane: Some("p2".into()),
+            version: VERSION,
+        })
+        .unwrap();
+    child
+        .session
+        .receive(ServerMessage::Snapshot {
+            cursor: Cursor::new_epoch(),
+            transcript: Box::new(transcript),
+        })
+        .unwrap();
+    chats.resting.panes.push_back((parent, Instant::now()));
+    assert_eq!(chats.creator_of(&child).unwrap().target.pane_id, "p1");
+    chats.resting.retain(&[]);
+    chats.panes.push(ChatPane::new(target("p1")));
+    assert!(chats.creator_of(&child).is_none());
+}

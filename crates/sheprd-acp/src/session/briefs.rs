@@ -24,6 +24,16 @@ pub(super) struct Briefs {
 }
 
 impl<R: FnMut(Update)> Session<R> {
+    /// Unlike a Live Activity, the launching chat need not be in a turn.
+    pub(crate) fn link_creator(&mut self) {
+        use sheprd_chat_protocol::EndpointId;
+        if let Ok(value) = std::env::var(EndpointId::CREATOR_ENV)
+            && let Ok(endpoint) = value.parse::<EndpointId>()
+        {
+            self.transcript.creator = Some(endpoint.chat_target());
+        }
+    }
+
     /// Set before accepting subscribers, only for a launch with a brief.
     pub(crate) fn link_delegation(&mut self, text: &str, muted: bool) {
         if muted && let Some(state) = &mut self.transcript.inbox {
@@ -46,6 +56,13 @@ impl<R: FnMut(Update)> Session<R> {
     pub(crate) fn keep_briefs(&mut self, dir: PathBuf) {
         if let Some(session) = &self.config.load {
             self.briefs.known = briefs::load(&dir, session);
+            if self.transcript.creator.is_none() {
+                self.transcript.creator = self
+                    .briefs
+                    .known
+                    .iter()
+                    .find_map(|brief| brief.creator.clone());
+            }
         }
         self.briefs.dir = Some(dir);
         let ids: Vec<EntryId> = self
@@ -70,12 +87,14 @@ impl<R: FnMut(Update)> Session<R> {
         if !self.inherit_budget() {
             return;
         }
-        let known = Known::of(&brief.text, brief.from);
+        let mut known = Known::of(&brief.text, brief.from);
+        known.creator.clone_from(&self.transcript.creator);
+        let sum = known.sum;
         self.briefs.known.retain(|kept| kept.sum != known.sum);
         self.briefs.known.push(known);
-        self.briefs.unsaved.push(known.sum);
+        self.briefs.unsaved.push(sum);
         if let Err(rejection) = self.prompt(CommandId::random(), brief.text, Vec::new(), None) {
-            self.briefs.unsaved.retain(|sum| *sum != known.sum);
+            self.briefs.unsaved.retain(|kept| *kept != sum);
             self.notice(
                 NoticeLevel::Warning,
                 format!("The brief this chat was started with was not sent: {rejection:?}"),
@@ -154,7 +173,7 @@ impl<R: FnMut(Update)> Session<R> {
             .known
             .iter()
             .find(|known| known.sum == sum)
-            .copied()
+            .cloned()
         else {
             return;
         };

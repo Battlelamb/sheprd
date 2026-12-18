@@ -4,6 +4,28 @@ import Testing
 
 /// Briefs: the mark the reducer keeps, and the outline the card draws.
 struct BriefTests {
+    @Test func originUsesTheDirectChatAcrossWorkspacesAndNeverAReusedPane() throws {
+        let child = try JSONDecoder().decode(Home.ChatRow.self, from: Data(
+            #"{"pane":"child","tab":"t","title":"Task","status":"idle","creator":"parent","coordinator":"root"}"#.utf8
+        ))
+        var parent = Home.ChatRow(pane: "p", tab: "t", title: "Renamed", agent: "Codex", status: .idle)
+        parent.labelTarget = "parent"
+        func workspace(_ id: String, _ chat: Home.ChatRow) -> Home.Workspace {
+            Home.Workspace(id: id, label: id, branch: nil, cwd: "/", worktree: nil, session: nil,
+                           pullRequest: nil, chats: [chat], terminals: [])
+        }
+        var home = RepositoriesTests.home([workspace("worker", child), workspace("main", parent)])
+        #expect(home.origin(of: "child")?.chat == parent)
+        #expect(home.origin(of: "child")?.direct == true)
+        #expect(home.origin(of: "p") == nil)
+        home.workspaces[1].chats[0].labelTarget = "root"
+        #expect(home.origin(of: "child") == nil)
+        home.workspaces[0].chats[0].creator = nil
+        #expect(home.origin(of: "child")?.direct == false)
+        home.workspaces[0].chats[0].labelTarget = "root"
+        #expect(home.origin(of: "child") == nil)
+    }
+
     private static let sample = """
     <pasted_content id="0e15">
     Task: make the iOS app use the hosted push relay, so a TestFlight install gets sealed alerts. Branch feat/ios-push-relay is checked out.

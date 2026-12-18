@@ -1624,6 +1624,10 @@ WSL distribution. ACP installed for phone pairing by this release is reused
 before searching user bins, app bundles and PATH. An empty app-kept workspace
 opens a new core chat tab rather than falling back to Herdr 1.
 
+`chat status` shows `created by PANE` when the chat that launched a worker is
+still available. In JSON, `creator_pane_id` identifies that immediate chat,
+even when another chat coordinated the overall task.
+
 `chat status --json` returns opaque pane keys, the terminal `backend`, and the optional conversation `service` (`t3_code` for T3 Code threads). Local core keys remain
 `core:TERMINAL`; remote core keys include their host scope. Pass the returned
 key unchanged to `chat new --pane`, `chat convert --pane`, or

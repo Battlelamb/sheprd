@@ -38,8 +38,10 @@ pub(crate) struct Brief {
 }
 
 /// A brief known by its text's checksum.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Known {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Agent>,
     #[serde(with = "hex")]
@@ -50,6 +52,7 @@ impl Known {
     pub(crate) fn of(text: &str, from: Option<Agent>) -> Self {
         Self {
             from,
+            creator: None,
             sum: checksum(text),
         }
     }

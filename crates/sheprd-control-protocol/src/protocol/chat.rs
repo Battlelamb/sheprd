@@ -193,6 +193,9 @@ pub enum InputMode {
 /// One chat pane of the window's selected host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatInfo {
+    /// Immediate launching chat, while its pane is still known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_pane_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

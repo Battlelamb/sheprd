@@ -70,12 +70,10 @@ fn a_prompt_the_person_types_is_not_a_brief() {
 #[test]
 fn a_continued_session_marks_the_brief_its_log_replays() {
     let dir = tempfile::tempdir().unwrap();
-    crate::briefs::save(
-        dir.path(),
-        "s1",
-        crate::briefs::Known::of(BRIEF, Some(Agent::Claude)),
-    )
-    .unwrap();
+    let creator = sheprd_chat_protocol::EndpointId::random().chat_target();
+    let mut known = crate::briefs::Known::of(BRIEF, Some(Agent::Claude));
+    known.creator = Some(creator.clone());
+    crate::briefs::save(dir.path(), "s1", known).unwrap();
     let mut history = Transcript::new("Claude");
     history.entries = vec![
         Entry {
@@ -105,6 +103,7 @@ fn a_continued_session_marks_the_brief_its_log_replays() {
     });
     harness.session.keep_briefs(dir.path().to_owned());
     let transcript = harness.transcript();
+    assert_eq!(transcript.creator.as_ref(), Some(&creator));
     // Shown without the envelope.
     assert_eq!(transcript.entries[0].kind.text(), Some(BRIEF));
     assert_eq!(

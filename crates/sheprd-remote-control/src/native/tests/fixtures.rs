@@ -122,6 +122,8 @@ pub(super) fn home() -> Home {
         status: AgentStatus::Unknown,
     });
     let summary = Summary {
+        creator: None,
+        coordinator: None,
         failed_tests: None,
         epoch: None,
         thread_id: None,

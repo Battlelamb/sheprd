@@ -129,8 +129,20 @@ pub(crate) fn first_prompt(transcript: &Transcript) -> Option<String> {
 /// The first `limit` characters of `text` on one line.
 pub(crate) use sheprd_chat_protocol::excerpt::one_line as excerpt;
 
+/// A queued alert keeps the gate it entered with. Muting closes that gate
+/// permanently, even if the notifier is behind on the broadcast stream.
+#[derive(Clone, Default)]
+pub(crate) struct PushGate(Arc<AtomicBool>);
+
+impl PushGate {
+    pub(crate) fn muted(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 #[derive(Default)]
 struct State {
+    push_gate: PushGate,
     thread: Option<sheprd_chat_protocol::thread::Thread>,
     cursor: Option<Cursor>,
     transcript: Transcript,
@@ -148,6 +160,17 @@ impl State {
     }
 
     fn confirm(&mut self, cursor: Cursor) {
+        let muted = self
+            .transcript
+            .inbox
+            .is_some_and(|s| s.push_enabled == Some(false));
+        if muted != self.push_gate.muted() {
+            if muted {
+                self.push_gate.0.store(true, Ordering::Release);
+            } else {
+                self.push_gate = PushGate::default();
+            }
+        }
         self.cursor = Some(cursor);
         self.cursor_confirmed = true;
     }
@@ -356,6 +379,10 @@ impl Chat {
             return None;
         }
         state.connected_cursor()
+    }
+
+    pub(crate) fn push_gate(&self) -> PushGate {
+        lock(&self.state).push_gate.clone()
     }
 
     /// Reads the transcript in place, for work that must not copy it.
@@ -581,8 +608,8 @@ impl Chat {
                 let transcript = {
                     let mut state = lock(&self.state);
                     state.phone_snapshot(&mut transcript);
-                    state.confirm(cursor);
                     state.transcript = Transcript::clone(&transcript);
+                    state.confirm(cursor);
                     Arc::new(*transcript)
                 };
                 self.publish(Event::Reset { transcript, cursor }, all);
@@ -793,6 +820,50 @@ mod tests {
         ));
         assert!(commands.try_recv().is_err());
         Ok(())
+    }
+
+    #[test]
+    fn unmuting_does_not_revive_queued_alerts_on_any_device() {
+        let chat = Chat::dummy_for_test("worker");
+        let sibling = Chat::dummy_for_test("other").push_gate();
+        let cursor = Cursor::new_epoch();
+        assert!(chat.receive(
+            ServerMessage::Snapshot {
+                cursor,
+                transcript: Box::new(Transcript::new("Agent")),
+            },
+            &chat.all
+        ));
+        let first = chat.push_gate();
+        let second = chat.push_gate();
+        let mut inbox = sheprd_chat_protocol::inbox::State::new();
+        for (seq, enabled) in [(1, false), (2, true)] {
+            inbox.push_enabled = Some(enabled);
+            inbox.revision = seq;
+            assert!(chat.receive(
+                ServerMessage::Change {
+                    cursor: Cursor { seq, ..cursor },
+                    change: sheprd_chat_protocol::Change::Inbox { state: inbox },
+                },
+                &chat.all
+            ));
+            assert_eq!(chat.push_gate().muted(), !enabled);
+            assert!(first.muted() && second.muted());
+            assert!(!sibling.muted());
+        }
+        let fresh = chat.push_gate();
+        assert!(!fresh.muted());
+        let mut transcript = Transcript::new("Agent");
+        inbox.push_enabled = Some(false);
+        transcript.inbox = Some(inbox);
+        assert!(chat.receive(
+            ServerMessage::Snapshot {
+                cursor: Cursor::new_epoch(),
+                transcript: Box::new(transcript),
+            },
+            &chat.all
+        ));
+        assert!(fresh.muted());
     }
 
     #[tokio::test]

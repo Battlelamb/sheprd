@@ -105,35 +105,14 @@ fn a_certificate_names_what_it_covers_and_when_to_renew() {
 
 mod pebble;
 
-/// A relay on loopback offering web shares under [`ZONE`], with its web
-/// share port and the zone's DNS: its HTTP, web port, and DNS addresses.
-async fn web_relay() -> (SocketAddr, SocketAddr, SocketAddr) {
-    let (http, web, dns, _) = web_relay_with_limits(sheprd_relay::Limits::default()).await;
-    (http, web, dns)
-}
-
-/// DNS answers UDP and TCP on one port, and a port free for UDP may be
-/// taken, or reserved by Windows, for TCP: tries others until both are free.
-async fn dns_sockets() -> (tokio::net::UdpSocket, TcpListener) {
-    let mut refused = None;
-    for _ in 0..50 {
-        let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        match TcpListener::bind(udp.local_addr().unwrap()).await {
-            Ok(tcp) => return (udp, tcp),
-            Err(error) => refused = Some(error),
-        }
-    }
-    panic!("no port free for both UDP and TCP: {refused:?}");
+/// The relay's HTTP and web share addresses, and the hub serving both.
+async fn web_relay() -> (SocketAddr, SocketAddr, Arc<sheprd_relay::hub::Hub>) {
+    web_relay_with_limits(sheprd_relay::Limits::default()).await
 }
 
 async fn web_relay_with_limits(
     limits: sheprd_relay::Limits,
-) -> (
-    SocketAddr,
-    SocketAddr,
-    SocketAddr,
-    Arc<sheprd_relay::hub::Hub>,
-) {
+) -> (SocketAddr, SocketAddr, Arc<sheprd_relay::hub::Hub>) {
     let options = RelayOptions {
         limits,
         metrics: None,
@@ -156,25 +135,13 @@ async fn web_relay_with_limits(
     });
     let web = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let web_address = web.local_addr().unwrap();
-    let authority = Arc::new(sheprd_relay::web_share::dns::Authority {
-        hub: Arc::clone(&hub),
-        zone: Zone::parse(ZONE).unwrap(),
-        addresses: vec!["127.0.0.1".parse().unwrap()],
-    });
-    let (dns, dns_tcp) = dns_sockets().await;
-    let dns_address = dns.local_addr().unwrap();
-    tokio::spawn(sheprd_relay::web_share::dns::serve_udp(
-        dns,
-        Arc::clone(&authority),
-    ));
-    tokio::spawn(sheprd_relay::web_share::dns::serve_tcp(dns_tcp, authority));
     let edge = edge::Edge {
         hub: Arc::clone(&hub),
         zone: Zone::parse(ZONE).unwrap(),
         fallback: None,
     };
     tokio::spawn(edge::run(web, Arc::new(edge)));
-    (http, web_address, dns_address, hub)
+    (http, web_address, hub)
 }
 
 async fn ready(web: &WebShare) -> String {
@@ -309,7 +276,7 @@ async fn a_relay_without_a_zone_says_so_and_still_carries_phones() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_full_relay_keeps_carrying_phones_when_web_shares_are_refused() {
-    let (http, _, _, hub) = web_relay_with_limits(sheprd_relay::Limits {
+    let (http, _, hub) = web_relay_with_limits(sheprd_relay::Limits {
         max_web_hosts: 1,
         ..sheprd_relay::Limits::default()
     })

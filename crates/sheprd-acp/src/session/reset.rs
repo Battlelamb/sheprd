@@ -45,6 +45,8 @@ impl<R: FnMut(Update)> Session<R> {
         );
         let notice = self.projector.notice(NoticeLevel::Info, text);
         self.emit(notice);
+        // Never send a continuation into a cleared conversation.
+        self.cancel_network_wait();
     }
 
     /// The agent continues in session `new` from now: what it sends names

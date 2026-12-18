@@ -489,3 +489,101 @@ fn scroll_drag_move_and_host_tools_scale_and_release_per_host_and_name() {
         ]
     );
 }
+
+#[test]
+fn host_aliases_and_label_case_resolve_to_one_stable_id_for_scales_and_claims() {
+    let switches = Rc::new(RefCell::new(Switches {
+        mcp: true,
+        machines: true,
+    }));
+    let read_switches = Rc::clone(&switches);
+    let ran = Ran::default();
+    let record = Rc::clone(&ran);
+    let mut handler = Sheprd::new(
+        move || *read_switches.borrow(),
+        move |command: ControlCommand, context: &Context| {
+            if matches!(
+                command,
+                ControlCommand::Host(crate::cli::control::HostCommand::List)
+            ) {
+                return Output::data(
+                    "Mac Studio",
+                    &json!([{ "id": "ep-studio", "label": "Mac Studio" }]),
+                );
+            }
+            if let ControlCommand::Machine(MachineCommand::On { command, .. }) = &command
+                && let MachineCommand::Screenshot { path, .. } = command.as_ref()
+            {
+                image::RgbImage::new(2560, 1600)
+                    .save_with_format(path, image::ImageFormat::Png)
+                    .unwrap();
+            }
+            record.borrow_mut().push((command, context.window));
+            done()
+        },
+    );
+    let machines = Rc::clone(&handler.machines);
+
+    // Claim via label, screenshot via different-case label, click via endpoint ID.
+    assert!(
+        !handler
+            .call(call(
+                "machine_claim",
+                json!({ "name": "dev", "host": "Mac Studio" })
+            ))
+            .unwrap()
+            .is_error
+    );
+    assert!(
+        !handler
+            .call(call(
+                "machine_screenshot",
+                json!({ "name": "dev", "host": "mac studio" })
+            ))
+            .unwrap()
+            .is_error
+    );
+    assert!(
+        !handler
+            .call(call(
+                "machine_click",
+                json!({ "name": "dev", "host": "ep-studio", "x": 100, "y": 50 })
+            ))
+            .unwrap()
+            .is_error
+    );
+    assert_eq!(
+        last(&ran),
+        ControlCommand::Machine(MachineCommand::On {
+            host: "ep-studio".into(),
+            command: Box::new(MachineCommand::Click {
+                name: "dev".into(),
+                x: 200,
+                y: 100,
+                button: MachineButton::Left,
+                count: 1,
+            }),
+        })
+    );
+
+    // After disabling `mcp_machines`, releasing via any alias still resolves
+    // to the canonical ID and succeeds.
+    switches.borrow_mut().machines = false;
+    assert!(
+        !handler
+            .call(call(
+                "machine_release",
+                json!({ "name": "dev", "host": "MAC STUDIO" })
+            ))
+            .unwrap()
+            .is_error
+    );
+    assert_eq!(
+        last(&ran),
+        ControlCommand::Machine(MachineCommand::On {
+            host: "ep-studio".into(),
+            command: Box::new(MachineCommand::Release { name: "dev".into() }),
+        })
+    );
+    assert!(!machines.borrow().has_claimed());
+}

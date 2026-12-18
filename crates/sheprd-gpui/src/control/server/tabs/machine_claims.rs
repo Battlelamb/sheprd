@@ -506,7 +506,7 @@ impl RemoteReservations {
                 && lease.until > now
                 && lease.session == session
                 && (resolved_endpoint == Some(endpoint_id.as_str())
-                    || lease.requested_host == host
+                    || lease.requested_host.eq_ignore_ascii_case(host)
                     || endpoint_id == host)
         })
     }

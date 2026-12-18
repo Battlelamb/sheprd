@@ -256,6 +256,7 @@ where
                 return Ok(failure(&error.into()));
             }
         };
+        let is_on = switch_off.is_none();
         if let Some(off) = switch_off {
             let releasing_own = match &command {
                 ControlCommand::Machine(crate::cli::control::MachineCommand::Release { name }) => {
@@ -275,6 +276,25 @@ where
                 return Ok(failure(&off.into()));
             }
         }
+        let context = Context { json: true, window };
+        crate::control::relay_as(Some(via(call.client.map(|client| client.name))));
+        // Resolve host aliases (ID vs case-insensitive label) to one stable
+        // host ID before checking or recording scales and claims.
+        if is_on
+            && matches!(
+                &command,
+                ControlCommand::Machine(crate::cli::control::MachineCommand::On { .. })
+            )
+            && let Ok(hosts) = (self.run)(
+                ControlCommand::Host(crate::cli::control::HostCommand::List),
+                &context,
+            )
+        {
+            let (_, data, failed) = hosts.parts();
+            if !failed {
+                self.machines.borrow_mut().update_hosts(data);
+            }
+        }
         // Removed when the call ends, whatever happened.
         let png = match picture::prepare(&mut command) {
             Ok(png) => png,
@@ -285,8 +305,6 @@ where
             machines::Kind::Screenshot(target) => Some(target.name.clone()),
             _ => None,
         };
-        crate::control::relay_as(Some(via(call.client.map(|client| client.name))));
-        let context = Context { json: true, window };
         let result = match ((self.run)(command, &context), png.zip(screenshot)) {
             (Ok(output), Some(_)) if output.parts().2 => answer(&output),
             (Ok(_), Some((png, name))) => {

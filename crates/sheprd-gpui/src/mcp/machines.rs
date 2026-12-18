@@ -35,9 +35,56 @@ pub(super) struct Machines {
     scales: HashMap<Target, f64>,
     /// The machines reserved and not released yet.
     claimed: BTreeSet<Target>,
+    /// Known host IDs and lowercased labels mapped to their canonical host ID,
+    /// matching `control::server::hosts::named`.
+    host_ids: HashMap<String, String>,
+    /// Lowercased host labels mapped to their canonical host ID.
+    host_labels: HashMap<String, String>,
 }
 
 impl Machines {
+    /// Updates the known host ID / label table from a `host list` JSON array.
+    pub(super) fn update_hosts(&mut self, data: &serde_json::Value) {
+        let Some(entries) = data.as_array() else {
+            return;
+        };
+        let mut ids = HashMap::new();
+        let mut labels = HashMap::new();
+        for entry in entries {
+            let Some(id) = entry.get("id").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            ids.insert(id.to_owned(), id.to_owned());
+            if let Some(label) = entry.get("label").and_then(serde_json::Value::as_str) {
+                labels
+                    .entry(label.to_ascii_lowercase())
+                    .or_insert_with(|| id.to_owned());
+            }
+        }
+        if !ids.is_empty() {
+            self.host_ids = ids;
+            self.host_labels = labels;
+        }
+    }
+
+    /// Resolves `host` (an ID or case-insensitive label) to its canonical host
+    /// ID when known, matching `control::server::hosts::named`.
+    pub(super) fn resolve_host(&self, host: &str) -> Option<String> {
+        self.host_ids
+            .get(host)
+            .or_else(|| self.host_labels.get(&host.to_ascii_lowercase()))
+            .cloned()
+    }
+
+    /// Stable map key for `host`: canonical host ID when known, else ASCII
+    /// lowercased so label-case variations still share scales and claims.
+    fn host_key(&self, host: Option<&str>) -> Option<String> {
+        host.map(|host| {
+            self.resolve_host(host)
+                .unwrap_or_else(|| host.to_ascii_lowercase())
+        })
+    }
+
     /// Maps pointer coordinates from the client's last screenshot of its
     /// machine to the screen's pixels, and says what the call is.
     pub(super) fn prepare(&self, command: &mut ControlCommand) -> Kind {
@@ -45,7 +92,12 @@ impl Machines {
             return Kind::Other;
         };
         let (host, inner) = match machine {
-            MachineCommand::On { host, command } => (Some(host.clone()), command.as_mut()),
+            MachineCommand::On { host, command } => {
+                if let Some(canonical) = self.resolve_host(host) {
+                    *host = canonical;
+                }
+                (self.host_key(Some(host.as_str())), command.as_mut())
+            }
             other => (None, other),
         };
         match inner {
@@ -120,7 +172,7 @@ impl Machines {
     /// Whether this process currently holds `(host, name)`'s reservation.
     pub(super) fn is_claimed(&self, host: Option<&str>, name: &str) -> bool {
         self.claimed
-            .contains(&Target::new(host.map(str::to_owned), name.to_owned()))
+            .contains(&Target::new(self.host_key(host), name.to_owned()))
     }
 
     /// The machines still reserved, forgotten here.

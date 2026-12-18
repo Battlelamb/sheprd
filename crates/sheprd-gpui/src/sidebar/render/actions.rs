@@ -44,7 +44,13 @@ impl SheprdWindow {
                             .cursor_pointer()
                             .hover(|s| s.text_color(rgb(theme.foreground)))
                             .p(px(4.))
-                            .child(svg().path("icons/chevron-up.svg").size(px(12.)))
+                            .child(
+                                svg()
+                                    .path("icons/chevron-up.svg")
+                                    .size(px(12.))
+                                    .flex_none()
+                                    .text_color(rgb(theme.muted)),
+                            )
                             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                                 this.open_space_menu(event.position(), window, cx);
                             })),

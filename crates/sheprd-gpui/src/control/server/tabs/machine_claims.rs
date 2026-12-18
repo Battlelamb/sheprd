@@ -378,6 +378,7 @@ pub(super) fn seed_for_test(caller: &Caller, name: &str, cx: &mut App) {
 /// switches are turned off.
 struct RemoteReservation {
     session: String,
+    #[cfg(feature = "mcp")]
     requested_host: String,
     until: Instant,
 }
@@ -395,7 +396,7 @@ impl RemoteReservations {
         &mut self,
         session: &str,
         endpoint_id: &str,
-        requested_host: &str,
+        #[cfg_attr(not(feature = "mcp"), allow(unused_variables))] requested_host: &str,
         name: &str,
         now: Instant,
     ) {
@@ -408,10 +409,29 @@ impl RemoteReservations {
             key,
             RemoteReservation {
                 session: session.to_owned(),
+                #[cfg(feature = "mcp")]
                 requested_host: requested_host.to_owned(),
                 until: now + IDLE,
             },
         );
+    }
+
+    fn renew(
+        &mut self,
+        session: &str,
+        endpoint_id: &str,
+        name: &str,
+        started_at: Instant,
+        now: Instant,
+    ) {
+        let key = (endpoint_id.to_owned(), name.to_owned());
+        if let Some(lease) = self.0.get_mut(&key)
+            && lease.session == session
+            && lease.until > started_at
+        {
+            lease.until = now + IDLE;
+        }
+        self.prune(now);
     }
 
     fn release(&mut self, session: &str, endpoint_id: &str, name: &str, now: Instant) {
@@ -517,6 +537,36 @@ pub(super) fn release_remote(caller: &Caller, endpoint_id: &str, name: &str, cx:
     };
     cx.default_global::<RemoteReservations>()
         .release(session, endpoint_id, name, Instant::now());
+}
+
+/// Renews an existing remote reservation owned by `caller` after a successful
+/// remote operation (including reads such as `screenshot`, `agent`, or `wait`)
+/// that renewed the reservation on the lending host. Does nothing if `caller`
+/// does not already hold an unexpired reservation.
+pub(super) fn renew_remote(
+    caller: &Caller,
+    endpoint_id: &str,
+    name: &str,
+    started_at: Instant,
+    cx: &mut App,
+) {
+    let Some(Via::Mcp {
+        session: Some(session),
+        ..
+    }) = &caller.via
+    else {
+        return;
+    };
+    if cx.try_global::<RemoteReservations>().is_none() {
+        return;
+    }
+    cx.default_global::<RemoteReservations>().renew(
+        session,
+        endpoint_id,
+        name,
+        started_at,
+        Instant::now(),
+    );
 }
 
 pub(super) fn require_remote(

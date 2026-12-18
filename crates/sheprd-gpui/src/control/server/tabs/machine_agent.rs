@@ -279,7 +279,9 @@ impl Work {
 }
 
 /// Polls guest `Frame` hashes until two consecutive captures match, or until
-/// `wait_seconds` elapses or the caller disconnects.
+/// `wait_seconds` elapses or the caller disconnects. Each capture is raced
+/// against the remaining budget so a slow guest reply cannot overshoot the
+/// deadline.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn wait_for_settle(
     name: Name,
@@ -289,51 +291,25 @@ fn wait_for_settle(
     cx: &mut App,
 ) {
     let finish_name = name.to_string();
-    let timer = cx.background_executor().clone();
+    let capture_name = name.clone();
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-        let started = Instant::now();
-        let deadline = started + Duration::from_secs(wait_seconds);
-        let mut previous_hash: Option<String> = None;
-        let response = loop {
-            if !incoming.is_live() {
-                break None;
-            }
-            let frame_task = cx.update(|cx| {
+        let response = poll_until_settled(
+            Duration::from_secs(wait_seconds),
+            WAIT_POLL_INTERVAL,
+            wait_seconds,
+            || incoming.is_live(),
+            move |previous_hash, cx| {
                 agent::frame(
-                    &name,
+                    &capture_name,
                     WAIT_FRAME_WIDTH,
                     WAIT_FRAME_QUALITY,
-                    previous_hash.clone(),
+                    previous_hash,
                     cx,
                 )
-            });
-            match frame_task.await {
-                Ok(frame) => {
-                    if previous_hash.as_deref() == Some(frame.hash.as_str()) {
-                        let elapsed_ms =
-                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                        break Some(tab(Reply::MachineWait {
-                            hash: frame.hash,
-                            width: frame.width,
-                            height: frame.height,
-                            elapsed_ms,
-                        }));
-                    }
-                    previous_hash = Some(frame.hash);
-                }
-                Err(error) => break Some(refused(&error)),
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                break Some(Response::error(
-                    ErrorCode::Timeout,
-                    format!("The screen did not settle within {wait_seconds} seconds"), // i18n: data
-                ));
-            }
-            timer
-                .timer(WAIT_POLL_INTERVAL.min(deadline.saturating_duration_since(now)))
-                .await;
-        };
+            },
+            cx,
+        )
+        .await;
         if let Some(response) = response {
             incoming.respond(response);
         }
@@ -342,6 +318,90 @@ fn wait_for_settle(
         }
     })
     .detach();
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+async fn poll_until_settled(
+    budget: Duration,
+    poll_interval: Duration,
+    wait_seconds: u64,
+    is_live: impl Fn() -> bool,
+    mut fetch: impl FnMut(
+        Option<String>,
+        &mut App,
+    ) -> gpui::Task<agent::Result<crate::machine::remote::frame::Frame>>,
+    cx: &mut gpui::AsyncApp,
+) -> Option<Response> {
+    let timer = cx.background_executor().clone();
+    let started = Instant::now();
+    let deadline = started + budget;
+    let timeout = || {
+        Response::error(
+            ErrorCode::Timeout,
+            format!("The screen did not settle within {wait_seconds} seconds"), // i18n: data
+        )
+    };
+    let mut previous_hash: Option<String> = None;
+    loop {
+        if !is_live() {
+            return None;
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Some(timeout());
+        };
+        if remaining.is_zero() {
+            return Some(timeout());
+        }
+        let frame_task = cx.update(|cx| fetch(previous_hash.clone(), cx));
+        let outcome = with_timeout(frame_task, timer.timer(remaining)).await;
+        match outcome {
+            None => return Some(timeout()),
+            Some(Ok(frame)) => {
+                let now = Instant::now();
+                if now > deadline {
+                    return Some(timeout());
+                }
+                if previous_hash.as_deref() == Some(frame.hash.as_str()) {
+                    let elapsed_ms =
+                        u64::try_from(now.saturating_duration_since(started).as_millis())
+                            .unwrap_or(u64::MAX);
+                    return Some(tab(Reply::MachineWait {
+                        hash: frame.hash,
+                        width: frame.width,
+                        height: frame.height,
+                        elapsed_ms,
+                    }));
+                }
+                previous_hash = Some(frame.hash);
+            }
+            Some(Err(error)) => return Some(refused(&error)),
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Some(timeout());
+        };
+        if remaining.is_zero() {
+            return Some(timeout());
+        }
+        timer.timer(poll_interval.min(remaining)).await;
+    }
+}
+
+/// Races `future` against `timeout`, returning `None` if `timeout` fires first.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+async fn with_timeout<T: 'static>(future: gpui::Task<T>, timeout: gpui::Task<()>) -> Option<T> {
+    use std::{future::Future as _, pin::pin, task::Poll};
+    let mut future = pin!(future);
+    let mut timeout = pin!(timeout);
+    std::future::poll_fn(|cx| {
+        if let Poll::Ready(value) = future.as_mut().poll(cx) {
+            return Poll::Ready(Some(value));
+        }
+        if timeout.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(None);
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 /// What a command run in machine `device` says to the caller: its output,

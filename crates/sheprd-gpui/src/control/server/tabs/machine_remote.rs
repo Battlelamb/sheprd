@@ -31,7 +31,7 @@ use std::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Where the request is going.
@@ -165,6 +165,7 @@ pub(super) fn serve(
         endpoint_id: id.clone(),
         requested_host: host,
         owner: remote_owner,
+        started_at: Instant::now(),
         target: Some(target),
         handle,
         running: None,
@@ -313,6 +314,7 @@ struct Job {
     endpoint_id: String,
     requested_host: String,
     owner: String,
+    started_at: Instant,
     target: Option<Target>,
     handle: MainWindow,
     running: Option<Running>,
@@ -378,9 +380,9 @@ impl Job {
         if let Some((machine_name, host_id)) = self.notify_action_done.take() {
             crate::machine::live::note_action_finished(machine_name, Some(host_id), cx);
         }
-        if matches!(response, Response::Done { .. }) {
+        if !matches!(response, Response::Error { .. }) {
             match &self.request {
-                TabOp::MachineClaim { name } => {
+                TabOp::MachineClaim { name } if matches!(response, Response::Done { .. }) => {
                     machine_claims::record_remote(
                         &self.caller,
                         &self.endpoint_id,
@@ -389,10 +391,21 @@ impl Job {
                         cx,
                     );
                 }
-                TabOp::MachineRelease { name } => {
+                TabOp::MachineRelease { name } if matches!(response, Response::Done { .. }) => {
                     machine_claims::release_remote(&self.caller, &self.endpoint_id, name, cx);
                 }
-                _ => {}
+                op => {
+                    let name = machine_name(op);
+                    if !name.is_empty() {
+                        machine_claims::renew_remote(
+                            &self.caller,
+                            &self.endpoint_id,
+                            name,
+                            self.started_at,
+                            cx,
+                        );
+                    }
+                }
             }
         }
         if let (Response::Done { .. }, Some((endpoint, name))) = (&response, &running.open) {

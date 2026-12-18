@@ -31,7 +31,7 @@ private func integer(_ value: Any?) -> Int? {
     if CFGetTypeID(value) == CFBooleanGetTypeID() { return nil }
     let double = value.doubleValue
     guard double.isFinite, double.rounded(.towardZero) == double,
-          double >= Double(Int.min), double <= Double(Int.max) else { return nil }
+          double >= Double(Int.min), double < Double(Int.max) else { return nil }
     return Int(double)
 }
 

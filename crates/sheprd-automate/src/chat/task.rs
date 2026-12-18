@@ -108,12 +108,16 @@ fn append(answer: &mut String, text: &str) {
     const LIMIT: usize = 4096;
     if answer.len() + text.len() <= LIMIT {
         answer.push_str(text);
-    } else if answer.len() < LIMIT {
-        // Mark clipping even when a chunk ends inside a multibyte character.
+    } else {
+        // A later chunk can reveal that an exactly full answer was clipped.
+        // Keep a contiguous prefix even when the marker displaces a wide character.
         const MARK: &str = "…";
         let room = LIMIT - MARK.len();
-        answer.truncate(answer.floor_char_boundary(room));
-        answer.push_str(&text[..text.floor_char_boundary(room - answer.len())]);
+        if answer.len() > room {
+            answer.truncate(answer.floor_char_boundary(room));
+        } else {
+            answer.push_str(&text[..text.floor_char_boundary(room - answer.len())]);
+        }
         answer.push_str(MARK);
         while answer.len() < LIMIT {
             answer.push(' ')

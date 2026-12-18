@@ -106,6 +106,22 @@ fn graph_waits_for_matching_turn_and_ack() {
 }
 
 #[test]
+fn graph_marks_overflow_after_an_exactly_full_chunk() {
+    for chunk in ["a".repeat(4096), "🚀".repeat(1024)] {
+        let mut value = String::new();
+        append(&mut value, &chunk);
+        append(&mut value, "");
+        assert_eq!(value, chunk);
+        append(&mut value, "later");
+        let prefix = &chunk[..chunk.floor_char_boundary(4096 - '…'.len_utf8())];
+        assert_eq!(value.trim_end(), format!("{prefix}…"));
+        let clipped = value.clone();
+        append(&mut value, "more");
+        assert_eq!(value, clipped);
+    }
+}
+
+#[test]
 fn graph_handoff_is_bounded_at_unicode_boundaries() {
     let mut value = String::new();
     append(&mut value, &"🚀".repeat(1023));

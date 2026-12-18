@@ -33,7 +33,7 @@ fn network_recovery_preserves_turn_and_queue() {
     h.session.tick(at);
     let retry = h.last_request("session/prompt");
     assert_eq!(retry["params"]["sessionId"], "s1");
-    assert_eq!(retry["params"]["prompt"][0]["text"], "one");
+    assert_eq!(retry["params"]["prompt"][1]["text"], "one");
     let second = retry["id"].as_i64().unwrap();
     assert_ne!(first, second);
     h.respond(first, json!({"stopReason":"end_turn"}));
@@ -46,6 +46,31 @@ fn network_recovery_preserves_turn_and_queue() {
         "next"
     );
     assert_eq!(*h.prompts.borrow(), ["one", "next"]);
+}
+
+#[test]
+fn network_disconnect_before_any_update_guards_each_retry_once() {
+    let mut h = ready();
+    let original = "tag v2 and push";
+    let mut id = prompt(&mut h, 0, original);
+    for error in [
+        crate::harness::out::failure(
+            "stream disconnected before completion: error sending request",
+        ),
+        dns(),
+    ] {
+        h.fail(id, error);
+        h.session.tick(h.session.next_tick().unwrap());
+        let retry = h.last_request("session/prompt");
+        let blocks = retry["params"]["prompt"].as_array().unwrap();
+        assert_eq!(blocks.len(), 2);
+        let guard = blocks[0]["text"].as_str().unwrap();
+        assert!(guard.contains("Check what already completed"));
+        assert!(guard.contains("Do not repeat completed actions"));
+        assert_eq!(blocks[1]["text"], original);
+        id = retry["id"].as_i64().unwrap();
+    }
+    assert_eq!(*h.prompts.borrow(), [original]);
 }
 
 #[test]

@@ -8,10 +8,14 @@ use sheprd_chat_protocol::NoticeLevel;
 use super::{Pending, Session, Update};
 
 const ATTEMPTS: u32 = 12;
-const CONTINUE: &str = "The network interrupted this turn. Continue the previous request \
+const CHECK_FIRST: &str = "The network interrupted this turn. Continue the previous request \
     from where you stopped. Check what already completed before taking further action. \
-    Do not repeat completed actions or assume an uncertain action failed. \
-    If the request is missing, ask for it.";
+    Do not repeat completed actions. If you cannot verify whether an action succeeded, \
+    ask before repeating it.";
+
+fn instruction(context: &str) -> wire::ContentBlock {
+    wire::ContentBlock::Text(wire::TextContent::new(format!("{CHECK_FIRST} {context}")))
+}
 
 pub(crate) fn disconnected(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
@@ -84,7 +88,7 @@ impl Recovery {
             && let Some(request) = &mut self.request
         {
             self.continuing = true;
-            request.prompt = vec![wire::ContentBlock::Text(wire::TextContent::new(CONTINUE))];
+            request.prompt = vec![instruction("If the request is missing, ask for it.")];
             request.meta = None;
         }
     }
@@ -142,9 +146,17 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         }
         self.recovery.deadline = None;
-        let Some(request) = self.recovery.request.take() else {
+        let Some(mut request) = self.recovery.request.take() else {
             return;
         };
+        // A stream can drop after an action but before its first update.
+        // The stored request retains this guard across subsequent attempts.
+        if !self.recovery.continuing && self.recovery.attempts == 1 {
+            request.prompt.insert(
+                0,
+                instruction("The original request follows for reference."),
+            );
+        }
         if self.request("session/prompt", &request, Pending::Prompt) {
             self.turn = Some(self.next_request);
             self.recovery.request = Some(request);

@@ -27,7 +27,7 @@ use crate::{
     config::{FontConfig, OptionAsAlt, Padding, Theme},
     herdr_settings::RightClickPassthrough,
     i18n::fl,
-    terminal::{HeldKeys, key_input, viewport},
+    terminal::{HeldKeys, viewport},
     terminal_painter::{Ground, TerminalPainter},
 };
 use gpui::{prelude::*, *};
@@ -571,108 +571,6 @@ impl CoreTerminalView {
         }
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Typing in the find bar or copy mode's prompt is the field's, not
-        // the terminal's.
-        if self.find_focused(window, cx) || self.copy_search_focused(window, cx) {
-            return;
-        }
-        if self.copy_mode_active() {
-            self.copy_mode_key(event, window, cx);
-            return;
-        }
-        let modifiers = event.keystroke.modifiers;
-        if event.keystroke.key == "escape" && self.cancel_paste() {
-            cx.stop_propagation();
-            window.prevent_default();
-            return;
-        }
-        // Cmd-C copies a selection, as the window's copy does a Herdr pane's.
-        // Ctrl-C does too only while `copy_on_select` is off, as in Herdr,
-        // where the highlight waits for that copy; a selection the release
-        // already copied must not stop Ctrl-C from interrupting the program.
-        let copies = if modifiers.platform {
-            !modifiers.control && !modifiers.shift
-        } else {
-            modifiers.control && (modifiers.shift || !self.look.copy_on_select)
-        };
-        if copies
-            && !modifiers.alt
-            && event.keystroke.key.eq_ignore_ascii_case("c")
-            && self.copy_selection()
-        {
-            self.announce_copy();
-            cx.stop_propagation();
-            window.prevent_default();
-            return;
-        }
-        if self.remote
-            && modifiers.control
-            && !modifiers.platform
-            && !modifiers.shift
-            && !modifiers.alt
-            && !modifiers.function
-            && event.keystroke.key.eq_ignore_ascii_case("v")
-        {
-            self.paste_control_v(key_input(event, false), window, cx);
-            cx.stop_propagation();
-            window.prevent_default();
-            return;
-        }
-        // Pasting reads the clipboard here, as the window does for a Herdr
-        // pane; the Herdr pane behind this one must not take it.
-        let has_text = || {
-            cx.read_from_clipboard()
-                .and_then(|item| item.text())
-                .is_some_and(|text| !text.is_empty())
-        };
-        if paste::pastes(
-            &event.keystroke,
-            cfg!(any(windows, target_os = "linux")),
-            has_text,
-        ) {
-            self.paste_clipboard(window, cx);
-            cx.stop_propagation();
-            window.prevent_default();
-            return;
-        }
-        // The window's own shortcuts keep working over the terminal.
-        self.held_keys.forget(&event.keystroke.key);
-        if modifiers.platform {
-            return;
-        }
-        // Typing ends a selection.
-        if self.selection.take().is_some() {
-            cx.notify();
-        }
-        let alt_keys = modifiers.alt
-            && self
-                .look
-                .option_as_alt
-                .sends_alt(cx.keyboard_layout().id(), crate::input::held_option_keys());
-        if !self.marked.is_empty() {
-            return;
-        }
-        // Printable text must bubble on: macOS calls the input handler only
-        // for a key nothing handled. The window ignores keys while this view
-        // holds focus, so none reach a Herdr 1 pane behind it. A program that
-        // asked for every key gets printable keys as key events instead.
-        let keys = self.screen.keys;
-        let input = key_input(event, alt_keys).or_else(|| {
-            keys.every_key
-                .then(|| keys::printable_key(&event.keystroke, event.is_held))
-                .flatten()
-        });
-        if let Some(input) = input {
-            let input = self
-                .held_keys
-                .press(&event.keystroke.key, input, keys.releases);
-            self.send(input);
-            window.prevent_default();
-            cx.stop_propagation();
-        }
-    }
-
     fn report_focus(&mut self, window: &Window) {
         let focused = self.focus.is_focused(window);
         if self.sent_focus != Some(focused) && !self.stale {
@@ -856,6 +754,16 @@ impl Render for CoreTerminalView {
                     this.paste_clipboard(window, cx);
                 }
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SelectAll, window, cx| {
+                    if !this.find_focused(window, cx)
+                        && !this.copy_search_focused(window, cx)
+                        && !this.copy_mode_active()
+                    {
+                        this.select_all(cx);
+                    }
+                }),
+            )
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.drop_files(paths, window, cx);
             }))

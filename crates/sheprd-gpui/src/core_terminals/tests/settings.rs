@@ -257,3 +257,42 @@ fn a_copy_landing_late_leaves_a_selection_begun_since(cx: &mut TestAppContext) {
     // The copy drops only its own selection: the new one stays.
     cx.update(|_, cx| assert!(!view.read(cx).highlights().is_empty()));
 }
+
+#[gpui::test]
+fn cmd_a_and_select_all_action_highlight_the_whole_terminal_for_copy(cx: &mut TestAppContext) {
+    let (view, cx, backend, asked) = shown(cx, &["hello world", "second line"], false);
+    cx.update(|window, cx| {
+        let focus = view.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+        window.refresh();
+        window.draw(cx).clear(cx);
+        assert!(
+            window.is_action_available(&crate::actions::SelectAll, cx),
+            "Edit > Select All is enabled in a focused core terminal"
+        );
+    });
+
+    // Cmd-A selects the whole terminal without touching the clipboard yet.
+    cx.simulate_keystrokes("cmd-a");
+    cx.update(|_, cx| assert_eq!(view.read(cx).highlights().len(), 2));
+    assert_eq!(clipboard(cx), None);
+    assert_eq!(copied(&asked), 0);
+
+    // Cmd-C then copies the selected range.
+    answers(&backend, "hello world\nsecond line");
+    cx.simulate_keystrokes("cmd-c");
+    assert_eq!(
+        landed(&view, cx).as_deref(),
+        Some("hello world\nsecond line")
+    );
+    assert_eq!(copied(&asked), 1);
+
+    // Plain Ctrl-A stays the terminal's and drops any selection rather than
+    // selecting all.
+    cx.simulate_keystrokes("ctrl-a");
+    cx.update(|_, cx| assert!(view.read(cx).highlights().is_empty()));
+
+    // Edit > Select All selects the whole terminal too.
+    cx.update(|window, cx| window.dispatch_action(Box::new(crate::actions::SelectAll), cx));
+    cx.update(|_, cx| assert_eq!(view.read(cx).highlights().len(), 2));
+}

@@ -93,6 +93,25 @@ impl Selection {
         }
     }
 
+    /// The whole retained history and visible screen, for Cmd-A and Edit >
+    /// Select All. `None` when the frame has no cells to select.
+    pub(crate) fn all(frame: &FrameData, history: usize) -> Option<Self> {
+        if frame.width == 0 || frame.height == 0 {
+            return None;
+        }
+        let last_row = u32::try_from(history)
+            .unwrap_or(u32::MAX)
+            .saturating_add(u32::from(frame.height - 1));
+        Some(Self {
+            anchor: TextPoint { row: 0, col: 0 },
+            head: TextPoint {
+                row: last_row,
+                col: frame.width - 1,
+            },
+            picked: true,
+        })
+    }
+
     pub(crate) fn extend(&mut self, to: TextPoint) {
         self.head = to;
     }

@@ -174,3 +174,23 @@ fn concealed_text_is_copied_as_the_blanks_it_shows() {
     hidden.extend(point(0, 9));
     assert_eq!(hidden.text(&shown, 0).unwrap(), "");
 }
+
+#[test]
+fn select_all_spans_history_and_screen_and_skips_empty_frames() {
+    let empty = frame(0, &[]);
+    assert!(Selection::all(&empty, 10).is_none());
+
+    let shown = frame(8, &["first", "second"]);
+    let all = Selection::all(&shown, 5).expect("non-empty frame selects all");
+    assert_eq!(
+        all.range(),
+        Some(sheprd_backend::TextRange {
+            start: TextPoint { row: 0, col: 0 },
+            end: TextPoint { row: 6, col: 7 },
+        })
+    );
+    // Scrolled into history (top = 2) or at the bottom (top = 5), every
+    // visible row is highlighted across the full width.
+    assert_eq!(all.visible_rows(8, 2, 2), [(0, 0..8), (1, 0..8)]);
+    assert_eq!(all.visible_rows(8, 5, 2), [(0, 0..8), (1, 0..8)]);
+}

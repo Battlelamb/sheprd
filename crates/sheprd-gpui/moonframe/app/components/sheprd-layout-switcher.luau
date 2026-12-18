@@ -116,10 +116,10 @@ local function creator_body(state, theme, custom_data)
 			msg = { toggle_draft_use_tree = true },
 			gap = "small",
 			align = "center",
-			tooltip = "Save your live Cmd-dragged split-tree arrangement instead of picking slots manually",
+			tooltip = "Save your live Ctrl+Option-dragged split-tree arrangement instead of picking slots manually",
 			style = { padding = { x = 7, y = 4 }, radius = 6, border = "all", border_color = if state.draft_use_tree then theme.accent else theme.active, background = if state.draft_use_tree then theme.active else theme.sidebar },
 			ui.icon { if state.draft_use_tree then "circle-check" else "circle", size = "small", style = { color = if state.draft_use_tree then theme.accent else theme.subtext } },
-			ui.text { "Save current ⌘-dragged pane arrangement", size = "small", weight = if state.draft_use_tree then "semibold" else nil },
+			ui.text { "Save current ⌃⌥-dragged pane arrangement", size = "small", weight = if state.draft_use_tree then "semibold" else nil },
 		},
 		if not state.draft_use_tree then ui.column {
 			gap = "small",
@@ -323,7 +323,7 @@ local function popover_content(props)
 				align = "center",
 				gap = "small",
 				style = { padding = { x = 6, top = 2 } },
-				ui.text { "Tip: Hold ⌘ and drag any pane to swap or re-split", size = "small", tone = "muted", truncate = true },
+				ui.text { "Tip: Hold ⌃⌥ and drag any pane to swap or re-split", size = "small", tone = "muted", truncate = true },
 			},
 		}
 	end
@@ -385,7 +385,7 @@ return component {
 		["custom_data"] = "`app.sheprd_layouts`",
 		["overview"] = "true while a full-canvas command center is active",
 		["overview_split_open"] = "true while the command center's agent pane is open",
-		["rearranged"] = "true when the current layout has unsaved Cmd-dragged pane moves",
+		["rearranged"] = "true when the current layout has unsaved Ctrl+Option-dragged pane moves",
 		["current_root"] = "active split-tree root node for saving custom arrangements",
 		["right"] = "right float inset in pixels",
 		["header_height"] = "window header height in pixels",
@@ -417,7 +417,7 @@ return component {
 				align = "center",
 				cursor = "pointer",
 				msg = { open_save_arrangement = true, layout_id = active_id, created_seq = created_seq, root = props.current_root },
-				tooltip = "Save your Cmd-dragged pane arrangement as a custom layout",
+				tooltip = "Save your Ctrl+Option-dragged pane arrangement as a custom layout",
 				style = {
 					height = pill_h,
 					padding = { x = 8, y = 0 },

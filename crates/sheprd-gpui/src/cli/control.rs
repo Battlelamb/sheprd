@@ -53,6 +53,8 @@ pub use hosts::{
 pub use library::LibraryCommand;
 pub use locks::{LockCommand, LockHookCommand, LockHooksCommand};
 #[cfg(feature = "mcp")]
+pub(crate) use machine_agent::combination as key_combination;
+#[cfg(feature = "mcp")]
 pub use mcp::{McpClient, McpCommand};
 pub use memory::{MemoryAdd, MemoryCommand};
 pub use modal::ModalCommand;

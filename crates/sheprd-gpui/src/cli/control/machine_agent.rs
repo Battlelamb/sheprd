@@ -50,7 +50,7 @@ fn coordinate(args: &mut Args, what: &'static str) -> Result<u32, CliError> {
 }
 
 /// A key and the modifiers held with it, as `cmd+shift+4` spells them.
-pub(super) fn combination(text: &str) -> Result<(String, Vec<MachineModifier>), CliError> {
+pub(crate) fn combination(text: &str) -> Result<(String, Vec<MachineModifier>), CliError> {
     let text = text.to_lowercase();
     let mut parts: Vec<&str> = text.split('+').collect();
     let key = parts.pop().filter(|key| !key.is_empty());

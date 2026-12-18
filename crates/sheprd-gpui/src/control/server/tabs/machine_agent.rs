@@ -88,7 +88,14 @@ pub(super) fn serve(caller: &Caller, op: TabOp, incoming: socket::Incoming, cx: 
     if let Err(message) = work.check() {
         return incoming.respond(Response::error(ErrorCode::InvalidRequest, message));
     }
-    if !peek && let Some(response) = machine_claims::check(caller, name.as_str(), cx) {
+    let refusal = if !peek && work.drives() && machine_claims::must_hold(caller) {
+        machine_claims::require(caller, name.as_str(), cx)
+    } else if !peek {
+        machine_claims::check(caller, name.as_str(), cx)
+    } else {
+        None
+    };
+    if let Some(response) = refusal {
         return incoming.respond(response);
     }
     let notify_done = !peek && action.is_some();
@@ -144,6 +151,12 @@ impl Work {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Whether it acts inside the machine: input or a command, which an
+    /// MCP client may send only to a machine it reserved.
+    fn drives(&self) -> bool {
+        matches!(self, Self::Exec(..) | Self::Post(_))
     }
 
     fn run(self, name: Name, notify_done: bool, incoming: socket::Incoming, cx: &mut App) {

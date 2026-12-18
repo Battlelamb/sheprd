@@ -1,6 +1,6 @@
 //! Pane-owned reservations, serialized by the app thread across all windows.
 use crate::control::{
-    protocol::{Caller, ErrorCode, Response, tabs::TabOp},
+    protocol::{Caller, ErrorCode, Response, Via, tabs::TabOp},
     server::socket,
 };
 use gpui::App;
@@ -170,6 +170,9 @@ struct Owner {
     /// The computer and the pane there that borrowed the machine through
     /// `machine lend`; never set with the fields above.
     borrower: Option<String>,
+    /// The `sheprd mcp` process an MCP client reserved through; never set
+    /// with the fields above, so a pane and an MCP client in it differ.
+    session: Option<String>,
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
@@ -180,6 +183,20 @@ fn owner(caller: &Caller) -> Option<Owner> {
             pane: None,
             terminal: None,
             borrower: Some(format!("{borrower} ({owner})")),
+            session: None,
+        });
+    }
+    if let Some(Via::Mcp {
+        session: Some(session),
+        ..
+    }) = &caller.via
+    {
+        return Some(Owner {
+            daemon: None,
+            pane: None,
+            terminal: None,
+            borrower: None,
+            session: Some(session.clone()),
         });
     }
     if caller.pane_id.is_none() && caller.terminal_id.is_none() {
@@ -190,6 +207,7 @@ fn owner(caller: &Caller) -> Option<Owner> {
         pane: caller.pane_id.clone(),
         terminal: caller.terminal_id.clone(),
         borrower: None,
+        session: None,
     })
 }
 
@@ -205,6 +223,12 @@ impl Reservation {
         if let Some(borrower) = &self.owner.borrower {
             return format!(
                 "busy: borrowed by {borrower} ({}s remaining)",
+                self.until.saturating_duration_since(now).as_secs()
+            );
+        }
+        if self.owner.session.is_some() {
+            return format!(
+                "busy: reserved by an MCP client ({}s remaining)",
                 self.until.saturating_duration_since(now).as_secs()
             );
         }
@@ -291,6 +315,68 @@ impl Reservations {
         lease.until = now + IDLE;
         None
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+impl Reservations {
+    /// Like [`Self::check`], but refuses a caller holding no reservation
+    /// too: MCP clients must reserve a machine before they drive it, so two
+    /// never type into one screen.
+    fn require(&mut self, caller: &Caller, name: &str, now: Instant) -> Option<Response> {
+        self.prune(now);
+        if !self.0.contains_key(name) {
+            return Some(Response::error(
+                ErrorCode::InvalidRequest,
+                format!("Reserve {name} first, with machine_claim"),
+            ));
+        }
+        self.check(caller, name, now)
+    }
+}
+
+/// Whether `caller` must hold the machine's reservation to send it input or
+/// run a command: MCP clients, whose sessions own reservations.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn must_hold(caller: &Caller) -> bool {
+    matches!(caller.via, Some(Via::Mcp { .. }))
+}
+
+/// Whether `caller` currently holds an unexpired reservation on `name`.
+#[cfg(all(feature = "mcp", any(target_os = "macos", target_os = "linux", test)))]
+pub(super) fn holds(caller: &Caller, name: &str, cx: &App) -> bool {
+    let Some(owner) = owner(caller) else {
+        return false;
+    };
+    let Some(reservations) = cx.try_global::<Reservations>() else {
+        return false;
+    };
+    let now = Instant::now();
+    reservations
+        .0
+        .get(name)
+        .is_some_and(|lease| lease.until > now && lease.owner == owner)
+}
+
+#[cfg(all(
+    feature = "mcp",
+    not(any(target_os = "macos", target_os = "linux", test))
+))]
+pub(super) fn holds(_: &Caller, _: &str, _: &App) -> bool {
+    false
+}
+
+#[cfg(all(test, feature = "mcp"))]
+pub(super) fn seed_for_test(caller: &Caller, name: &str, cx: &mut App) {
+    let response =
+        cx.default_global::<Reservations>()
+            .change(caller, name, false, Instant::now(), Ok(()));
+    assert!(matches!(response, Response::Done { .. }), "{response:?}");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn require(caller: &Caller, name: &str, cx: &mut App) -> Option<Response> {
+    cx.default_global::<Reservations>()
+        .require(caller, name, Instant::now())
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

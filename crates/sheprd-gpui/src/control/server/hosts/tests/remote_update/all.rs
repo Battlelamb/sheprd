@@ -68,6 +68,7 @@ fn mcp_host_update_and_update_all_announce_in_window(cx: &mut TestAppContext) {
     let mcp_caller = Caller {
         via: Some(Via::Mcp {
             client: Some("Cursor".into()),
+            session: None,
         }),
         ..Caller::default()
     };

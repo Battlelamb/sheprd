@@ -20,6 +20,17 @@ use crate::{
 };
 use gpui::App;
 
+/// Whether `caller` currently holds an unexpired reservation on `name`.
+#[cfg(feature = "mcp")]
+pub(super) fn holds_machine_reservation(caller: &Caller, name: &str, cx: &App) -> bool {
+    machine_claims::holds(caller, name, cx)
+}
+
+#[cfg(all(test, feature = "mcp"))]
+pub(super) fn seed_machine_reservation_for_test(caller: &Caller, name: &str, cx: &mut App) {
+    machine_claims::seed_for_test(caller, name, cx);
+}
+
 pub(super) fn serve(
     call: Call<TabOp>,
     incoming: socket::Incoming,

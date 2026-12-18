@@ -190,17 +190,6 @@ impl<'a> Multipart<'a> {
 /// The most context-hint bytes sent as a transcription `prompt` field.
 const MAX_PROMPT_HINT: usize = 512;
 
-/// The request that transcribes `audio` in `language` (such as "en"), when
-/// known, separating form fields with `boundary`.
-pub(crate) fn request(
-    account: &TranscriptionAccount,
-    audio: &Wav,
-    language: Option<&str>,
-    boundary: &str,
-) -> Result<Request, Error> {
-    request_with_prompt(account, audio, language, None, boundary)
-}
-
 /// The request that transcribes `audio`, with an optional terminology `prompt`
 /// hint for providers whose transcription API accepts one.
 pub(crate) fn request_with_prompt(

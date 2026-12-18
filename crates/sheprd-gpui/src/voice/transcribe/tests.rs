@@ -28,6 +28,15 @@ fn body(request: &Request) -> String {
     String::from_utf8_lossy(&request.body).into_owned()
 }
 
+fn request(
+    account: &TranscriptionAccount,
+    audio: &Wav,
+    language: Option<&str>,
+    boundary: &str,
+) -> Result<Request, Error> {
+    request_with_prompt(account, audio, language, None, boundary)
+}
+
 #[test]
 fn the_wav_header_describes_its_samples() {
     let audio = audio();

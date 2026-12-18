@@ -348,19 +348,36 @@ impl SheprdWindow {
                     }))
             }
         };
-        // Voice mode opens beside the round button, as on the phone.
+        // Voice mode and dictation open beside the round button, as on the
+        // phone. Keep the subtle icon triggers compact so narrow panes retain
+        // room to scroll settings beside context usage.
+        let compact_action = |button: Stateful<Div>| {
+            button
+                .w((self.chat_small_text() + px(10.)).max(px(22.)))
+                .rounded(px(corners::CONTROL))
+        };
         let send = div()
             .id("chat-send-row")
             .flex_none()
             .flex()
             .items_center()
             .gap(px(4.))
-            .child(self.render_chat_long_form_button(chat, cx))
-            .when(transcript.status.accepts_prompts(), |row| {
-                let hint = self.chat_hint(chat.dictation.label());
-                row.child(self.render_chat_dictation_button(chat, cx).tooltip(hint))
-                    .child(self.render_chat_voice_button(chat, cx))
-            })
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(1.))
+                    .child(compact_action(self.render_chat_long_form_button(chat, cx)))
+                    .when(transcript.status.accepts_prompts(), |row| {
+                        let hint = self.chat_hint(chat.dictation.label());
+                        row.child(
+                            compact_action(self.render_chat_dictation_button(chat, cx))
+                                .tooltip(hint),
+                        )
+                        .child(compact_action(self.render_chat_voice_button(chat, cx)))
+                    }),
+            )
             .child(send);
         let long_form = long_form_shown > 0.;
         let draft = div()

@@ -254,6 +254,9 @@ impl Daemon<'_> {
             }
             let paused_all = self.store.paused_all()?;
             self.recover_chats(paused_all);
+            if let Err(error) = self.tick_graphs(paused_all) {
+                self.log.error(format!("task graphs: {error}"));
+            }
 
             let paths = self.loaded.keys().cloned().collect::<Vec<_>>();
             for path in paths {
@@ -517,6 +520,18 @@ impl Daemon<'_> {
         scheduled: Option<i64>,
         input: Option<RunInput>,
     ) {
+        self.start_with_task(path, index, reason, scheduled, input, None);
+    }
+
+    fn start_with_task(
+        &mut self,
+        path: &str,
+        index: usize,
+        reason: Reason,
+        scheduled: Option<i64>,
+        input: Option<RunInput>,
+        task: Option<&crate::store::graph::Ready>,
+    ) {
         let Some(script) = self.loaded.get(path) else {
             return;
         };
@@ -555,7 +570,11 @@ impl Daemon<'_> {
             started_at: runner::now(),
             input: input.clone(),
         };
-        let run = match self.store.start_run(&new) {
+        let claim = match task {
+            Some(task) => self.store.claim_task(task, &new),
+            None => self.store.start_run(&new),
+        };
+        let run = match claim {
             Ok(Some(run)) => run,
             Ok(None) => return,
             Err(error) => {
@@ -682,6 +701,7 @@ pub(crate) fn input_trigger(plan: &Plan, wanted: Option<&str>, input: &RunInput)
 }
 
 mod commits;
+mod graph;
 mod prs;
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]

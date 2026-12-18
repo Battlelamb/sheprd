@@ -20,6 +20,7 @@ crossterm.workspace           = true
 image.workspace               = true
 nucleo-matcher.workspace      = true
 percent-encoding.workspace    = true
+sheprd-automation.workspace    = true
 sheprd-backend = { optional = true, workspace = true }
 sheprd-bots.workspace          = true
 sheprd-chat-protocol.workspace = true
@@ -33,6 +34,7 @@ sheprd-t3.workspace            = true
 sheprd-terminal.workspace      = true
 sheprd-tmux = { optional = true, workspace = true }
 sheprd-traces                  = { features = ["card"], workspace = true }
+sheprd-vcs.workspace           = true
 ratatui.workspace             = true
 serde.workspace               = true
 serde_json.workspace          = true

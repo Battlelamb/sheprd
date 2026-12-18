@@ -546,7 +546,7 @@ impl Bridge {
             "item/started" => self.item_started(params),
             "item/completed" => self.item_completed(params),
             "turn/started" => self.turn_started(params.pointer("/turn/id")),
-            "turn/completed" if self.ends_turn(params) => self.turn_completed(params.get("turn")),
+            "turn/completed" if self.ends_turn(params) => self.turn_completed(params),
             "turn/diff/updated" => {
                 // Each update replaces the entire patch. An oversized replacement
                 // must invalidate the previous one instead of showing a stale diff.
@@ -730,7 +730,18 @@ impl Bridge {
         )]
     }
 
-    fn turn_completed(&mut self, turn: Option<&Value>) -> Vec<Out> {
+    fn turn_completed(&mut self, params: &Value) -> Vec<Out> {
+        let turn = params.get("turn");
+        // Legacy completions may omit ids. Keep their reset information,
+        // but require positive correlation before offering another provider.
+        let matched = self
+            .thread
+            .as_deref()
+            .is_some_and(|thread| !thread.is_empty() && params["threadId"] == thread)
+            && self
+                .turn
+                .as_deref()
+                .is_some_and(|id| !id.is_empty() && params["turn"]["id"] == id);
         let mut outs = self.tick();
         let backgrounded = self.background.turn_ended();
         outs.extend(
@@ -781,8 +792,11 @@ impl Bridge {
         };
         let result = result.map_err(|mut failure| {
             if error.is_some_and(|e| e["codexErrorInfo"] == "usageLimitExceeded") {
-                failure.data =
-                    Some(json!({"sheprd_codex_limit":true,"reset_ms":self.reset_ms.take()}));
+                failure.data = Some(json!({
+                    "sheprd_codex_limit": true,
+                    "matched_turn": matched,
+                    "reset_ms": self.reset_ms.take()
+                }));
             } else if let Some(error) = error {
                 failure.data = Some(json!({"sheprd_network": network_error(error)}));
             }

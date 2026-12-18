@@ -7,12 +7,14 @@
 mod agent;
 mod auth_flow;
 mod briefs;
+pub(crate) mod budget;
 mod carry;
 mod checkpoint;
 mod commands;
 mod compact;
 mod component;
 mod delta;
+pub(crate) mod durable;
 mod guests;
 mod harness;
 mod idle;
@@ -77,6 +79,18 @@ pub(crate) const MAX_TRANSCRIPT_MEDIA: usize = 8 * 1024 * 1024;
 /// A connection to the session: the in-pane view or an attached client.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct ConnId(pub u64);
+
+/// Owns command admission and its eventual correlated acknowledgement.
+/// Returning from submit alone never means a provider accepted the command.
+pub(crate) trait ConversationBackend {
+    fn submit(&mut self, conn: ConnId, id: CommandId, command: Command);
+}
+
+impl<R: FnMut(Update)> ConversationBackend for Session<R> {
+    fn submit(&mut self, conn: ConnId, id: CommandId, command: Command) {
+        self.command(conn, id, command);
+    }
+}
 
 /// One started agent process. A chat that switches agents starts another,
 /// and what the one before says from then on is ignored.
@@ -272,6 +286,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// Active interactive sign-in subprocess or API-key flow.
     auth_runner: Option<crate::agent_auth::AuthRunner>,
     briefs: briefs::Briefs,
+    budget: budget::State,
     /// Interactive browser sign-in wait and completion feedback state.
     sign_in: sign_in::State,
     /// Whether this harness advertised `loadSession` in `initialize`.
@@ -304,6 +319,9 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// Hook-based mid-turn steering state for ACP agents without native steering.
     hook_steer: steer::HookSteer,
     idle: idle::Idle,
+    journal: durable::Journal,
+    /// Both stores need exclusivity, even if transcript writes stop.
+    thread_lock: Option<sheprd_chat_protocol::thread::Lock>,
     /// The thread kept on disk, while it can be.
     keep: Option<keep::Keep>,
     /// Why the thread stopped being kept, until the chat says so.
@@ -408,6 +426,7 @@ impl<R: FnMut(Update)> Session<R> {
                 _ => transcript.read_only = true,
             }
         }
+        let budget = budget::State::new(config.thread.as_ref());
         let mut thread = thread::Thread::new(config.harness, &transcript.entries);
         if let Some(job) = incoming
             && let Some(context) = sheprd_chat_protocol::handoff::build(
@@ -436,14 +455,16 @@ impl<R: FnMut(Update)> Session<R> {
                 )
             });
         let mut last = transcript.last_entry_id();
-        let keep = opened.map(|opened| {
-            transcript.thread = Some(opened.thread);
-            transcript.truncated |= opened.has_earlier;
-            // The thread's file goes on from its newest entry, so ids never
-            // repeat in it.
-            last = last.max(opened.last);
-            opened.keep
-        });
+        let (keep, thread_lock) = opened
+            .map(|opened| {
+                transcript.thread = Some(opened.thread);
+                transcript.truncated |= opened.has_earlier;
+                // The thread's file goes on from its newest entry, so ids never
+                // repeat in it.
+                last = last.max(opened.last);
+                (opened.keep, opened.lock)
+            })
+            .unzip();
         let projector = last.map_or_else(Projector::default, Projector::after);
         let facts = crate::context::Facts {
             agent: config.agent.clone(),
@@ -475,7 +496,7 @@ impl<R: FnMut(Update)> Session<R> {
             );
         context.set_direct(direct);
         let worktree_rail = worktree_rail::Watcher::disabled(&config.cwd);
-        Self {
+        let mut session = Self {
             accepts: crate::files::Accepts::default(),
             acp_session: None,
             checkpoint: None,
@@ -485,6 +506,7 @@ impl<R: FnMut(Update)> Session<R> {
             auth_methods: Vec::new(),
             auth_runner: None,
             briefs: briefs::Briefs::default(),
+            budget,
             sign_in: sign_in::State::Idle,
             can_load_session: false,
             can_steer: false,
@@ -502,6 +524,8 @@ impl<R: FnMut(Update)> Session<R> {
             harness: HarnessId::default(),
             hook_steer: steer::HookSteer::default(),
             idle: idle::Idle::default(),
+            journal: durable::Journal::default(),
+            thread_lock,
             keep,
             keep_failure: None,
             launch: None,
@@ -541,7 +565,9 @@ impl<R: FnMut(Update)> Session<R> {
             watchdog: watchdog::Watchdog::default(),
             components: component::Shown::new(),
             worktree_rail,
-        }
+        };
+        session.restore_turns();
+        session
     }
 
     /// Loads and watches worktree-scoped right-sidebar panels stored under `dir`.
@@ -635,7 +661,7 @@ impl<R: FnMut(Update)> Session<R> {
             // An agent the chat switched away from.
             Input::Agent(..) | Input::AgentExited { .. } => {}
             Input::Attach(attach) => self.attach(attach),
-            Input::Command { command, conn, id } => self.command(conn, id, command),
+            Input::Command { command, conn, id } => self.submit(conn, id, command),
             Input::Detach(conn) => self.detach(conn),
             Input::SteerPop { reply, session_id } => self.steer_pop(session_id.as_deref(), reply),
             Input::SteerConfirm {
@@ -932,18 +958,6 @@ impl<R: FnMut(Update)> Session<R> {
         });
         self.clear_queue();
         self.drop_guests(Rejection::NotReady);
-    }
-
-    fn clear_queue(&mut self) {
-        if self.idle.waking.is_some() {
-            self.hold_queue();
-            return;
-        }
-        self.steering.clear();
-        self.hook_steer.clear_pending();
-        if !self.transcript.queued.is_empty() {
-            self.queue_changed(Vec::new());
-        }
     }
 }
 

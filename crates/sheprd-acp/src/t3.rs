@@ -33,7 +33,7 @@ use sheprd_t3::{
 use crate::{
     cli::{T3Options, T3Thread},
     mirror::Mirror,
-    session::{ConnId, Input},
+    session::{ConnId, ConversationBackend, Input},
 };
 
 /// How long the worker waits for a frame before sending waiting commands.
@@ -73,6 +73,23 @@ pub(crate) struct Order {
     pub command: Command,
     pub conn: ConnId,
     pub id: CommandId,
+}
+
+struct T3Backend<'a> {
+    orders: Option<&'a Sender<Order>>,
+    mirror: &'a mut Mirror,
+}
+
+impl ConversationBackend for T3Backend<'_> {
+    fn submit(&mut self, conn: ConnId, id: CommandId, command: Command) {
+        // Only T3 can accept the command. The worker forwards its answer.
+        if self
+            .orders
+            .is_none_or(|orders| orders.try_send(Order { command, conn, id }).is_err())
+        {
+            self.mirror.ack(conn, id, Some(Rejection::AgentUnavailable));
+        }
+    }
 }
 
 /// The thread a stream follows, what it last looked like, and the commands
@@ -311,9 +328,10 @@ pub(crate) fn run(options: T3Options) -> anyhow::Result<()> {
             recv(receiver) -> input => match input {
                 Ok(Input::Shutdown) | Err(_) => break,
                 Ok(Input::Command { command, conn, id }) => {
-                    if ended || orders.try_send(Order { command, conn, id }).is_err() {
-                        mirror.ack(conn, id, Some(Rejection::AgentUnavailable));
-                    }
+                    T3Backend {
+                        orders: (!ended).then_some(&orders),
+                        mirror: &mut mirror,
+                    }.submit(conn, id, command);
                 }
                 Ok(input) => mirror.input(input),
             },

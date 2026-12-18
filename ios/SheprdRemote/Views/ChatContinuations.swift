@@ -33,7 +33,7 @@ struct ContinuationReply: Decodable, Sendable {
     let sessions: [Previous]?
     let links: [Relation]?
     let omitted: Int?
-    let has_parent, native, latest_truncated: Bool?
+    let has_parent, native, latest_truncated, worktrees: Bool?
 }
 
 extension Fleet {
@@ -177,6 +177,7 @@ struct ChatContinuations: View {
     @ViewBuilder private func setup(_ plan: ContinuationReply) -> some View {
         let text = mode == "status" ? plan.latest ?? "" : plan.text ?? ""
         let provider = mode == "provider"
+        let isolated = mode == "worktree_turn" || mode == "worktree_current"
         let locked = uncertain || launched != nil
         Group {
             if let previous {
@@ -197,6 +198,10 @@ struct ChatContinuations: View {
                 Picker("Context", selection: $mode) {
                     Text(previous == nil ? "Visible transcript" : "Indexed transcript").tag("context")
                     Text("Last recorded reply").tag("status")
+                    if plan.worktrees == true {
+                        Text("New worktree · After this turn").tag("worktree_turn")
+                        Text("New worktree · Current tracked files").tag("worktree_current")
+                    }
                     if plan.native == true && agent == "codex" {
                         Text("Codex session fork").tag("provider")
                     }
@@ -208,7 +213,14 @@ struct ChatContinuations: View {
                     Text("Through this response only. Later messages, pending sends and drafts stay in the original.")
                 }
                 if agent != plan.agent { Text("A different provider will receive this text. Check for private details.") }
-                Text("Shared files · \(plan.folder ?? ""). The original agent may still be editing these files. Nothing rolls back.")
+                if isolated {
+                    Text("New branch with the visible transcript. The original checkout stays in place.")
+                    Text(mode == "worktree_turn"
+                        ? "Requires a checkpoint linked to this response. If unavailable, creation stops."
+                        : "Uses tracked files at creation, including later edits. Untracked files stay behind.")
+                } else {
+                    Text("Shared files · \(plan.folder ?? ""). The original agent may still be editing these files. Nothing rolls back.")
+                }
             }
             Section(provider ? "Visible excerpt only" : "Preview · About \(text.utf8.count / 4) tokens") {
                 if text.isEmpty { Text("No transferable text available.") }
@@ -216,13 +228,13 @@ struct ChatContinuations: View {
                 if mode == "status" && plan.latest_truncated == true {
                     Text("This reply was shortened. Only the text shown will be included.")
                 }
-                if mode == "context" && (plan.omitted ?? 0) > 0 { Text("Earlier text was trimmed to fit. Only the text shown will be included.") }
+                if (mode == "context" || isolated) && (plan.omitted ?? 0) > 0 { Text("Earlier text was trimmed to fit. Only the text shown will be included.") }
                 if !provider {
                     Text("Text only. No media, tools or hidden notes. Usage may count toward your plan on first send.").font(.footnote)
                 }
             }
             Section {
-                Button(provider ? "Fork Codex session" : "Create new chat") { launch() }
+                Button(isolated ? "Create worktree and chat" : provider ? "Fork Codex session" : "Create new chat") { launch() }
                     .disabled(text.isEmpty || agent.isEmpty || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.disabled(locked)

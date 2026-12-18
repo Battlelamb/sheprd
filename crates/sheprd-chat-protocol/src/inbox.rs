@@ -82,6 +82,8 @@ pub enum Action {
     Cancel,
     ResumeNow,
     UntilReset,
+    /// Request a live confirmation. This edit alone never switches providers.
+    RequestFailover(crate::Agent),
 }
 
 impl Action {

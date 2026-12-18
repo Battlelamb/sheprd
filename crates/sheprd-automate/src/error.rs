@@ -4,6 +4,12 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("invalid task graph: {0}")]
+    Graph(&'static str),
+    #[error("task graph {0} already exists; inspect it with graph show")]
+    DuplicateGraph(String),
+    #[error("no task graph {0}")]
+    NoGraph(String),
     #[error("the daemon is already running (pid {pid})")]
     AlreadyRunning { pid: u32 },
     #[error(transparent)]

@@ -68,6 +68,8 @@ pub enum Action {
     Cancel,
     ResumeNow,
     UntilReset,
+    /// Request a live confirmation. This edit alone never switches providers.
+    RequestFailover(crate::Agent),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -226,9 +226,10 @@ turn. A failed check stops the operation. Check the new tab before retrying.
 Older chats, ACP adapters and other providers can still use visible text.
 A thread remembers up to 32 recent native boundaries.
 
-Both chats use the current workspace files. The original agent can continue
-editing. Creating a chat never checks out a commit, copies a working tree,
-retries a tool, or moves a draft or pending send. From the session menu,
+These choices share the current workspace files. To edit independently,
+choose [New worktree](acp-isolated-forks.md) with the linked checkpoint or
+current tracked files. The original agent can continue editing. Creating a
+chat never retries a tool or moves a draft or pending send. From the session menu,
 **Agent history and related chats** links the two open chats and jumps to
 the source turn when it is still loaded.
 

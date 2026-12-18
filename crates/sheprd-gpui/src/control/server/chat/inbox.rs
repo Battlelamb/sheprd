@@ -37,7 +37,12 @@ pub(super) fn edit(
 ) {
     if !matches!(
         action,
-        Action::Settle | Action::Snooze | Action::Wake | Action::Undo | Action::Cancel
+        Action::Settle
+            | Action::Snooze
+            | Action::Wake
+            | Action::Undo
+            | Action::Cancel
+            | Action::RequestFailover(_)
     ) || (action == Action::Snooze) != until_ms.is_some()
     {
         incoming.respond(Response::error(

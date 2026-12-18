@@ -17,6 +17,12 @@ Running them on this host:
   status | list              Scripts, their state and next firing, recent runs
   run-now SCRIPT [--trigger NAME|N] [--space ID|PATH... | --confirmed-space JSON | --pane ID... | --pr [REPO#]N... | --issue [REPO#]N... | --repo PATH... | --file PATH...]
                              Start a trigger or action by hand on 1..N items
+  graph check FILE           Validate JSON with id and tasks (name, script, after)
+  graph submit FILE          Confirm once on a terminal. Each approved manual script
+                             must have one bound chat_task. Direct dependents receive
+                             up to 4096 bytes of each successful final answer.
+  graph show ID              Task states, dependencies and run IDs
+  graph cancel ID            Cancel pending tasks. Use stop RUN for active workers.
   pause|resume SCRIPT|--all  Stop or restart scheduling
   disable|enable SCRIPT      Turn a script off or back on
   runs [SCRIPT] | runs show RUN

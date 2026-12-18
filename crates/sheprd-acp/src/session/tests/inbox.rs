@@ -1,6 +1,8 @@
 use super::*;
 use sheprd_chat_protocol::inbox::{Action, Edit};
 
+mod failover;
+
 fn edit(h: &Harness, action: Action) -> Edit {
     let s = h.transcript().inbox.unwrap();
     Edit {

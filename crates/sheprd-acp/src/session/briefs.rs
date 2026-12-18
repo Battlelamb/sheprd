@@ -64,6 +64,9 @@ impl<R: FnMut(Update)> Session<R> {
     /// Sends `brief` as the first prompt, like a client's, and marks its
     /// entry once the prompt shows.
     pub(crate) fn brief(&mut self, brief: briefs::Brief) {
+        if !self.inherit_budget() {
+            return;
+        }
         let known = Known::of(&brief.text, brief.from);
         self.briefs.known.retain(|kept| kept.sum != known.sum);
         self.briefs.known.push(known);

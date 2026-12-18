@@ -18,6 +18,7 @@ chrono.workspace              = true
 crossbeam-channel.workspace   = true
 crossterm.workspace           = true
 image.workspace               = true
+sheprd-automation.workspace    = true
 sheprd-backend = { optional = true, workspace = true }
 sheprd-chat-protocol.workspace = true
 sheprd-client.workspace        = true
@@ -28,6 +29,7 @@ sheprd-core-client.workspace   = true
 sheprd-t3.workspace            = true
 sheprd-tmux = { optional = true, workspace = true }
 sheprd-traces                  = { features = ["card"], workspace = true }
+sheprd-vcs.workspace           = true
 ratatui.workspace             = true
 serde.workspace               = true
 serde_json.workspace          = true

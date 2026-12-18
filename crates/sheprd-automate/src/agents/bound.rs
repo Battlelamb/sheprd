@@ -381,6 +381,34 @@ pub(crate) fn execute(
     if !enabled(ctx, &run.hash)? {
         return quiet(log, "Scheduling stopped");
     }
+    if let Some(handoff) = ctx.store.handoff(ctx.run)? {
+        if !state.is_idle() || state.queued {
+            return Err(chat::Error::Busy.into());
+        }
+        prompt.push_str(&handoff);
+        // Reserve and record even when the worker must stop waiting mid-turn.
+        record_existing_agent(
+            ctx,
+            position,
+            &task.harness,
+            &agent.pane,
+            &task.cwd,
+            now,
+            baseline,
+        )?;
+        if !enabled(ctx, &run.hash)? {
+            return Err(Error::BoundTarget);
+        }
+        let answer = chat::task::send(endpoint, binding, &prompt, until)?;
+        ctx.store.record_answer(ctx.run, &answer)?;
+        return Ok(StepResult {
+            ok: true,
+            log_tail: "Selected chat completed its task".into(),
+            pane: Some(agent.pane.clone()),
+            worktree: Some(task.cwd.clone()),
+            ..StepResult::default()
+        });
+    }
     match chat::send_bound(endpoint, binding, &prompt, task.watch.is_some(), until) {
         Err(chat::Error::Busy) if task.watch.is_some() => {
             save(&pending)?;

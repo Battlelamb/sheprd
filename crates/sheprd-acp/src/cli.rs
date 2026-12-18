@@ -39,6 +39,8 @@ pub enum Error {
     ChooseCommand,
     #[error("`{0}` is not a thread id")]
     InvalidThread(String),
+    #[error("usage: sheprd-acp rewind THREAD PROMPT_ENTRY [--files] [--apply]")]
+    Rewind,
     #[error("--continuation needs a fresh built-in chat without a brief or adapter")]
     Continuation,
     #[error("`--thread` continues a built-in agent's session named by `--load` or `--resume`")]
@@ -84,6 +86,8 @@ pub(crate) enum Parsed {
     Multiplex,
     /// Continue the exact chat belonging to this kept core terminal.
     Restore(sheprd_chat_protocol::EndpointId),
+    Rewind(crate::rewind::Command),
+    Turns(sheprd_chat_protocol::thread::ThreadId),
     /// Watch an existing CLI transcript without starting or driving an agent.
     Mirror(MirrorOptions),
     /// Project one verified running CLI process over standard streams.
@@ -95,6 +99,10 @@ pub(crate) enum Parsed {
     /// List the agents installed here, one name per line or as JSON with
     /// cached models, modes, and picks.
     Agents {
+        json: bool,
+    },
+    Budget {
+        thread: sheprd_chat_protocol::thread::ThreadId,
         json: bool,
     },
     Pod {
@@ -252,6 +260,13 @@ Usage:
   sheprd-acp agents [--json]
                          List the agents installed here (one per line, or JSON
                          with cached models, thinking levels, modes, and picks)
+  sheprd-acp turns THREAD
+                         Show saved turn IDs and dispatch state as JSON, without
+                         prompt text or paths. Recovered prompts wait for review.
+  sheprd-acp rewind THREAD PROMPT_ENTRY [--files] [--apply]
+        Preview a fresh chat quoting messages before a stopped thread's prompt.
+        --files also restores its linked checkpoint in the current checkout.
+        --apply asks for terminal confirmation and prepares a one-use launch.
   sheprd-acp restore ID   Resume this kept Herdr 2 terminal's exact chat
                          (run at its shell prompt after unexpected loss)
   sheprd-acp session-report AGENT
@@ -265,6 +280,9 @@ Usage:
   sheprd-acp observe codex|claude SESSION_ID PID START_TICKS [--pane ID]
                         Render the existing Linux agent over stdin/stdout.
                         Starts no agent; input stays in its original terminal.
+  sheprd-acp budget THREAD [--json]
+                        Show task limits and usage. In chat, use /budget set
+                        turns=5 tokens=50000 seconds=600, extend, pause, resume or off.
   sheprd-acp pod [status | groups | plan PATH [SYMBOL] | staged] [--json]
                         Enable Virtual pods in Settings → Labs first.
                         List automatic pods or recent activity across hosts,
@@ -452,6 +470,23 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                 None => Ok(Parsed::Multiplex),
             };
         }
+        Some("turns") => {
+            args.next();
+            let id = utf8(args.next(), "turns THREAD")?;
+            if matches!(id.as_str(), "-h" | "--help") {
+                return Ok(Parsed::Help);
+            }
+            if let Some(extra) = args.next() {
+                return Err(Error::UnknownOption(extra));
+            }
+            return Ok(Parsed::Turns(
+                id.parse().map_err(|_| Error::InvalidThread(id))?,
+            ));
+        }
+        Some("rewind") => {
+            args.next();
+            return crate::rewind::parse(args);
+        }
         Some("connect" | "restore") => {
             let restoring = args.next().is_some_and(|arg| arg == "restore");
             let id = utf8(args.next(), "connect").map_err(|_| Error::MissingEndpoint)?;
@@ -480,6 +515,24 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some("library") => {
             args.next();
             return library::parse(args);
+        }
+        Some("budget") => {
+            args.next();
+            let Some(mut args) = unless_help(args) else {
+                return Ok(Parsed::Help);
+            };
+            let id = utf8(args.next(), "budget THREAD")?;
+            let json = args.as_slice().first().is_some_and(|arg| arg == "--json");
+            if json {
+                args.next();
+            }
+            if let Some(extra) = args.next() {
+                return Err(Error::UnknownOption(extra));
+            }
+            return Ok(Parsed::Budget {
+                thread: id.parse().map_err(|_| Error::InvalidThread(id))?,
+                json,
+            });
         }
         Some("pod") => {
             args.next();

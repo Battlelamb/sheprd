@@ -2,6 +2,23 @@ use super::*;
 use control::{ChatCommand, ControlCommand, Invocation, Switch};
 
 #[test]
+fn inbox_failover_requests_one_named_agent() {
+    use sheprd_chat_protocol::{Agent, inbox::Action};
+    assert!(matches!(
+        command(&["chat", "inbox", "failover", "claude", "--pane", "p"]),
+        ControlCommand::Chat(ChatCommand::Inbox {
+            action: Some(Action::RequestFailover(Agent::Claude)),
+            pane: Some(pane),
+            until_ms: None,
+        }) if pane == "p"
+    ));
+    assert!(parse(&["chat", "inbox", "failover"]).is_err());
+    assert!(parse(&["chat", "inbox", "failover", "other"]).is_err());
+    assert!(parse(&["chat", "inbox", "failover", "claude", "--until-ms", "1"]).is_err());
+    assert!(parse(&["chat", "inbox", "failover", "claude", "--yes"]).is_err());
+}
+
+#[test]
 fn inbox_cannot_authorize_a_background_turn() {
     assert!(parse(&["chat", "inbox", "resume"]).is_err());
     assert!(parse(&["chat", "inbox", "snooze"]).is_err());

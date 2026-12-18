@@ -383,10 +383,13 @@ impl<R: FnMut(Update)> Session<R> {
             }
         }
         self.ready = true;
-        if self.pod.is_some() && !self.transcript.commands.iter().any(|cmd| cmd.name == "pod") {
+        {
             let mut commands = self.transcript.commands.clone();
             self.add_pod_command(&mut commands);
-            self.emit(Change::Commands { commands });
+            self.add_budget_command(&mut commands);
+            if commands != self.transcript.commands {
+                self.emit(Change::Commands { commands });
+            }
         }
         (self.report)(Update::Opened(id.0.to_string()));
         self.keep_opened(id.0.as_ref());
@@ -564,6 +567,7 @@ impl<R: FnMut(Update)> Session<R> {
         for change in &mut changes {
             if let Change::Commands { commands } = change {
                 self.add_pod_command(commands);
+                self.add_budget_command(commands);
             }
             if let Change::Push { entry } = change {
                 let note = self.replayed_note.take();
@@ -724,6 +728,8 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.turn = None;
         self.watchdog.clear();
+        // Capture unresolved questions before the normal end-of-turn cleanup.
+        let quota = self.quota_failure(result.as_ref().err());
         self.resolve_all();
         self.projector.close();
         let codex_turn = result.as_ref().ok().and_then(|value| {
@@ -740,14 +746,6 @@ impl<R: FnMut(Update)> Session<R> {
             .and_then(|value| value.get("sheprdTurnPatch")?.as_str())
             .filter(|patch| patch.len() <= project::MAX_ENTRY_TEXT)
             .map(str::to_owned);
-        let quota = result
-            .as_ref()
-            .err()
-            .and_then(|e| e.data.as_ref())
-            .filter(|data| {
-                self.config.harness == Some(Agent::Codex) && data["sheprd_codex_limit"] == true
-            })
-            .map(|data| data["reset_ms"].as_u64());
         let (end, tokens, error, needs_auth) =
             match result.map(serde_json::from_value::<wire::PromptResponse>) {
                 Ok(Ok(response)) => {
@@ -795,13 +793,15 @@ impl<R: FnMut(Update)> Session<R> {
             .turn
             .map_or_else(now_ms, |turn| turn.started_ms);
         let ended = now_ms();
-        let summary = self.projector.turn(TurnSummary {
+        let summary = TurnSummary {
             patch,
             duration_ms: ended.saturating_sub(started),
             ended_ms: Some(ended),
             end,
             tokens,
-        });
+        };
+        self.finish_budget(Some(&summary));
+        let summary = self.projector.turn(summary);
         self.idle.finished(end);
         self.emit(summary);
         if end == TurnEnd::Done
@@ -837,11 +837,15 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(job) = arrived {
             self.finish_arrival(job);
         }
+        self.finish_dispatch();
         self.turn_ended_steering();
-        if let Some(reset) = quota {
-            self.quota(reset, true);
+        if let Some(failure) = quota {
+            // Queue changes wake the inbox. Publish the limit last so it
+            // survives the hold, even when several follow-ups are waiting.
+            self.hold_queue();
+            self.record_quota_failure(failure);
         }
-        if self.run_pending_switch(end == TurnEnd::Cancelled) {
+        if self.run_pending_switch(end == TurnEnd::Cancelled) || quota.is_some() {
             return;
         }
         self.next_queued();
@@ -871,6 +875,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.pending.clear();
         self.pending_model = None;
         self.pending_switch = None;
+        self.finish_budget(None);
         self.turn = None;
         self.watchdog.clear();
         self.ready = false;

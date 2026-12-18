@@ -245,6 +245,7 @@ internal fun ChatContinuations(
                     }
                 } else if (preview != null && !uncertain) {
                     val provider = mode == "provider"
+                    val isolated = mode == "worktree_turn" || mode == "worktree_current"
                     val text = if (mode == "status") preview.latest else preview.text
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         previous?.let { row ->
@@ -269,6 +270,10 @@ internal fun ChatContinuations(
                             Text("Context", style = MaterialTheme.typography.titleSmall)
                             Choice(if (previous == null) "Visible transcript" else "Indexed transcript", mode == "context") { mode = "context" }
                             Choice("Last recorded reply", mode == "status") { mode = "status" }
+                            if (preview.worktrees) {
+                                Choice("New worktree · After this turn", mode == "worktree_turn") { mode = "worktree_turn" }
+                                Choice("New worktree · Current tracked files", mode == "worktree_current") { mode = "worktree_current" }
+                            }
                             if (preview.native && agent == "codex") {
                                 Choice("Codex session fork", provider) { mode = "provider" }
                             }
@@ -277,18 +282,25 @@ internal fun ChatContinuations(
                         item {
                             if (previous == null) Text("Through this response only. Later messages, drafts and pending sends stay in the original.")
                             if (agent != preview.agent) Text("A different provider will receive this text. Review private details first.")
-                            Text("Shared files · ${preview.folder}. The original agent may still be editing these files. Nothing rolls back.")
+                            if (isolated) {
+                                Text("New branch with the visible transcript. The original checkout stays in place.")
+                                Text(if (mode == "worktree_turn")
+                                    "Requires a checkpoint linked to this response. If unavailable, creation stops."
+                                else "Uses tracked files at creation, including later edits. Untracked files stay behind.")
+                            } else {
+                                Text("Shared files · ${preview.folder}. The original agent may still be editing these files. Nothing rolls back.")
+                            }
                             Text(if (provider) "Visible excerpt only" else "Preview · About ${text.toByteArray().size / 4} tokens", style = MaterialTheme.typography.titleMedium)
                             Text(text.ifBlank { "No transferable text available." })
                             if (mode == "status" && preview.latestTruncated) {
                                 Text("This reply was shortened. Only the text shown will be included.")
                             }
-                            if (mode == "context" && preview.omitted > 0) Text("Earlier text was trimmed to fit. Only the text shown will be included.")
+                            if ((mode == "context" || isolated) && preview.omitted > 0) Text("Earlier text was trimmed to fit. Only the text shown will be included.")
                             if (!provider) Text("Text only. No media, tools or hidden notes. Usage may count toward your plan on first send.")
                         }
                         item {
                             Button(onClick = { launchChat() }, enabled = text.isNotBlank() && agent.isNotBlank() && name.isNotBlank(),
-                                modifier = Modifier.fillMaxWidth()) { Text(if (provider) "Fork Codex session" else "Create new chat") }
+                                modifier = Modifier.fillMaxWidth()) { Text(if (isolated) "Create worktree and chat" else if (provider) "Fork Codex session" else "Create new chat") }
                         }
                     }
                 }

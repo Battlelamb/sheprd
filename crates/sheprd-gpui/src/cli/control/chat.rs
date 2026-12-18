@@ -145,6 +145,15 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
                 Some("wake" | "reopen") => Some(Action::Wake),
                 Some("undo") => Some(Action::Undo),
                 Some("cancel") => Some(Action::Cancel),
+                Some("failover") => {
+                    let agent = args
+                        .optional_text()?
+                        .ok_or(CliError::InvalidValue("AGENT"))?
+                        .to_ascii_lowercase()
+                        .parse()
+                        .map_err(|_| CliError::InvalidValue("AGENT"))?;
+                    Some(Action::RequestFailover(agent))
+                }
                 _ => return Err(CliError::InvalidValue("chat inbox")),
             };
             if (action == Some(Action::Snooze)) != until_ms.is_some() {

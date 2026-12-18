@@ -9,8 +9,8 @@ pub use finished::{
 };
 pub use machine::{GuestArch, GuestOs, MachineCapabilities};
 pub use sheprd_machine_protocol::{
-    AgentCapabilities, MACHINE_TYPE_GAP_MS, MACHINE_TYPE_SECONDS, MAX_MACHINE_TYPE_CHARS,
-    MachineButton, MachineModifier,
+    AgentCapabilities, MACHINE_TYPE_GAP_MS, MACHINE_TYPE_SECONDS, MAX_MACHINE_SCROLL_DELTA,
+    MAX_MACHINE_TYPE_CHARS, MachineButton, MachineModifier,
 };
 
 use super::cloud::ExecInfo;
@@ -121,6 +121,39 @@ pub enum TabOp {
         button: MachineButton,
         /// 2 for a double click.
         count: u8,
+    },
+    /// Scroll at a point of the screen of the virtual machine called `name`.
+    /// Positive `delta_y` scrolls down; positive `delta_x` scrolls right.
+    MachineScroll {
+        name: String,
+        x: u32,
+        y: u32,
+        #[serde(default)]
+        delta_x: i32,
+        #[serde(default)]
+        delta_y: i32,
+    },
+    /// Drag with `button` held between two screen points in `name`.
+    MachineDrag {
+        name: String,
+        from_x: u32,
+        from_y: u32,
+        to_x: u32,
+        to_y: u32,
+        #[serde(default)]
+        button: MachineButton,
+    },
+    /// Move the pointer to a screen point in `name` without clicking.
+    MachineMove {
+        name: String,
+        x: u32,
+        y: u32,
+    },
+    /// Wait up to `wait_seconds` for two consecutive screen frames of `name`
+    /// to match.
+    MachineWait {
+        name: String,
+        wait_seconds: u64,
     },
     /// Run `command` (a program and its arguments) as the logged-in user of
     /// the virtual Mac called `name`, in `cwd` when given, for at most
@@ -256,15 +289,19 @@ impl TabOp {
             Self::MachineAgent { .. }
                 | Self::MachineClaim { .. }
                 | Self::MachineClick { .. }
+                | Self::MachineDrag { .. }
                 | Self::MachineExec { .. }
                 | Self::MachineKey { .. }
                 | Self::MachineList
+                | Self::MachineMove { .. }
                 | Self::MachinePeek { .. }
                 | Self::MachineRelease { .. }
                 | Self::MachineScreenshot { .. }
+                | Self::MachineScroll { .. }
                 | Self::MachineStart { .. }
                 | Self::MachineSuspend { .. }
                 | Self::MachineType { .. }
+                | Self::MachineWait { .. }
         )
     }
 
@@ -288,14 +325,17 @@ impl TabOp {
     pub fn wait_seconds(&self) -> u64 {
         match self {
             Self::Text { .. } | Self::Screenshot { .. } => PAGE_WAIT_SECONDS,
-            Self::MachineExec { wait_seconds, .. } => {
+            Self::MachineExec { wait_seconds, .. } | Self::MachineWait { wait_seconds, .. } => {
                 wait_seconds.saturating_add(MACHINE_AGENT_WAIT_SECONDS)
             }
             Self::MachineAgent { .. }
             | Self::MachineClick { .. }
+            | Self::MachineDrag { .. }
             | Self::MachineKey { .. }
+            | Self::MachineMove { .. }
             | Self::MachinePeek { .. }
-            | Self::MachineScreenshot { .. } => MACHINE_AGENT_WAIT_SECONDS,
+            | Self::MachineScreenshot { .. }
+            | Self::MachineScroll { .. } => MACHINE_AGENT_WAIT_SECONDS,
             Self::MachineType { .. } => MACHINE_AGENT_WAIT_SECONDS + MACHINE_TYPE_SECONDS,
             Self::MachineOn { request, .. } => request
                 .wait_seconds()
@@ -465,6 +505,13 @@ pub enum Reply {
         path: String,
         width: u32,
         height: u32,
+    },
+    /// Two consecutive screen frames matched, settling after `elapsed_ms`.
+    MachineWait {
+        hash: String,
+        width: u32,
+        height: u32,
+        elapsed_ms: u64,
     },
 }
 

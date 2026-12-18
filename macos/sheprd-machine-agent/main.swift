@@ -16,6 +16,9 @@
 //        stream's end, at most 1 MiB)
 //   {"op":"screenshot"}       -> {"ok":true,"png":"base64","width":W,"height":H}
 //   {"op":"click","x":X,"y":Y,"button":"left|right","count":N}  -> {"ok":true}
+//   {"op":"scroll","x":X,"y":Y,"delta_x":DX,"delta_y":DY}       -> {"ok":true}
+//   {"op":"drag","from_x":X1,"from_y":Y1,"to_x":X2,"to_y":Y2,"button":"left|right"} -> {"ok":true}
+//   {"op":"move","x":X,"y":Y}                                   -> {"ok":true}
 //   {"op":"type","text":"…"}  -> {"ok":true}
 //   {"op":"key","key":"return","modifiers":["cmd","shift","option","control"]}
 //                             -> {"ok":true}

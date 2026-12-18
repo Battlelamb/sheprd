@@ -15,7 +15,17 @@ fn recording(
             machines: true,
         },
         move |command: ControlCommand, context: &Context| {
-            if let ControlCommand::Machine(MachineCommand::Screenshot { path, .. }) = &command {
+            let screenshot_path = match &command {
+                ControlCommand::Machine(MachineCommand::Screenshot { path, .. }) => Some(path),
+                ControlCommand::Machine(MachineCommand::On { command, .. }) => {
+                    match command.as_ref() {
+                        MachineCommand::Screenshot { path, .. } => Some(path),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if let Some(path) = screenshot_path {
                 image::RgbImage::new(2560, 1600)
                     .save_with_format(path, image::ImageFormat::Png)
                     .unwrap();
@@ -311,4 +321,269 @@ fn input_outside_its_bounds_is_refused() {
         ),
         Err(Error::Choice { name: "button", .. })
     ));
+    assert!(matches!(
+        build(
+            "machine_scroll",
+            json!({ "x": 1, "y": 1, "delta_x": 0, "delta_y": 0 })
+        ),
+        Err(Error::Type {
+            name: "delta_y",
+            ..
+        })
+    ));
+    assert!(matches!(
+        build("machine_scroll", json!({ "x": 1, "y": 1, "delta_y": 101 })),
+        Err(Error::Range {
+            name: "delta_y",
+            ..
+        })
+    ));
+    assert!(matches!(
+        build("machine_wait", json!({ "timeout_seconds": 0 })),
+        Err(Error::Range {
+            name: "timeout_seconds",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn scroll_drag_move_and_host_tools_scale_and_release_per_host_and_name() {
+    let (mut handler, ran, machines) = recording(|_| done());
+    // Claim both local `dev` and remote `dev` on `studio`.
+    assert!(
+        !handler
+            .call(call("machine_claim", json!({ "name": "dev" })))
+            .unwrap()
+            .is_error
+    );
+    assert!(
+        !handler
+            .call(call(
+                "machine_claim",
+                json!({ "name": "dev", "host": "studio" })
+            ))
+            .unwrap()
+            .is_error
+    );
+    // Take a 2560x1600 screenshot on `studio` (scale 2.0) — local `dev` has no scale yet!
+    let shot = handler
+        .call(call(
+            "machine_screenshot",
+            json!({ "name": "dev", "host": "studio" }),
+        ))
+        .unwrap();
+    assert!(!shot.is_error, "{shot:?}");
+    assert_eq!(structured(&shot)["width"], 1280);
+
+    // Remote scroll, drag, move all scale by 2.0.
+    handler
+        .call(call(
+            "machine_scroll",
+            json!({ "name": "dev", "host": "studio", "x": 100, "y": 50, "delta_x": -2, "delta_y": 3 }),
+        ))
+        .unwrap();
+    assert_eq!(
+        last(&ran),
+        ControlCommand::Machine(MachineCommand::On {
+            host: "studio".into(),
+            command: Box::new(MachineCommand::Scroll {
+                name: "dev".into(),
+                x: 200,
+                y: 100,
+                delta_x: -2,
+                delta_y: 3,
+            }),
+        })
+    );
+    handler
+        .call(call(
+            "machine_drag",
+            json!({ "name": "dev", "host": "studio", "from_x": 10, "from_y": 20, "to_x": 30, "to_y": 40, "button": "right" }),
+        ))
+        .unwrap();
+    assert_eq!(
+        last(&ran),
+        ControlCommand::Machine(MachineCommand::On {
+            host: "studio".into(),
+            command: Box::new(MachineCommand::Drag {
+                name: "dev".into(),
+                from_x: 20,
+                from_y: 40,
+                to_x: 60,
+                to_y: 80,
+                button: MachineButton::Right,
+            }),
+        })
+    );
+    handler
+        .call(call(
+            "machine_move",
+            json!({ "name": "dev", "host": "studio", "x": 25, "y": 35 }),
+        ))
+        .unwrap();
+    assert_eq!(
+        last(&ran),
+        ControlCommand::Machine(MachineCommand::On {
+            host: "studio".into(),
+            command: Box::new(MachineCommand::Move {
+                name: "dev".into(),
+                x: 50,
+                y: 70,
+            }),
+        })
+    );
+    // Local `dev` is unaffected by `studio`'s screenshot scale.
+    handler
+        .call(call(
+            "machine_move",
+            json!({ "name": "dev", "x": 25, "y": 35 }),
+        ))
+        .unwrap();
+    assert_eq!(
+        last(&ran),
+        ControlCommand::Machine(MachineCommand::Move {
+            name: "dev".into(),
+            x: 25,
+            y: 35,
+        })
+    );
+    // `machine_wait` forwards host and timeout cleanly.
+    handler
+        .call(call(
+            "machine_wait",
+            json!({ "name": "dev", "host": "studio", "timeout_seconds": 15 }),
+        ))
+        .unwrap();
+    assert_eq!(
+        last(&ran),
+        ControlCommand::Machine(MachineCommand::On {
+            host: "studio".into(),
+            command: Box::new(MachineCommand::Wait {
+                name: "dev".into(),
+                timeout: 15,
+            }),
+        })
+    );
+    // Disconnect releases BOTH local `dev` and remote `studio`/`dev`.
+    let released = Ran::default();
+    let record = Rc::clone(&released);
+    release(&machines, |command, context: &Context| {
+        record.borrow_mut().push((command, context.window));
+        done()
+    });
+    assert_eq!(
+        released.borrow().as_slice(),
+        [
+            (
+                ControlCommand::Machine(MachineCommand::Release { name: "dev".into() }),
+                None
+            ),
+            (
+                ControlCommand::Machine(MachineCommand::On {
+                    host: "studio".into(),
+                    command: Box::new(MachineCommand::Release { name: "dev".into() }),
+                }),
+                None
+            ),
+        ]
+    );
+}
+
+#[test]
+fn host_aliases_and_label_case_resolve_to_one_stable_id_for_scales_and_claims() {
+    let switches = Rc::new(RefCell::new(Switches {
+        mcp: true,
+        machines: true,
+    }));
+    let read_switches = Rc::clone(&switches);
+    let ran = Ran::default();
+    let record = Rc::clone(&ran);
+    let mut handler = Sheprd::new(
+        move || *read_switches.borrow(),
+        move |command: ControlCommand, context: &Context| {
+            if matches!(
+                command,
+                ControlCommand::Host(crate::cli::control::HostCommand::List)
+            ) {
+                return Output::data(
+                    "Mac Studio",
+                    &json!([{ "id": "ep-studio", "label": "Mac Studio" }]),
+                );
+            }
+            if let ControlCommand::Machine(MachineCommand::On { command, .. }) = &command
+                && let MachineCommand::Screenshot { path, .. } = command.as_ref()
+            {
+                image::RgbImage::new(2560, 1600)
+                    .save_with_format(path, image::ImageFormat::Png)
+                    .unwrap();
+            }
+            record.borrow_mut().push((command, context.window));
+            done()
+        },
+    );
+    let machines = Rc::clone(&handler.machines);
+
+    // Claim via label, screenshot via different-case label, click via endpoint ID.
+    assert!(
+        !handler
+            .call(call(
+                "machine_claim",
+                json!({ "name": "dev", "host": "Mac Studio" })
+            ))
+            .unwrap()
+            .is_error
+    );
+    assert!(
+        !handler
+            .call(call(
+                "machine_screenshot",
+                json!({ "name": "dev", "host": "mac studio" })
+            ))
+            .unwrap()
+            .is_error
+    );
+    assert!(
+        !handler
+            .call(call(
+                "machine_click",
+                json!({ "name": "dev", "host": "ep-studio", "x": 100, "y": 50 })
+            ))
+            .unwrap()
+            .is_error
+    );
+    assert_eq!(
+        last(&ran),
+        ControlCommand::Machine(MachineCommand::On {
+            host: "ep-studio".into(),
+            command: Box::new(MachineCommand::Click {
+                name: "dev".into(),
+                x: 200,
+                y: 100,
+                button: MachineButton::Left,
+                count: 1,
+            }),
+        })
+    );
+
+    // After disabling `mcp_machines`, releasing via any alias still resolves
+    // to the canonical ID and succeeds.
+    switches.borrow_mut().machines = false;
+    assert!(
+        !handler
+            .call(call(
+                "machine_release",
+                json!({ "name": "dev", "host": "MAC STUDIO" })
+            ))
+            .unwrap()
+            .is_error
+    );
+    assert_eq!(
+        last(&ran),
+        ControlCommand::Machine(MachineCommand::On {
+            host: "ep-studio".into(),
+            command: Box::new(MachineCommand::Release { name: "dev".into() }),
+        })
+    );
+    assert!(!machines.borrow().has_claimed());
 }

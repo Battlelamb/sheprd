@@ -320,8 +320,17 @@ Agents meet these far more often than people do:
    caller's own reservation; `sheprd mcp` scales clicks by the last
    screenshot and releases what the client still holds when it disconnects.
 3. Guest agent `Scroll`, `Drag`, and `Move` requests (macOS and Linux
-   agents), their CLI commands and tools, and `machine_wait`.
-4. `host` on every tool, with the borrow prompt naming the client.
+   agents), their CLI commands and tools, and `machine_wait`. **Done**:
+   `sheprd-machine-protocol`, `macos/sheprd-machine-agent`, and
+   `linux/sheprd-machine-agent` implement `scroll`, `drag`, and `move`;
+   control protocol 38 adds `machine scroll|drag|move|wait` and their MCP
+   tools with screenshot-pixel scaling and frame-hash settling.
+4. `host` on every tool, with the borrow prompt naming the client. **Done**:
+   every `machine_*` tool accepts optional `host`, scales and claims are
+   tracked per `(host, name)` and released on disconnect, remote driving
+   requires a remote claim (going through the borrow prompt naming the MCP
+   client unless always allowed), and lending owners use a non-reversible
+   hash of the MCP session ID.
 
 ### Tests
 

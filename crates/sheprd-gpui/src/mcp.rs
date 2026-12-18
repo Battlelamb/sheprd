@@ -169,9 +169,16 @@ fn release(
 ) {
     let claimed = machines.borrow_mut().take_claimed();
     crate::control::relay_as(Some(via(None)));
-    for name in claimed {
-        let command = ControlCommand::Machine(crate::cli::control::MachineCommand::Release {
-            name: name.clone(),
+    for target in claimed {
+        let release = crate::cli::control::MachineCommand::Release {
+            name: target.name.clone(),
+        };
+        let command = ControlCommand::Machine(match target.host {
+            Some(host) => crate::cli::control::MachineCommand::On {
+                host,
+                command: Box::new(release),
+            },
+            None => release,
         });
         let context = Context {
             json: true,
@@ -179,7 +186,7 @@ fn release(
         };
         if let Err(error) = run(command, &context) {
             // Standard output belongs to the protocol.
-            eprintln!("Could not release {name}: {error}");
+            eprintln!("Could not release {}: {error}", target.name);
         }
     }
     crate::control::relay_as(None);
@@ -249,14 +256,43 @@ where
                 return Ok(failure(&error.into()));
             }
         };
+        let is_on = switch_off.is_none();
         if let Some(off) = switch_off {
-            let releasing_own = matches!(
-                &command,
-                ControlCommand::Machine(crate::cli::control::MachineCommand::Release { name })
-                    if self.machines.borrow().is_claimed(name)
-            );
+            let releasing_own = match &command {
+                ControlCommand::Machine(crate::cli::control::MachineCommand::Release { name }) => {
+                    self.machines.borrow().is_claimed(None, name)
+                }
+                ControlCommand::Machine(crate::cli::control::MachineCommand::On {
+                    host,
+                    command,
+                }) => matches!(
+                    command.as_ref(),
+                    crate::cli::control::MachineCommand::Release { name }
+                        if self.machines.borrow().is_claimed(Some(host), name)
+                ),
+                _ => false,
+            };
             if !releasing_own {
                 return Ok(failure(&off.into()));
+            }
+        }
+        let context = Context { json: true, window };
+        crate::control::relay_as(Some(via(call.client.map(|client| client.name))));
+        // Resolve host aliases (ID vs case-insensitive label) to one stable
+        // host ID before checking or recording scales and claims.
+        if is_on
+            && matches!(
+                &command,
+                ControlCommand::Machine(crate::cli::control::MachineCommand::On { .. })
+            )
+            && let Ok(hosts) = (self.run)(
+                ControlCommand::Host(crate::cli::control::HostCommand::List),
+                &context,
+            )
+        {
+            let (_, data, failed) = hosts.parts();
+            if !failed {
+                self.machines.borrow_mut().update_hosts(data);
             }
         }
         // Removed when the call ends, whatever happened.
@@ -266,11 +302,9 @@ where
         };
         let kind = self.machines.borrow().prepare(&mut command);
         let screenshot = match &kind {
-            machines::Kind::Screenshot(name) => Some(name.clone()),
+            machines::Kind::Screenshot(target) => Some(target.name.clone()),
             _ => None,
         };
-        crate::control::relay_as(Some(via(call.client.map(|client| client.name))));
-        let context = Context { json: true, window };
         let result = match ((self.run)(command, &context), png.zip(screenshot)) {
             (Ok(output), Some(_)) if output.parts().2 => answer(&output),
             (Ok(_), Some((png, name))) => {

@@ -278,3 +278,84 @@ fn disabling_mcp_or_mcp_machines_still_allows_an_owner_to_release_its_claim(
         assert_eq!(code(refusal(&agent_dev, cx)), Some(ErrorCode::Unsupported));
     });
 }
+
+#[cfg(feature = "mcp")]
+#[gpui::test]
+fn borrowed_machine_work_is_gated_by_mcp_machines_and_allows_owned_release(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let session = |id: &str| Via::Mcp {
+        client: Some("Cursor".to_owned()),
+        session: Some(id.to_owned()),
+    };
+    let owner_caller = Caller {
+        via: Some(session("owner-remote")),
+        ..Caller::default()
+    };
+    let on_host = |via: Via, op: TabOp| {
+        relayed(
+            Some(via),
+            TabOp::MachineOn {
+                host: "Mac Studio".to_owned(),
+                request: Box::new(op),
+            },
+        )
+    };
+    let list_remote = on_host(session("owner-remote"), TabOp::MachineList);
+    let release_remote = |id: &str| {
+        on_host(
+            session(id),
+            TabOp::MachineRelease {
+                name: "dev".to_owned(),
+            },
+        )
+    };
+
+    view.update(cx, |view, _| {
+        view.config.features.mcp = true;
+        view.config.features.mcp_machines = false;
+    });
+    cx.cx.update(|cx| {
+        assert_eq!(
+            code(mcp_machines(&list_remote, cx)),
+            Some(ErrorCode::Unsupported),
+            "MachineOn must not bypass mcp_machines"
+        );
+        assert_eq!(
+            code(mcp_machines(&release_remote("owner-remote"), cx)),
+            Some(ErrorCode::Unsupported),
+            "unclaimed remote release stays refused"
+        );
+        super::super::tabs::seed_remote_machine_reservation_for_test(
+            &owner_caller,
+            "studio-id",
+            "Mac Studio",
+            "dev",
+            cx,
+        );
+        assert_eq!(code(refusal(&release_remote("owner-remote"), cx)), None);
+        assert_eq!(
+            code(mcp_machines(&release_remote("owner-remote"), cx)),
+            None
+        );
+        assert_eq!(
+            code(mcp_machines(&release_remote("other-session"), cx)),
+            Some(ErrorCode::Unsupported)
+        );
+    });
+
+    // Turning `mcp` off too still allows the owner to release its remote claim.
+    view.update(cx, |view, _| view.config.features.mcp = false);
+    cx.cx.update(|cx| {
+        assert_eq!(code(refusal(&release_remote("owner-remote"), cx)), None);
+        assert_eq!(
+            code(mcp_machines(&release_remote("owner-remote"), cx)),
+            None
+        );
+        assert_eq!(
+            code(refusal(&list_remote, cx)),
+            Some(ErrorCode::Unsupported)
+        );
+    });
+}

@@ -74,8 +74,127 @@ fn every_forwarded_request_names_its_machine() {
             name: name(),
             path: "/tmp/x.png".to_owned(),
         },
+        TabOp::MachineScroll {
+            name: name(),
+            x: 10,
+            y: 20,
+            delta_x: 0,
+            delta_y: 3,
+        },
+        TabOp::MachineDrag {
+            name: name(),
+            from_x: 1,
+            from_y: 2,
+            to_x: 3,
+            to_y: 4,
+            button: crate::control::protocol::tabs::MachineButton::Left,
+        },
+        TabOp::MachineMove {
+            name: name(),
+            x: 5,
+            y: 6,
+        },
+        TabOp::MachineWait {
+            name: name(),
+            wait_seconds: 10,
+        },
     ] {
         assert!(op.forwardable());
         assert_eq!(machine_name(&op), "default");
     }
+}
+
+#[test]
+fn mcp_remote_owner_is_isolated_stable_across_disconnect_and_hides_session_secret() {
+    let secret = "0123456789abcdef0123456789abcdef";
+    let with_client = Caller {
+        pane_id: Some("w1-2".to_owned()),
+        via: Some(Via::Mcp {
+            client: Some("Cursor".to_owned()),
+            session: Some(secret.to_owned()),
+        }),
+        ..Caller::default()
+    };
+    let on_disconnect = Caller {
+        via: Some(Via::Mcp {
+            client: None,
+            session: Some(secret.to_owned()),
+        }),
+        ..Caller::default()
+    };
+    let other_session = Caller {
+        via: Some(Via::Mcp {
+            client: Some("Cursor".to_owned()),
+            session: Some("fedcba9876543210fedcba9876543210".to_owned()),
+        }),
+        ..Caller::default()
+    };
+    let owner_a = owner(&with_client);
+    assert_eq!(owner_a, owner(&on_disconnect));
+    assert_ne!(owner_a, owner(&other_session));
+    assert!(
+        !owner_a.contains(secret),
+        "session secret must not leak: {owner_a}"
+    );
+    assert!(
+        Via::Lend {
+            borrower: "macbook".to_owned(),
+            owner: owner_a,
+        }
+        .is_valid()
+    );
+}
+
+#[gpui::test]
+fn mcp_remote_driving_requires_a_remote_claim(cx: &mut gpui::TestAppContext) {
+    let mcp_a = Caller {
+        via: Some(Via::Mcp {
+            client: Some("Cursor".to_owned()),
+            session: Some("s1".to_owned()),
+        }),
+        ..Caller::default()
+    };
+    let mcp_b = Caller {
+        via: Some(Via::Mcp {
+            client: Some("Cursor".to_owned()),
+            session: Some("s2".to_owned()),
+        }),
+        ..Caller::default()
+    };
+    cx.update(|cx| {
+        // Local CLI caller needs no MCP remote claim.
+        assert!(
+            machine_claims::require_remote(&Caller::default(), "studio", "Studio", "dev", cx)
+                .is_none()
+        );
+        // MCP caller without claim is refused before SSH.
+        assert!(matches!(
+            machine_claims::require_remote(&mcp_a, "studio", "Studio", "dev", cx),
+            Some(Response::Error {
+                code: ErrorCode::InvalidRequest,
+                ..
+            })
+        ));
+        machine_claims::record_remote(&mcp_a, "studio", "Studio", "dev", Instant::now(), cx);
+        assert!(machine_claims::require_remote(&mcp_a, "studio", "Studio", "dev", cx).is_none());
+        // Another MCP session is refused with Busy.
+        assert!(matches!(
+            machine_claims::require_remote(&mcp_b, "studio", "Studio", "dev", cx),
+            Some(Response::Error {
+                code: ErrorCode::Busy,
+                ..
+            })
+        ));
+        // After release, driving is refused again.
+        machine_claims::release_remote(&mcp_a, "studio", "Studio", cx);
+        assert!(machine_claims::require_remote(&mcp_a, "studio", "Studio", "dev", cx).is_none());
+        machine_claims::release_remote(&mcp_a, "studio", "dev", cx);
+        assert!(matches!(
+            machine_claims::require_remote(&mcp_a, "studio", "Studio", "dev", cx),
+            Some(Response::Error {
+                code: ErrorCode::InvalidRequest,
+                ..
+            })
+        ));
+    });
 }

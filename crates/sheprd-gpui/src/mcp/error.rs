@@ -29,8 +29,8 @@ pub enum Error {
     #[error("{name} must be from {min} to {max}")]
     Range {
         name: &'static str,
-        min: u64,
-        max: u64,
+        min: i128,
+        max: i128,
     },
     #[error(transparent)]
     Serve(#[from] sheprd_mcp::Error),

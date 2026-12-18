@@ -70,10 +70,22 @@ fn machine_tools_need_their_own_switch_in_the_list_and_the_call() {
 #[test]
 fn machine_tools_say_what_they_do_and_default_to_the_default_machine() {
     let effect = |name| tools::find(name).unwrap().effect;
-    for name in ["machine_agent", "machine_list", "machine_screenshot"] {
+    for name in [
+        "machine_agent",
+        "machine_list",
+        "machine_screenshot",
+        "machine_wait",
+    ] {
         assert_eq!(effect(name), tools::Effect::Reads, "{name}");
     }
-    for name in ["machine_claim", "machine_release", "machine_click"] {
+    for name in [
+        "machine_claim",
+        "machine_release",
+        "machine_click",
+        "machine_scroll",
+        "machine_drag",
+        "machine_move",
+    ] {
         assert_eq!(effect(name), tools::Effect::Changes, "{name}");
     }
     // What can delete files or send messages inside the machine.

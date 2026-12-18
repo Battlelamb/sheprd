@@ -199,3 +199,51 @@ fn driving_needs_a_reservation_of_ones_own() {
             .is_some()
     );
 }
+
+#[test]
+fn remote_reads_renew_existing_owner_claims_without_creating_or_resurrecting_claims() {
+    let mut remote = RemoteReservations::default();
+    let now = Instant::now();
+
+    // Unclaimed reader renewing does not create a claim.
+    remote.renew("s1", "studio", "dev", now, now);
+    assert!(
+        remote
+            .require(&mcp("s1", None), "studio", "Studio", "dev", now)
+            .is_some()
+    );
+
+    // Owner claims, then reads at 10m keep the claim alive past the initial 15m TTL.
+    remote.record("s1", "studio", "Studio", "dev", now, now);
+    let t10 = now + Duration::from_secs(10 * 60);
+    remote.renew("s1", "studio", "dev", t10, t10);
+    let t20 = now + Duration::from_secs(20 * 60);
+    assert!(
+        remote
+            .require(&mcp("s1", None), "studio", "Studio", "dev", t20)
+            .is_none()
+    );
+
+    // A 10-minute command dispatched at t20 and completing at t30 keeps local
+    // expiry aligned with dispatch time (t20 + 15m = t35), never t30 + 15m = t45.
+    let t30 = now + Duration::from_secs(30 * 60);
+    remote.renew("s1", "studio", "dev", t20, t30);
+    let t36 = now + Duration::from_secs(36 * 60);
+    assert!(
+        remote
+            .require(&mcp("s1", None), "studio", "Studio", "dev", t36)
+            .is_some()
+    );
+
+    // Another session's read cannot renew s1's lease, and an expired lease cannot be resurrected.
+    remote.record("s1", "studio", "Studio", "dev", t36, t36);
+    let t46 = now + Duration::from_secs(46 * 60);
+    remote.renew("s2", "studio", "dev", t46, t46);
+    let t52 = now + Duration::from_secs(52 * 60);
+    remote.renew("s1", "studio", "dev", t52, t52);
+    assert!(
+        remote
+            .require(&mcp("s1", None), "studio", "Studio", "dev", t52)
+            .is_some()
+    );
+}

@@ -99,6 +99,10 @@ fn integer(description: &str, min: u64, max: u64) -> Value {
     json!({ "type": "integer", "minimum": min, "maximum": max, "description": description })
 }
 
+fn signed_integer(description: &str, min: i64, max: i64) -> Value {
+    json!({ "type": "integer", "minimum": min, "maximum": max, "description": description })
+}
+
 fn string(description: &str, max: usize) -> Value {
     json!({ "type": "string", "maxLength": max, "description": description })
 }

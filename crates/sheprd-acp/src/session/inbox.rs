@@ -203,7 +203,6 @@ impl<R: FnMut(Update)> Session<R> {
                     .ok_or(Rejection::NotReady)?;
                 s.until_ms = prev.until_ms;
                 s.settled = prev.settled;
-                s.push_enabled = prev.push_enabled;
                 self.inbox.reset_snooze = reset_snooze;
             }
             Action::Resume
@@ -235,14 +234,11 @@ impl<R: FnMut(Update)> Session<R> {
             }
             _ => return Err(Rejection::NotReady),
         }
+        // A generic Undo from the control socket must never change delivery.
+        // Mobile bulk undo sends the explicit inverse with the new revision.
         self.inbox.undo = matches!(
             edit.action,
-            Action::Settle
-                | Action::Wake
-                | Action::Snooze
-                | Action::UntilReset
-                | Action::MutePush
-                | Action::UnmutePush
+            Action::Settle | Action::Wake | Action::Snooze | Action::UntilReset
         )
         .then_some(before);
         self.publish_inbox(s);

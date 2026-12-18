@@ -212,7 +212,12 @@ struct InboxList: View {
                     if let edit = job.edit {
                         let result = try await fleet.updateInbox(key, edit: edit)
                         if job.action != .undo, result.session == edit.session, result.revision == edit.revision + 1 {
-                            undo.append(InboxJob(item: item, action: .undo, edit: result.edit(.undo)))
+                            let inverse: ChatInbox.Action = switch job.action {
+                            case .mutePush: .unmutePush
+                            case .unmutePush: .mutePush
+                            default: .undo
+                            }
+                            undo.append(InboxJob(item: item, action: .undo, edit: result.edit(inverse)))
                         }
                     } else if job.action == .read || job.action == .unread {
                         try await fleet.setRead(job.action == .read, for: [key])

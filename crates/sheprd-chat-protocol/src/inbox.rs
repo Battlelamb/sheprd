@@ -85,6 +85,11 @@ pub enum Action {
 }
 
 impl Action {
+    /// A change to notification delivery needs explicit consent on the control socket.
+    pub fn changes_push(self) -> bool {
+        matches!(self, Self::MutePush | Self::UnmutePush)
+    }
+
     pub fn push(enabled: bool) -> Self {
         if enabled {
             Self::UnmutePush

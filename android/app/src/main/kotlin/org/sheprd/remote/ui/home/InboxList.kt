@@ -66,7 +66,12 @@ private suspend fun FleetController.applyInbox(job: Job): Job? {
             val edit = checkNotNull(job.edit)
             val result = client.editInbox(key.pane, edit, token)
             if (job.action != InboxAction.UNDO && result.session == edit.session && result.revision == edit.revision + 1) {
-                return Job(job.item, InboxAction.UNDO, result.edit("undo"))
+                val inverse = when (job.action) {
+                    InboxAction.MUTE_PUSH -> InboxAction.UNMUTE_PUSH
+                    InboxAction.UNMUTE_PUSH -> InboxAction.MUTE_PUSH
+                    else -> InboxAction.UNDO
+                }
+                return Job(job.item, InboxAction.UNDO, result.edit(inverse.wire))
             }
         }
     }

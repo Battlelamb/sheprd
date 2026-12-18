@@ -80,7 +80,7 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "chat_push",
         title: "Manage agent push alerts",
-        description: "Read or set push notifications for one live agent chat on all paired devices. Set enabled to false for an orchestrated worker, including questions and errors. Omit enabled to read inbox.push_enabled.",
+        description: "Read or set push notifications for one live agent chat on all paired devices. Set enabled to false for an orchestrated worker, including questions and errors. Changes require desktop confirmation. Omit enabled to read inbox.push_enabled.",
         effect: Effect::Changes,
         properties: || {
             json!({

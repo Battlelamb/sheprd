@@ -143,10 +143,17 @@ pub const BRIEF_WAIT_SECONDS: u64 = 90;
 /// command before timing out.
 pub const SWITCH_WAIT_SECONDS: u64 = 5;
 
+/// Time allowed to approve a push change in the host window.
+pub const PUSH_APPROVAL_SECONDS: u64 = 60;
+
 impl ChatOp {
     /// How long the request may take on purpose, beyond a plain answer.
     pub fn wait_seconds(&self) -> u64 {
         match self {
+            Self::Inbox {
+                action: Some(action),
+                ..
+            } if action.changes_push() => PUSH_APPROVAL_SECONDS,
             Self::New {
                 prompt: Some(_), ..
             } => BRIEF_WAIT_SECONDS,

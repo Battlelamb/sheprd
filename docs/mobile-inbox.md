@@ -14,7 +14,8 @@ chat rows only. Tap a chat waiting for an answer to open it directly.
   alerts and Live Activities continue. On desktop, use the gear in the
   chat composer. The host needs updated chat and remote control programs.
   A new chat starts with alerts on unless launched with
-  `sheprd chat new --no-push --prompt "Review the patch"`.
+  `sheprd chat new --no-push --prompt "Review the patch"`. CLI and MCP changes to
+  running chats require confirmation on the desktop within one minute.
 - **Snooze** a working or idle chat for a duration or until a local date
   and time. Check the displayed end time before confirming. Work continues.
 - **Settle** puts a quiet chat aside indefinitely. The host checks for a

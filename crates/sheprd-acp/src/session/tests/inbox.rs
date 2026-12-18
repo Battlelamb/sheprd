@@ -267,7 +267,7 @@ fn inbox_rejected_setting_does_not_cancel_a_valid_confirmation() {
 }
 
 #[test]
-fn push_mute_is_per_chat_survives_activity_and_can_be_undone() {
+fn push_mute_survives_activity_and_requires_explicit_reversal() {
     let mut h = ready();
     let mute = edit(&h, Action::MutePush);
     h.session.edit_inbox(mute).unwrap();
@@ -280,7 +280,10 @@ fn push_mute_is_per_chat_survives_activity_and_can_be_undone() {
     h.session.edit_inbox(enable).unwrap();
     assert_eq!(h.transcript().inbox.unwrap().push_enabled, Some(true));
     let undo = edit(&h, Action::Undo);
-    h.session.edit_inbox(undo).unwrap();
+    assert!(h.session.edit_inbox(undo).is_err());
+    assert_eq!(h.transcript().inbox.unwrap().push_enabled, Some(true));
+    let again = edit(&h, Action::MutePush);
+    h.session.edit_inbox(again).unwrap();
     assert_eq!(h.transcript().inbox.unwrap().push_enabled, Some(false));
 }
 

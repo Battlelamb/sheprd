@@ -26,21 +26,22 @@ local function ago(label: string?): string?
 end
 
 -- The footer's status words and their color, as Android's status line
--- reads them: none for an idle agent with nothing unread.
-local function status_line(props: Props, theme: any): (string?, string?)
+-- reads them: none for an idle agent with nothing unread. The third value
+-- tells whether the words carry the time, so the title need not.
+local function status_line(props: Props, theme: any): (string?, string?, boolean)
 	local colors = theme.status or {}
 	local st = props.status or "idle"
 	if st == "blocked" then
-		return "Needs you", colors.blocked or theme.danger
+		return "Needs you", colors.blocked or theme.danger, false
 	elseif st == "working" then
 		local words = if type(props.state) == "string" and props.state ~= "" then props.state else "Working"
 		if props.time_label then words = `{words} · {props.time_label}` end
-		return words, colors.working or theme.warning
+		return words, colors.working or theme.warning, props.time_label ~= nil
 	elseif st == "done" or props.unread then
 		local when = ago(props.time_label)
-		return if when then `Finished {when}` else "Finished", colors.done or theme.success
+		return if when then `Finished {when}` else "Finished", colors.done or theme.success, when ~= nil
 	end
-	return nil, nil
+	return nil, nil, false
 end
 
 return component {
@@ -78,9 +79,9 @@ return component {
 	build = function(props: Props)
 		local theme = props.theme or {}
 		local unread = props.unread == true
-		local words, color = status_line(props, theme)
+		local words, color, tells_time = status_line(props, theme)
 		-- The time sits by the title only when the status line does not tell it.
-		local clock = if words == nil then props.time_label else nil
+		local clock = if tells_time then nil else props.time_label
 		local has_preview = type(props.preview) == "string" and props.preview ~= ""
 		local has_place = type(props.place) == "string" and props.place ~= ""
 		return ui.column {

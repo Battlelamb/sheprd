@@ -64,6 +64,7 @@ fn settled_stream_texts() -> Vec<String> {
                         "Reading the rows",
                         "0:10",
                     ),
+                    agent("p3", "Approve the push", "blocked", "May I push?", "5m"),
                 ]),
             ),
         ]),
@@ -88,6 +89,9 @@ fn settled_stream_rows_show_preview_place_and_status_like_android() {
         "Finished 3m ago",
         "Reading the rows",
         "Working · 0:10",
+        // Needs you tells no time, so the title keeps it.
+        "Needs you",
+        "5m",
     ] {
         assert!(
             texts.iter().any(|text| text == expected),

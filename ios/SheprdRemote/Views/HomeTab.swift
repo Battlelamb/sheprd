@@ -92,6 +92,9 @@ struct HomeTab: View {
                 if let label = model.agentScopeStore.label, summary.sectionKeys.isEmpty {
                     ContentUnavailableView("No matching agents", systemImage: "tag",
                                            description: Text("No agents in this list have the label “\(label)”."))
+                } else if model.agentScopeStore.onlineOnly, model.hasComputers, summary.sectionKeys.isEmpty {
+                    ContentUnavailableView("No matching agents", systemImage: "line.3.horizontal.decrease.circle",
+                                           description: Text("Turn off Online Computers Only in Filter agents to include offline computers."))
                 } else if !model.shownComputers.isEmpty, summary.listsNothing {
                     ContentUnavailableView("No chats", systemImage: "bubble.left.and.text.bubble.right",
                                            description: Text("Chats and agents running in Sheprd on your computers appear here."))

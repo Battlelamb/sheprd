@@ -174,6 +174,7 @@ async fn session(
             pending = listener.next_stream() => {
                 let pending = pending?;
                 let relays = Arc::clone(relays);
+                let relay_endpoint = endpoint.to_string();
                 let route = listener.route();
                 let served = served.clone();
                 tokio::spawn(async move {
@@ -181,7 +182,9 @@ async fn session(
                         Ok(Arrival::Web(_)) if !takes_browsers => {
                             tracing::debug!("a relay sent a browser where the web share is off");
                         }
-                        Ok(Arrival::Dial(incoming)) => serve::session(relays, incoming, route, served).await,
+                        Ok(Arrival::Dial(incoming)) => {
+                            serve::session(relays, relay_endpoint, incoming, route, served).await;
+                        }
                         // Only a listener that turned web shares on hears
                         // of browsers.
                         Ok(Arrival::Web(visitor)) => match relays.web_share() {

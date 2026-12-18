@@ -248,6 +248,10 @@ fn fleet_view(hosts: Vec<HostView>) -> View {
         hosted: None,
         tunneled: Vec::new(),
         online: Vec::new(),
+        anchor: None,
+        follow_parent: None,
+        followers: Vec::new(),
+        active_relays: Default::default(),
     }
 }
 

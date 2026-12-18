@@ -49,3 +49,44 @@ fn the_devices_overview_shows_only_messages_and_its_devices() {
         assert_translated("Devices overview", &uncut(recorder.take()), &data);
     });
 }
+
+#[test]
+fn the_network_and_pairing_tabs_show_only_messages_and_device_names() {
+    under_en_xa("Devices network en-XA leak", |cx, recorder| {
+        let (view, cx) = window(cx);
+        cx.simulate_resize(size(px(2400.), px(1600.)));
+        draw(cx);
+        recorder.baseline();
+
+        open(&view, cx);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                for page in view.devices_overview.pages.values_mut() {
+                    page.network.section = crate::devices_overview::network::Section::Network;
+                    page.network.selected = Some(crate::devices_overview::network::NodeKey::This);
+                }
+                cx.notify();
+            })
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                for page in view.devices_overview.pages.values_mut() {
+                    page.network.section = crate::devices_overview::network::Section::Pairing;
+                }
+                cx.notify();
+            })
+        });
+        draw(cx);
+
+        let data = view.read_with(cx, |view, _| {
+            let mut allowed = vec![crate::browser::Location::Devices.default_title()];
+            for device in view.overview_devices() {
+                allowed.push(device.label);
+                allowed.push(device.address);
+            }
+            allowed
+        });
+        assert_translated("Devices network & pairing", &uncut(recorder.take()), &data);
+    });
+}

@@ -236,6 +236,14 @@ pub(crate) async fn open_record(
     Ok((connection, tunnel))
 }
 
+/// [`open_record`], returning the relay endpoint URL the tunnel dialed through.
+pub(crate) async fn open_record_with_relay<'r>(
+    record: &'r Record,
+    keys: &Keys,
+) -> Result<(quinn::Connection, sheprd_tunnel::stream::Tunnel, &'r str)> {
+    open_through(record, keys, None, None).await
+}
+
 /// [`open_record`], trying `first` first when the record names it, and
 /// the relay the tunnel went through.
 async fn open_through<'r>(

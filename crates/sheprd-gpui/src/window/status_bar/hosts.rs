@@ -163,20 +163,43 @@ impl SheprdWindow {
             })
             .child(
                 div()
-                    .id("hosts-popover-overview")
-                    .debug_selector(|| "hosts-popover-overview".into())
                     .mt_1()
-                    .px_1()
-                    .py(px(2.))
-                    .rounded(px(crate::config::corners::CONTROL))
-                    .cursor_pointer()
-                    .text_color(rgb(theme.primary()))
-                    .hover(|style| style.bg(rgb(theme.active)))
-                    .child(fl!("status-bar-hosts-overview"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.hosts_popover = false;
-                        this.open_devices_overview(window, cx);
-                    })),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("hosts-popover-overview")
+                            .debug_selector(|| "hosts-popover-overview".into())
+                            .px_1()
+                            .py(px(2.))
+                            .rounded(px(crate::config::corners::CONTROL))
+                            .cursor_pointer()
+                            .text_color(rgb(theme.primary()))
+                            .hover(|style| style.bg(rgb(theme.active)))
+                            .child(fl!("status-bar-hosts-overview"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.hosts_popover = false;
+                                this.open_devices_overview(window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("hosts-popover-network")
+                            .debug_selector(|| "hosts-popover-network".into())
+                            .px_1()
+                            .py(px(2.))
+                            .rounded(px(crate::config::corners::CONTROL))
+                            .cursor_pointer()
+                            .text_color(rgb(theme.primary()))
+                            .hover(|style| style.bg(rgb(theme.active)))
+                            .child(fl!("status-bar-hosts-network"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.hosts_popover = false;
+                                this.open_devices_network(window, cx);
+                            })),
+                    ),
             )
     }
 

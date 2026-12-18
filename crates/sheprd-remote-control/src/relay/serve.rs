@@ -25,11 +25,12 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 /// alone; the log names no address or key.
 pub(super) async fn session(
     relays: Arc<Relays>,
+    relay_endpoint: String,
     incoming: Incoming,
     route: RouteId,
     served: Served,
 ) {
-    if let Err(error) = serve(&relays, incoming, route, served).await {
+    if let Err(error) = serve(&relays, &relay_endpoint, incoming, route, served).await {
         ended(&error);
     }
 }
@@ -42,7 +43,13 @@ pub(super) fn ended(error: &super::Error) {
     tracing::info!(error = %error, cause = ?cause, "a relay session ended");
 }
 
-async fn serve(relays: &Relays, incoming: Incoming, route: RouteId, served: Served) -> Result<()> {
+async fn serve(
+    relays: &Relays,
+    relay_endpoint: &str,
+    incoming: Incoming,
+    route: RouteId,
+    served: Served,
+) -> Result<()> {
     // An install link's fetch: the relay itself dialed, for iOS, which
     // fetches in the clear; it gets the shared app and nothing else.
     if let Some(file) = relays.install_file(&incoming.key) {
@@ -85,6 +92,7 @@ async fn serve(relays: &Relays, incoming: Incoming, route: RouteId, served: Serv
         return fleet_session(
             state,
             fleet,
+            relay_endpoint,
             peer,
             (&accepted.remote, &accepted.hash),
             accepted.io,
@@ -227,6 +235,7 @@ async fn ssh(
 async fn fleet_session(
     state: &Shared,
     fleet: &Arc<crate::fleet::Fleet>,
+    relay_endpoint: &str,
     peer: crate::fleet::grants::Peer,
     (remote, hash): (&[u8; 32], &[u8; 32]),
     mut tunnel: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -252,6 +261,9 @@ async fn fleet_session(
             .get(&peer.member)
             .is_some_and(|keys| keys.contains(remote));
         if proven && peer.ssh {
+            fleet
+                .peers
+                .record_relay(peer.member, relay_endpoint.to_owned());
             supersede(state, remote).await;
             return fleet_ssh(state, fleet, peer.member, Some(first[0]), tunnel).await;
         }
@@ -273,6 +285,9 @@ async fn fleet_session(
         tracing::info!("a fleet session did not prove its member's key; it ends");
         return Ok(());
     }
+    fleet
+        .peers
+        .record_relay(peer.member, relay_endpoint.to_owned());
     // This device holds the member's tunnel key and its fleet key.
     let (proving, remote_key, member) = (fleet.clone(), *remote, peer.member);
     let kept = tokio::task::spawn_blocking(move || proving.proved(member, remote_key))

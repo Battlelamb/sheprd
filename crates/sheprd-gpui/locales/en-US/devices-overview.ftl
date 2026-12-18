@@ -92,3 +92,98 @@ devices-overview-map-route-count = { $count ->
    *[other] { $count } devices
 }
 devices-overview-map-too-big = Too many devices to draw as a map.
+
+# Top-level sections inside the Devices overview tab.
+devices-overview-tab-overview = Overview
+devices-overview-tab-network = Network
+devices-overview-tab-pairing = Pairing & Fleet
+
+# Network topology canvas legend and toggles.
+devices-overview-net-legend-direct = Direct
+devices-overview-net-legend-relay = Relay tunnel
+devices-overview-net-legend-fleet = Fleet link
+devices-overview-net-legend-standby = Standby
+devices-overview-net-toggle-fleet = Fleet links
+devices-overview-net-toggle-standby = Standby relays
+
+# Nodes, badges, and route labels in the Network tab.
+devices-overview-net-local-gateway = Local gateway
+devices-overview-net-local-fleet = Local gateway · Fleet #{ $id }
+devices-overview-net-local-shared = Shared host · Fleet #{ $id }
+devices-overview-net-badge-anchor = Anchor
+devices-overview-net-badge-fleet = Fleet
+devices-overview-net-badge-shared = Shared
+devices-overview-net-badge-agent = Relay agent
+devices-overview-net-badge-private = Private
+devices-overview-net-badge-public = Public
+devices-overview-net-status-online = Online
+devices-overview-net-fleet-member = Fleet member
+devices-overview-net-fleet-following = Fleet · following
+devices-overview-net-fleet-tunneled = Fleet · synced via tunnel
+devices-overview-net-relay-agent = sheprd-relay-agent
+devices-overview-net-grants = { $count ->
+    [one] 1 computer granted
+   *[other] { $count } computers granted
+}
+devices-overview-net-route-local = Local
+devices-overview-net-route-direct = Direct SSH
+devices-overview-net-route-wsl = WSL
+devices-overview-net-route-cloud = Cloud
+devices-overview-net-route-relay = Relay
+devices-overview-net-route-via = via { $relay }
+devices-overview-net-relay-listening = Listening
+devices-overview-net-relay-listening-ms = Listening · { $ms } ms
+devices-overview-net-relay-standby = Standby
+devices-overview-net-relay-failed = Failed
+devices-overview-net-relay-off = Inactive
+devices-overview-net-relay-detail = { $endpoint } · { $count ->
+    [one] 1 host
+   *[other] { $count } hosts
+}
+devices-overview-net-insp-relay = { $endpoint } · { $status } · { $count ->
+    [one] 1 host
+   *[other] { $count } hosts
+}
+devices-overview-net-join = { $first } · { $second }
+devices-overview-net-ms = { $ms } ms
+devices-overview-net-phone-connected = Connected
+devices-overview-net-phone-paired = Paired
+devices-overview-net-phone-via = Paired via { $computer }
+devices-overview-net-phone-direct = Paired with this computer
+
+# Network inspector and grouped lists.
+devices-overview-net-insp-this = { $relays ->
+    [one] 1 listening relay
+   *[other] { $relays } listening relays
+} · { $working }/{ $total } working
+devices-overview-net-action-pair = Pair device
+devices-overview-net-action-fleet-settings = Fleet settings
+devices-overview-net-action-relay-settings = Manage relays
+devices-overview-net-action-remote-settings = Remote settings
+devices-overview-net-action-open-host = Open host
+devices-overview-net-hosts-heading = Fleet & connected hosts
+devices-overview-net-relays-heading = Sheprd relays
+devices-overview-net-phones-heading = Paired phones
+devices-overview-net-click-to-trace = Click a node or host to trace its path
+devices-overview-net-no-hosts = No remote hosts connected yet.
+devices-overview-net-no-relays = No Sheprd relays configured yet.
+
+# Pairing & Fleet tab.
+devices-overview-net-join-waiting = { $name } wants to join your fleet
+devices-overview-net-join-review-hint = Review and confirm admission in Settings > Fleet.
+devices-overview-net-join-review = Review in Fleet
+devices-overview-net-fleet-active = Fleet #{ $id }
+devices-overview-net-fleet-shared-host = Shared with Fleet #{ $id }
+devices-overview-net-fleet-none = Not in a fleet yet
+devices-overview-net-fleet-none-desc = Create or join a fleet in Settings > Fleet to share hosts and sync across devices.
+devices-overview-net-fleet-summary = { $members ->
+    [one] 1 member
+   *[other] { $members } members
+} · { $online } online · { $relays ->
+    [one] 1 relay listening
+   *[other] { $relays } relays listening
+}
+devices-overview-net-pair-phone-title = Pair a phone
+devices-overview-net-pair-phone-desc = Show a QR code to pair iOS or Android with this computer.
+devices-overview-net-configure-relays-title = Configure Sheprd relays
+devices-overview-net-configure-relays-desc = Add public or private relays for end-to-end encrypted tunnels.

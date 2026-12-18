@@ -14,6 +14,7 @@ pub(crate) mod history;
 #[cfg(feature = "diagram")]
 pub(crate) mod map;
 mod model;
+pub(crate) mod network;
 mod route;
 mod table;
 mod view;
@@ -49,6 +50,8 @@ pub(crate) struct Page {
     pub(crate) map_shown: bool,
     #[cfg(feature = "diagram")]
     pub(crate) map: map::Map,
+    /// Active section (Overview / Network / Pairing) and topology selections.
+    pub(crate) network: network::State,
     _changed: Subscription,
 }
 
@@ -72,6 +75,20 @@ impl SheprdWindow {
     /// Opens the Devices overview in a tab of the focused workspace, or
     /// brings back the one already open there.
     pub(crate) fn open_devices_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_devices_section(None, window, cx);
+    }
+
+    /// Opens the Devices overview directly on the Network topology tab.
+    pub(crate) fn open_devices_network(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_devices_section(Some(network::Section::Network), window, cx);
+    }
+
+    fn open_devices_section(
+        &mut self,
+        section: Option<network::Section>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((scope, workspace)) = self.browser_key() else {
             self.show_flash(Flash::warning(fl!("devices-overview-no-workspace")), cx);
             return;
@@ -93,6 +110,9 @@ impl SheprdWindow {
         };
         self.dismiss_menu(window, cx);
         self.ensure_overview_page(id, cx);
+        if let (Some(section), Some(page)) = (section, self.devices_overview.pages.get_mut(&id)) {
+            page.network.section = section;
+        }
         self.show_browser_tab(id, window, cx);
         if let Some(page) = self.devices_overview.pages.get(&id) {
             window.focus(&page.focus, cx);
@@ -138,6 +158,7 @@ impl SheprdWindow {
                 map_shown: false,
                 #[cfg(feature = "diagram")]
                 map: Default::default(),
+                network: network::State::default(),
                 _changed: changed,
             },
         );

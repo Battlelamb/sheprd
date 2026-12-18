@@ -74,6 +74,9 @@ struct Shared {
     synced: BTreeMap<MemberId, [u8; 32]>,
     /// When each member last synced over the tunnel, either way.
     tunneled: BTreeMap<MemberId, Instant>,
+    /// The relay endpoint URL last used by an active or recent tunnel with each
+    /// member, either dialed from here or received from that member.
+    active_relays: BTreeMap<MemberId, (String, Instant)>,
     /// The anchor the loop chose last.
     anchor: Option<MemberId>,
     /// The one this computer follows and those that follow it, as the
@@ -128,6 +131,40 @@ impl Peers {
             .iter()
             .filter(|(_, at)| now.duration_since(**at) < within)
             .map(|(member, _)| *member)
+            .collect()
+    }
+
+    /// The anchor the sync loop chose last.
+    pub(crate) fn anchor(&self) -> Option<MemberId> {
+        self.shared().anchor
+    }
+
+    /// The member this computer follows in the Fleet v2 tree, when not the root.
+    pub(crate) fn parent(&self) -> Option<MemberId> {
+        self.shared().parent
+    }
+
+    /// Records the relay endpoint URL that carried a verified tunnel with `member`.
+    pub(crate) fn record_relay(&self, member: MemberId, relay: String) {
+        if !relay.is_empty() {
+            self.shared()
+                .active_relays
+                .insert(member, (relay, Instant::now()));
+        }
+    }
+
+    /// The relay endpoint URL last used with each member within `within` (or
+    /// currently held open by a follow stream).
+    pub(crate) fn active_relays(&self, within: Duration) -> BTreeMap<MemberId, String> {
+        let now = Instant::now();
+        let shared = self.shared();
+        shared
+            .active_relays
+            .iter()
+            .filter(|(member, (_, at))| {
+                shared.streams.contains_key(member) || now.duration_since(*at) < within
+            })
+            .map(|(member, (relay, _))| (*member, relay.clone()))
             .collect()
     }
 
@@ -550,11 +587,15 @@ async fn open_follow(
     else {
         return Followed::Unreachable;
     };
-    let Ok(Ok((connection, mut tunnel))) =
-        tokio::time::timeout(SESSION, crate::desktop::connect::open_record(record, &keys)).await
+    let Ok(Ok((connection, mut tunnel, relay))) = tokio::time::timeout(
+        SESSION,
+        crate::desktop::connect::open_record_with_relay(record, &keys),
+    )
+    .await
     else {
         return Followed::Unreachable;
     };
+    fleet.peers.record_relay(peer, relay.to_owned());
     let mut opening = vec![PURPOSE_FOLLOW];
     opening.extend_from_slice(&crate::control::fleet::removal::prove(
         fleet.key(),
@@ -606,10 +647,12 @@ async fn dial(fleet: &Arc<Fleet>, serving: FleetId, peer: MemberId, record: &Rec
     else {
         return false;
     };
-    let Ok((connection, mut tunnel)) = crate::desktop::connect::open_record(record, &keys).await
+    let Ok((connection, mut tunnel, relay)) =
+        crate::desktop::connect::open_record_with_relay(record, &keys).await
     else {
         return false;
     };
+    fleet.peers.record_relay(peer, relay.to_owned());
     let mut opening = vec![PURPOSE_SYNC];
     opening.extend_from_slice(&crate::control::fleet::removal::prove(
         fleet.key(),

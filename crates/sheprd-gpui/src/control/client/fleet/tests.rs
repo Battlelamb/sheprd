@@ -5,6 +5,9 @@ fn view() -> View {
     View {
         tunneled: Vec::new(),
         online: Vec::new(),
+        anchor: None,
+        follow_parent: None,
+        active_relays: Default::default(),
         fleet: "ab".repeat(32),
         me: "a1".into(),
         members: vec![

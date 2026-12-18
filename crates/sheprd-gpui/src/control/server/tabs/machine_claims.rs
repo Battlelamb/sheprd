@@ -398,9 +398,14 @@ impl RemoteReservations {
         endpoint_id: &str,
         #[cfg_attr(not(feature = "mcp"), allow(unused_variables))] requested_host: &str,
         name: &str,
+        dispatched_at: Instant,
         now: Instant,
     ) {
         self.prune(now);
+        let until = dispatched_at + IDLE;
+        if until <= now {
+            return;
+        }
         let key = (endpoint_id.to_owned(), name.to_owned());
         if self.0.len() >= 64 && !self.0.contains_key(&key) {
             return;
@@ -411,7 +416,7 @@ impl RemoteReservations {
                 session: session.to_owned(),
                 #[cfg(feature = "mcp")]
                 requested_host: requested_host.to_owned(),
-                until: now + IDLE,
+                until,
             },
         );
     }
@@ -421,15 +426,18 @@ impl RemoteReservations {
         session: &str,
         endpoint_id: &str,
         name: &str,
-        started_at: Instant,
+        dispatched_at: Instant,
         now: Instant,
     ) {
         let key = (endpoint_id.to_owned(), name.to_owned());
         if let Some(lease) = self.0.get_mut(&key)
             && lease.session == session
-            && lease.until > started_at
+            && lease.until > dispatched_at
         {
-            lease.until = now + IDLE;
+            // Align local expiry with when the request was dispatched to the
+            // lender (which renews its lease on arrival), never adding IDLE at
+            // completion time after a long `machine_exec` or `machine_wait`.
+            lease.until = lease.until.max(dispatched_at + IDLE);
         }
         self.prune(now);
     }
@@ -509,6 +517,7 @@ pub(super) fn record_remote(
     endpoint_id: &str,
     requested_host: &str,
     name: &str,
+    dispatched_at: Instant,
     cx: &mut App,
 ) {
     let Some(Via::Mcp {
@@ -523,6 +532,7 @@ pub(super) fn record_remote(
         endpoint_id,
         requested_host,
         name,
+        dispatched_at,
         Instant::now(),
     );
 }

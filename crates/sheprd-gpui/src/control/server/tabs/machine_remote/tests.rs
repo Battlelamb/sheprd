@@ -175,7 +175,7 @@ fn mcp_remote_driving_requires_a_remote_claim(cx: &mut gpui::TestAppContext) {
                 ..
             })
         ));
-        machine_claims::record_remote(&mcp_a, "studio", "Studio", "dev", cx);
+        machine_claims::record_remote(&mcp_a, "studio", "Studio", "dev", Instant::now(), cx);
         assert!(machine_claims::require_remote(&mcp_a, "studio", "Studio", "dev", cx).is_none());
         // Another MCP session is refused with Busy.
         assert!(matches!(

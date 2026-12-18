@@ -165,7 +165,7 @@ pub(super) fn serve(
         endpoint_id: id.clone(),
         requested_host: host,
         owner: remote_owner,
-        started_at: Instant::now(),
+        dispatched_at: Instant::now(),
         target: Some(target),
         handle,
         running: None,
@@ -314,7 +314,7 @@ struct Job {
     endpoint_id: String,
     requested_host: String,
     owner: String,
-    started_at: Instant,
+    dispatched_at: Instant,
     target: Option<Target>,
     handle: MainWindow,
     running: Option<Running>,
@@ -366,6 +366,7 @@ impl Job {
         }
         if matches!(self.stage, Stage::Ready) {
             self.stage = Stage::Running;
+            self.dispatched_at = Instant::now();
             match self.start() {
                 Ok(running) => self.running = Some(running),
                 Err(response) => return Some(response),
@@ -388,6 +389,7 @@ impl Job {
                         &self.endpoint_id,
                         &self.requested_host,
                         name,
+                        self.dispatched_at,
                         cx,
                     );
                 }
@@ -401,7 +403,7 @@ impl Job {
                             &self.caller,
                             &self.endpoint_id,
                             name,
-                            self.started_at,
+                            self.dispatched_at,
                             cx,
                         );
                     }

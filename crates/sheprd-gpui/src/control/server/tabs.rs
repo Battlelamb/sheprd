@@ -52,7 +52,14 @@ pub(super) fn seed_remote_machine_reservation_for_test(
     name: &str,
     cx: &mut App,
 ) {
-    machine_claims::record_remote(caller, endpoint_id, requested_host, name, cx);
+    machine_claims::record_remote(
+        caller,
+        endpoint_id,
+        requested_host,
+        name,
+        std::time::Instant::now(),
+        cx,
+    );
 }
 
 pub(super) fn serve(

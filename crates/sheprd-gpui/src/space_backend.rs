@@ -376,15 +376,13 @@ impl SheprdWindow {
         crate::worktree_landing::Remembered::record_space_backend(backend, cx);
     }
 
-    /// Records the backend a newly created kept space uses (`sheprd` or `tmux`
-    /// when configured, otherwise `herdr-core`).
-    pub(crate) fn record_kept_space_backend(&self, cx: &mut App) {
-        let backend = match self.config.terminal_backend {
+    /// Default terminal transport for a space the app keeps, including T3.
+    pub(crate) fn kept_space_provider(&self) -> TerminalBackend {
+        match self.config.terminal_backend {
             TerminalBackend::Tmux => TerminalBackend::Tmux,
             TerminalBackend::Sheprd => TerminalBackend::Sheprd,
             TerminalBackend::Core | TerminalBackend::Herdr => TerminalBackend::Core,
-        };
-        self.record_space_backend(backend, cx);
+        }
     }
 
     /// The most-used backend on host `index` among `available`, if any open

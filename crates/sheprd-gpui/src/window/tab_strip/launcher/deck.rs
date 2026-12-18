@@ -174,6 +174,7 @@ impl SheprdWindow {
                 Toward::Left => cards.right(relative(1.)),
             })
             .overflow_hidden()
+            .occlude()
             .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                 this.deck_hover(slot, Over::Cards, *hovered, window, cx);
             }))

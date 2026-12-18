@@ -231,9 +231,13 @@ opened a network socket.
 | `machine exec NAME [--timeout S] [--cwd DIR] -- COMMAND...` | Run a command as the machine's logged-in user and print its output, as `cloud exec` does |
 | `machine screenshot NAME PATH` | Write a PNG of the machine's screen to PATH |
 | `machine click NAME X Y [--right] [--double]` | Click at a point of the machine's screen, in the screenshot's pixels |
+| `machine scroll NAME X Y DX DY` | Scroll at a point of the machine's screen by `DX`, `DY` wheel notches (`-100..=100`; positive scrolls down/right) |
+| `machine drag NAME FROM_X FROM_Y TO_X TO_Y [--right]` | Drag with a mouse button held between two screen points |
+| `machine move NAME X Y` | Move the pointer to a screen point without clicking |
+| `machine wait NAME [--timeout S]` | Wait up to `S` seconds (default 10, at most 600) until two consecutive screen frames match. Exits 7 on timeout |
 | `machine type NAME TEXT` | Type text in the machine as from a keyboard, at most 4096 characters at once |
 | `machine key NAME KEY` | Press a key in the machine, with modifiers: `return`, `escape`, `tab`, `cmd+q`, `cmd+shift+4` |
-| `machine --host HOST VERB ...` | `open`, `start`, `claim`, `release`, `list`, `suspend`, `agent`, `exec`, `screenshot`, `click`, `type`, or `key` run by the Sheprd on another Mac this window reaches (a host ID or label), when both slots here are busy (see [Virtual Macs on other computers](#virtual-macs-on-other-computers)). Exits 6 when the user declines, 8 when HOST has no Sheprd running, is too old, or cannot be reached |
+| `machine --host HOST VERB ...` | `open`, `start`, `claim`, `release`, `list`, `suspend`, `agent`, `exec`, `screenshot`, `click`, `scroll`, `drag`, `move`, `wait`, `type`, or `key` run by the Sheprd on another Mac this window reaches (a host ID or label), when both slots here are busy (see [Virtual Macs on other computers](#virtual-macs-on-other-computers)). Exits 6 when the user declines, 8 when HOST has no Sheprd running, is too old, or cannot be reached |
 | `orchestrator [--repo PATH]` | Show the Issues section narrowed to your checkout's project, or PATH's |
 | `orchestrator restart RUN [--repo PATH]` | Open the user's confirmation to restart a loaded, owned Herdr 2 run in this project with its saved prompt/model and existing checkout; requires the running app |
 | `orchestrator adopt RUN [--repo PATH]` | Read the current process of a loaded legacy run and prepare the user's adoption confirmation; grants no authority until confirmed and revalidated |
@@ -1038,25 +1042,32 @@ act on the repository of the directory the client starts `sheprd mcp` in.
 **Virtual machine tools.** With **MCP virtual machine tools** on too
 (`[features] mcp_machines = true`, off by default), a client can also see
 and drive a [virtual machine](#working-inside-a-virtual-mac). Each tool takes
-an optional `name` (default `default`).
+an optional `name` (default `default`) and an optional `host` (another connected
+host's ID or label to borrow from; claiming on `host` opens the borrow prompt
+naming the MCP client unless always allowed).
 
 | Tool | What it does |
 | --- | --- |
 | `machine_list`, `machine_agent` | Read, as `machine list` and `machine agent` |
 | `machine_screenshot` | A JPEG image the model sees, at most 1280 pixels on its longest edge and small enough for one MCP message, plus `width`, `height`, `screen_width`, `screen_height`, and `click_scale` |
+| `machine_wait` | Wait up to `timeout_seconds` (default 10, at most 600) until two consecutive screen frames match |
 | `machine_claim`, `machine_release` | Reserve the machine for this client (`wait_seconds` up to 600), or let it go |
-| `machine_click` | Click at `x`, `y` in the pixels of this client's last screenshot of that machine (screen pixels before any), with `button` and `count` |
+| `machine_click`, `machine_move` | Click (`button`, `count`) or move the pointer at `x`, `y` in the pixels of this client's last screenshot of that machine (screen pixels before any) |
+| `machine_scroll`, `machine_drag` | Scroll (`delta_x`, `delta_y` in `-100..=100`, positive down/right) or drag (`from_x`, `from_y`, `to_x`, `to_y`, `button`) in screenshot pixels |
 | `machine_type`, `machine_key` | Type text (at most 4096 characters), or press a key such as `cmd+q` |
 | `machine_exec` | Run `command` (a list, not a shell line) with `cwd` and `timeout_seconds`, as `machine exec` |
 
-Clicking, typing, keys, and commands need the client's own reservation:
-the app refuses them otherwise, so two clients never drive one screen. A
+Clicking, scrolling, dragging, moving, typing, keys, and commands need the
+client's own reservation (both locally and on a borrowed `host`): the app
+refuses them otherwise, so two clients never drive one screen and a borrowed
+machine always goes through `machine_claim` and the borrow prompt first. A
 reservation belongs to the `sheprd mcp` process (`via.mcp.session`, control
 protocol 37), apart from any pane's, even the one the client runs in. It
-lasts 15 idle minutes and ends when the client disconnects. Like `machine
-screenshot`, a screenshot is refused while someone else holds the machine.
-The app refuses MCP requests for virtual machine work while the switch is
-off.
+lasts 15 idle minutes and ends when the client disconnects (owners may still
+release an active reservation even after `mcp` or `mcp_machines` is turned off).
+Like `machine screenshot`, screenshots and `machine_wait` are refused while
+someone else holds the machine. The app refuses MCP requests for virtual machine
+work while the switch is off.
 
 Requests `sheprd mcp` sends are marked as relayed for the client, by the name
 it gave (control protocol 16). The app refuses them while the switch is off,

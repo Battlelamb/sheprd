@@ -3,11 +3,13 @@
 //! the client's own reservation (`machine_claim`), which the app checks
 //! (`docs/mcp-plan.md`, Machine tools).
 
-use super::{Effect, Spec, integer, none, string};
+use super::{Effect, Spec, integer, signed_integer, string};
 use crate::cli::control::{
     ControlCommand, ExecCommand, MAX_WAIT, MachineButton, MachineCommand, key_combination,
 };
-use crate::control::protocol::tabs::MAX_MACHINE_TYPE_CHARS;
+use crate::control::protocol::tabs::{
+    MAX_MACHINE_HOST, MAX_MACHINE_SCROLL_DELTA, MAX_MACHINE_TYPE_CHARS,
+};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -22,6 +24,8 @@ const KEY: usize = 64;
 const COORDINATE: u64 = 16_384;
 /// How long a command may run when the call does not say.
 const EXEC_TIMEOUT: u64 = 120;
+/// How long `machine_wait` waits for the screen to settle when omitted.
+const WAIT_TIMEOUT: u64 = 10;
 
 pub(super) const TOOLS: &[Spec] = &[
     // keep-sorted start
@@ -30,31 +34,34 @@ pub(super) const TOOLS: &[Spec] = &[
         title: "Check a virtual machine's agent",
         description: "Whether Sheprd Agent answers inside a running virtual machine: its screen size and scale, and whether it may see the screen and post input.",
         effect: Effect::Reads,
-        properties: || json!({ "name": name_property() }),
+        properties: || json!({ "name": name_property(), "host": host_property() }),
         required: &[],
         build: |arguments| {
-            Ok(ControlCommand::Machine(MachineCommand::Agent {
+            let command = MachineCommand::Agent {
                 name: name(arguments)?,
-            }))
+            };
+            maybe_on(arguments, command)
         },
     },
     Spec {
         name: "machine_claim",
         title: "Reserve a virtual machine",
-        description: "Reserve a machine for this MCP client, starting nothing. Input and commands need it, so no one else drives it meanwhile. It lasts 15 idle minutes, each use renews it, and it ends when this client disconnects. Waits up to wait_seconds while someone else holds it or no VM slot is free.",
+        description: "Reserve a machine for this MCP client, starting nothing. Input and commands need it, so no one else drives it meanwhile. It lasts 15 idle minutes, each use renews it, and it ends when this client disconnects. Waits up to wait_seconds while someone else holds it or no VM slot is free. With host, asks the user before borrowing from that computer.",
         effect: Effect::Changes,
         properties: || {
             json!({
                 "name": name_property(),
+                "host": host_property(),
                 "wait_seconds": integer("How long to wait while busy; 0 only tries.", 0, MAX_WAIT),
             })
         },
         required: &[],
         build: |arguments| {
-            Ok(ControlCommand::Machine(MachineCommand::Claim {
+            let command = MachineCommand::Claim {
                 name: name(arguments)?,
                 wait: arguments.number("wait_seconds", 0..=MAX_WAIT)?.unwrap_or(0),
-            }))
+            };
+            maybe_on(arguments, command)
         },
     },
     Spec {
@@ -65,6 +72,7 @@ pub(super) const TOOLS: &[Spec] = &[
         properties: || {
             json!({
                 "name": name_property(),
+                "host": host_property(),
                 "x": integer("From the left edge.", 0, COORDINATE),
                 "y": integer("From the top edge.", 0, COORDINATE),
                 "button": { "type": "string", "enum": ["left", "right"], "description": "Which button (default left)." },
@@ -73,22 +81,43 @@ pub(super) const TOOLS: &[Spec] = &[
         },
         required: &["x", "y"],
         build: |arguments| {
-            let coordinate = |arguments: &mut super::Arguments, axis| {
-                Ok::<_, super::Error>(arguments.required_number(axis, 0..=COORDINATE)? as u32)
-            };
-            Ok(ControlCommand::Machine(MachineCommand::Click {
+            let command = MachineCommand::Click {
                 name: name(arguments)?,
                 x: coordinate(arguments, "x")?,
                 y: coordinate(arguments, "y")?,
-                button: arguments
-                    .choice("button", "left, right", |text| match text {
-                        "left" => Some(MachineButton::Left),
-                        "right" => Some(MachineButton::Right),
-                        _ => None,
-                    })?
-                    .unwrap_or(MachineButton::Left),
+                button: button(arguments)?,
                 count: arguments.number("count", 1..=3)?.unwrap_or(1) as u8,
-            }))
+            };
+            maybe_on(arguments, command)
+        },
+    },
+    Spec {
+        name: "machine_drag",
+        title: "Drag in a virtual machine",
+        description: "Press and drag from (from_x, from_y) to (to_x, to_y) in the pixels of this client's last machine_screenshot of the machine (or, before any, of its screen). Needs machine_claim.",
+        effect: Effect::Changes,
+        properties: || {
+            json!({
+                "name": name_property(),
+                "host": host_property(),
+                "from_x": integer("Start x from the left edge.", 0, COORDINATE),
+                "from_y": integer("Start y from the top edge.", 0, COORDINATE),
+                "to_x": integer("End x from the left edge.", 0, COORDINATE),
+                "to_y": integer("End y from the top edge.", 0, COORDINATE),
+                "button": { "type": "string", "enum": ["left", "right"], "description": "Which button to hold (default left)." },
+            })
+        },
+        required: &["from_x", "from_y", "to_x", "to_y"],
+        build: |arguments| {
+            let command = MachineCommand::Drag {
+                name: name(arguments)?,
+                from_x: coordinate(arguments, "from_x")?,
+                from_y: coordinate(arguments, "from_y")?,
+                to_x: coordinate(arguments, "to_x")?,
+                to_y: coordinate(arguments, "to_y")?,
+                button: button(arguments)?,
+            };
+            maybe_on(arguments, command)
         },
     },
     Spec {
@@ -99,6 +128,7 @@ pub(super) const TOOLS: &[Spec] = &[
         properties: || {
             json!({
                 "name": name_property(),
+                "host": host_property(),
                 "command": {
                     "type": "array",
                     "items": { "type": "string", "maxLength": ARGUMENT },
@@ -112,14 +142,15 @@ pub(super) const TOOLS: &[Spec] = &[
         },
         required: &["command"],
         build: |arguments| {
-            Ok(ControlCommand::Machine(MachineCommand::Exec(ExecCommand {
+            let command = MachineCommand::Exec(ExecCommand {
                 device: name(arguments)?,
                 command: arguments.required_strings("command", ARGUMENTS, ARGUMENT)?,
                 cwd: arguments.text("cwd", ARGUMENT)?,
                 timeout: arguments
                     .number("timeout_seconds", 1..=MAX_WAIT)?
                     .unwrap_or(EXEC_TIMEOUT),
-            })))
+            });
+            maybe_on(arguments, command)
         },
     },
     Spec {
@@ -127,7 +158,13 @@ pub(super) const TOOLS: &[Spec] = &[
         title: "Press a key in a virtual machine",
         description: "Press one key with modifiers held, spelled like return, escape, tab, cmd+q, or cmd+shift+4 (modifiers: cmd, shift, option, control, fn). Needs machine_claim.",
         effect: Effect::Removes,
-        properties: || json!({ "name": name_property(), "key": string("The key and its modifiers.", KEY) }),
+        properties: || {
+            json!({
+                "name": name_property(),
+                "host": host_property(),
+                "key": string("The key and its modifiers.", KEY),
+            })
+        },
         required: &["key"],
         build: |arguments| {
             let name = name(arguments)?;
@@ -136,11 +173,12 @@ pub(super) const TOOLS: &[Spec] = &[
                     name: "key",
                     expected: "a key such as return or cmd+q, with modifiers cmd, shift, option, control, or fn",
                 })?;
-            Ok(ControlCommand::Machine(MachineCommand::Key {
+            let command = MachineCommand::Key {
                 name,
                 key,
                 modifiers,
-            }))
+            };
+            maybe_on(arguments, command)
         },
     },
     Spec {
@@ -148,36 +186,98 @@ pub(super) const TOOLS: &[Spec] = &[
         title: "List virtual machines",
         description: "Sheprd's virtual machines with their state, the free and total VM slots, and who has reserved each.",
         effect: Effect::Reads,
-        properties: none,
+        properties: || json!({ "host": host_property() }),
         required: &[],
-        build: |_| Ok(ControlCommand::Machine(MachineCommand::List)),
+        build: |arguments| maybe_on(arguments, MachineCommand::List),
+    },
+    Spec {
+        name: "machine_move",
+        title: "Move pointer in a virtual machine",
+        description: "Move the pointer to x, y in the pixels of this client's last machine_screenshot of the machine (or, before any, of its screen) without clicking. Needs machine_claim.",
+        effect: Effect::Changes,
+        properties: || {
+            json!({
+                "name": name_property(),
+                "host": host_property(),
+                "x": integer("From the left edge.", 0, COORDINATE),
+                "y": integer("From the top edge.", 0, COORDINATE),
+            })
+        },
+        required: &["x", "y"],
+        build: |arguments| {
+            let command = MachineCommand::Move {
+                name: name(arguments)?,
+                x: coordinate(arguments, "x")?,
+                y: coordinate(arguments, "y")?,
+            };
+            maybe_on(arguments, command)
+        },
     },
     Spec {
         name: "machine_release",
         title: "Release a virtual machine",
         description: "End this client's reservation of a machine when done with it. The machine keeps running.",
         effect: Effect::Changes,
-        properties: || json!({ "name": name_property() }),
+        properties: || json!({ "name": name_property(), "host": host_property() }),
         required: &[],
         build: |arguments| {
-            Ok(ControlCommand::Machine(MachineCommand::Release {
+            let command = MachineCommand::Release {
                 name: name(arguments)?,
-            }))
+            };
+            maybe_on(arguments, command)
         },
     },
     Spec {
         name: "machine_screenshot",
         title: "See a virtual machine's screen",
-        description: "A JPEG of a running virtual machine's screen, scaled to fit. Pass coordinates from this picture directly to machine_click (it applies click_scale automatically); the data also gives the picture size, the full screen size, and click_scale. Refused while someone else has reserved the machine.",
+        description: "A JPEG of a running virtual machine's screen, scaled to fit. Pass coordinates from this picture directly to machine_click, machine_scroll, machine_drag, or machine_move (they apply click_scale automatically); the data also gives the picture size, the full screen size, and click_scale. Refused while someone else has reserved the machine.",
         effect: Effect::Reads,
-        properties: || json!({ "name": name_property() }),
+        properties: || json!({ "name": name_property(), "host": host_property() }),
         required: &[],
         build: |arguments| {
-            Ok(ControlCommand::Machine(MachineCommand::Screenshot {
+            let command = MachineCommand::Screenshot {
                 name: name(arguments)?,
                 // `sheprd mcp` gives it a private file of its own to fill.
                 path: PathBuf::new(),
-            }))
+            };
+            maybe_on(arguments, command)
+        },
+    },
+    Spec {
+        name: "machine_scroll",
+        title: "Scroll in a virtual machine",
+        description: "Scroll the wheel at x, y in the pixels of this client's last machine_screenshot of the machine (or, before any, of its screen). Positive delta_y scrolls down; negative scrolls up; positive delta_x scrolls right. Needs machine_claim.",
+        effect: Effect::Changes,
+        properties: || {
+            let max = i64::from(MAX_MACHINE_SCROLL_DELTA);
+            json!({
+                "name": name_property(),
+                "host": host_property(),
+                "x": integer("From the left edge.", 0, COORDINATE),
+                "y": integer("From the top edge.", 0, COORDINATE),
+                "delta_x": signed_integer("Horizontal wheel notches (positive right, negative left; default 0).", -max, max),
+                "delta_y": signed_integer("Vertical wheel notches (positive down, negative up).", -max, max),
+            })
+        },
+        required: &["x", "y", "delta_y"],
+        build: |arguments| {
+            let max = i64::from(MAX_MACHINE_SCROLL_DELTA);
+            let delta_x = arguments.signed_number("delta_x", -max..=max)?.unwrap_or(0) as i32;
+            let delta_y = arguments.required_signed_number("delta_y", -max..=max)? as i32;
+            if delta_x == 0 && delta_y == 0 {
+                return Err(super::Error::Type {
+                    name: "delta_y",
+                    expected: "a non-zero delta_x or delta_y",
+                });
+            }
+            let command = MachineCommand::Scroll {
+                name: name(arguments)?,
+                x: coordinate(arguments, "x")?,
+                y: coordinate(arguments, "y")?,
+                delta_x,
+                delta_y,
+            };
+            maybe_on(arguments, command)
         },
     },
     Spec {
@@ -188,6 +288,7 @@ pub(super) const TOOLS: &[Spec] = &[
         properties: || {
             json!({
                 "name": name_property(),
+                "host": host_property(),
                 "text": { "type": "string", "minLength": 1, "maxLength": MAX_MACHINE_TYPE_CHARS, "description": "What to type, at most 4096 characters." },
             })
         },
@@ -201,10 +302,34 @@ pub(super) const TOOLS: &[Spec] = &[
                     max: MAX_MACHINE_TYPE_CHARS,
                 });
             }
-            Ok(ControlCommand::Machine(MachineCommand::Type {
+            let command = MachineCommand::Type {
                 name: name(arguments)?,
                 text,
-            }))
+            };
+            maybe_on(arguments, command)
+        },
+    },
+    Spec {
+        name: "machine_wait",
+        title: "Wait for a virtual machine's screen to settle",
+        description: "Wait until two consecutive screen frames of the virtual machine have the same hash, or until timeout_seconds elapses. Refused while someone else has reserved the machine.",
+        effect: Effect::Reads,
+        properties: || {
+            json!({
+                "name": name_property(),
+                "host": host_property(),
+                "timeout_seconds": integer("How long to wait for the screen to settle (default 10).", 1, MAX_WAIT),
+            })
+        },
+        required: &[],
+        build: |arguments| {
+            let command = MachineCommand::Wait {
+                name: name(arguments)?,
+                timeout: arguments
+                    .number("timeout_seconds", 1..=MAX_WAIT)?
+                    .unwrap_or(WAIT_TIMEOUT),
+            };
+            maybe_on(arguments, command)
         },
     },
     // keep-sorted end
@@ -217,9 +342,47 @@ fn name_property() -> serde_json::Value {
     )
 }
 
+fn host_property() -> serde_json::Value {
+    string(
+        "Another connected host's ID or label to borrow the virtual machine from (omit for this computer).",
+        MAX_MACHINE_HOST,
+    )
+}
+
 fn name(arguments: &mut super::Arguments) -> Result<String, super::Error> {
     Ok(arguments
         .text("name", NAME)?
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| "default".to_owned()))
+}
+
+fn coordinate(arguments: &mut super::Arguments, axis: &'static str) -> Result<u32, super::Error> {
+    Ok(arguments.required_number(axis, 0..=COORDINATE)? as u32)
+}
+
+fn button(arguments: &mut super::Arguments) -> Result<MachineButton, super::Error> {
+    Ok(arguments
+        .choice("button", "left, right", |text| match text {
+            "left" => Some(MachineButton::Left),
+            "right" => Some(MachineButton::Right),
+            _ => None,
+        })?
+        .unwrap_or(MachineButton::Left))
+}
+
+fn maybe_on(
+    arguments: &mut super::Arguments,
+    command: MachineCommand,
+) -> Result<ControlCommand, super::Error> {
+    let host = arguments
+        .text("host", MAX_MACHINE_HOST)?
+        .filter(|host| !host.trim().is_empty());
+    let command = match host {
+        Some(host) => MachineCommand::On {
+            host,
+            command: Box::new(command),
+        },
+        None => command,
+    };
+    Ok(ControlCommand::Machine(command))
 }

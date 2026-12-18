@@ -62,7 +62,8 @@ pub(super) fn mcp_machines(request: &Request, cx: &App) -> Option<Response> {
     let Request::Tab(call) = request else {
         return None;
     };
-    if !(call.op.lendable() || call.op.forwardable()) {
+    if !(call.op.lendable() || call.op.forwardable() || matches!(call.op, TabOp::MachineOn { .. }))
+    {
         return None;
     }
     if releasing_own_mcp_claim(request, cx) {
@@ -89,16 +90,38 @@ fn releasing_own_mcp_claim(request: &Request, cx: &App) -> bool {
     let Request::Tab(call) = request else {
         return false;
     };
-    let TabOp::MachineRelease { name } = &call.op else {
-        return false;
-    };
-    matches!(
+    if !matches!(
         call.caller.via,
         Some(Via::Mcp {
             session: Some(_),
             ..
         })
-    ) && super::tabs::holds_machine_reservation(&call.caller, name, cx)
+    ) {
+        return false;
+    }
+    match &call.op {
+        TabOp::MachineRelease { name } => {
+            super::tabs::holds_machine_reservation(&call.caller, name, cx)
+        }
+        TabOp::MachineOn { host, request } => {
+            let TabOp::MachineRelease { name } = request.as_ref() else {
+                return false;
+            };
+            let resolved = super::main_windows(cx)
+                .first()
+                .and_then(|handle| handle.read(cx).ok())
+                .and_then(|view| super::hosts::named(view, host).ok())
+                .map(|endpoint| endpoint.id.clone());
+            super::tabs::holds_remote_machine_reservation(
+                &call.caller,
+                host,
+                resolved.as_deref(),
+                name,
+                cx,
+            )
+        }
+        _ => false,
+    }
 }
 
 #[cfg(not(feature = "mcp"))]

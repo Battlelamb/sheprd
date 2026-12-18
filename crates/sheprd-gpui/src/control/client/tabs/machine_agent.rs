@@ -87,6 +87,29 @@ pub(super) fn screenshot(name: String, path: &Path, on: &Machines) -> crate::Res
     }
 }
 
+pub(super) fn wait(name: String, wait_seconds: u64, on: &Machines) -> crate::Result<Output> {
+    match on.call(TabOp::MachineWait {
+        name: name.clone(),
+        wait_seconds,
+    })? {
+        Response::Tab {
+            reply: reply @ Reply::MachineWait { .. },
+        } => {
+            let text = match &reply {
+                Reply::MachineWait {
+                    width,
+                    height,
+                    elapsed_ms,
+                    ..
+                } => format!("Screen of {name} settled after {elapsed_ms} ms ({width}x{height})"), // i18n: data
+                _ => String::new(),
+            };
+            Output::data(text, &reply)
+        }
+        response => Err(unexpected(response)),
+    }
+}
+
 /// Wait in the CLI process, never on the app thread. Progress stays on
 /// stderr so --json retains one machine-readable result on stdout.
 pub(super) fn claim(name: String, wait: u64, on: &Machines) -> crate::Result<Output> {

@@ -11,7 +11,7 @@ use crate::{
     control::protocol::{
         MAX_WAIT_SECONDS,
         cloud::ExecInfo,
-        tabs::{MAX_MACHINE_TYPE_CHARS, MachineAgentInfo},
+        tabs::{MAX_MACHINE_SCROLL_DELTA, MAX_MACHINE_TYPE_CHARS, MachineAgentInfo},
     },
     i18n::Localize as _,
     machine::{
@@ -20,7 +20,19 @@ use crate::{
     },
 };
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+/// Width and quality of frames polled by `machine wait`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const WAIT_FRAME_WIDTH: u32 = 640;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const WAIT_FRAME_QUALITY: u8 = 60;
+/// Delay between consecutive frame polls in `machine wait`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(350);
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn serve(_: &Caller, _: TabOp, incoming: socket::Incoming, _: &mut App) {
@@ -63,6 +75,40 @@ pub(super) fn serve(caller: &Caller, op: TabOp, incoming: socket::Incoming, cx: 
                 count,
             }),
         ),
+        TabOp::MachineScroll {
+            name,
+            x,
+            y,
+            delta_x,
+            delta_y,
+        } => (
+            name,
+            Work::Post(Request::Scroll {
+                x,
+                y,
+                delta_x,
+                delta_y,
+            }),
+        ),
+        TabOp::MachineDrag {
+            name,
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+            button,
+        } => (
+            name,
+            Work::Post(Request::Drag {
+                from_x,
+                from_y,
+                to_x,
+                to_y,
+                button,
+            }),
+        ),
+        TabOp::MachineMove { name, x, y } => (name, Work::Post(Request::Move { x, y })),
+        TabOp::MachineWait { name, wait_seconds } => (name, Work::Wait(wait_seconds)),
         TabOp::MachineType { name, text } => (name, Work::Post(Request::Type { text })),
         TabOp::MachineKey {
             name,
@@ -126,6 +172,7 @@ enum Work {
     Hello,
     Exec(Vec<String>, Option<String>, u64),
     Screenshot(PathBuf),
+    Wait(u64),
     Post(Request),
 }
 
@@ -137,7 +184,7 @@ impl Work {
             Self::Exec(command, ..) if command.first().is_none_or(String::is_empty) => {
                 Err("exec needs a command")
             }
-            Self::Exec(_, _, wait) if *wait == 0 || *wait > MAX_WAIT_SECONDS => {
+            Self::Exec(_, _, wait) | Self::Wait(wait) if *wait == 0 || *wait > MAX_WAIT_SECONDS => {
                 Err("--timeout is 1 to 600 seconds")
             }
             Self::Screenshot(path) if !path.is_absolute() => {
@@ -149,6 +196,18 @@ impl Work {
             Self::Post(Request::Click { count, .. }) if !(1..=3).contains(count) => {
                 Err("A click is single, double, or triple")
             }
+            Self::Post(Request::Scroll {
+                delta_x, delta_y, ..
+            }) if delta_x.abs() > MAX_MACHINE_SCROLL_DELTA
+                || delta_y.abs() > MAX_MACHINE_SCROLL_DELTA =>
+            {
+                Err("scroll delta must be between -100 and 100")
+            }
+            Self::Post(Request::Scroll {
+                delta_x: 0,
+                delta_y: 0,
+                ..
+            }) => Err("scroll needs a non-zero delta_x or delta_y"),
             _ => Ok(()),
         }
     }
@@ -160,9 +219,14 @@ impl Work {
     }
 
     fn run(self, name: Name, notify_done: bool, incoming: socket::Incoming, cx: &mut App) {
+        if let Self::Wait(wait_seconds) = self {
+            wait_for_settle(name, wait_seconds, notify_done, incoming, cx);
+            return;
+        }
         let device = name.to_string();
         let finish_name = device.clone();
         let reply: gpui::Task<agent::Result<Response>> = match self {
+            Self::Wait(_) => unreachable!("handled above"),
             Self::Hello => {
                 let task = agent::hello(&name, cx);
                 cx.background_executor().spawn(async move {
@@ -212,6 +276,72 @@ impl Work {
         })
         .detach();
     }
+}
+
+/// Polls guest `Frame` hashes until two consecutive captures match, or until
+/// `wait_seconds` elapses or the caller disconnects.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn wait_for_settle(
+    name: Name,
+    wait_seconds: u64,
+    notify_done: bool,
+    incoming: socket::Incoming,
+    cx: &mut App,
+) {
+    let finish_name = name.to_string();
+    let timer = cx.background_executor().clone();
+    cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(wait_seconds);
+        let mut previous_hash: Option<String> = None;
+        let response = loop {
+            if !incoming.is_live() {
+                break None;
+            }
+            let frame_task = cx.update(|cx| {
+                agent::frame(
+                    &name,
+                    WAIT_FRAME_WIDTH,
+                    WAIT_FRAME_QUALITY,
+                    previous_hash.clone(),
+                    cx,
+                )
+            });
+            match frame_task.await {
+                Ok(frame) => {
+                    if previous_hash.as_deref() == Some(frame.hash.as_str()) {
+                        let elapsed_ms =
+                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                        break Some(tab(Reply::MachineWait {
+                            hash: frame.hash,
+                            width: frame.width,
+                            height: frame.height,
+                            elapsed_ms,
+                        }));
+                    }
+                    previous_hash = Some(frame.hash);
+                }
+                Err(error) => break Some(refused(&error)),
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                break Some(Response::error(
+                    ErrorCode::Timeout,
+                    format!("The screen did not settle within {wait_seconds} seconds"), // i18n: data
+                ));
+            }
+            timer
+                .timer(WAIT_POLL_INTERVAL.min(deadline.saturating_duration_since(now)))
+                .await;
+        };
+        if let Some(response) = response {
+            incoming.respond(response);
+        }
+        if notify_done {
+            cx.update(|cx| crate::machine::live::note_action_finished(finish_name, None, cx));
+        }
+    })
+    .detach();
 }
 
 /// What a command run in machine `device` says to the caller: its output,

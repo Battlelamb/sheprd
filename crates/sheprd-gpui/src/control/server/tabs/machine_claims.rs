@@ -152,13 +152,11 @@ pub(super) fn guarded(
     ));
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
 };
 
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
 const IDLE: Duration = Duration::from_secs(15 * 60);
 
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
@@ -371,6 +369,194 @@ pub(super) fn seed_for_test(caller: &Caller, name: &str, cx: &mut App) {
         cx.default_global::<Reservations>()
             .change(caller, name, false, Instant::now(), Ok(()));
     assert!(matches!(response, Response::Done { .. }), "{response:?}");
+}
+
+/// Active remote virtual machine reservations held by local MCP sessions,
+/// keyed by `(endpoint_id, machine_name)`. Enforces that an MCP client claims
+/// a borrowed machine (triggering the borrow prompt unless always allowed)
+/// before driving it, and lets the session release its remote claim after
+/// switches are turned off.
+struct RemoteReservation {
+    session: String,
+    requested_host: String,
+    until: Instant,
+}
+
+#[derive(Default)]
+struct RemoteReservations(BTreeMap<(String, String), RemoteReservation>);
+impl gpui::Global for RemoteReservations {}
+
+impl RemoteReservations {
+    fn prune(&mut self, now: Instant) {
+        self.0.retain(|_, lease| lease.until > now);
+    }
+
+    fn record(
+        &mut self,
+        session: &str,
+        endpoint_id: &str,
+        requested_host: &str,
+        name: &str,
+        now: Instant,
+    ) {
+        self.prune(now);
+        let key = (endpoint_id.to_owned(), name.to_owned());
+        if self.0.len() >= 64 && !self.0.contains_key(&key) {
+            return;
+        }
+        self.0.insert(
+            key,
+            RemoteReservation {
+                session: session.to_owned(),
+                requested_host: requested_host.to_owned(),
+                until: now + IDLE,
+            },
+        );
+    }
+
+    fn release(&mut self, session: &str, endpoint_id: &str, name: &str, now: Instant) {
+        self.prune(now);
+        let key = (endpoint_id.to_owned(), name.to_owned());
+        if self
+            .0
+            .get(&key)
+            .is_some_and(|lease| lease.session == session)
+        {
+            self.0.remove(&key);
+        }
+    }
+
+    fn require(
+        &mut self,
+        caller: &Caller,
+        endpoint_id: &str,
+        host_label: &str,
+        name: &str,
+        now: Instant,
+    ) -> Option<Response> {
+        let Some(Via::Mcp { session, .. }) = &caller.via else {
+            return None;
+        };
+        self.prune(now);
+        let Some(session) = session.as_deref() else {
+            return Some(Response::error(
+                ErrorCode::InvalidRequest,
+                format!("Reserve {name} on {host_label} first, with machine_claim"),
+            ));
+        };
+        let key = (endpoint_id.to_owned(), name.to_owned());
+        match self.0.get_mut(&key) {
+            Some(lease) if lease.session == session => {
+                lease.until = now + IDLE;
+                None
+            }
+            Some(lease) => Some(Response::error(
+                ErrorCode::Busy,
+                format!(
+                    "{name} on {host_label} is busy: reserved by an MCP client ({}s remaining)",
+                    lease.until.saturating_duration_since(now).as_secs()
+                ),
+            )),
+            None => Some(Response::error(
+                ErrorCode::InvalidRequest,
+                format!("Reserve {name} on {host_label} first, with machine_claim"),
+            )),
+        }
+    }
+
+    #[cfg(feature = "mcp")]
+    fn holds(
+        &self,
+        session: &str,
+        host: &str,
+        resolved_endpoint: Option<&str>,
+        name: &str,
+        now: Instant,
+    ) -> bool {
+        self.0.iter().any(|((endpoint_id, machine), lease)| {
+            machine == name
+                && lease.until > now
+                && lease.session == session
+                && (resolved_endpoint == Some(endpoint_id.as_str())
+                    || lease.requested_host == host
+                    || endpoint_id == host)
+        })
+    }
+}
+
+pub(super) fn record_remote(
+    caller: &Caller,
+    endpoint_id: &str,
+    requested_host: &str,
+    name: &str,
+    cx: &mut App,
+) {
+    let Some(Via::Mcp {
+        session: Some(session),
+        ..
+    }) = &caller.via
+    else {
+        return;
+    };
+    cx.default_global::<RemoteReservations>().record(
+        session,
+        endpoint_id,
+        requested_host,
+        name,
+        Instant::now(),
+    );
+}
+
+pub(super) fn release_remote(caller: &Caller, endpoint_id: &str, name: &str, cx: &mut App) {
+    let Some(Via::Mcp {
+        session: Some(session),
+        ..
+    }) = &caller.via
+    else {
+        return;
+    };
+    cx.default_global::<RemoteReservations>()
+        .release(session, endpoint_id, name, Instant::now());
+}
+
+pub(super) fn require_remote(
+    caller: &Caller,
+    endpoint_id: &str,
+    host_label: &str,
+    name: &str,
+    cx: &mut App,
+) -> Option<Response> {
+    if !matches!(caller.via, Some(Via::Mcp { .. })) {
+        return None;
+    }
+    cx.default_global::<RemoteReservations>().require(
+        caller,
+        endpoint_id,
+        host_label,
+        name,
+        Instant::now(),
+    )
+}
+
+#[cfg(feature = "mcp")]
+pub(super) fn holds_remote(
+    caller: &Caller,
+    host: &str,
+    resolved_endpoint: Option<&str>,
+    name: &str,
+    cx: &App,
+) -> bool {
+    let Some(Via::Mcp {
+        session: Some(session),
+        ..
+    }) = &caller.via
+    else {
+        return false;
+    };
+    let Some(reservations) = cx.try_global::<RemoteReservations>() else {
+        return false;
+    };
+    reservations.holds(session, host, resolved_endpoint, name, Instant::now())
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

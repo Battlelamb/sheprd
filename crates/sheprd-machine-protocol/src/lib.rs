@@ -13,6 +13,8 @@ use std::time::Duration;
 
 /// The most text `machine type` posts at once.
 pub const MAX_MACHINE_TYPE_CHARS: usize = 4096;
+/// The largest scroll delta in either direction (`-100..=100` notches).
+pub const MAX_MACHINE_SCROLL_DELTA: i32 = 100;
 /// The pause Sheprd Agent takes after each character it types, so apps see
 /// them in order.
 pub const MACHINE_TYPE_GAP_MS: u64 = 8;
@@ -112,6 +114,23 @@ pub enum Request {
         y: u32,
         button: MachineButton,
         count: u8,
+    },
+    Scroll {
+        x: u32,
+        y: u32,
+        delta_x: i32,
+        delta_y: i32,
+    },
+    Drag {
+        from_x: u32,
+        from_y: u32,
+        to_x: u32,
+        to_y: u32,
+        button: MachineButton,
+    },
+    Move {
+        x: u32,
+        y: u32,
     },
     Type {
         text: String,

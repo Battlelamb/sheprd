@@ -279,6 +279,23 @@ pub(crate) fn describe_tab_op(op: &TabOp) -> Option<(ActionKind, String)> {
         TabOp::MachineScreenshot { .. } => {
             Some((ActionKind::Screenshot, "Taking screenshot".into()))
         }
+        TabOp::MachineScroll { x, y, .. } => {
+            Some((ActionKind::Exec, format!("Scrolling ({x}, {y})")))
+        }
+        TabOp::MachineDrag {
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+            ..
+        } => Some((
+            ActionKind::Exec,
+            format!("Dragging ({from_x}, {from_y}) -> ({to_x}, {to_y})"),
+        )),
+        TabOp::MachineMove { x, y, .. } => {
+            Some((ActionKind::Exec, format!("Moving pointer ({x}, {y})")))
+        }
+        TabOp::MachineWait { .. } => Some((ActionKind::Exec, "Waiting for screen".into())),
         _ => None,
     }
 }

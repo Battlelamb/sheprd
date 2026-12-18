@@ -275,6 +275,18 @@ class AgentServer:
             reply = self._posting(lambda: self.backend.click(request))
             self._stream_wake.set()
             return reply
+        if op == "scroll":
+            reply = self._posting(lambda: self.backend.scroll(request))
+            self._stream_wake.set()
+            return reply
+        if op == "drag":
+            reply = self._posting(lambda: self.backend.drag(request))
+            self._stream_wake.set()
+            return reply
+        if op == "move":
+            reply = self._posting(lambda: self.backend.move(request))
+            self._stream_wake.set()
+            return reply
         if op == "type":
             reply = self._posting(lambda: self.backend.type_text(request))
             self._stream_wake.set()

@@ -68,7 +68,8 @@ pub enum Placement {
 /// 36: `chat` `suggestions` (previous suggested prompts).
 /// 37: `via` `mcp` `session`, owning the virtual machines an MCP client
 /// reserves.
-pub const PROTOCOL_VERSION: u32 = 37;
+/// 38: `machine` `scroll`, `drag`, `move`, and `wait`.
+pub const PROTOCOL_VERSION: u32 = 38;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

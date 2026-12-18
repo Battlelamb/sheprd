@@ -79,6 +79,9 @@ pub(crate) struct Ask {
     /// The ID or label `borrow_from` keeps for **Always**.
     key: String,
     machine: String,
+    /// Set when an MCP client triggered this borrow request: `Some(name)` when
+    /// it identified itself, `None` when unnamed.
+    mcp_client: Option<Option<String>>,
     answered: Answered,
 }
 
@@ -96,6 +99,7 @@ impl SheprdWindow {
         host: String,
         key: String,
         machine: String,
+        mcp_client: Option<Option<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Answered> {
@@ -107,6 +111,7 @@ impl SheprdWindow {
             host,
             key,
             machine,
+            mcp_client,
             answered: answered.clone(),
         });
         cx.notify();
@@ -209,6 +214,10 @@ impl SheprdWindow {
         };
         let host = safe_text(&ask.host, 64);
         let machine = safe_text(&ask.machine, 64);
+        let mcp_note = ask.mcp_client.as_ref().map(|client| match client {
+            Some(client) => fl!("mcp-dialog-requested", client = safe_text(client, 64)),
+            None => fl!("mcp-dialog-requested-unnamed"),
+        });
         let choice = |id: &'static str, label: String, tone: Tone, answer: Answer| {
             button(theme, id, label, tone, true).on_click(cx.listener(
                 move |this, _, window, cx| {
@@ -228,6 +237,9 @@ impl SheprdWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(fl!("machine-borrow-title", host = host.clone())),
             )
+            .when_some(mcp_note, |el, note| {
+                el.child(div().text_color(rgb(theme.primary())).child(note))
+            })
             .child(div().text_color(rgb(theme.subtext())).child(fl!(
                 "machine-borrow-detail",
                 host = host.clone(),

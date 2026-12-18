@@ -26,9 +26,33 @@ pub(super) fn holds_machine_reservation(caller: &Caller, name: &str, cx: &App) -
     machine_claims::holds(caller, name, cx)
 }
 
+/// Whether `caller` currently holds an unexpired remote MCP reservation on
+/// `name` at `host` (or `resolved_endpoint`).
+#[cfg(feature = "mcp")]
+pub(super) fn holds_remote_machine_reservation(
+    caller: &Caller,
+    host: &str,
+    resolved_endpoint: Option<&str>,
+    name: &str,
+    cx: &App,
+) -> bool {
+    machine_claims::holds_remote(caller, host, resolved_endpoint, name, cx)
+}
+
 #[cfg(all(test, feature = "mcp"))]
 pub(super) fn seed_machine_reservation_for_test(caller: &Caller, name: &str, cx: &mut App) {
     machine_claims::seed_for_test(caller, name, cx);
+}
+
+#[cfg(all(test, feature = "mcp"))]
+pub(super) fn seed_remote_machine_reservation_for_test(
+    caller: &Caller,
+    endpoint_id: &str,
+    requested_host: &str,
+    name: &str,
+    cx: &mut App,
+) {
+    machine_claims::record_remote(caller, endpoint_id, requested_host, name, cx);
 }
 
 pub(super) fn serve(
@@ -83,11 +107,15 @@ pub(super) fn serve(
         TabOp::MachineSetup { name } => arrive::machine(&caller, name, true, incoming, watches, cx),
         op @ (TabOp::MachineAgent { .. }
         | TabOp::MachineClick { .. }
+        | TabOp::MachineDrag { .. }
         | TabOp::MachineExec { .. }
         | TabOp::MachineKey { .. }
+        | TabOp::MachineMove { .. }
         | TabOp::MachinePeek { .. }
         | TabOp::MachineScreenshot { .. }
-        | TabOp::MachineType { .. }) => machine_agent::serve(&caller, op, incoming, cx),
+        | TabOp::MachineScroll { .. }
+        | TabOp::MachineType { .. }
+        | TabOp::MachineWait { .. }) => machine_agent::serve(&caller, op, incoming, cx),
         TabOp::MachineDelete { name } => {
             machine_claims::guarded(caller, name, incoming, cx, machines::delete)
         }

@@ -386,3 +386,39 @@ fn a_cut_prefix_preserves_the_io_source() {
         .unwrap();
     assert_eq!(source.kind(), std::io::ErrorKind::UnexpectedEof);
 }
+
+#[test]
+fn scroll_drag_and_move_serialize_their_wire_ops() {
+    let scroll = serde_json::to_value(Request::Scroll {
+        x: 100,
+        y: 200,
+        delta_x: -2,
+        delta_y: 5,
+    })
+    .unwrap();
+    assert_eq!(
+        scroll,
+        serde_json::json!({ "op": "scroll", "x": 100, "y": 200, "delta_x": -2, "delta_y": 5 })
+    );
+    let drag = serde_json::to_value(Request::Drag {
+        from_x: 10,
+        from_y: 20,
+        to_x: 300,
+        to_y: 400,
+        button: MachineButton::Right,
+    })
+    .unwrap();
+    assert_eq!(
+        drag,
+        serde_json::json!({
+            "op": "drag",
+            "from_x": 10,
+            "from_y": 20,
+            "to_x": 300,
+            "to_y": 400,
+            "button": "right"
+        })
+    );
+    let mv = serde_json::to_value(Request::Move { x: 42, y: 84 }).unwrap();
+    assert_eq!(mv, serde_json::json!({ "op": "move", "x": 42, "y": 84 }));
+}

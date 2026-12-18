@@ -161,7 +161,36 @@ class ComputersStoreTests {
     }
 
     @Test
-    fun failedBackupWriteThatCannotDeleteStaleBackupAbortsPrimaryWrite() {
+    fun failedBackupAndPrimaryWritesAfterRecoveryPreserveLastReadableBackup() {
+        val dir = tempDir()
+        try {
+            val file = File(dir, "computers.json")
+            val backup = File(dir, "computers.json.bak")
+            val original = listOf(computer("dev-1", hexChar = 'A'), computer("dev-2", hexChar = 'B'))
+            assertTrue(ComputersStore(file).save(original))
+
+            // Corrupt primary and simulate a full disk where every write fails (repair, backup, primary).
+            file.writeText("")
+            val fullDiskStore = ComputersStore(
+                file = file,
+                writeFile = { _, _ -> throw IOException("Simulated ENOSPC") },
+            )
+            assertEquals(original, fullDiskStore.load())
+            assertTrue(backup.isFile)
+
+            // A later mutation whose backup and primary writes both fail must keep the backup intact.
+            fullDiskStore.mutate { current ->
+                current.map { it.copy(tags = listOf("new-tag")) } to Unit
+            }
+            assertTrue("Last readable backup must remain when primary write fails", backup.isFile)
+            assertEquals(original, ComputersStore(file).load())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedBackupDeletionAfterPrimaryWriteReportsFailure() {
         val dir = tempDir()
         try {
             val file = File(dir, "computers.json")
@@ -169,7 +198,7 @@ class ComputersStoreTests {
             val original = listOf(computer("dev-1", hexChar = 'A'))
             assertTrue(ComputersStore(file).save(original))
 
-            // Replace backup path with a non-empty directory so deleting the stale backup fails too.
+            // Replace backup path with a non-empty directory so deleting it fails after primary write.
             assertTrue(backup.delete())
             assertTrue(backup.mkdir())
             File(backup, "blocker").writeText("locked")
@@ -182,7 +211,7 @@ class ComputersStoreTests {
                 },
             )
             assertFalse(store.save(emptyList()))
-            assertEquals(original, ComputersStore(file).load())
+            assertEquals(emptyList<Computer>(), ComputersStore(file).load())
         } finally {
             dir.deleteRecursively()
         }

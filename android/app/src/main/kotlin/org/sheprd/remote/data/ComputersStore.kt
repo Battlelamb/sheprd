@@ -127,19 +127,24 @@ internal class ComputersStore(
         SheprdJson.decodeFromString(ListSerializer(Computer.serializer()), text)
 
     /**
-     * Updates the backup before replacing the primary file so a crash or I/O error never leaves
-     * an older backup alongside a newer primary. If updating the backup fails, the stale backup
-     * is deleted before writing the primary; if deletion also fails, the write aborts.
+     * Updates the backup before replacing the primary file so a crash during normal writes
+     * never leaves an older backup alongside a newer primary. If updating the backup fails,
+     * the existing backup is preserved until the primary write succeeds, and only then deleted
+     * so a failed write can neither destroy the last readable copy nor leave a stale backup.
      */
     private fun writeBoth(list: List<Computer>) {
         val bytes = encode(list)
-        try {
+        val backupError = try {
             writeFile(backupFile, bytes)
+            null
         } catch (e: Exception) {
-            logWarning("Could not update ${backupFile.name}; removing stale backup", e)
-            deleteStaleBackupOrThrow(e)
+            logWarning("Could not update ${backupFile.name}; writing ${file.name} before removing stale backup", e)
+            e
         }
         writeFile(file, bytes)
+        if (backupError != null) {
+            deleteStaleBackupOrThrow(backupError)
+        }
     }
 
     private fun deleteStaleBackupOrThrow(cause: Exception) {

@@ -6,7 +6,7 @@
 //! [`Enrolled`] answer as JSON. On the way it:
 //! - reads this host's Sheprd settings, refusing ones it could not change;
 //! - makes sure the daemon runs: it installs the user service unless one is
-//!   installed already, as Sheprd on this host would;
+//!   installed already, upgrading older Sheprd-managed Linux units;
 //! - asks the running daemon to add the phone, so `devices.json` keeps one
 //!   writer;
 //! - turns on `[remote]` in those settings, creating them when there are
@@ -221,8 +221,7 @@ fn ensure_running(config: &RemoteConfig, state_dir: &Path, program: PathBuf) -> 
         manager,
         state_dir: state_dir.to_owned(),
         program: Some(program.clone()),
-        // A daemon from another release than this program is restarted, so
-        // the copy Sheprd just put here is the one serving.
+        // A newer enrolled release may supersede this copy below.
         release: Some(
             option_env!("HERDR_RELEASE_VERSION")
                 .unwrap_or(env!("CARGO_PKG_VERSION"))
@@ -231,19 +230,67 @@ fn ensure_running(config: &RemoteConfig, state_dir: &Path, program: PathBuf) -> 
     };
     let address = control::address(state_dir);
     let send = |request: &Request| control::request(&address, request);
-    // Sheprd on this host installed its own service: keep it, and only
-    // start it.
-    let theirs = fs::read_to_string(&host.file).is_ok_and(|text| !ours(&text, &program));
-    if theirs {
-        if send(&Request::Status).is_err() {
-            for step in host.manager.start(&host.file) {
-                service::run(&step)?;
+    let host = host.newer_install(&home).unwrap_or(host);
+    let expected = host.release.as_deref();
+    if let Ok(unit) = fs::read_to_string(&host.file)
+        && !ours(&unit, &program)
+    {
+        // Start a package service before comparing versions. A custom
+        // service stays with its owner even when it runs an older build.
+        let running = match send(&Request::Status) {
+            Ok(Response::Status(status)) => status.version,
+            Ok(_) => return Err(Error::Unexpected.into()),
+            Err(_) => {
+                for step in host.manager.start(&host.file) {
+                    service::run(&step)?;
+                }
+                wait_for_daemon(&address, None)?
             }
+        };
+        if host.manager == Manager::Systemd
+            && !host.file.is_symlink()
+            && let Some(release) = expected
+            && let Some(updated) =
+                service::upgrade::replacement(&unit, &home, state_dir, &program, release, &running)
+        {
+            switch_unit(&host, &unit, &updated, service::run, || {
+                wait_for_daemon(&address, expected).map(drop)
+            })?;
         }
-    } else {
-        service::reconcile(config, &host, send, service::run)?;
+        return Ok(());
     }
-    wait_for_daemon(&address)
+    service::reconcile(config, &host, send, service::run)?;
+    wait_for_daemon(&address, expected).map(drop)
+}
+
+/// systemd restarts only this user service. Restore the previous unit on
+/// failure so the phone can still reach the machine after a bad update.
+fn switch_unit(
+    host: &Host,
+    original: &str,
+    updated: &str,
+    mut run: impl FnMut(&service::Step) -> super::Result<()>,
+    verify: impl FnOnce() -> super::Result<()>,
+) -> super::Result<()> {
+    let mut load = |text: &str| -> super::Result<()> {
+        settings_files::replace(&host.file, text).map_err(io_error("write", &host.file))?;
+        for step in host.manager.load(&host.file) {
+            run(&step)?;
+        }
+        Ok(())
+    };
+    if fs::read_to_string(&host.file).map_err(io_error("read", &host.file))? != original {
+        return Err(Error::Outdated.into());
+    }
+    if let Err(error) = load(updated).and_then(|()| verify()) {
+        if fs::read_to_string(&host.file).as_deref().ok() == Some(updated)
+            && let Err(rollback) = load(original)
+        {
+            tracing::warn!(%rollback, "Could not restore the previous remote control service");
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// Whether a service file's `text` was written for `program` by Sheprd: it
@@ -503,11 +550,21 @@ fn enabled(config: RemoteConfig) -> RemoteConfig {
     }
 }
 
-fn wait_for_daemon(address: &Path) -> super::Result<()> {
+fn checked_version(running: String, expected: Option<&str>) -> super::Result<String> {
+    if expected.is_some_and(|version| version != running) {
+        return Err(Error::Outdated.into());
+    }
+    Ok(running)
+}
+
+fn wait_for_daemon(address: &Path, expected: Option<&str>) -> super::Result<String> {
     let deadline = Instant::now() + START_WAIT;
     loop {
         match control::request(address, &Request::Status) {
-            Ok(_) => return Ok(()),
+            Ok(Response::Status(status)) => {
+                return checked_version(status.version, expected);
+            }
+            Ok(_) => return Err(Error::Unexpected.into()),
             Err(error) if Instant::now() >= deadline => {
                 return Err(Error::NotStarted(error).into());
             }

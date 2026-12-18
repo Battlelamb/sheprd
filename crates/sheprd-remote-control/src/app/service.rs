@@ -9,6 +9,7 @@
 //! - Windows: a Task Scheduler task that runs at sign-in.
 
 pub mod files;
+pub(super) mod upgrade;
 
 use crate::app::{
     Error, Result,

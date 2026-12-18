@@ -83,6 +83,7 @@ fn mcp_fleet_update_announces_when_dialog_opens(cx: &mut gpui::TestAppContext) {
     let mcp_caller = Caller {
         via: Some(Via::Mcp {
             client: Some("Cursor".into()),
+            session: None,
         }),
         ..Caller::default()
     };

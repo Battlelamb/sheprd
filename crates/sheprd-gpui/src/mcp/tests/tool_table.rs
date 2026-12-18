@@ -15,6 +15,8 @@ fn minimal(tool: &Tool) -> Value {
         let property = &schema["properties"][name];
         let value = if let Some(choices) = property["enum"].as_array() {
             choices[0].clone()
+        } else if property["type"] == "array" {
+            json!(["x"])
         } else if property["type"] == "integer" {
             Value::from(property["minimum"].as_u64().unwrap_or(0).max(1))
         } else {
@@ -234,4 +236,24 @@ fn values_outside_a_tools_schema_are_refused() {
         build("status", json!({ "shell": "rm -rf /" })),
         Err(Error::Unknown { .. })
     ));
+}
+
+#[test]
+fn chat_push_requires_an_explicit_target_and_distinguishes_read_from_off() {
+    use sheprd_chat_protocol::inbox::Action;
+    assert!(build("chat_push", json!({"enabled": false})).is_err());
+    for (enabled, action) in [
+        (None, None),
+        (Some(false), Some(Action::MutePush)),
+        (Some(true), Some(Action::UnmutePush)),
+    ] {
+        assert_eq!(
+            build("chat_push", json!({"pane":"core:t4","enabled":enabled})).unwrap(),
+            ControlCommand::Chat(crate::cli::control::ChatCommand::Inbox {
+                pane: Some("core:t4".into()),
+                action,
+                until_ms: None
+            })
+        );
+    }
 }

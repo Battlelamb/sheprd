@@ -24,6 +24,8 @@ pub enum ChatOp {
         /// as another agent's, at most [`MAX_BRIEF`] bytes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_push: bool,
     },
     /// Start the chat as the only tab of a new background space.
     NewSpace {
@@ -32,6 +34,8 @@ pub enum ChatOp {
         agent: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_push: bool,
     },
     /// Moves a pane's terminal agent into a chat in the same pane and
     /// conversation: stops its CLI, then continues its session in the chat.
@@ -139,10 +143,17 @@ pub const BRIEF_WAIT_SECONDS: u64 = 90;
 /// command before timing out.
 pub const SWITCH_WAIT_SECONDS: u64 = 5;
 
+/// Time allowed to approve a push change in the host window.
+pub const PUSH_APPROVAL_SECONDS: u64 = 60;
+
 impl ChatOp {
     /// How long the request may take on purpose, beyond a plain answer.
     pub fn wait_seconds(&self) -> u64 {
         match self {
+            Self::Inbox {
+                action: Some(action),
+                ..
+            } if action.changes_push() => PUSH_APPROVAL_SECONDS,
             Self::New {
                 prompt: Some(_), ..
             } => BRIEF_WAIT_SECONDS,

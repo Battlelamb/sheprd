@@ -15,8 +15,10 @@ fn call(name: &str, arguments: Value) -> Call {
 }
 
 fn text(result: &ToolResult) -> &str {
-    let sheprd_mcp::Content::Text { text } = &result.content[0];
-    text
+    match &result.content[0] {
+        sheprd_mcp::Content::Text { text } => text,
+        other => panic!("expected text, got {other:?}"),
+    }
 }
 
 /// A reader of a thread holding two prompts.

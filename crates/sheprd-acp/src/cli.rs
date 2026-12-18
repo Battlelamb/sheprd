@@ -150,6 +150,7 @@ pub(crate) struct Options {
     /// A file holding the first prompt, another agent's brief, which this
     /// program reads, removes, and sends once the session opens.
     pub brief_file: Option<PathBuf>,
+    pub muted_brief: bool,
     /// The agent that wrote the brief.
     pub brief_from: Option<Agent>,
     /// Let a client switch to another installed agent until the first
@@ -187,6 +188,7 @@ impl Options {
             agent: AgentChoice::Command { program, args },
             attach: true,
             brief_file: None,
+            muted_brief: false,
             brief_from: None,
             choose: false,
             continuation: None,
@@ -425,6 +427,8 @@ Options:
   --brief-file FILE
                  Send FILE's text as the first prompt, marked as another
                  agent's brief, then remove FILE (sheprd chat new --prompt)
+  --muted-brief-file FILE
+                 Like --brief-file, with push alerts off for this chat
   --brief-from AGENT
                  The agent that wrote the brief
   --find-file FILE
@@ -697,12 +701,14 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                 let id = utf8(args.next(), "--thread")?;
                 options.thread = Some(id.parse().map_err(|_| Error::InvalidThread(id))?);
             }
-            Some("--brief-file") => {
-                options.brief_file = Some(
-                    args.next()
-                        .ok_or(Error::MissingValue("--brief-file"))?
-                        .into(),
-                );
+            Some(flag @ ("--brief-file" | "--muted-brief-file")) => {
+                options.muted_brief = flag == "--muted-brief-file";
+                let option = if options.muted_brief {
+                    "--muted-brief-file"
+                } else {
+                    "--brief-file"
+                };
+                options.brief_file = Some(args.next().ok_or(Error::MissingValue(option))?.into());
             }
             Some("--find-file") => {
                 options.find_file = Some(

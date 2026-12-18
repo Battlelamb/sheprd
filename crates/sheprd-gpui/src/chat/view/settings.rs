@@ -593,7 +593,8 @@ impl SheprdWindow {
                 );
             }
         }
-        if !others(transcript).is_empty() {
+        if !others(transcript).is_empty() || transcript.inbox.and_then(|s| s.push_enabled).is_some()
+        {
             let pane = pane_id.clone();
             buttons.push(
                 self.chat_header_button("chat-more-settings".into())
@@ -822,7 +823,34 @@ impl SheprdWindow {
                 }
             }
             Menu::Settings => {
-                for (index, option) in others(transcript).into_iter().enumerate() {
+                let options = others(transcript);
+                if let Some(state) = transcript.inbox
+                    && let Some(enabled) = state.push_enabled
+                {
+                    let pane = pane_id.clone();
+                    let edit = sheprd_chat_protocol::inbox::Edit {
+                        session: state.session,
+                        revision: state.revision,
+                        action: sheprd_chat_protocol::inbox::Action::push(!enabled),
+                        until_ms: None,
+                    };
+                    rows.push(
+                        row(options.len(), false)
+                            .debug_selector(|| "chat-push-setting".into())
+                            .child(if enabled {
+                                fl!("chat-settings-mute-push")
+                            } else {
+                                fl!("chat-settings-unmute-push")
+                            })
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.toggle_chat_menu(&pane, Menu::Settings, window, cx);
+                                this.chat_send(&pane, Command::Inbox { edit }, cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                for (index, option) in options.into_iter().enumerate() {
                     let pane = pane_id.clone();
                     let id = option.id.clone();
                     let value = match &option.kind {

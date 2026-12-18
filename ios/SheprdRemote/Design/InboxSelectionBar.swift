@@ -1,12 +1,16 @@
 import SwiftUI
 
 enum InboxAction: String, Sendable {
+    case mutePush = "mute_push"
+    case unmutePush = "unmute_push"
     case snooze, settle, wake, undo, favorite, unfavorite, read, unread
 }
 
 struct InboxSelectionBar: View {
     let snooze, settle, read, wake: Int
     let reopen: Bool
+    var mute = 0
+    var unmute = 0
     let perform: (InboxAction) -> Void
 
     var body: some View {
@@ -19,6 +23,8 @@ struct InboxSelectionBar: View {
             }
             action("Read", "envelope.open", read, .read)
             Menu {
+                if mute > 0 { Button("Mute push notifications (\(mute))") { perform(.mutePush) } }
+                if unmute > 0 { Button("Unmute push notifications (\(unmute))") { perform(.unmutePush) } }
                 Button("Mark unread") { perform(.unread) }
                 Button("Favorite") { perform(.favorite) }
                 Button("Unfavorite") { perform(.unfavorite) }

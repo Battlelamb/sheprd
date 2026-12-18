@@ -154,6 +154,46 @@ impl Arguments {
         })
     }
 
+    /// A list of at most `items` non-empty strings of at most `max` bytes
+    /// each, which must be there.
+    pub(super) fn required_strings(
+        &mut self,
+        name: &'static str,
+        items: usize,
+        max: usize,
+    ) -> Result<Vec<String>, Error> {
+        let expected = Error::Type {
+            name,
+            expected: "a list of strings",
+        };
+        let entries = match self.0.remove(name) {
+            None | Some(Value::Null) => return Err(Error::Missing { name }),
+            Some(Value::Array(entries)) if entries.is_empty() => {
+                return Err(Error::Missing { name });
+            }
+            Some(Value::Array(entries)) if entries.len() > items => {
+                return Err(Error::Range {
+                    name,
+                    min: 1,
+                    max: items as u64,
+                });
+            }
+            Some(Value::Array(entries)) => entries,
+            Some(_) => return Err(expected),
+        };
+        entries
+            .into_iter()
+            .map(|entry| match entry {
+                Value::String(text) if text.len() > max => Err(Error::TooLong { name, max }),
+                Value::String(text) => Ok(text),
+                _ => Err(Error::Type {
+                    name,
+                    expected: "a list of strings",
+                }),
+            })
+            .collect()
+    }
+
     /// Refuses any argument left unread, naming the first, cut short.
     pub(super) fn finish(self) -> Result<(), Error> {
         match self.0.into_iter().next() {

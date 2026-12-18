@@ -11,6 +11,7 @@ fn a_new_chat_without_an_agent_needs_a_caller_in_a_chat(cx: &mut gpui::TestAppCo
                     ..Caller::default()
                 },
                 op: ChatOp::New {
+                    no_push: false,
                     agent: None,
                     pane: None,
                     prompt: None,

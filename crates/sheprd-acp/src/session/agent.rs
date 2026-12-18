@@ -534,6 +534,16 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         }
         let mut update = notification.update;
+        if matches!(
+            &update,
+            wire::SessionUpdate::AgentMessageChunk(_)
+                | wire::SessionUpdate::AgentThoughtChunk(_)
+                | wire::SessionUpdate::ToolCall(_)
+                | wire::SessionUpdate::ToolCallUpdate(_)
+                | wire::SessionUpdate::Plan(_)
+        ) {
+            self.recovery.progressed();
+        }
         // A hook-steered prompt was already shown in the transcript when popped;
         // suppress a mid-turn echo if the agent replays the injected user step.
         if self.turn.is_some()
@@ -597,6 +607,7 @@ impl<R: FnMut(Update)> Session<R> {
                 return;
             }
         };
+        self.recovery.progressed();
         let call_id = request.tool_call.tool_call_id.0.to_string();
         let mut question = request
             .meta
@@ -718,14 +729,20 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
-    fn turn_ended(&mut self, id: i64, result: Result<Value, wire::Error>) {
+    pub(super) fn turn_ended(&mut self, id: i64, result: Result<Value, wire::Error>) {
         if self.turn != Some(id) {
             return;
         }
-        self.turn = None;
         self.watchdog.clear();
         self.resolve_all();
         self.projector.close();
+        if let Err(error) = &result
+            && self.wait_for_network(error)
+        {
+            return;
+        }
+        self.recovery.clear();
+        self.turn = None;
         let codex_turn = result.as_ref().ok().and_then(|value| {
             value
                 .get("sheprdCodexTurn")?
@@ -871,6 +888,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.pending.clear();
         self.pending_model = None;
         self.pending_switch = None;
+        self.recovery.clear();
         self.turn = None;
         self.watchdog.clear();
         self.ready = false;

@@ -131,6 +131,7 @@ fn background_chat_start_failure_flashes_and_discards_brief(cx: &mut gpui::TestA
                 endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
                 parent: None,
                 find: false,
+no_push: false,
                 copy: None,
                 file: brief_path.clone(),
                 from: Some(Agent::Claude),

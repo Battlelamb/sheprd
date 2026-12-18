@@ -47,7 +47,7 @@ mod vm;
 pub use error::{Error, Result};
 
 /// The most pixels on a side of a machine's screen.
-const MAX_DISPLAY_SIDE: u16 = 8192;
+pub(crate) const MAX_DISPLAY_SIDE: u16 = 8192;
 #[cfg(target_os = "linux")]
 pub(crate) use {
     store::{EMPTY_DISK_BYTES, attach_custom_iso, custom_config_path, eject_custom_iso},

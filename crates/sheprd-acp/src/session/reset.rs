@@ -28,7 +28,11 @@ impl<R: FnMut(Update)> Session<R> {
         self.context.forgot();
         self.inbox = super::inbox::Local::default();
         self.emit(Change::Inbox {
-            state: sheprd_chat_protocol::inbox::State::new(),
+            state: self
+                .transcript
+                .inbox
+                .unwrap_or_default()
+                .reset(uuid::Uuid::new_v4(), 0),
         });
         if let Some(usage) = self.transcript.usage.clone() {
             self.emit(Change::Usage {
@@ -41,6 +45,8 @@ impl<R: FnMut(Update)> Session<R> {
         );
         let notice = self.projector.notice(NoticeLevel::Info, text);
         self.emit(notice);
+        // Never send a continuation into a cleared conversation.
+        self.cancel_network_wait();
     }
 
     /// The agent continues in session `new` from now: what it sends names

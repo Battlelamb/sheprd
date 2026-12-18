@@ -10,6 +10,9 @@ ciphertext. Read `AGENTS.md` first; its rules apply throughout.
 Direct paths stay first. The relay is the fallback that makes a connection
 work from any network, not a detour for traffic that has a better route.
 
+For the current review status, release decisions and tunnel v2 work, see the
+[relay and tunnel security roadmap](relay-security-roadmap.md).
+
 ## Decisions
 
 | Question | Decision |

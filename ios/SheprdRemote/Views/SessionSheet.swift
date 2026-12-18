@@ -21,6 +21,8 @@ struct SessionSheet: View {
     @State private var problem: String?
     @State private var confirmingClose = false
     @State private var closing = false
+    @State private var pendingPush: Bool?
+    @State private var confirmedPush: ChatInbox?
     /// The name being typed; `nil` until the field is edited.
     @State private var draft: String?
     @State private var renaming = false
@@ -66,6 +68,9 @@ struct SessionSheet: View {
                             if let mode = settings.mode { choiceCard(mode) }
                             if let thinking = settings.thinking { choiceCard(thinking) }
                             if !settings.others.isEmpty { optionsCard(settings.others) }
+                            if let live = model.fleet.chatItems.first(where: { $0.key == key })?.chat.summary?.inbox {
+                                pushSetting(live)
+                            }
                             autoAcceptCard(transcript)
                             closeButton(transcript)
                         }
@@ -302,6 +307,32 @@ struct SessionSheet: View {
             }
         }
         .card()
+    }
+
+    @ViewBuilder
+    private func pushSetting(_ live: ChatInbox) -> some View {
+        let state = confirmedPush.flatMap { $0.session == live.session && $0.revision > live.revision ? $0 : nil } ?? live
+        if let enabled = state.pushEnabled {
+            Toggle(isOn: Binding(get: { pendingPush ?? enabled }, set: { on in
+                guard pendingPush == nil else { return }
+                pendingPush = on
+                problem = nil
+                Task {
+                    defer { pendingPush = nil }
+                    do {
+                        confirmedPush = try await model.fleet.updateInbox(key, edit: state.edit(on ? .unmutePush : .mutePush))
+                    } catch { problem = error.localizedDescription }
+                }
+            })) {
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    Label("Push notifications", systemImage: "bell").font(.headline)
+                    Text(pendingPush == nil ? "Includes questions and errors on all paired devices." : "Updating push notifications…")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(pendingPush != nil)
+            .card()
+        }
     }
 
     private func autoAcceptCard(_ transcript: Transcript) -> some View {

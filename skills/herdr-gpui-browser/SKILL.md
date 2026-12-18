@@ -543,6 +543,13 @@ they ask for another. Choose the command by where the chat should run.
   brief, not the user's words. Do not paste a task into a chat with
   `herdr agent prompt` or `herdr pane send-text`. An SSH host must accept
   a private copy of the brief or the command exits 8.
+- **Quiet workers**. When you are handling a worker's updates, add
+  `--no-push` to `chat new` with a brief to silence its phone alerts from
+  launch. For a running worker, get its pane from `sheprd chat --json` and
+  use `sheprd chat push off --pane ID` or MCP `chat_push` with `pane` and
+  `enabled: false`. Changes to running chats require desktop confirmation.
+  Monitor the worker for questions and errors too. Restore with
+  `on` or `enabled: true`. Keep the coordinating chat's alerts on.
 - **You run in a terminal**: start the same CLI you run as, with the same
   options, such as the model and permission flags you were started with
   (`ps -o args= -p $PPID` from your shell usually shows your command line),
@@ -683,6 +690,7 @@ what Sheprd shows or keeps.
 | See the processes under a pane, with CPU and memory | `sheprd processes` |
 | Start a chat as the only tab of a new background space | `sheprd chat new [AGENT] --new-space NAME --json` |
 | Start another agent like yourself, in a chat (see [Starting another agent](#starting-another-agent)) | `sheprd chat new --pane ID` from a chat, then `sheprd chat` for its status |
+| Inspect or change a worker’s push notifications | `sheprd chat push [on\|off] --pane ID` |
 | Hand another agent a task, shown as your brief in its new chat | `sheprd chat new [AGENT] --pane ID --prompt-file PATH` |
 | Start a chat with another agent in a new tab, shown as a native chat view | `sheprd chat new claude`, then `sheprd chat` for its status |
 | Inspect a live chat's mobile inbox, organize it or cancel pending quota recovery | `sheprd chat inbox [--pane ID]` shows state. Supply settle, snooze --until-ms UNIX_MS, wake, reopen, undo or cancel before --pane. Scheduling recovery requires phone confirmation. |

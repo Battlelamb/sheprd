@@ -329,7 +329,7 @@ fn search_query_filters_hosts_relays_and_phones() {
         None,
         &BTreeMap::new(),
         &running_status(relays.clone()),
-        Some(&[phone.clone()]),
+        Some(std::slice::from_ref(&phone)),
         &[Relay::from("https://us-west.sheprd.org")],
         0,
         "studio",

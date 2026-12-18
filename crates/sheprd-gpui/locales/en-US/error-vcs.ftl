@@ -12,6 +12,7 @@ error-vcs-checkpoint-claimed = Another Git change is running in this checkout. T
 error-vcs-checkpoint-checkout = No checkout of this branch was found on its host.
 error-vcs-checkpoint-missing = That checkpoint no longer exists.
 error-vcs-checkpoint-output = Checkpoint output was not understood.
+error-vcs-checkpoint-rewind = Cannot rewind safely. Check the linked checkpoints, HEAD, index and working files.
 error-vcs-checkpoint-script = Checkpoint Git commands failed
 error-vcs-checkpoint-thread = Could not start the checkpoint worker
 error-vcs-checkpoint-unclaimable = This host has neither Perl nor flock, so a restore cannot keep other Git changes out.

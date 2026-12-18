@@ -11,7 +11,7 @@ use crate::{
     control::protocol::{
         MAX_WAIT_SECONDS,
         cloud::ExecInfo,
-        tabs::{MAX_MACHINE_TYPE_CHARS, MachineAgentInfo},
+        tabs::{MAX_MACHINE_SCROLL_DELTA, MAX_MACHINE_TYPE_CHARS, MachineAgentInfo},
     },
     i18n::Localize as _,
     machine::{
@@ -20,7 +20,19 @@ use crate::{
     },
 };
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+/// Width and quality of frames polled by `machine wait`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const WAIT_FRAME_WIDTH: u32 = 640;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const WAIT_FRAME_QUALITY: u8 = 60;
+/// Delay between consecutive frame polls in `machine wait`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(350);
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn serve(_: &Caller, _: TabOp, incoming: socket::Incoming, _: &mut App) {
@@ -63,6 +75,40 @@ pub(super) fn serve(caller: &Caller, op: TabOp, incoming: socket::Incoming, cx: 
                 count,
             }),
         ),
+        TabOp::MachineScroll {
+            name,
+            x,
+            y,
+            delta_x,
+            delta_y,
+        } => (
+            name,
+            Work::Post(Request::Scroll {
+                x,
+                y,
+                delta_x,
+                delta_y,
+            }),
+        ),
+        TabOp::MachineDrag {
+            name,
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+            button,
+        } => (
+            name,
+            Work::Post(Request::Drag {
+                from_x,
+                from_y,
+                to_x,
+                to_y,
+                button,
+            }),
+        ),
+        TabOp::MachineMove { name, x, y } => (name, Work::Post(Request::Move { x, y })),
+        TabOp::MachineWait { name, wait_seconds } => (name, Work::Wait(wait_seconds)),
         TabOp::MachineType { name, text } => (name, Work::Post(Request::Type { text })),
         TabOp::MachineKey {
             name,
@@ -126,6 +172,7 @@ enum Work {
     Hello,
     Exec(Vec<String>, Option<String>, u64),
     Screenshot(PathBuf),
+    Wait(u64),
     Post(Request),
 }
 
@@ -137,7 +184,7 @@ impl Work {
             Self::Exec(command, ..) if command.first().is_none_or(String::is_empty) => {
                 Err("exec needs a command")
             }
-            Self::Exec(_, _, wait) if *wait == 0 || *wait > MAX_WAIT_SECONDS => {
+            Self::Exec(_, _, wait) | Self::Wait(wait) if *wait == 0 || *wait > MAX_WAIT_SECONDS => {
                 Err("--timeout is 1 to 600 seconds")
             }
             Self::Screenshot(path) if !path.is_absolute() => {
@@ -149,6 +196,18 @@ impl Work {
             Self::Post(Request::Click { count, .. }) if !(1..=3).contains(count) => {
                 Err("A click is single, double, or triple")
             }
+            Self::Post(Request::Scroll {
+                delta_x, delta_y, ..
+            }) if !(-MAX_MACHINE_SCROLL_DELTA..=MAX_MACHINE_SCROLL_DELTA).contains(delta_x)
+                || !(-MAX_MACHINE_SCROLL_DELTA..=MAX_MACHINE_SCROLL_DELTA).contains(delta_y) =>
+            {
+                Err("scroll delta must be between -100 and 100")
+            }
+            Self::Post(Request::Scroll {
+                delta_x: 0,
+                delta_y: 0,
+                ..
+            }) => Err("scroll needs a non-zero delta_x or delta_y"),
             _ => Ok(()),
         }
     }
@@ -160,9 +219,14 @@ impl Work {
     }
 
     fn run(self, name: Name, notify_done: bool, incoming: socket::Incoming, cx: &mut App) {
+        if let Self::Wait(wait_seconds) = self {
+            wait_for_settle(name, wait_seconds, notify_done, incoming, cx);
+            return;
+        }
         let device = name.to_string();
         let finish_name = device.clone();
         let reply: gpui::Task<agent::Result<Response>> = match self {
+            Self::Wait(_) => unreachable!("handled above"),
             Self::Hello => {
                 let task = agent::hello(&name, cx);
                 cx.background_executor().spawn(async move {
@@ -212,6 +276,132 @@ impl Work {
         })
         .detach();
     }
+}
+
+/// Polls guest `Frame` hashes until two consecutive captures match, or until
+/// `wait_seconds` elapses or the caller disconnects. Each capture is raced
+/// against the remaining budget so a slow guest reply cannot overshoot the
+/// deadline.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn wait_for_settle(
+    name: Name,
+    wait_seconds: u64,
+    notify_done: bool,
+    incoming: socket::Incoming,
+    cx: &mut App,
+) {
+    let finish_name = name.to_string();
+    let capture_name = name.clone();
+    cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+        let response = poll_until_settled(
+            Duration::from_secs(wait_seconds),
+            WAIT_POLL_INTERVAL,
+            wait_seconds,
+            || incoming.is_live(),
+            move |previous_hash, cx| {
+                agent::frame(
+                    &capture_name,
+                    WAIT_FRAME_WIDTH,
+                    WAIT_FRAME_QUALITY,
+                    previous_hash,
+                    cx,
+                )
+            },
+            cx,
+        )
+        .await;
+        if let Some(response) = response {
+            incoming.respond(response);
+        }
+        if notify_done {
+            cx.update(|cx| crate::machine::live::note_action_finished(finish_name, None, cx));
+        }
+    })
+    .detach();
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+async fn poll_until_settled(
+    budget: Duration,
+    poll_interval: Duration,
+    wait_seconds: u64,
+    is_live: impl Fn() -> bool,
+    mut fetch: impl FnMut(
+        Option<String>,
+        &mut App,
+    ) -> gpui::Task<agent::Result<crate::machine::remote::frame::Frame>>,
+    cx: &mut gpui::AsyncApp,
+) -> Option<Response> {
+    let timer = cx.background_executor().clone();
+    let started = Instant::now();
+    let deadline = started + budget;
+    let timeout = || {
+        Response::error(
+            ErrorCode::Timeout,
+            format!("The screen did not settle within {wait_seconds} seconds"), // i18n: data
+        )
+    };
+    let mut previous_hash: Option<String> = None;
+    loop {
+        if !is_live() {
+            return None;
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Some(timeout());
+        };
+        if remaining.is_zero() {
+            return Some(timeout());
+        }
+        let frame_task = cx.update(|cx| fetch(previous_hash.clone(), cx));
+        let outcome = with_timeout(frame_task, timer.timer(remaining)).await;
+        match outcome {
+            None => return Some(timeout()),
+            Some(Ok(frame)) => {
+                let now = Instant::now();
+                if now > deadline {
+                    return Some(timeout());
+                }
+                if previous_hash.as_deref() == Some(frame.hash.as_str()) {
+                    let elapsed_ms =
+                        u64::try_from(now.saturating_duration_since(started).as_millis())
+                            .unwrap_or(u64::MAX);
+                    return Some(tab(Reply::MachineWait {
+                        hash: frame.hash,
+                        width: frame.width,
+                        height: frame.height,
+                        elapsed_ms,
+                    }));
+                }
+                previous_hash = Some(frame.hash);
+            }
+            Some(Err(error)) => return Some(refused(&error)),
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Some(timeout());
+        };
+        if remaining.is_zero() {
+            return Some(timeout());
+        }
+        timer.timer(poll_interval.min(remaining)).await;
+    }
+}
+
+/// Races `future` against `timeout`, returning `None` if `timeout` fires first.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+async fn with_timeout<T: 'static>(future: gpui::Task<T>, timeout: gpui::Task<()>) -> Option<T> {
+    use std::{future::Future as _, pin::pin, task::Poll};
+    let mut future = pin!(future);
+    let mut timeout = pin!(timeout);
+    std::future::poll_fn(|cx| {
+        if let Poll::Ready(value) = future.as_mut().poll(cx) {
+            return Poll::Ready(Some(value));
+        }
+        if timeout.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(None);
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 /// What a command run in machine `device` says to the caller: its output,

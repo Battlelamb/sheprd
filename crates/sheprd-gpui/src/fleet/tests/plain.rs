@@ -96,6 +96,10 @@ fn an_agent_of_a_host_removed_everywhere_is_told_to_forget_the_fleet() {
     let view = View {
         tunneled: Vec::new(),
         online: Vec::new(),
+        anchor: None,
+        follow_parent: None,
+        followers: Vec::new(),
+        active_relays: Default::default(),
         fleet: "f".repeat(64),
         me: "a".into(),
         members: Vec::new(),

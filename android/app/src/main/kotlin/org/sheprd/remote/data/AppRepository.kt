@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -122,7 +123,10 @@ internal data class AgentStartSetting(
  */
 class AppRepository(private val context: Context) {
     internal val cache = MobileCache(context.cacheDir, CoroutineScope(Dispatchers.IO))
-    private val computersFile = File(context.filesDir, "computers.json")
+    private val computersStore = ComputersStore(
+        file = File(context.filesDir, "computers.json"),
+        logWarning = { message, error -> Log.w(TAG, message, error) },
+    )
     private val homesCacheFile = File(cache.lists, "homes.json")
 
     /** The Library's first pages, previews, and opened files; cleared with the rest of the cache. */
@@ -288,16 +292,16 @@ class AppRepository(private val context: Context) {
         return next
     }
 
-    fun loadComputers(): List<Computer> = runCatching {
-        if (!computersFile.exists()) emptyList()
-        else SheprdJson.decodeFromString(ListSerializer(Computer.serializer()), computersFile.readText())
-    }.getOrDefault(emptyList())
+    fun loadComputers(): List<Computer> = computersStore.load()
 
     fun saveComputers(list: List<Computer>) {
-        runCatching {
-            computersFile.writeText(SheprdJson.encodeToString(ListSerializer(Computer.serializer()), list))
-        }
+        computersStore.save(list)
     }
+
+    internal fun <R> mutateComputers(
+        fallback: List<Computer>? = null,
+        transform: (List<Computer>) -> Pair<List<Computer>, R>,
+    ): R? = computersStore.mutate(fallback = fallback, transform = transform)
 
     fun loadCachedHomes(): Map<String, Home> = runCatching {
         if (!homesCacheFile.exists()) emptyMap()
@@ -307,7 +311,13 @@ class AppRepository(private val context: Context) {
     fun saveCachedHomes(homes: Map<String, Home>) {
         runCatching {
             cache.lists.mkdirs()
-            homesCacheFile.writeText(SheprdJson.encodeToString(MapSerializer(String.serializer(), Home.serializer()), homes))
+            val encoded = SheprdJson.encodeToString(MapSerializer(String.serializer(), Home.serializer()), homes)
+            val tmp = File(homesCacheFile.parentFile, "${homesCacheFile.name}.tmp")
+            tmp.writeText(encoded)
+            if (!tmp.renameTo(homesCacheFile)) {
+                homesCacheFile.writeText(encoded)
+                tmp.delete()
+            }
         }
     }
 
@@ -362,6 +372,7 @@ class AppRepository(private val context: Context) {
     }
 
     companion object {
+        private const val TAG = "SheprdRepo"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val GITHUB_WRAP_KEY_ALIAS = "sheprd_github_wrap_v1"
         private const val SECRET_FORMAT_AES_GCM: Byte = 1

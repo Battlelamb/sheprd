@@ -155,6 +155,38 @@ impl Hub {
             .is_ok()
     }
 
+    /// Only an already connected core can guarantee a new workspace with
+    /// the continuation as its first and only process.
+    pub(crate) fn fork_root(&self) -> Option<PathBuf> {
+        self.active_core()?;
+        self.worktrees.clone()
+    }
+
+    pub(crate) async fn open_fork(
+        &self,
+        cwd: &str,
+        agent: Agent,
+        start: super::Continuation,
+    ) -> Result<String> {
+        let core = self.active_core().ok_or(Error::NotConnected)?;
+        let mut launcher = self.launcher().await?;
+        launcher.continuation = Some(start);
+        let new = NewWorkspace {
+            agent,
+            base: None,
+            branch: None,
+            checkout: None,
+            cwd,
+            separate: true,
+            session: None,
+            shell: false,
+            title: None,
+        };
+        self.core_workspace(core, new, &Landing::Chat(agent, launcher))
+            .await
+            .map(|created| created.pane)
+    }
+
     /// Creates `new`, answering its workspace and its chat's pane. While a
     /// core answers the chat starts there.
     pub(crate) async fn create_workspace(&self, new: NewWorkspace<'_>) -> Result<CreatedWorkspace> {

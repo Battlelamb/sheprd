@@ -256,3 +256,51 @@ fn a_computer_that_went_moves_only_those_below_it() {
         }
     }
 }
+
+#[test]
+fn peers_tracks_anchor_parent_and_active_relays() {
+    let peers = Peers::default();
+    let anchor = member(1);
+    let parent = member(2);
+    let child = member(4);
+    let stale = member(3);
+    {
+        let mut shared = peers.shared();
+        shared.anchor = Some(anchor);
+        shared.parent = Some(parent);
+        shared.streams.insert(
+            parent,
+            follow::Stream {
+                id: 1,
+                outbound: true,
+            },
+        );
+        shared.streams.insert(
+            child,
+            follow::Stream {
+                id: 2,
+                outbound: false,
+            },
+        );
+        shared.active_relays.insert(
+            stale,
+            (
+                "https://old.sheprd.org".into(),
+                Instant::now() - Duration::from_secs(120),
+            ),
+        );
+    }
+    peers.record_relay(parent, "https://us-west.sheprd.org".into());
+    peers.record_relay(anchor, String::new());
+
+    assert_eq!(peers.anchor(), Some(anchor));
+    assert_eq!(peers.parent(), Some(parent));
+    assert_eq!(peers.follower_ids(), vec![child]);
+    let active = peers.active_relays(Duration::from_secs(60));
+    assert_eq!(
+        active.get(&parent).map(String::as_str),
+        Some("https://us-west.sheprd.org")
+    );
+    assert!(!active.contains_key(&anchor));
+    assert!(!active.contains_key(&stale));
+}

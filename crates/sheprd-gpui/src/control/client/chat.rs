@@ -114,6 +114,13 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
         ChatCommand::Rail(command) => return super::rail::rail(command, context.json),
     };
+    let failover = match &op {
+        ChatOp::Inbox {
+            action: Some(sheprd_chat_protocol::inbox::Action::RequestFailover(agent)),
+            ..
+        } => Some(*agent),
+        _ => None,
+    };
     match context.call(Request::Chat, op)? {
         Response::Chat {
             reply: Reply::Inbox { pane_id, state },
@@ -139,7 +146,12 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
                 Some(false) => "  push off",
                 None => "  push setting unavailable",
             });
-            Output::data(text, &serde_json::json!({"pane_id":pane_id,"inbox":state}))
+            let mut data = serde_json::json!({"pane_id":pane_id,"inbox":state});
+            if let Some(agent) = failover {
+                let _ = write!(text, "  Confirm context sharing with {agent} in the chat.");
+                data["failover_requested"] = serde_json::json!(agent);
+            }
+            Output::data(text, &data)
         }
 
         Response::Chat {

@@ -159,6 +159,39 @@ impl Args {
         utf8(self.required(what)?)
     }
 
+    /// The next positional signed integer within `range`, accepting a leading
+    /// `-` followed by digits (such as `-5`) without treating it as a flag.
+    pub(crate) fn required_signed(
+        &mut self,
+        what: &'static str,
+        range: std::ops::RangeInclusive<i32>,
+    ) -> Result<i32, CliError> {
+        let is_signed_token = |arg: &OsString| {
+            !is_flag(arg)
+                || arg
+                    .as_encoded_bytes()
+                    .get(1)
+                    .is_some_and(u8::is_ascii_digit)
+        };
+        let at = self
+            .rest
+            .iter()
+            .position(is_signed_token)
+            .ok_or(CliError::MissingArgument {
+                command: self.command,
+                what,
+            })?;
+        let raw = self.rest.remove(at).ok_or(CliError::MissingArgument {
+            command: self.command,
+            what,
+        })?;
+        utf8(raw)?
+            .parse::<i32>()
+            .ok()
+            .filter(|value| range.contains(value))
+            .ok_or(CliError::InvalidValue(what))
+    }
+
     pub(crate) fn optional_text(&mut self) -> Result<Option<String>, CliError> {
         self.positional().map(utf8).transpose()
     }

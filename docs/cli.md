@@ -231,9 +231,13 @@ opened a network socket.
 | `machine exec NAME [--timeout S] [--cwd DIR] -- COMMAND...` | Run a command as the machine's logged-in user and print its output, as `cloud exec` does |
 | `machine screenshot NAME PATH` | Write a PNG of the machine's screen to PATH |
 | `machine click NAME X Y [--right] [--double]` | Click at a point of the machine's screen, in the screenshot's pixels |
+| `machine scroll NAME X Y DX DY` | Scroll at a point of the machine's screen by `DX`, `DY` wheel notches (`-100..=100`; positive scrolls down/right) |
+| `machine drag NAME FROM_X FROM_Y TO_X TO_Y [--right]` | Drag with a mouse button held between two screen points |
+| `machine move NAME X Y` | Move the pointer to a screen point without clicking |
+| `machine wait NAME [--timeout S]` | Wait up to `S` seconds (default 10, at most 600) until two consecutive screen frames match. Exits 7 on timeout |
 | `machine type NAME TEXT` | Type text in the machine as from a keyboard, at most 4096 characters at once |
 | `machine key NAME KEY` | Press a key in the machine, with modifiers: `return`, `escape`, `tab`, `cmd+q`, `cmd+shift+4` |
-| `machine --host HOST VERB ...` | `open`, `start`, `claim`, `release`, `list`, `suspend`, `agent`, `exec`, `screenshot`, `click`, `type`, or `key` run by the Sheprd on another Mac this window reaches (a host ID or label), when both slots here are busy (see [Virtual Macs on other computers](#virtual-macs-on-other-computers)). Exits 6 when the user declines, 8 when HOST has no Sheprd running, is too old, or cannot be reached |
+| `machine --host HOST VERB ...` | `open`, `start`, `claim`, `release`, `list`, `suspend`, `agent`, `exec`, `screenshot`, `click`, `scroll`, `drag`, `move`, `wait`, `type`, or `key` run by the Sheprd on another Mac this window reaches (a host ID or label), when both slots here are busy (see [Virtual Macs on other computers](#virtual-macs-on-other-computers)). Exits 6 when the user declines, 8 when HOST has no Sheprd running, is too old, or cannot be reached |
 | `orchestrator [--repo PATH]` | Show the Issues section narrowed to your checkout's project, or PATH's |
 | `orchestrator restart RUN [--repo PATH]` | Open the user's confirmation to restart a loaded, owned Herdr 2 run in this project with its saved prompt/model and existing checkout; requires the running app |
 | `orchestrator adopt RUN [--repo PATH]` | Read the current process of a loaded legacy run and prepare the user's adoption confirmation; grants no authority until confirmed and revalidated |
@@ -290,7 +294,7 @@ that chat.
 | `worktree create [BRANCH] [--backend BACKEND] [--base REF] [--cwd DIR] [--agent NAME [--prompt TEXT]] [--yes]`, `worktree open`, `worktree delete` | Open the caller's new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. `create` works from any workspace, Herdr 1's included; `open` and `delete` from a Herdr 2 workspace. Pass `--backend herdr`, `herdr-core`, `tmux`, `sheprd`, or `t3code` to preselect the backend (without it, the dialog offers the backend the last worktree created from it used, when the host can run it), and `--base` with a local branch or `HEAD` to preselect the commit the new branch starts from; a branch the repository lacks leaves `HEAD` chosen and says so in the dialog. `create` acts on the repository of the caller's workspace, not of the current directory; `--cwd DIR` branches the repository of `DIR` instead, through a workspace open in it on the caller's host (the deepest one holding `DIR`, else its repository's main checkout), and refuses when none is open there. With `--yes`, `create` creates the worktree at once instead, without the dialog, on any backend: Herdr 1's daemon makes a Herdr 1 worktree in the background, and Git the others. It waits until the new checkout's workspace exists, behind the caller's, and prints its host, workspace, path, and branch, or exits 1 with the refusal. If Git is still inspecting a newly opened source space, the command waits for its first result. For a new Sheprd space it also waits for the terminal tab. If that fails, the command exits 1 and reports the checkout path so you can reopen it after fixing the host. Without `BRANCH` it generates one, as the dialog proposes, without `--backend` it uses the backend the dialog would offer, and without `--base` it starts where the dialog would. With `--yes`, `--base` is read in the repository as Git reads it: a local branch first, so a tag of the same name cannot shadow it, else a remote branch such as `origin/main`, a tag, or a commit, which the new branch starts from without tracking it; a name that is none of these exits 1 naming the repository, the local branch it probably meant, and `--cwd`; a setup script not yet trusted still asks. `--yes` works from a terminal on this computer and, through the managed shim, from a Herdr 2 terminal on an SSH host, which waits up to 120 seconds for the answer (600 with `--agent`). Host identity follows the caller, including SSH, cloud and WSL devices |
 | `worktree create --agent codex --prompt "Fix the failing tests" --yes` | Start a chat in the new herdr-core worktree. The optional prompt requires an enabled chat agent and accepts up to 16 KiB. With `--yes`, Sheprd keeps focus on your current workspace and waits up to five minutes for worktree setup, including any trust decision. The agent starts after setup succeeds or you skip it. The command waits up to ten minutes overall for the agent to start and accept the message. Without `--yes`, review the agent and prompt in the dialog. If startup fails after creation, the checkout remains available. |
 | `feedback [--wait S]` | Notes the user sent your pane from pages, reviews, or terminals |
-| `checkpoint [list]` | Checkpoints of the current directory's checkout, newest first (no app needed). With `--json`, a checkpoint linked to a [chat turn](rich-chat.md#chat-timeline-and-worktree-history) includes `turn.chat` (opaque chat ID), `turn.entry` (prompt ID) and `turn.before` (baseline checkpoint ID, which can expire) |
+| `checkpoint [list]` | Checkpoints of the current directory's checkout, newest first (no app needed). With `--json`, a checkpoint linked to a [chat turn](rich-chat.md#chat-timeline-and-worktree-history) includes `turn.chat` (opaque chat ID), `turn.entry` (prompt ID) and `turn.before` (baseline checkpoint ID, which can expire). For a stopped, kept chat use these IDs to [preview a rewind](acp-rewind.md) with `sheprd-acp rewind THREAD PROMPT_ENTRY` |
 | `checkpoint create [LABEL]` | Take one now (no app needed) |
 | `checkpoint diff A [B]` | What changed between two, or since one (no app needed) |
 | `checkpoint restore [ID]` | Open Worktree history for confirmation |
@@ -306,6 +310,7 @@ that chat.
 | `chat shortcuts` | Your text shortcuts, the prompts every chat's composer offers (type `/`, or click **+**), with pinned shortcuts first and the rest ordered by `most_used` (default) or `manual`: each label and its text. `--json` adds each one's `id`, `title`, `uses`, and `pinned`, the list's `sort` and `updated_ms`, and `complete`, false when the list holds more text than one answer carries. The list is the same on this computer, every connected SSH host with `sheprd-remote-control`, and the phones paired with them; Settings > Text Shortcuts edits it. The phones' issue worktree prompt template, kept in the same list, is left out. Exits 4 when there are none |
 | `chat push [on\|off] [--pane ID]` | Read or change push alerts for the live agent chat on all paired devices. Omit the pane for your own chat or the focused chat. Use `sheprd chat --json` to find a worker's pane ID. JSON reports `inbox.push_enabled` when supported. Muting includes questions and errors. Changes require confirmation on the desktop within one minute. For unattended workers use `chat new --no-push` with a brief. See [mobile controls](mobile-inbox.md). |
 | `chat inbox [settle\|snooze --until-ms UNIX_MS\|wake\|reopen\|undo\|cancel] [--pane ID]` | Inspect or organize a live [mobile inbox](mobile-inbox.md) chat through the running app. With no action, print its state. Snooze takes an absolute Unix millisecond deadline within 366 days. Cancel withdraws a pending one-time resume. The CLI cannot schedule one. |
+| `chat inbox failover AGENT [--pane ID]` | After a confirmed Codex usage limit, request [one provider switch](acp-quota-failover.md). Confirm context sharing in the chat. The new agent waits for a fresh prompt. |
 | `chat favorite [on\|off\|toggle] [--pane ID]` | Star or unstar the agent in your pane (or ID, else the focused one; default: toggle). Favorites are listed first in the agents panel and on paired phones whatever the sort. Each host's `sheprd-remote-control` keeps its own agents' favorites, so every desktop and phone reaching it shows the same stars. From a Herdr 2 pane, your pane is your terminal, `core:` and its id. Exits 5 when the pane runs no agent the window can star |
 | `chat unread [on\|off\|toggle] [--pane ID]` | Mark the agent in your pane (or ID, else the focused one) unread (`on`) or read (`off`) (default: toggle). An agent is unread while it has a reply no one read on any device: the agents panel shows a dot, paired phones a dot and a bold row, and its next reply marks it again. Each host's `sheprd-remote-control` keeps what was read of its own agents. Exits 5 when the pane runs no agent the window can mark |
 | `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`, or `viewed` for one it only read). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
@@ -1038,25 +1043,32 @@ act on the repository of the directory the client starts `sheprd mcp` in.
 **Virtual machine tools.** With **MCP virtual machine tools** on too
 (`[features] mcp_machines = true`, off by default), a client can also see
 and drive a [virtual machine](#working-inside-a-virtual-mac). Each tool takes
-an optional `name` (default `default`).
+an optional `name` (default `default`) and an optional `host` (another connected
+host's ID or label to borrow from; claiming on `host` opens the borrow prompt
+naming the MCP client unless always allowed).
 
 | Tool | What it does |
 | --- | --- |
 | `machine_list`, `machine_agent` | Read, as `machine list` and `machine agent` |
 | `machine_screenshot` | A JPEG image the model sees, at most 1280 pixels on its longest edge and small enough for one MCP message, plus `width`, `height`, `screen_width`, `screen_height`, and `click_scale` |
+| `machine_wait` | Wait up to `timeout_seconds` (default 10, at most 600) until two consecutive screen frames match |
 | `machine_claim`, `machine_release` | Reserve the machine for this client (`wait_seconds` up to 600), or let it go |
-| `machine_click` | Click at `x`, `y` in the pixels of this client's last screenshot of that machine (screen pixels before any), with `button` and `count` |
+| `machine_click`, `machine_move` | Click (`button`, `count`) or move the pointer at `x`, `y` in the pixels of this client's last screenshot of that machine (screen pixels before any) |
+| `machine_scroll`, `machine_drag` | Scroll (`delta_x`, `delta_y` in `-100..=100`, positive down/right) or drag (`from_x`, `from_y`, `to_x`, `to_y`, `button`) in screenshot pixels |
 | `machine_type`, `machine_key` | Type text (at most 4096 characters), or press a key such as `cmd+q` |
 | `machine_exec` | Run `command` (a list, not a shell line) with `cwd` and `timeout_seconds`, as `machine exec` |
 
-Clicking, typing, keys, and commands need the client's own reservation:
-the app refuses them otherwise, so two clients never drive one screen. A
+Clicking, scrolling, dragging, moving, typing, keys, and commands need the
+client's own reservation (both locally and on a borrowed `host`): the app
+refuses them otherwise, so two clients never drive one screen and a borrowed
+machine always goes through `machine_claim` and the borrow prompt first. A
 reservation belongs to the `sheprd mcp` process (`via.mcp.session`, control
 protocol 37), apart from any pane's, even the one the client runs in. It
-lasts 15 idle minutes and ends when the client disconnects. Like `machine
-screenshot`, a screenshot is refused while someone else holds the machine.
-The app refuses MCP requests for virtual machine work while the switch is
-off.
+lasts 15 idle minutes and ends when the client disconnects (owners may still
+release an active reservation even after `mcp` or `mcp_machines` is turned off).
+Like `machine screenshot`, screenshots and `machine_wait` are refused while
+someone else holds the machine. The app refuses MCP requests for virtual machine
+work while the switch is off.
 
 Requests `sheprd mcp` sends are marked as relayed for the client, by the name
 it gave (control protocol 16). The app refuses them while the switch is off,
@@ -1087,6 +1099,13 @@ sheprd events --follow --kind tab_closed
 sheprd wait tab-closed 12 --timeout 600
 sheprd wait window            # also waits for the app to start
 ```
+
+### Task budgets
+
+Use `/budget set turns=5 tokens=50000` in a kept chat to limit future work.
+`/budget` shows usage and the thread ID. Read it from the same host with
+`sheprd-acp budget THREAD [--json]`. See [task budgets](acp-budgets.md) for
+delegated chats, unknown usage, pausing and extending limits.
 
 ### Virtual pods
 

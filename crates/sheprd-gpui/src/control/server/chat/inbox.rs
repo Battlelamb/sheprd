@@ -50,6 +50,7 @@ pub(super) fn edit(
             | Action::Cancel
             | Action::MutePush
             | Action::UnmutePush
+            | Action::RequestFailover(_)
     ) || (action == Action::Snooze) != until_ms.is_some()
     {
         incoming.respond(Response::error(

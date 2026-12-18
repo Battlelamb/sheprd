@@ -11,6 +11,7 @@ use sheprd_automation::report::{Reason, RunState, Tokens, TriggerStatus};
 use std::path::Path;
 
 mod commits;
+pub(crate) mod graph;
 mod prs;
 mod rows;
 mod wal;
@@ -21,7 +22,7 @@ pub use rows::{
 };
 pub use wal::WalCheckpoint;
 
-pub(crate) const SCHEMA_VERSION: i64 = 4;
+pub(crate) const SCHEMA_VERSION: i64 = 5;
 /// What each older schema needs to become the next one.
 const MIGRATIONS: &[(i64, &str)] = &[
     (
@@ -46,6 +47,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         "ALTER TABLE runs ADD COLUMN input TEXT;
          ALTER TABLE requests ADD COLUMN input TEXT;",
     ),
+    (4, graph::SCHEMA),
 ];
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -154,10 +156,7 @@ fn apply_migrations(transaction: &Transaction<'_>, found: i64) -> Result<()> {
     Ok(())
 }
 
-/// Brings a database written by an older daemon up to [`SCHEMA_VERSION`],
-/// all in one `IMMEDIATE` transaction, so a failure leaves it as it was.
-/// The version is read again once the write lock is held: the daemon and a
-/// command opening the same old database together must not both run a step.
+/// Recheck the schema under the write lock so concurrent opens migrate only once.
 #[cfg_attr(not(test), allow(dead_code))]
 fn migrate(connection: &Connection) -> Result<()> {
     let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
@@ -186,6 +185,7 @@ fn initialize_or_migrate(connection: &mut Connection) -> Result<()> {
         }
         None => {
             transaction.execute_batch(SCHEMA)?;
+            transaction.execute_batch(graph::SCHEMA)?;
             transaction.execute(
                 "INSERT INTO meta (key, value) VALUES ('schema', ?1)",
                 params![SCHEMA_VERSION.to_string()],
@@ -272,6 +272,7 @@ impl Store {
     fn empty_read_only() -> Result<Self> {
         let mut connection = Connection::open_in_memory()?;
         connection.execute_batch(SCHEMA)?;
+        connection.execute_batch(graph::SCHEMA)?;
         wal::configure_read_only(&mut connection)?;
         Ok(Self { connection })
     }

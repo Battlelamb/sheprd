@@ -64,5 +64,6 @@ status-bar-awake-system-off = Keep the system awake · Right-click: until agents
 status-bar-hosts-summary = { $online } of { $total } devices connected
 status-bar-hosts-all-connected = Every device is connected.
 status-bar-hosts-overview = Devices overview
+status-bar-hosts-network = Network map
 # A paused device in the list: clicking resumes it.
 status-bar-hosts-resume = Paused · click to resume

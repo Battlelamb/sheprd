@@ -31,7 +31,14 @@ const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
 /// Gives a screenshot command a new private file to write, kept until the
 /// returned path drops; `None` for any other command.
 pub(super) fn prepare(command: &mut ControlCommand) -> Result<Option<TempPath>, Error> {
-    let ControlCommand::Machine(MachineCommand::Screenshot { path, .. }) = command else {
+    let ControlCommand::Machine(machine) = command else {
+        return Ok(None);
+    };
+    let inner = match machine {
+        MachineCommand::On { command, .. } => command.as_mut(),
+        other => other,
+    };
+    let MachineCommand::Screenshot { path, .. } = inner else {
         return Ok(None);
     };
     // Made with O_EXCL in the user's temporary folder, so nothing another

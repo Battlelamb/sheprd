@@ -44,6 +44,23 @@ pub struct View {
     /// connected to it (`fleet::spread`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub online: Vec<String>,
+    /// The member id (hex) of the current Fleet v2 anchor as this computer's
+    /// daemon chose it (`fleet::spread`); absent on older daemons or before
+    /// the sync loop has placed the tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
+    /// The member id (hex) this computer currently follows in the Fleet v2
+    /// sync tree (`fleet::spread`), when it is not the root anchor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_parent: Option<String>,
+    /// The member ids (hex) that currently keep an open inbound `follow`
+    /// stream directly to this computer (`fleet::spread`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub followers: Vec<String>,
+    /// The relay endpoint URL last used by an active or recent tunnel with
+    /// each fleet host, keyed by host id (hex). Absent on older daemons.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub active_relays: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -138,6 +155,10 @@ impl View {
             hosted: None,
             tunneled: Vec::new(),
             online: Vec::new(),
+            anchor: None,
+            follow_parent: None,
+            followers: Vec::new(),
+            active_relays: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -155,3 +176,6 @@ fn target(user: &str, route: &str) -> Option<String> {
         sheprd_client::relay_host::host_name(&id)
     ))
 }
+
+#[cfg(test)]
+mod tests;

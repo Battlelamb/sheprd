@@ -13,7 +13,7 @@ object DigitalOceanConstants {
 }
 
 /**
- * Instant 1-tap beefy presets (4 vCPU up to 60 vCPU), complemented by the live
+ * Suggested sizes available before sign-in, complemented by the live
  * DigitalOcean `/v2/sizes` catalog up to the biggest droplets available.
  */
 enum class ServerPreset(
@@ -24,6 +24,8 @@ enum class ServerPreset(
     val diskGb: Int,
     val estMonthlyUsd: Int,
 ) {
+    STARTER("s-1vcpu-2gb", "Starter", 1, 2, 50, 12),
+    SMALL("s-2vcpu-4gb", "Small", 2, 4, 80, 24),
     STANDARD("s-4vcpu-8gb", "Standard", 4, 8, 160, 48),
     FAST("c-8", "Fast", 8, 16, 100, 168),
     HEAVY("c-16", "Heavy", 16, 32, 200, 336),
@@ -44,7 +46,7 @@ enum class ServerPreset(
         priceHourly = estMonthlyUsd.toDouble() / 672.0,
         regions = emptyList(),
         available = true,
-        description = if (this == STANDARD) "Basic" else "CPU-Optimized",
+        description = if (slug.startsWith("s-")) "Basic" else "CPU-Optimized",
     )
 }
 
@@ -81,7 +83,10 @@ data class DropletSize(
         get() = ServerPreset.entries.firstOrNull { it.slug == slug }
 
     val specs: String
-        get() = "$vcpus vCPU · $memoryGb GB · $diskGb GB NVMe"
+        get() {
+            val storage = if (slug.startsWith("s-")) "SSD" else "NVMe"
+            return "$vcpus vCPU · $memoryGb GB · $diskGb GB $storage"
+        }
 
     val monthlyPrice: String
         get() = String.format(java.util.Locale.US, "$%,.0f/mo", priceMonthly)

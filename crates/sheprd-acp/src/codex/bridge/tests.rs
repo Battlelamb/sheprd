@@ -731,6 +731,32 @@ fn inbox_requires_a_typed_quota_failure_of_the_current_turn() {
 }
 
 #[test]
+fn failover_requires_both_thread_and_turn_ids() {
+    for (thread, turn, matched) in [
+        (json!(THREAD), json!("turn-1"), true),
+        (Value::Null, json!("turn-1"), false),
+        (json!(THREAD), Value::Null, false),
+    ] {
+        let mut bridge = opened();
+        prompt(&mut bridge, 2);
+        let end = notify(
+            &mut bridge,
+            "turn/completed",
+            json!({"threadId":thread,"turn":{"id":turn,"status":"failed",
+                "error":{"codexErrorInfo":"usageLimitExceeded"}}}),
+        );
+        let data = response(&end[0], 2)
+            .as_ref()
+            .unwrap_err()
+            .data
+            .as_ref()
+            .unwrap();
+        assert_eq!(data["matched_turn"], matched);
+        assert_eq!(data["sheprd_codex_limit"], true);
+    }
+}
+
+#[test]
 fn network_details_reach_the_session_without_a_premature_error_notice() {
     let mut bridge = opened();
     prompt(&mut bridge, 2);

@@ -6,7 +6,7 @@ import SheprdRemoteCore
 enum ServerDeployDemo {
     static let catalog = DigitalOceanCatalog(
         sizes: ServerPreset.allCases.map(\.fallbackSize) + [
-            size("s-2vcpu-4gb", vcpus: 2, gb: 4, disk: 80, price: 24),
+            size("s-2vcpu-2gb", vcpus: 2, gb: 2, disk: 60, price: 18),
             size("s-8vcpu-16gb", vcpus: 8, gb: 16, disk: 320, price: 96),
             size("g-4vcpu-16gb", vcpus: 4, gb: 16, disk: 50, price: 126),
             size("g-16vcpu-64gb", vcpus: 16, gb: 64, disk: 200, price: 504),

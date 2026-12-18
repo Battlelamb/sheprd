@@ -1,6 +1,8 @@
 //! Pane-owned reservations, serialized by the app thread across all windows.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+use crate::control::protocol::Via;
 use crate::control::{
-    protocol::{Caller, ErrorCode, Response, Via, tabs::TabOp},
+    protocol::{Caller, ErrorCode, Response, tabs::TabOp},
     server::socket,
 };
 use gpui::App;

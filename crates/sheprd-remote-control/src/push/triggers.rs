@@ -267,6 +267,12 @@ pub(crate) fn decide(
     change: &Change,
     privacy: Privacy,
 ) -> Option<Notification> {
+    // Silent clears must still dismiss a question shown before muting.
+    if before.inbox.is_some_and(|s| s.push_enabled == Some(false))
+        && !matches!(change, Change::PermissionResolved { .. })
+    {
+        return None;
+    }
     let shown = privacy == Privacy::Excerpt;
     match change {
         Change::PermissionAsked { permission } => {

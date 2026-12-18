@@ -73,3 +73,12 @@ fn a_hold_is_bounded_and_drops_the_oldest() {
     assert_eq!(released.len(), MAX_HELD);
     assert_eq!(released[0].body, "1");
 }
+
+#[test]
+fn push_mute_drops_only_the_workers_held_alert() {
+    let mut hold = Hold::default();
+    hold.hold(notification("worker", "done"));
+    hold.hold(notification("parent", "summary"));
+    hold.discard("worker");
+    assert_eq!(bodies(&hold.release()), ["summary"]);
+}

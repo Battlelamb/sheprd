@@ -748,7 +748,7 @@ pub(crate) fn run_owned(
                 session.keep_history(dir.with_file_name("conversations"));
             }
             if let Some(brief) = &brief {
-                session.link_delegation(&brief.text);
+                session.link_delegation(&brief.text, options.muted_brief);
             }
             if let Some(dir) = crate::briefs::dir() {
                 session.keep_briefs(dir);

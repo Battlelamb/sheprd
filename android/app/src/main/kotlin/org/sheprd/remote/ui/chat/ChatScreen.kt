@@ -1026,6 +1026,11 @@ fun ChatScreen(
             canFavorite = favoriteKey != null,
             isFavorite = isFavorite,
             onToggleFavorite = { toggleFavorite() },
+            inbox = meta.item?.chat?.summary?.inbox,
+            updatePush = { edit ->
+                val (client, token) = fleet.sessionFor(key.device)
+                client.editInbox(key.pane, edit, token)
+            },
             onDismiss = { showSessionSheet = false },
             onHistory = workspace?.let { ws ->
                 {

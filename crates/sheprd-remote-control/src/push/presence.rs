@@ -48,6 +48,10 @@ pub(crate) struct Hold {
 }
 
 impl Hold {
+    pub(crate) fn discard(&mut self, pane: &str) {
+        self.held.retain(|held| held.pane != pane);
+    }
+
     /// Holds `notification`, replacing an older one for the same chat.
     /// A clear is not held: it drops what was held for its chat and is
     /// returned to send now, so a phone that already shows that chat's

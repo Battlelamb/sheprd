@@ -7,6 +7,7 @@ fn chat_new_carries_a_brief_only_when_given() {
     assert_eq!(
         op,
         ChatOp::New {
+            no_push: false,
             agent: Some("codex".into()),
             pane: None,
             prompt: Some("Fix the relay".into()),
@@ -20,6 +21,7 @@ fn chat_new_carries_a_brief_only_when_given() {
     // Without one the request reads as before, so an app that predates
     // briefs still takes it.
     let plain = ChatOp::New {
+        no_push: false,
         agent: None,
         pane: None,
         prompt: None,
@@ -42,6 +44,7 @@ fn the_longest_brief_fits_a_message_even_escaped() {
     let request = Request::Chat(Call {
         caller: Caller::default(),
         op: ChatOp::New {
+            no_push: false,
             agent: None,
             pane: None,
             prompt: Some("\n".repeat(MAX_BRIEF)),
@@ -59,6 +62,7 @@ fn a_briefed_chat_new_waits_for_its_copy() {
         Request::Chat(Call {
             caller: Caller::default(),
             op: ChatOp::New {
+                no_push: false,
                 agent: None,
                 pane: None,
                 prompt: prompt.map(str::to_owned),
@@ -75,6 +79,7 @@ fn a_briefed_chat_new_waits_for_its_copy() {
 #[test]
 fn new_space_waits_for_the_first_tab_and_rejects_a_pane() {
     let op = ChatOp::NewSpace {
+        no_push: true,
         label: "Review".into(),
         agent: None,
         prompt: Some("Review changes".into()),

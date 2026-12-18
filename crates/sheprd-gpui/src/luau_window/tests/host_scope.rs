@@ -141,7 +141,13 @@ fn settled_stream_filters_agents_by_host() {
     );
     workspace.flush();
     let menu = slot_texts(&workspace, "settled_agents");
-    for expected in ["Show All Agents", "Unread Only", "Hosts", "m4max", "Projects"] {
+    for expected in [
+        "Show All Agents",
+        "Unread Only",
+        "Hosts",
+        "m4max",
+        "Projects",
+    ] {
         assert!(shows(&menu, expected), "missing `{expected}` in {menu:?}");
     }
     assert_eq!(

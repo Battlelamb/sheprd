@@ -50,8 +50,20 @@ fn settled_stream_texts() -> Vec<String> {
             (
                 "agents",
                 Data::List(vec![
-                    agent("p1", "Continue all three tracks", "done", "All three tracks completed.", "3m"),
-                    agent("p2", "Look at the Android listing", "working", "Reading the rows", "0:10"),
+                    agent(
+                        "p1",
+                        "Continue all three tracks",
+                        "done",
+                        "All three tracks completed.",
+                        "3m",
+                    ),
+                    agent(
+                        "p2",
+                        "Look at the Android listing",
+                        "working",
+                        "Reading the rows",
+                        "0:10",
+                    ),
                 ]),
             ),
         ]),

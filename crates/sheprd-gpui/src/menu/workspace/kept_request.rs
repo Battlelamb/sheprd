@@ -71,14 +71,17 @@ impl Answer {
         if let Some(Ok(created)) = &completion.result
             && let Some(shell) = &completion.shell
         {
+            // These diagnostics go only to the CLI, whose replies stay in English.
             let reason = match shell.try_recv() {
                 Err(TryRecvError::Empty) => return None,
+                // i18n: data
                 Err(TryRecvError::Disconnected) => Some("Terminal start was interrupted".into()),
                 Ok(result) => result.err(),
             };
             if let Some(reason) = reason {
                 let reason = crate::control::sanitize_daemon_message(&reason, 512);
                 completion.result = Some(Err(NotMade::Refused(format!(
+                    // i18n: data
                     "The checkout exists at {}, but its Sheprd terminal did not start. {reason}",
                     created.path
                 ))));

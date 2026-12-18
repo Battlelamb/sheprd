@@ -193,4 +193,12 @@ fn select_all_spans_history_and_screen_and_skips_empty_frames() {
     // visible row is highlighted across the full width.
     assert_eq!(all.visible_rows(8, 2, 2), [(0, 0..8), (1, 0..8)]);
     assert_eq!(all.visible_rows(8, 5, 2), [(0, 0..8), (1, 0..8)]);
+
+    // Large scrollback selections clamp directly to the viewport, and
+    // non-overlapping or zero-height viewports return empty.
+    let huge = Selection::all(&shown, 1_000_000).expect("huge scrollback selects all");
+    assert_eq!(huge.visible_rows(8, 500_000, 2), [(0, 0..8), (1, 0..8)]);
+    assert_eq!(huge.visible_rows(8, 1_000_001, 2), [(0, 0..8)]);
+    assert!(huge.visible_rows(8, 1_000_002, 2).is_empty());
+    assert!(huge.visible_rows(8, 500_000, 0).is_empty());
 }

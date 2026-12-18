@@ -142,29 +142,41 @@ impl Selection {
             return Vec::new();
         };
         (start.row..=end.row)
-            .map(|row| {
-                let from = if row == start.row { start.col } else { 0 };
-                let to = if row == end.row {
-                    end.col.saturating_add(1).min(width)
-                } else {
-                    width
-                };
-                (row, from.min(to)..to)
-            })
+            .map(|row| (row, row_columns(start, end, row, width)))
             .collect()
     }
 
     /// The selected rows a screen `height` rows tall, whose top row is
-    /// `top`, shows, as rows of that screen.
+    /// `top`, shows, as rows of that screen. Clamps to the viewport before
+    /// allocating so large scrollback selections stay proportional to `height`.
     pub(crate) fn visible_rows(&self, width: u16, top: u32, height: u16) -> Vec<(u16, Range<u16>)> {
-        self.rows(width)
-            .into_iter()
-            .filter_map(|(row, columns)| {
-                let row = u16::try_from(row.checked_sub(top)?).ok()?;
-                (row < height).then_some((row, columns))
+        let Some(TextRange { start, end }) = self.range().filter(|_| width > 0 && height > 0)
+        else {
+            return Vec::new();
+        };
+        let bottom = top.saturating_add(u32::from(height - 1));
+        let first = start.row.max(top);
+        let last = end.row.min(bottom);
+        if first > last {
+            return Vec::new();
+        }
+        (first..=last)
+            .map(|row| {
+                let visible_row = u16::try_from(row - top).unwrap_or(u16::MAX);
+                (visible_row, row_columns(start, end, row, width))
             })
             .collect()
     }
+}
+
+fn row_columns(start: TextPoint, end: TextPoint, row: u32, width: u16) -> Range<u16> {
+    let from = if row == start.row { start.col } else { 0 };
+    let to = if row == end.row {
+        end.col.saturating_add(1).min(width)
+    } else {
+        width
+    };
+    from.min(to)..to
 }
 
 /// What a cell shows. A wide character's second cell shows nothing, so

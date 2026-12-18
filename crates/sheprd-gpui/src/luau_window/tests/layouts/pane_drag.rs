@@ -1,6 +1,66 @@
 use super::{layouts_host, mounts, open_test_workspace, regions, texts};
 use moonframe::Data;
-use moonframe::moonframe_core::Held;
+use moonframe::moonframe_core::{CarryModifier, Held, Node};
+
+/// Drag-and-drop state of one rendered `split-tree` leaf (`accept.action == "pane_drop"`).
+#[derive(Debug, PartialEq, Eq)]
+struct LeafDrag {
+    target: String,
+    carried_pane: Option<String>,
+    carried_scope: Option<String>,
+    carry_on: Option<CarryModifier>,
+}
+
+fn pane_drop_leaves(node: &Node, found: &mut Vec<LeafDrag>) {
+    match node {
+        Node::Stack(stack) => {
+            if let Some(pointer) = &stack.pointer
+                && let Some(accept) = &pointer.accept
+                && accept.get("action").and_then(Data::as_str) == Some("pane_drop")
+                && let Some(target) = accept.get("target").and_then(Data::as_str)
+            {
+                found.push(LeafDrag {
+                    target: target.to_owned(),
+                    carried_pane: pointer
+                        .carry
+                        .as_ref()
+                        .and_then(|carry| carry.get("pane"))
+                        .and_then(Data::as_str)
+                        .map(str::to_owned),
+                    carried_scope: pointer
+                        .carry
+                        .as_ref()
+                        .and_then(|carry| carry.get("scope"))
+                        .and_then(Data::as_str)
+                        .map(str::to_owned),
+                    carry_on: pointer.carry_on,
+                });
+            }
+            for child in &stack.children {
+                pane_drop_leaves(child, found);
+            }
+        }
+        Node::Split(split) => {
+            for pane in &split.panes {
+                for child in &pane.children {
+                    pane_drop_leaves(child, found);
+                }
+            }
+        }
+        Node::Popover(popover) => {
+            for child in &popover.anchor {
+                pane_drop_leaves(child, found);
+            }
+            pane_drop_leaves(&popover.content, found);
+        }
+        Node::List(list) => {
+            for row in &list.rows {
+                pane_drop_leaves(row, found);
+            }
+        }
+        _ => {}
+    }
+}
 
 #[test]
 fn ctrl_alt_drag_pane_drop_rearranges_split_tree_and_exposes_save_and_reset() {
@@ -13,11 +73,15 @@ fn ctrl_alt_drag_pane_drop_rearranges_split_tree_and_exposes_save_and_reset() {
         workspace.problems()
     );
 
-    // Holding Cmd (secondary), Ctrl, or Alt alone must not flash `move_cue`
-    // so terminal shortcuts like Cmd-A and Option-typed symbols stay clear.
-    for alone in [
+    // Holding no modifier, Cmd, Ctrl, Alt, or Cmd+Option must keep `move_cue`
+    // hidden and leave every split-tree leaf disarmed (`carry == None`,
+    // `carry_on == None`, `movable == false`) so terminal shortcuts stay clear
+    // while `accept` targets stay mounted.
+    for disarmed in [
+        Held::default(),
         Held {
             secondary: true,
+            cmd: true,
             ..Held::default()
         },
         Held {
@@ -28,8 +92,14 @@ fn ctrl_alt_drag_pane_drop_rearranges_split_tree_and_exposes_save_and_reset() {
             alt: true,
             ..Held::default()
         },
+        Held {
+            secondary: true,
+            cmd: true,
+            alt: true,
+            ..Held::default()
+        },
     ] {
-        workspace.set_modifiers(alone);
+        workspace.set_modifiers(disarmed);
         workspace.flush();
         let mut cue_texts = Vec::new();
         if let Some(cue_view) = workspace.slot("move_cue").and_then(|slot| slot.view()) {
@@ -37,16 +107,51 @@ fn ctrl_alt_drag_pane_drop_rearranges_split_tree_and_exposes_save_and_reset() {
         }
         assert!(
             !cue_texts.iter().any(|t| t.contains("Drag any pane")),
-            "move_cue must stay hidden for {alone:?}, got: {cue_texts:?}"
+            "move_cue must stay hidden for {disarmed:?}, got: {cue_texts:?}"
+        );
+        let shell_view = workspace
+            .shell()
+            .view()
+            .unwrap_or_else(|| panic!("missing shell view for {disarmed:?}"));
+        let mut shell_texts = Vec::new();
+        texts(shell_view, &mut shell_texts);
+        assert!(
+            !shell_texts
+                .iter()
+                .any(|t| t.contains("Drag to reorder or split")),
+            "movable veil must stay hidden for {disarmed:?}, got: {shell_texts:?}"
+        );
+        let mut leaves = Vec::new();
+        pane_drop_leaves(shell_view, &mut leaves);
+        assert_eq!(
+            leaves,
+            vec![
+                LeafDrag {
+                    target: "settled_agents".into(),
+                    carried_pane: None,
+                    carried_scope: None,
+                    carry_on: None,
+                },
+                LeafDrag {
+                    target: "body".into(),
+                    carried_pane: None,
+                    carried_scope: None,
+                    carry_on: None,
+                },
+            ],
+            "split-tree leaves must stay disarmed for {disarmed:?}"
         );
     }
 
-    // Holding Ctrl+Option (ctrl + alt) lights up the isolated `move_cue` mod.
-    workspace.set_modifiers(Held {
+    // Holding Ctrl+Option (ctrl + alt) lights up `move_cue`, renders the
+    // movable handle, and arms `carry` + `carry_on = Alt` (satisfied by held)
+    // on every split-tree leaf.
+    let armed_mods = Held {
         ctrl: true,
         alt: true,
         ..Held::default()
-    });
+    };
+    workspace.set_modifiers(armed_mods);
     workspace.flush();
     let cue_view = workspace
         .slot("move_cue")
@@ -57,6 +162,43 @@ fn ctrl_alt_drag_pane_drop_rearranges_split_tree_and_exposes_save_and_reset() {
     assert!(
         cue_texts.iter().any(|t| t.contains("Drag any pane")),
         "expected move_cue hint while ctrl+alt modifiers are held, got: {cue_texts:?}"
+    );
+    let armed_shell = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing shell view while armed"));
+    let mut armed_texts = Vec::new();
+    texts(armed_shell, &mut armed_texts);
+    assert!(
+        armed_texts
+            .iter()
+            .any(|t| t.contains("Drag to reorder or split")),
+        "expected movable handle while ctrl+alt modifiers are held, got: {armed_texts:?}"
+    );
+    let mut armed_leaves = Vec::new();
+    pane_drop_leaves(armed_shell, &mut armed_leaves);
+    assert_eq!(
+        armed_leaves,
+        vec![
+            LeafDrag {
+                target: "settled_agents".into(),
+                carried_pane: Some("settled_agents".into()),
+                carried_scope: Some("sheprd-window".into()),
+                carry_on: Some(CarryModifier::Alt),
+            },
+            LeafDrag {
+                target: "body".into(),
+                carried_pane: Some("body".into()),
+                carried_scope: Some("sheprd-window".into()),
+                carry_on: Some(CarryModifier::Alt),
+            },
+        ]
+    );
+    assert!(
+        armed_leaves
+            .iter()
+            .all(|leaf| leaf.carry_on.is_some_and(|m| m.held(armed_mods))),
+        "carry_on modifier must be satisfied by the held Ctrl+Option chord"
     );
 
     // Dispatch a drag hover + center drop swapping `settled_agents` onto `body`

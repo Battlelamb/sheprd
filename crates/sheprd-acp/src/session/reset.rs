@@ -26,6 +26,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.replace_session(new);
         }
         self.context.forgot();
+        self.dismiss_failover();
         self.inbox = super::inbox::Local::default();
         self.emit(Change::Inbox {
             state: self

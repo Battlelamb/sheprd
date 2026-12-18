@@ -18,6 +18,8 @@ pub enum Error {
     Missing,
     #[error("Checkpoint output was not understood.")]
     Output,
+    #[error("Cannot rewind safely. Check the linked checkpoints, HEAD, index and working files.")]
+    Rewind,
     #[error("Checkpoint Git commands failed")]
     Script(#[source] sheprd_client::Error),
     #[error("Could not start the checkpoint worker")]

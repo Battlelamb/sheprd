@@ -25,7 +25,10 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::{
+    net::{TcpListener, UdpSocket},
+    sync::watch,
+};
 
 /// Pebble, killed and waited for when the test ends, whatever happens.
 struct Pebble(Child);
@@ -46,6 +49,20 @@ fn free_port() -> u16 {
         .port()
 }
 
+/// Only Pebble needs a DNS server. Ask the OS for a TCP port first so
+/// Windows skips excluded TCP ranges, then keep it bound while trying UDP.
+async fn dns_sockets() -> (UdpSocket, TcpListener) {
+    let mut refused = None;
+    for _ in 0..50 {
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        match UdpSocket::bind(tcp.local_addr().unwrap()).await {
+            Ok(udp) => return (udp, tcp),
+            Err(error) => refused = Some(error),
+        }
+    }
+    panic!("no port free for both TCP and UDP: {refused:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Pebble: SHEPRD_TEST_PEBBLE and SHEPRD_TEST_PEBBLE_CERTS"]
 async fn pebble_issues_the_wildcard_through_the_relays_dns() {
@@ -57,7 +74,19 @@ async fn pebble_issues_the_wildcard_through_the_relays_dns() {
         binary.is_absolute() && certs.is_absolute(),
         "absolute paths only"
     );
-    let (http, web_port, dns) = web_relay().await;
+    let (http, web_port, hub) = web_relay().await;
+    let authority = Arc::new(sheprd_relay::web_share::dns::Authority {
+        hub,
+        zone: Zone::parse(ZONE).unwrap(),
+        addresses: vec!["127.0.0.1".parse().unwrap()],
+    });
+    let (dns, dns_tcp) = dns_sockets().await;
+    let dns_address = dns.local_addr().unwrap();
+    tokio::spawn(sheprd_relay::web_share::dns::serve_udp(
+        dns,
+        Arc::clone(&authority),
+    ));
+    tokio::spawn(sheprd_relay::web_share::dns::serve_tcp(dns_tcp, authority));
 
     let dir = tempfile::tempdir().unwrap();
     let (port, management) = (free_port(), free_port());
@@ -83,7 +112,7 @@ async fn pebble_issues_the_wildcard_through_the_relays_dns() {
             .arg("-config")
             .arg(&config_path)
             .arg("-dnsserver")
-            .arg(dns.to_string())
+            .arg(dns_address.to_string())
             .env_clear()
             .env("PEBBLE_VA_NOSLEEP", "1")
             .env("PEBBLE_WFE_NONCEREJECT", "0")

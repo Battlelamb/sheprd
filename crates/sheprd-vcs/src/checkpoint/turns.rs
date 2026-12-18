@@ -133,18 +133,25 @@ impl Checkpoints {
             .as_ref()
             .filter(|(current, _)| current == checkout)
             .into_iter()
-            .flat_map(|(_, list)| list.windows(2))
-            .filter_map(move |pair| {
-                let [after, before] = pair else { return None };
-                let link = after.turn.as_ref()?;
-                (link.key.chat == chat
-                    && link.before == before.id
-                    && after.diff.files > 0
-                    && after.branch.as_deref() == Some(checkout.branch.as_str())
-                    && before.branch == after.branch)
-                    .then_some(after)
-            })
+            .flat_map(move |(current, list)| linked(list, current, chat))
     }
+}
+
+pub(super) fn linked<'a>(
+    list: &'a [Checkpoint],
+    checkout: &'a Checkout,
+    chat: u128,
+) -> impl Iterator<Item = &'a Checkpoint> {
+    list.windows(2).filter_map(move |pair| {
+        let [after, before] = pair else { return None };
+        let link = after.turn.as_ref()?;
+        (link.key.chat == chat
+            && link.before == before.id
+            && after.diff.files > 0
+            && after.branch.as_deref() == Some(checkout.branch.as_str())
+            && before.branch == after.branch)
+            .then_some(after)
+    })
 }
 
 pub(super) fn parse_link(line: &str) -> Option<TurnLink> {

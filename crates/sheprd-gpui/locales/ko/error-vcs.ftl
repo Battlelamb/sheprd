@@ -10,6 +10,7 @@ error-vcs-checkpoint-claimed = 이 체크아웃에서 다른 Git 변경이 진�
 error-vcs-checkpoint-checkout = 호스트에서 이 브랜치의 체크아웃을 찾지 못했습니다.
 error-vcs-checkpoint-missing = 이 체크포인트가 더 이상 없습니다.
 error-vcs-checkpoint-output = 체크포인트 출력을 이해하지 못했습니다.
+error-vcs-checkpoint-rewind = 안전하게 되돌릴 수 없습니다. 연결된 체크포인트, HEAD, 인덱스 및 작업 파일을 확인하세요.
 error-vcs-checkpoint-script = 체크포인트 Git 명령이 실패했습니다
 error-vcs-checkpoint-thread = 체크포인트 작업자를 시작하지 못했습니다
 error-vcs-checkpoint-unclaimable = 이 호스트에는 Perl도 flock도 없어 복원 중 다른 Git 변경을 막을 수 없습니다.

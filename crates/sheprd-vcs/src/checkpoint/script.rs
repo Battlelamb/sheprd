@@ -31,11 +31,12 @@ const EXIT_BRANCH: i32 = 68;
 const EXIT_BUSY: i32 = 69;
 const EXIT_CLAIMED: i32 = 70;
 const EXIT_UNCLAIMABLE: i32 = 71;
+const EXIT_REWIND: i32 = 72;
 
 /// Strict mode, a `PATH` that finds Git in a non-interactive SSH shell, Git
 /// without filesystem monitor hooks, and the checkout located by branch from
 /// the repository's own worktree registry rather than from any pane's cwd.
-fn prelude(checkout: &Checkout) -> String {
+pub(super) fn prelude(checkout: &Checkout) -> String {
     format!(
         r#"set -eu
 herdr_linuxbrew=
@@ -78,7 +79,7 @@ pub(super) enum Claim {
 /// `flock`, or util-linux's where Perl is missing, locks the open file
 /// descriptor 9 shares with this shell, so the claim lasts until the script
 /// ends. Without either it refuses rather than run unclaimed.
-fn claim() -> String {
+pub(super) fn claim() -> String {
     format!(
         r#"git_dir=$(g rev-parse --absolute-git-dir) || exit {EXIT_NO_CHECKOUT}
 [ -n "$git_dir" ] || exit {EXIT_NO_CHECKOUT}
@@ -332,6 +333,7 @@ pub(super) fn classify(error: sheprd_client::Error) -> Error {
             Some(EXIT_BRANCH) => return Error::Branch,
             Some(EXIT_BUSY) => return Error::Busy,
             Some(EXIT_CLAIMED) => return Error::Claimed,
+            Some(EXIT_REWIND) => return Error::Rewind,
             Some(EXIT_UNCLAIMABLE) => return Error::Unclaimable,
             _ => {}
         }

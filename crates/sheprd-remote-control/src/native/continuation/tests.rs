@@ -54,6 +54,7 @@ fn continuation_stops_at_exact_completed_boundary() -> Result<(), ApiError> {
         ),
     ];
     let ctx = context::prefix(&entries, EntryId(4), 123)?;
+    assert_eq!(ctx.prompt, Some(EntryId(1)));
     assert_eq!(ctx.text, "User · question\n\nAgent · answer\n\n");
     assert!(context::prefix(&entries, EntryId(4), 124).is_err());
     assert!(context::prefix(&entries, EntryId(5), 123).is_err());
@@ -88,6 +89,7 @@ fn continuation_only_consumes_a_preview_once_on_its_device()
     let requests = Requests::default();
     let phone = DeviceId("phone".into());
     let plan = || Plan {
+        checkout: None,
         workspace: "w".into(),
         folder: "/w".into(),
         source: None,
@@ -98,6 +100,9 @@ fn continuation_only_consumes_a_preview_once_on_its_device()
         context: context::Context::default(),
         agents: vec![Agent::Claude],
     };
+    assert!(Mode::WorktreeTurn.files(&plan()).is_err());
+    assert!(Mode::WorktreeCurrent.files(&plan()).is_err());
+    assert!(Mode::Context.files(&plan())?.is_none());
     let ticket = || -> Result<Uuid, Box<dyn std::error::Error>> {
         let reply = requests.remember(phone.clone(), plan())?;
         Ok(serde_json::from_value(reply["ticket"].clone())?)
@@ -185,4 +190,65 @@ fn continuation_history_only_opens_the_current_session_after_a_switch() {
     assert!(history::is_current(&transcript, "new"));
     transcript.session = None;
     assert!(!history::is_current(&transcript, "new"));
+}
+
+#[test]
+fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Result<()> {
+    let user = |id| {
+        entry(
+            id,
+            EntryKind::User {
+                text: "prompt".into(),
+                files: 0,
+                guest: None,
+                note: None,
+            },
+        )
+    };
+    let entries = [
+        user(1),
+        user(2),
+        entry(
+            3,
+            EntryKind::Agent {
+                text: "done".into(),
+            },
+        ),
+        done(TurnEnd::Done),
+        user(5),
+    ];
+    let parent = ThreadId::random();
+    let mut plan = Plan {
+        checkout: Some(sheprd_vcs::git::claim::Resolved {
+            toplevel: "/w".into(),
+            common_dir: "/w/.git".into(),
+            git_dir: "/w/.git".into(),
+            branch: "main".into(),
+        }),
+        workspace: "w".into(),
+        folder: "/w".into(),
+        source: Some("p".into()),
+        parent: Some(Parent {
+            thread: parent,
+            through: EntryId(4),
+        }),
+        fork: None,
+        original: Agent::Claude,
+        resume: None,
+        context: context::prefix(&entries, EntryId(4), 123)?,
+        agents: vec![Agent::Claude],
+    };
+    let turn: Mode = serde_json::from_str(r#""worktree_turn""#)?;
+    let current: Mode = serde_json::from_str(r#""worktree_current""#)?;
+    let Some(Files::After(key)) = turn.files(&plan)? else {
+        anyhow::bail!("missing turn")
+    };
+    assert_eq!(key.chat, Uuid::parse_str(&parent.to_string())?.as_u128());
+    assert_eq!(key.entry, 1);
+    plan.context.prompt = None;
+    assert!(turn.files(&plan).is_err());
+    assert!(matches!(current.files(&plan)?, Some(Files::CurrentTracked)));
+    plan.checkout = None;
+    assert!(current.files(&plan).is_err());
+    Ok(())
 }

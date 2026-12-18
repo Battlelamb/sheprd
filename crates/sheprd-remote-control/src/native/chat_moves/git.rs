@@ -1,6 +1,8 @@
 //! Capture an index and working tree without changing the source repository.
 //! The pack is built from an explicit, inspected object list including all
 //! intermediate commits, never from a recursive copy of a checkout.
+pub(in crate::native) mod workspace;
+
 use super::error::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sheprd_client::{ScriptLimits, run_script_command};

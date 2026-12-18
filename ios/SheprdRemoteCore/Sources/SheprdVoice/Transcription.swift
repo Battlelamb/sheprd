@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 /// Cloud services that turn speech into text, the ones Moltis offers that
 /// a phone can reach. Without one the phone transcribes on the device.
@@ -19,16 +20,23 @@ public enum TranscriptionProvider: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    public var defaultModel: String {
+    /// Models for recorded audio, with the default first.
+    public var modelChoices: [String] {
         switch self {
-        case .openai: "gpt-4o-mini-transcribe"
-        case .groq: "whisper-large-v3-turbo"
-        case .deepgram: "nova-3"
-        case .elevenlabs: "scribe_v2"
-        case .mistral: "voxtral-mini-latest"
-        case .google: "latest_long"
-        case .compatible: "whisper-1"
+        case .openai: ["gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1"]
+        case .groq: ["whisper-large-v3-turbo", "whisper-large-v3"]
+        case .deepgram: ["nova-3", "nova-2"]
+        case .elevenlabs: ["scribe_v2", "scribe_v1"]
+        case .mistral: ["voxtral-mini-latest"]
+        case .google: ["latest_long", "latest_short"]
+        case .compatible: ["whisper-1"]
         }
+    }
+
+    public var defaultModel: String { modelChoices[0] }
+
+    public var realtimeModels: [String] {
+        self == .openai ? ["gpt-realtime-2", "gpt-realtime-translate", "gpt-realtime-whisper"] : []
     }
 
     /// Whether the account names the service's address.
@@ -42,33 +50,69 @@ public struct TranscriptionAccount: Codable, Equatable, Sendable {
     public var key: String
     /// The API's base, such as `https://example.com/v1`, for `.compatible`.
     public var address: String?
+    /// An optional language tag. Leave empty for automatic detection.
+    public var language: String?
 
-    public init(provider: TranscriptionProvider, model: String? = nil, key: String, address: String? = nil) {
+    public init(provider: TranscriptionProvider, model: String? = nil, key: String,
+                address: String? = nil, language: String? = nil) {
         self.provider = provider
         self.model = model.flatMap { $0.isEmpty ? nil : $0 } ?? provider.defaultModel
         self.key = key
         self.address = address
+        self.language = language?.isEmpty == true ? nil : language
+    }
+
+    /// Google requires a language even when the account leaves it unspecified.
+    public func effectiveLanguage(system: Locale = .current) -> String? {
+        if let language, !language.isEmpty { return language }
+        return provider == .google ? system.identifier(.bcp47) : nil
+    }
+
+    private static func validLanguage(_ language: String?) -> Bool {
+        guard let language, !language.isEmpty else { return true }
+        return (2...35).contains(language.utf8.count) && language.allSatisfy {
+            $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_")
+        }
     }
 
     public var valid: Bool {
-        (1...4096).contains(key.utf8.count) && key.utf8.allSatisfy { (33...126).contains($0) }
+        (provider == .compatible || !key.isEmpty) && key.utf8.count <= 4096
+            && key.utf8.allSatisfy { (33...126).contains($0) }
+            && Self.validLanguage(language)
             && (1...128).contains(model.utf8.count)
             && model.utf8.allSatisfy { (33...126).contains($0) && $0 != UInt8(ascii: "&") && $0 != UInt8(ascii: "?") }
             && (!provider.needsAddress || base != nil)
     }
 
-    /// The compatible service's base, only over HTTPS, as the key goes
-    /// with every request.
+    /// Like desktop, allow HTTP only for local services.
     private var base: URL? {
         guard let address, let url = URL(string: address.trimmingCharacters(in: .whitespaces)),
-              url.scheme == "https", url.host != nil else { return nil }
+              let host = url.host(), !host.isEmpty, url.user() == nil, url.password() == nil,
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || (scheme == "http" && Self.localHost(host)) else { return nil }
         return url
+    }
+
+    private static func localHost(_ host: String) -> Bool {
+        guard !host.contains("%") else { return false }
+        let name = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        if let ip = IPv6Address(name) {
+            return ip.isLoopback || ip.rawValue[0] & 0xfe == 0xfc
+        }
+        let domain = name.hasSuffix(".") ? String(name.dropLast()) : name
+        if domain == "localhost" || domain.hasSuffix(".localhost") || domain.hasSuffix(".local") { return true }
+        guard let bytes = IPv4Address(domain)?.rawValue else { return false }
+        switch (bytes[0], bytes[1]) {
+        case (127, _), (10, _), (172, 16...31), (192, 168): return true
+        default: return false
+        }
     }
 
     /// The request that transcribes `audio`, a WAV file, in `language`
     /// (such as "en"), when known.
     public func request(audio: WAV, language: String?) throws -> URLRequest {
-        guard valid else { throw TranscriptionFailure.invalid }
+        guard valid, Self.validLanguage(language) else { throw TranscriptionFailure.invalid }
+        let language = language.flatMap { $0.isEmpty ? nil : $0 } ?? effectiveLanguage()
         switch provider {
         case .openai, .groq, .mistral, .compatible:
             let base: URL = switch provider {
@@ -83,7 +127,7 @@ public struct TranscriptionAccount: Codable, Equatable, Sendable {
             form.add("response_format", "json")
             form.add("file", file: audio.data, name: "speech.wav", type: "audio/wav")
             var request = URLRequest(url: base.appending(path: "audio/transcriptions"))
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            if !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
             return form.post(request)
         case .elevenlabs:
             var form = Multipart()
@@ -104,6 +148,7 @@ public struct TranscriptionAccount: Codable, Equatable, Sendable {
             request.httpBody = audio.data
             return request
         case .google:
+            guard let language else { throw TranscriptionFailure.invalid }
             // The key goes in a header, never in the address, which logs keep.
             var request = URLRequest(url: URL(string: "https://speech.googleapis.com/v1/speech:recognize")!)
             request.httpMethod = "POST"
@@ -113,7 +158,7 @@ public struct TranscriptionAccount: Codable, Equatable, Sendable {
                 "config": [
                     "encoding": "LINEAR16",
                     "sampleRateHertz": audio.rate,
-                    "languageCode": language ?? "en-US",
+                    "languageCode": language,
                     "enableAutomaticPunctuation": true,
                     "model": model,
                 ] as [String: Any],
@@ -157,7 +202,7 @@ public enum TranscriptionFailure: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .invalid: "Check the transcription provider's API key, model, and address."
+        case .invalid: "Check the transcription provider's API key, model, language, and address."
         case .unreadable: "The transcription provider sent an answer Sheprd cannot read."
         case let .response(status, said):
             "The transcription provider returned HTTP \(status)" + (said.map { ": \($0)" } ?? ". Check the account's key and credits.")

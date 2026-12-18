@@ -91,7 +91,7 @@ final class Conversation {
             // The phone's words show while the provider's are on their way.
             heard = words
             do {
-                let better = try await transcription.transcribe(audio)
+                let better = try await transcription.transcribe(audio, language: transcription.effectiveLanguage())
                 if !better.isEmpty { words = better }
             } catch {
                 notice = "\(transcription.provider.name) could not transcribe, so the phone's words were sent. \(error.localizedDescription)"

@@ -7,7 +7,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
 
-use super::{Account, Choice, ERROR_BODY_LIMIT, Error, error_detail, http_agent_lenient};
+use super::{
+    Account, Choice, ERROR_BODY_LIMIT, Error, error_detail, http_agent_lenient,
+    transcribe::TranscriptionAccount,
+};
 use crate::i18n::fl;
 
 /// The most of a listing read into memory. A model or voice list is small, but
@@ -99,16 +102,30 @@ struct ModelsPage {
 
 /// Asks the service at the account's address which models and voices it serves.
 pub(crate) fn discover(account: &Account) -> Result<Discovery, Error> {
-    let bytes = fetch(account, "models", None)?;
+    let base = account.base().ok_or(Error::Invalid)?;
+    let key = account.key.expose();
+    let bytes = fetch_at(&base, key, "models", None)?;
     let page: ModelsPage = serde_json::from_slice(&bytes)?;
     let models = page.data.iter().filter_map(classify).collect();
     // Voices are a courtesy: many services have no such endpoint, and missing
     // one is not a failure to discover the models.
-    let voices = fetch(account, "audio/voices", None)
+    let voices = fetch_at(&base, key, "audio/voices", None)
         .ok()
         .map(|bytes| parse_voices(&bytes))
         .unwrap_or_default();
     Ok(Discovery { models, voices })
+}
+
+/// Asks an OpenAI-compatible transcription service which models it serves.
+pub(crate) fn discover_transcription(account: &TranscriptionAccount) -> Result<Discovery, Error> {
+    let base = account.base().ok_or(Error::TranscriptionInvalid)?;
+    let bytes = fetch_at(&base, account.key.expose(), "models", None)?;
+    let page: ModelsPage = serde_json::from_slice(&bytes)?;
+    let models = page.data.iter().filter_map(classify).collect();
+    Ok(Discovery {
+        models,
+        voices: Vec::new(),
+    })
 }
 
 /// The voices the service lists for one model, narrowing the listing to that
@@ -120,21 +137,31 @@ pub(crate) fn voices(account: &Account) -> Result<Vec<Choice>, Error> {
     // empty, so the listing must be scoped to that same model rather than
     // to every voice on the server — a voice of another model can fail
     // during Preview or read-aloud.
-    let bytes = fetch(account, "audio/voices", Some(account.model()))?;
+    let base = account.base().ok_or(Error::Invalid)?;
+    let bytes = fetch_at(
+        &base,
+        account.key.expose(),
+        "audio/voices",
+        Some(account.model()),
+    )?;
     Ok(parse_voices(&bytes))
 }
 
-/// GETs `{base}/{segment}` with the account's key and returns the answer body.
-/// A non-empty `model` narrows the request to one model, such as the voices a
-/// chosen model serves.
-fn fetch(account: &Account, segment: &str, model: Option<&str>) -> Result<Vec<u8>, Error> {
-    let mut url = account.base().ok_or(Error::Invalid)?;
+/// GETs `{base}/{segment}` with an optional bearer `key` and returns the answer
+/// body. A non-empty `model` narrows the request to one model, such as the
+/// voices a chosen model serves.
+fn fetch_at(
+    base: &url::Url,
+    key: &str,
+    segment: &str,
+    model: Option<&str>,
+) -> Result<Vec<u8>, Error> {
+    let mut url = base.clone();
     url.set_path(&format!("{}/{segment}", url.path().trim_end_matches('/')));
     if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
         url.query_pairs_mut().append_pair("model", model);
     }
     let mut request = http_agent_lenient(30).get(url.as_str());
-    let key = account.key.expose();
     if !key.is_empty() {
         request = request.header("Authorization", format!("Bearer {key}"));
     }

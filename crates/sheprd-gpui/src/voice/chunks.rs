@@ -136,19 +136,74 @@ fn replace(text: String, pattern: &Option<Regex>, with: &str) -> String {
     }
 }
 
+/// Whether `line` looks like a Markdown pipe-table row.
+fn is_table_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed.starts_with('|')
+        || trimmed.chars().filter(|&c| c == '|').count() >= 2
+        || is_table_separator(trimmed)
+}
+
+/// Whether `line` is a Markdown table separator row (`|---|---|` or `---+---`).
+fn is_table_separator(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
+    if !inner.is_empty()
+        && inner.contains('-')
+        && inner.split('|').all(|cell| {
+            let c = cell.trim();
+            !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':')
+        })
+    {
+        return true;
+    }
+    trimmed.contains('+')
+        && trimmed.contains('-')
+        && trimmed.split('+').all(|cell| {
+            let c = cell.trim();
+            !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':')
+        })
+}
+
 /// `speakable` for a piece of a longer text: `in_code` says whether the
 /// text before it left a code block open, and is left as this one does.
 fn speakable_in(text: &str, in_code: &mut bool) -> String {
+    let raw_lines: Vec<&str> = text.split('\n').collect();
     let mut lines = Vec::new();
-    for raw in text.split('\n') {
+    let mut i = 0;
+    while i < raw_lines.len() {
+        let raw = raw_lines[i];
         let mut line = raw.trim();
         if line.starts_with("```") {
             *in_code = !*in_code;
+            i += 1;
             continue;
         }
         if *in_code {
+            i += 1;
             continue;
         }
+        // Skip Markdown pipe tables (consecutive pipe rows containing a
+        // separator row) so TTS never reads pipes and alignment dashes aloud.
+        if is_table_line(raw) {
+            let start = i;
+            while i < raw_lines.len() && is_table_line(raw_lines[i]) {
+                i += 1;
+            }
+            let block = &raw_lines[start..i];
+            if block.len() >= 2 && block.iter().any(|row| is_table_separator(row)) {
+                continue;
+            }
+            i = start;
+        }
+        i += 1;
         // An action button reads as its label.
         if let Some(button) = sheprd_chat_protocol::action_button::button_line(raw) {
             lines.push(button.label);
@@ -296,6 +351,10 @@ mod tests {
         );
         assert_eq!(speakable("```\ncode only\n```"), "");
         assert_eq!(speakable("It *is* _really_ fine."), "It is really fine.");
+        assert_eq!(
+            speakable("Summary:\n| Name | Status |\n| --- | --- |\n| CI | Pass |\nAll green."),
+            "Summary: All green."
+        );
     }
 
     #[test]

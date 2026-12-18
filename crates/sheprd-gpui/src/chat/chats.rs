@@ -83,6 +83,7 @@ pub(crate) struct ChatPane {
     /// Closes the open menu once the person types in the composer, as a
     /// click outside it would.
     pub(super) composer_typed: Option<gpui::Subscription>,
+    pub(super) dictation: super::dictation::Dictation,
     /// The version of the kept draft this composer restored or last wrote,
     /// the only one it may clear (`super::drafts`).
     pub(crate) draft_seen: super::drafts::Seen,
@@ -286,6 +287,7 @@ impl ChatPane {
             long_form: Default::default(),
             composer_typed: None,
             dialed: None,
+            dictation: Default::default(),
             draft_seen: None,
             shared_draft: Default::default(),
             effects: Default::default(),

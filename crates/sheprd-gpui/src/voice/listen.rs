@@ -13,7 +13,7 @@ use rodio::cpal::{
 use std::{
     collections::VecDeque,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel},
     },
@@ -121,6 +121,148 @@ impl Drop for Listener {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Shared state of a manual microphone recording ([`Recorder`]).
+#[derive(Default)]
+struct Recorded {
+    samples: Vec<f32>,
+    level: f32,
+    problem: Option<String>,
+    done: bool,
+}
+
+/// Manual push/toggle microphone capture: records 16 kHz mono audio until
+/// [`Self::finish`] or drop, without VAD auto-stopping. Used by inline chat
+/// dictation and the Settings > Voice transcription test.
+pub(crate) struct Recorder {
+    stop: Arc<AtomicBool>,
+    state: Arc<Mutex<Recorded>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Recorder {
+    /// Starts recording on the default microphone, capped at `max_seconds`.
+    pub(crate) fn start(max_seconds: u32) -> Result<Self, std::io::Error> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let state = Arc::new(Mutex::new(Recorded::default()));
+        let worker_stop = stop.clone();
+        let worker_state = state.clone();
+        let max_samples = usize::try_from(max_seconds.clamp(1, 300))
+            .unwrap_or(120)
+            .saturating_mul(RATE as usize);
+        let worker = std::thread::Builder::new()
+            .name("voice-record".into())
+            .spawn(move || {
+                let result = record(&worker_stop, &worker_state, max_samples);
+                let mut guard = worker_state.lock().unwrap_or_else(|e| e.into_inner());
+                if let Err(err) = result {
+                    guard.problem = Some(err.to_string());
+                }
+                guard.done = true;
+            })?;
+        Ok(Self {
+            stop,
+            state,
+            worker: Some(worker),
+        })
+    }
+
+    /// Current microphone loudness, from 0 (silence) to 1.
+    pub(crate) fn level(&self) -> f32 {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).level
+    }
+
+    /// Why recording failed, if opening or reading the device errored.
+    pub(crate) fn problem(&self) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .problem
+            .clone()
+    }
+
+    /// Whether the worker stopped on its own (cap reached or error).
+    pub(crate) fn finished(&self) -> bool {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).done
+    }
+
+    /// Signals recording to stop without blocking the caller.
+    pub(crate) fn cancel(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
+    /// Stops recording and returns the captured 16 kHz mono WAV. Call off
+    /// the UI thread since it joins the capture worker.
+    pub(crate) fn finish(mut self) -> Result<Wav, super::Error> {
+        self.stop.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(problem) = guard.problem.take() {
+            return Err(super::Error::Microphone(problem));
+        }
+        let samples = std::mem::take(&mut guard.samples);
+        Ok(Wav::new(RATE, to_i16(&samples)))
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+fn record(stop: &AtomicBool, state: &Mutex<Recorded>, max_samples: usize) -> Result<(), Error> {
+    let device = cpal::default_host()
+        .default_input_device()
+        .ok_or(Error::NoDevice)?;
+    let supported = device.default_input_config()?;
+    let config = supported.config();
+    let (sender, input) = sync_channel(BACKLOG);
+    let stream = match supported.sample_format() {
+        SampleFormat::F32 => open::<f32>(&device, &config, sender)?,
+        SampleFormat::F64 => open::<f64>(&device, &config, sender)?,
+        SampleFormat::I16 => open::<i16>(&device, &config, sender)?,
+        SampleFormat::I32 => open::<i32>(&device, &config, sender)?,
+        SampleFormat::I8 => open::<i8>(&device, &config, sender)?,
+        SampleFormat::U16 => open::<u16>(&device, &config, sender)?,
+        SampleFormat::U32 => open::<u32>(&device, &config, sender)?,
+        SampleFormat::U8 => open::<u8>(&device, &config, sender)?,
+        other => return Err(Error::Format(other)),
+    };
+    stream.play()?;
+    let mut resampler = Resampler::new(config.sample_rate, RATE);
+    let mut chunk = Vec::new();
+    let mut result = Ok(());
+    while !stop.load(Ordering::Acquire) {
+        let samples = match input.recv_timeout(Duration::from_millis(50)) {
+            Ok(Input::Samples(samples)) => samples,
+            Ok(Input::Failed(err)) => {
+                result = Err(Error::Stream(err));
+                break;
+            }
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        chunk.clear();
+        resampler.push(&samples, &mut chunk);
+        if chunk.is_empty() {
+            continue;
+        }
+        let level = loudness(rms(&chunk));
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.level = level;
+        let remaining = max_samples.saturating_sub(guard.samples.len());
+        let take = remaining.min(chunk.len());
+        guard.samples.extend_from_slice(&chunk[..take]);
+        if guard.samples.len() >= max_samples {
+            break;
+        }
+    }
+    drop(stream);
+    result
 }
 
 enum Input {

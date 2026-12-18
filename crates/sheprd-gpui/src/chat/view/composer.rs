@@ -357,7 +357,9 @@ impl SheprdWindow {
             .gap(px(4.))
             .child(self.render_chat_long_form_button(chat, cx))
             .when(transcript.status.accepts_prompts(), |row| {
-                row.child(self.render_chat_voice_button(chat, cx))
+                let hint = self.chat_hint(chat.dictation.label());
+                row.child(self.render_chat_dictation_button(chat, cx).tooltip(hint))
+                    .child(self.render_chat_voice_button(chat, cx))
             })
             .child(send);
         let long_form = long_form_shown > 0.;
@@ -453,6 +455,7 @@ impl SheprdWindow {
             .children(self.render_chat_model_advice(chat, small, cx))
             .children(self.render_chat_automation_strip(chat, cx))
             .children(self.render_chat_next_steps(chat, cx))
+            .children(self.render_chat_dictation_status(chat, cx))
             .child(card)
             .children(self.render_chat_credit(chat, cx))
             .when(!(chat.shows_home() && !long_form), |composer| {

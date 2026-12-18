@@ -30,14 +30,14 @@ settings-voice-transcription-provider = Transcription provider
 settings-voice-transcription-lead = Voice mode sends what you say to a cloud provider, which writes it down as the message.
 # $provider is the speaking voice's provider, whose key also transcribes.
 settings-voice-transcription-derived = Speaking voice's provider ({ $provider })
-settings-voice-transcription-active = Using { $provider }
+# $provider is the saved transcription provider's name and $model the model it uses.
+settings-voice-transcription-active = Using { $provider } · { $model }
 settings-voice-transcription-none = None — choose one to use voice mode
 settings-voice-transcription-providers = Choose a transcription provider
 settings-voice-key-and-address = Address, key optional
-settings-voice-transcription-key-and-address = API key and address
 settings-voice-transcription-model = Model
 settings-voice-transcription-address = Address
-settings-voice-transcription-address-hint = Such as https://example.com/v1
+settings-voice-transcription-address-hint = Such as http://localhost:8000/v1
 settings-voice-address = Address
 settings-voice-address-hint = Such as http://localhost:8000/v1
 settings-voice-model = Model
@@ -71,3 +71,22 @@ settings-voice-elevenlabs-not-id = This looks like the key's ID. Paste the key i
 settings-voice-elevenlabs-permissions = If you restrict the key on ElevenLabs, allow Text to Speech, and Voices: Read for Load My Voices. Voice mode transcribing with ElevenLabs also needs Speech to Text.
 settings-voice-gemini-key = Create a Gemini API key in Google AI Studio (https://aistudio.google.com/apikey). On the free tier, Google may use what you send to improve its products.
 settings-voice-transcription-elevenlabs-permissions = If you restrict the key on ElevenLabs, allow Speech to Text.
+settings-voice-transcription-language = Language
+settings-voice-transcription-language-hint = Auto-detect (e.g. fr, en)
+# $models names OpenAI's Realtime models, which this record-then-transcribe setting cannot use.
+settings-voice-transcription-realtime-note = { $models } use OpenAI's Realtime API, which streams audio live; they do not work here, where voice mode records first and then transcribes.
+# $count is how many models the service lists, none of them for transcription.
+settings-voice-transcription-discover-none = { $count ->
+        [one] { $count } model, none for transcription
+       *[other] { $count } models, none for transcription
+    }
+# A transcription service at an address of the user's own, such as a local Whisper server.
+settings-voice-transcription-compatible-note = Any service answering OpenAI's transcription API, such as a local Whisper server. Plain HTTP works only for a machine on your own network, and the key may be empty where the server asks for none.
+# Records a few seconds from the microphone and transcribes them with the edited provider.
+settings-voice-transcription-test = Test
+settings-voice-transcription-test-stop = Stop
+settings-voice-transcription-test-busy = Transcribing…
+settings-voice-transcription-test-recording = Speak now, then click Stop.
+# $text is what the provider wrote down, in its own words.
+settings-voice-transcription-test-heard = Transcribed: "{ $text }"
+settings-voice-transcription-test-silent = Heard nothing. Check the microphone, then speak a little longer.

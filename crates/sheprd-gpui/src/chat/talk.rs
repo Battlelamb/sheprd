@@ -302,7 +302,7 @@ impl SheprdWindow {
                 .spawn(async move {
                     transcribe::account().map(|account| {
                         account.map(|account| {
-                            let language = transcribe::language(account.provider);
+                            let language = transcribe::effective_language(&account);
                             Ready { account, language }
                         })
                     })

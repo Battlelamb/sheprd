@@ -49,6 +49,42 @@ pub(super) fn lent(request: &Request, cx: &App) -> Option<Response> {
     ))
 }
 
+/// The answer refusing virtual machine work an MCP client relays while
+/// `[features] mcp_machines` is off, or `None` when the app serves it. Read
+/// like `mcp`: without a window the switch counts as off.
+pub(super) fn mcp_machines(request: &Request, cx: &App) -> Option<Response> {
+    let Some(Via::Mcp { .. }) = request.via() else {
+        return None;
+    };
+    let Request::Tab(call) = request else {
+        return None;
+    };
+    if !(call.op.lendable() || call.op.forwardable()) {
+        return None;
+    }
+    let enabled = super::main_windows(cx)
+        .first()
+        .and_then(|handle| handle.read(cx).ok())
+        .is_some_and(|view| machines_on(&view.config.features));
+    (!enabled).then(|| {
+        Response::error(
+            ErrorCode::Unsupported,
+            "MCP virtual machine tools are off; turn on MCP virtual machine tools in Sheprd's Settings > General",
+        )
+    })
+}
+
+#[cfg(feature = "mcp")]
+fn machines_on(features: &crate::config::Features) -> bool {
+    features.mcp_machines
+}
+
+// Without the Cargo feature every MCP request is refused already.
+#[cfg(not(feature = "mcp"))]
+fn machines_on(_: &crate::config::Features) -> bool {
+    false
+}
+
 /// Whether `[machine] lend` is on, as the frontmost window read it; on
 /// without a window, as it is by default.
 pub(super) fn lends(cx: &App) -> bool {
@@ -62,7 +98,7 @@ pub(super) fn lends(cx: &App) -> bool {
 /// only what it would do, and the person should know a program, not they,
 /// started it. Direct requests come from the person's own terminal.
 pub(super) fn announce(view: &mut SheprdWindow, caller: &Caller, cx: &mut Context<SheprdWindow>) {
-    let Some(Via::Mcp { client }) = &caller.via else {
+    let Some(Via::Mcp { client, .. }) = &caller.via else {
         return;
     };
     let text = match client {

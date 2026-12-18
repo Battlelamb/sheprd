@@ -6,6 +6,7 @@ use gpui::TestAppContext;
 fn mcp(client: Option<&str>) -> Via {
     Via::Mcp {
         client: client.map(str::to_owned),
+        session: None,
     }
 }
 
@@ -146,5 +147,45 @@ fn lending_off_leaves_only_listing_and_releasing(cx: &mut TestAppContext) {
             name: "default".to_owned(),
         };
         assert_eq!(code(super::lent(&lent(release), cx)), None);
+    });
+}
+
+fn relayed(via: Option<Via>, op: TabOp) -> Request {
+    Request::Tab(crate::control::protocol::Call {
+        caller: Caller {
+            via,
+            ..Caller::default()
+        },
+        op,
+    })
+}
+
+#[cfg(feature = "mcp")]
+#[gpui::test]
+fn mcp_machine_work_follows_its_own_switch(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let agent = || TabOp::MachineAgent {
+        name: "default".to_owned(),
+    };
+    view.update(cx, |view, _| view.config.features.mcp = true);
+    cx.cx.update(|cx| {
+        assert_eq!(
+            code(mcp_machines(&relayed(Some(mcp(None)), agent()), cx)),
+            Some(ErrorCode::Unsupported),
+            "off by default"
+        );
+        // Other MCP requests, and the person's own, are not this switch's.
+        assert_eq!(
+            code(mcp_machines(&relayed(Some(mcp(None)), TabOp::Devices), cx)),
+            None
+        );
+        assert_eq!(code(mcp_machines(&relayed(None, agent()), cx)), None);
+    });
+    view.update(cx, |view, _| view.config.features.mcp_machines = true);
+    cx.cx.update(|cx| {
+        assert_eq!(
+            code(mcp_machines(&relayed(Some(mcp(None)), agent()), cx)),
+            None
+        );
     });
 }

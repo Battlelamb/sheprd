@@ -142,3 +142,60 @@ fn remote_lending_admission_checks_setting_and_other_vms(cx: &mut gpui::TestAppC
         ));
     });
 }
+
+fn mcp(session: &str, pane: Option<&str>) -> Caller {
+    Caller {
+        pane_id: pane.map(str::to_owned),
+        via: Some(Via::Mcp {
+            client: Some("Cursor".into()),
+            session: Some(session.into()),
+        }),
+        ..Caller::default()
+    }
+}
+
+#[test]
+fn an_mcp_session_owns_its_reservation_apart_from_panes_and_other_sessions() {
+    let mut reservations = Reservations::default();
+    let now = Instant::now();
+    done(reservations.change(&mcp("s1", None), "one", false, now, Ok(())));
+    // The same pane through another session, or without MCP, is someone else.
+    busy(reservations.change(&mcp("s2", Some("p1")), "one", false, now, Ok(())));
+    busy(reservations.change(&caller("p1"), "one", false, now, Ok(())));
+    assert!(
+        reservations
+            .check(&mcp("s1", Some("p1")), "one", now)
+            .is_none()
+    );
+    done(reservations.change(&mcp("s1", None), "one", true, now, Ok(())));
+    done(reservations.change(&caller("p1"), "one", false, now, Ok(())));
+    busy(reservations.change(&mcp("s1", Some("p1")), "one", false, now, Ok(())));
+}
+
+#[test]
+fn driving_needs_a_reservation_of_ones_own() {
+    let mut reservations = Reservations::default();
+    let now = Instant::now();
+    assert!(matches!(
+        reservations.require(&mcp("s1", None), "one", now),
+        Some(Response::Error {
+            code: ErrorCode::InvalidRequest,
+            ..
+        })
+    ));
+    done(reservations.change(&mcp("s1", None), "one", false, now, Ok(())));
+    assert!(reservations.require(&mcp("s1", None), "one", now).is_none());
+    assert!(matches!(
+        reservations.require(&mcp("s2", None), "one", now),
+        Some(Response::Error {
+            code: ErrorCode::Busy,
+            ..
+        })
+    ));
+    // Expired, it is no one's: reserve again.
+    assert!(
+        reservations
+            .require(&mcp("s1", None), "one", now + IDLE * 2)
+            .is_some()
+    );
+}

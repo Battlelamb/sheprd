@@ -63,29 +63,49 @@ func type(_ request: [String: Any]) throws -> [String: Any] {
     return [:]
 }
 
+/// Modifier keys by name: their key codes and the flag each sets.
+private let modifierKeys: [String: (code: CGKeyCode, flag: CGEventFlags)] = [
+    "cmd": (55, .maskCommand),
+    "shift": (56, .maskShift),
+    "option": (58, .maskAlternate),
+    "control": (59, .maskControl),
+    "fn": (63, .maskSecondaryFn),
+]
+
 /// Presses one key, with modifiers held: `return`, `tab`, `a`, `cmd`+`q`.
+/// Each modifier goes down and comes back up as its own key, as on a real
+/// keyboard. Setting only the key's flags left the session believing a
+/// modifier was held when a shortcut (such as Window > Fill, `ctrl+fn+f`)
+/// swallowed the key's release, so later clicks opened context menus.
 func key(_ request: [String: Any]) throws -> [String: Any] {
     guard let name = (request["key"] as? String)?.lowercased(), let code = keyCodes[name] else {
         throw Refusal.invalid("unknown key")
     }
-    var flags = CGEventFlags()
+    var modifiers: [(code: CGKeyCode, flag: CGEventFlags)] = []
     for modifier in (request["modifiers"] as? [String]) ?? [] {
-        switch modifier {
-        case "cmd": flags.insert(.maskCommand)
-        case "shift": flags.insert(.maskShift)
-        case "option": flags.insert(.maskAlternate)
-        case "control": flags.insert(.maskControl)
-        case "fn": flags.insert(.maskSecondaryFn)
-        default: throw Refusal.invalid("unknown modifier \(modifier)")
+        guard let key = modifierKeys[modifier] else {
+            throw Refusal.invalid("unknown modifier \(modifier)")
         }
+        modifiers.append(key)
     }
     try trusted()
     let source = CGEventSource(stateID: .hidSystemState)
-    for down in [true, false] {
-        let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+    func post(_ virtualKey: CGKeyCode, down: Bool, flags: CGEventFlags) {
+        let event = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: down)
         event?.flags = flags
         event?.post(tap: tap)
         usleep(gap)
+    }
+    var flags = CGEventFlags()
+    for modifier in modifiers {
+        flags.insert(modifier.flag)
+        post(modifier.code, down: true, flags: flags)
+    }
+    post(code, down: true, flags: flags)
+    post(code, down: false, flags: flags)
+    for modifier in modifiers.reversed() {
+        flags.remove(modifier.flag)
+        post(modifier.code, down: false, flags: flags)
     }
     return [:]
 }

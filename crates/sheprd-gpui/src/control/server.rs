@@ -354,6 +354,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         .via()
         .and_then(|via| relay::refusal(via, cx))
         .or_else(|| relay::lent(&incoming.request, cx))
+        .or_else(|| relay::mcp_machines(&incoming.request, cx))
     {
         incoming.respond(refusal);
         return;

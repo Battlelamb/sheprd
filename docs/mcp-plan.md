@@ -238,6 +238,104 @@ All five phases are in. Differences from the plan above:
   `sheprd mcp` in. Clients that start servers from `/` (Claude Desktop) see
   no repository there.
 
+## Machine tools (planned)
+
+Let an MCP client drive a Sheprd virtual machine (`sheprd machine`): see
+its screen, click, type, press keys, and run commands in the guest. This
+controls the guest only, never the host desktop. A disposable macOS or Linux
+the agent reserves is the point: clients without a shell (Claude Desktop,
+Cursor or Zed chat, moltis) gain computer use, and the person's own desktop
+stays out of reach.
+
+### What exists
+
+- Every action has a CLI command already: `machine list|agent|claim|release|
+  exec|screenshot|click|type|key`, with `--host` for a borrowed machine.
+  Tools stay `Spec` rows that build a `ControlCommand::Machine`, as v1 does.
+- The guest agent (`sheprd-machine-protocol::Request`) answers `Screenshot`
+  (PNG), `Frame { width, quality, since }` (a scaled JPEG), `Click`, `Type`,
+  `Key`, and `Exec`. It has no scroll, drag, pointer move, or key hold.
+- `sheprd-machine-screen` holds the JPEG frame limits and validation.
+
+### Decisions
+
+| Question | Decision |
+| --- | --- |
+| Screenshot | `machine_screenshot` sends one MCP `image` content (`image/jpeg`), not the PNG: a full Retina PNG exceeds `MAX_MESSAGE` (256 KiB). `sheprd mcp` runs the existing `machine screenshot` into a private temporary file (`tempfile`, removed when the call ends), then scales it to at most 1280 pixels on its longest edge and lowers JPEG quality (80, 65, 50), then the size by a quarter down to 480, until it fits; past that floor it refuses. No app or protocol change, and the PNG never crosses the control socket. `structuredContent` gives `{name, width, height, screen_width, screen_height, click_scale}`. |
+| Coordinates | Input tools take coordinates in the last screenshot's pixels, as the CLI's `click` does in its PNG's pixels. `sheprd mcp` keeps each machine's last scale for the session and maps them back to screen points; a tool given no prior screenshot uses screen pixels and says so. |
+| Image content | `sheprd_mcp::Content` gains `Image { data, mime_type }` (base64). Text stays the only other kind. |
+| Reservation | Every input or `exec` tool requires the caller's claim on that machine, and refuses with `not_claimed` otherwise, so two agents never type into one screen. Reading (`list`, `agent`, `screenshot`) needs none. |
+| Claim owner | Claims are keyed by a Herdr pane or core terminal today, and refuse other callers (`machine_claims::owner`). An MCP session started outside Herdr gets an owner of its own, `Via::Mcp` plus a per-process session id, which ends when `sheprd mcp` exits. Its 15 idle minutes and renewal stay the same. |
+| Annotations | `machine_list`, `machine_agent`, `machine_screenshot`: `readOnlyHint`. `machine_click`, `machine_scroll`, `machine_drag`: `Changes`. `machine_type`, `machine_key`, `machine_exec`: `destructiveHint`, as they can delete files or send messages inside the guest. |
+| Gate | Machine tools sit behind the `[features] mcp` switch like the rest, and also behind a second switch, `[features] mcp_machines = false`, since they give an unattended client a whole computer. |
+| Borrowing | `--host` stays the person's decision: a tool reaching another computer opens the borrow prompt there, named with the MCP client, as the CLI does. It comes last (phase 4). |
+| Shape | Tool names and arguments follow the action set models already know from computer-use tools (screenshot, click, double-click, right-click, type, key, scroll, drag, wait), so prompts carry over. |
+
+### Tools
+
+| Tool | CLI equivalent | Phase |
+| --- | --- | --- |
+| `machine_list` | `machine list` | 1 |
+| `machine_agent` | `machine agent NAME` | 1 |
+| `machine_screenshot` | `machine screenshot` (JPEG `Frame`) | 1 |
+| `machine_claim`, `machine_release` | `machine claim\|release` (`wait` bounded at 600 s) | 2 |
+| `machine_click` | `machine click` (`button`, `count`) | 2 |
+| `machine_type`, `machine_key` | `machine type\|key` | 2 |
+| `machine_exec` | `machine exec` (timeout at most 600 s; output bounded as `cloud exec`) | 2 |
+| `machine_scroll`, `machine_drag`, `machine_move` | new CLI commands too | 3 |
+| `machine_wait` | new: wait until two `Frame` hashes match, bounded | 3 |
+| all of the above with `host` | `--host HOST` | 4 |
+
+Left out: `machine new|delete|set|suspend` and `image save|delete`. They
+change disk or capacity, and already end in a Settings notice for the
+person.
+
+### Guest faults
+
+Agents meet these far more often than people do:
+
+- `machine key NAME ctrl+fn+f` left Control held in Sheprd Agent
+  (`vm-stuck-control`): `key` set the modifiers only as flags on the key's
+  events, so when a shortcut swallowed the key's release the session kept
+  Control down. **Fixed in phase 2**: the agent now presses each modifier as
+  its own key and releases them in reverse order after the key. Confirm in
+  a VM once the new agent is installed there.
+- `machine screenshot` can show only the wallpaper on the shared macOS VMs
+  (`vm-native-window-capture`). The note ties it to Sheprd's own windows
+  (an idle GPUI window keeps an old frame, and an exec'd binary shows no
+  window), not to capture in general, so it stays open: phase 3's
+  `machine_wait` and a click before capturing are the workarounds to try.
+
+### Phases (one PR each)
+
+1. `Content::Image`, the `mcp_machines` switch, and the read-only tools
+   with JPEG screenshots and coordinate scale. **Done**: the switch shows in
+   Settings > General, `sheprd mcp` lists and serves the tools only with it
+   on, and the app refuses MCP virtual machine requests while it is off.
+2. MCP claim owners, then click, type, key, and exec requiring a claim;
+   the stuck modifier fix above. **Done**: `Via::Mcp` carries a random
+   per-process `session` (control protocol 37), which owns reservations
+   apart from panes; the app refuses MCP input and commands without the
+   caller's own reservation; `sheprd mcp` scales clicks by the last
+   screenshot and releases what the client still holds when it disconnects.
+3. Guest agent `Scroll`, `Drag`, and `Move` requests (macOS and Linux
+   agents), their CLI commands and tools, and `machine_wait`.
+4. `host` on every tool, with the borrow prompt naming the client.
+
+### Tests
+
+- The tool table checks still cover the new rows: input tools are not
+  `readOnlyHint`, and `type`, `key`, and `exec` are `destructiveHint`.
+- A screenshot reply stays within `MAX_MESSAGE` for the largest screen
+  (`MAX_SCREEN_DIMENSION`), and too small a quality floor is refused.
+- Coordinate mapping round-trips at scales 1 and 2 and for a resized frame.
+- An input tool without a claim is refused; an MCP claim ends when its
+  session does; a pane's claim and an MCP claim refuse each other.
+- With `mcp_machines` off, the tools are not listed and every call is
+  refused, in `sheprd mcp` and by the app.
+- An opt-in live test drives a sandboxed machine through `sheprd mcp`:
+  claim, screenshot, click, type, key, release.
+
 ## Later
 
 - Streamable HTTP on `127.0.0.1` with a token, for clients that cannot start

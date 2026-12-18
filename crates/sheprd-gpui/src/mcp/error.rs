@@ -8,14 +8,24 @@ pub enum Error {
         name: &'static str,
         choices: &'static str,
     },
+    #[error("Could not read the machine's screenshot: {0}")]
+    Decode(#[source] image::ImageError),
     #[error("Could not tell where this sheprd executable is")]
     Executable,
     #[error(transparent)]
     Gateway(#[from] sheprd_mcp::gateway::Error),
+    #[error(
+        "MCP virtual machine tools are off; turn on MCP virtual machine tools in Sheprd's Settings > General"
+    )]
+    MachinesOff,
     #[error("{name} is required")]
     Missing { name: &'static str },
     #[error("The MCP server is off; turn on MCP server in Sheprd's Settings > General")]
     Off,
+    #[error("Could not keep the machine's screenshot: {0}")]
+    Picture(#[source] std::io::Error),
+    #[error("The machine's screen does not fit one MCP message, even small")]
+    PictureTooLarge,
     #[error("{name} must be from {min} to {max}")]
     Range {
         name: &'static str,

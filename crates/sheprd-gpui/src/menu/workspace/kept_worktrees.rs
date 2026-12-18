@@ -159,6 +159,11 @@ impl Landing {
         }
     }
 
+    pub(crate) fn with_backend(mut self, backend: crate::menu::worktree_backend::Backend) -> Self {
+        self.backend = Some(backend);
+        self
+    }
+
     pub(crate) fn reused(endpoint: &str, target: ConnectTarget, pulled: crate::Result<()>) -> Self {
         Self {
             endpoint: endpoint.to_owned(),
@@ -663,14 +668,15 @@ impl SheprdWindow {
         if let Some(group) = &landing.group {
             self.collapsed_repos_mut().remove(group);
         }
-        if landing
-            .answer
-            .as_ref()
-            .is_some_and(|asked| asked.for_chat())
-            && let Some(scope) = background.as_ref()
-        {
-            self.keep_workspace_in(scope, None, Some(Path::new(&path)), cx);
-            return;
+        if let (Some(asked), Some(scope)) = (&landing.answer, &background) {
+            if asked.for_chat() {
+                self.keep_workspace_in(scope, None, Some(Path::new(&path)), cx);
+                return;
+            }
+            if landing.backend == Some(crate::menu::worktree_backend::Backend::SHEPRD) {
+                self.start_cli_worktree_shell(asked, scope, Path::new(&path), window, cx);
+                return;
+            }
         }
         let chosen = landing.chosen.filter(|_| landing.notice.is_none());
         let asked = chosen

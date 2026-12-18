@@ -643,3 +643,51 @@ fn start_before_poll_after_ssh_generation_change_still_stales_existing_panes(
         );
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn remote_native_launch_skips_a_chat_only_helper_without_consuming_the_handshake() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    for (dir, help) in [
+        (".herdr/bin", "sheprd-acp multiplex"),
+        (".local/bin", "sheprd-acp daemon [serve]"),
+    ] {
+        let dir = home.path().join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("sheprd-acp");
+        std::fs::write(
+            &program,
+            format!(
+                r#"#!/bin/sh
+if [ "$1" = --help ]; then
+  read -r line || :
+  echo '{help}'
+  exit 0
+fi
+read -r line
+echo "$0 $1 $SHEPRD_CHAT_MUX_VERSION $line"
+"#
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let command = format!("printf 'hello\\n' | ( {} )", remote_multiplex_v3_script());
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", &command])
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!(
+            "{}/.local/bin/sheprd-acp multiplex 3 hello\n",
+            home.path().display()
+        )
+    );
+}

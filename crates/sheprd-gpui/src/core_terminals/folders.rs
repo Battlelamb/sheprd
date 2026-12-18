@@ -244,6 +244,18 @@ impl SheprdWindow {
 }
 
 impl SheprdWindow {
+    /// A negative Git answer is distinct from a folder still awaiting its first probe.
+    pub(crate) fn checkout_answered(&self, scope: &Scope, cwd: &str) -> bool {
+        if scope.is_local() {
+            self.core_terminals.checkouts.answered(cwd)
+        } else {
+            self.core_terminals
+                .remote
+                .get(scope)
+                .is_some_and(|remote| remote.checkouts.answered(cwd))
+        }
+    }
+
     /// Saves the name each workspace the user has not named shows in
     /// `sessions`, which its folder gives it, so the shared document carries
     /// it to other clients. Only once Git answered for that folder: a linked
@@ -259,18 +271,9 @@ impl SheprdWindow {
             .into_iter()
             .flat_map(|store| {
                 sessions.iter().flat_map(move |(scope, session)| {
-                    let checkouts = match super::Host::of(scope) {
-                        super::Host::Local => Some(&self.core_terminals.checkouts),
-                        super::Host::Remote(scope) => self
-                            .core_terminals
-                            .remote
-                            .get(&scope)
-                            .map(|remote| &remote.checkouts),
-                    };
                     session.workspaces.iter().filter_map(move |workspace| {
                         let kept = store.kept_workspace(scope, &workspace.id)?;
-                        let answered =
-                            checkouts.is_some_and(|known| known.answered(&workspace.cwd));
+                        let answered = self.checkout_answered(scope, &workspace.cwd);
                         // The store's own rule, as for folders above.
                         (answered
                             && !workspace.custom_label

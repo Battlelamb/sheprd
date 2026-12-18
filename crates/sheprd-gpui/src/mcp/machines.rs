@@ -72,6 +72,16 @@ impl Machines {
         }
     }
 
+    /// Whether this process holds any reservation.
+    pub(super) fn has_claimed(&self) -> bool {
+        !self.claimed.is_empty()
+    }
+
+    /// Whether this process currently holds `name`'s reservation.
+    pub(super) fn is_claimed(&self, name: &str) -> bool {
+        self.claimed.contains(name)
+    }
+
     /// The machines still reserved, forgotten here.
     pub(super) fn take_claimed(&mut self) -> Vec<String> {
         std::mem::take(&mut self.claimed).into_iter().collect()

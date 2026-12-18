@@ -338,13 +338,39 @@ impl Reservations {
 /// run a command: MCP clients, whose sessions own reservations.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn must_hold(caller: &Caller) -> bool {
-    matches!(
-        caller.via,
-        Some(Via::Mcp {
-            session: Some(_),
-            ..
-        })
-    )
+    matches!(caller.via, Some(Via::Mcp { .. }))
+}
+
+/// Whether `caller` currently holds an unexpired reservation on `name`.
+#[cfg(all(feature = "mcp", any(target_os = "macos", target_os = "linux", test)))]
+pub(super) fn holds(caller: &Caller, name: &str, cx: &App) -> bool {
+    let Some(owner) = owner(caller) else {
+        return false;
+    };
+    let Some(reservations) = cx.try_global::<Reservations>() else {
+        return false;
+    };
+    let now = Instant::now();
+    reservations
+        .0
+        .get(name)
+        .is_some_and(|lease| lease.until > now && lease.owner == owner)
+}
+
+#[cfg(all(
+    feature = "mcp",
+    not(any(target_os = "macos", target_os = "linux", test))
+))]
+pub(super) fn holds(_: &Caller, _: &str, _: &App) -> bool {
+    false
+}
+
+#[cfg(all(test, feature = "mcp"))]
+pub(super) fn seed_for_test(caller: &Caller, name: &str, cx: &mut App) {
+    let response =
+        cx.default_global::<Reservations>()
+            .change(caller, name, false, Instant::now(), Ok(()));
+    assert!(matches!(response, Response::Done { .. }), "{response:?}");
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

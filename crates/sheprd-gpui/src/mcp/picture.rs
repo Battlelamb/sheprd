@@ -6,7 +6,7 @@
 use super::Error;
 use crate::cli::control::{ControlCommand, MachineCommand};
 use base64::Engine as _;
-use image::{DynamicImage, imageops::FilterType};
+use image::{DynamicImage, ImageDecoder as _, ImageFormat, Limits, imageops::FilterType};
 use serde_json::json;
 use sheprd_mcp::{Content, ToolResult};
 use std::path::Path;
@@ -22,6 +22,11 @@ const QUALITIES: [u8; 3] = [80, 65, 50];
 /// The most JPEG bytes one answer carries: base64 adds a third, and the
 /// text and data around it need a few KiB.
 pub(super) const MAX_JPEG: usize = (sheprd_mcp::MAX_MESSAGE - 16 * 1024) / 4 * 3;
+/// The largest guest screen side accepted before allocating pixel buffers.
+const MAX_SCREEN_SIDE: u32 = crate::machine::MAX_DISPLAY_SIDE as u32;
+/// The most RGBA bytes a guest screenshot may expand to (fits an 8K 16:9
+/// display while refusing oversized or grayscale-bomb PNGs up front).
+const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Gives a screenshot command a new private file to write, kept until the
 /// returned path drops; `None` for any other command.
@@ -43,15 +48,11 @@ pub(super) fn prepare(command: &mut ControlCommand) -> Result<Option<TempPath>, 
 
 /// The answer for machine `name`'s screenshot written at `png`.
 pub(super) fn answer(name: &str, png: &Path) -> Result<ToolResult, Error> {
-    let screen = image::ImageReader::open(png)
-        .and_then(|reader| reader.with_guessed_format())
-        .map_err(Error::Picture)?
-        .decode()
-        .map_err(Error::Decode)?;
+    let screen = decode_png(png)?;
     let picture = fit(&screen)?;
     let click_scale = f64::from(screen.width()) / f64::from(picture.width);
     let text = format!(
-        "Screen of {name}: a {}x{} JPEG of its {}x{} screen. To click a point in this picture, multiply its x and y by {click_scale:.3}.", // i18n: data
+        "Screen of {name}: a {}x{} JPEG of its {}x{} screen. Pass x and y from this picture directly to machine_click; it applies click_scale ({click_scale:.3}) automatically.", // i18n: data
         picture.width,
         picture.height,
         screen.width(),
@@ -81,6 +82,34 @@ pub(super) fn answer(name: &str, png: &Path) -> Result<ToolResult, Error> {
     })
 }
 
+/// Decodes the guest's screenshot PNG with strict dimension and allocation
+/// limits, refusing oversized headers before any pixel buffer is allocated.
+fn decode_png(png: &Path) -> Result<DynamicImage, Error> {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_SCREEN_SIDE);
+    limits.max_image_height = Some(MAX_SCREEN_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    let mut reader = image::ImageReader::open(png).map_err(Error::Picture)?;
+    reader.set_format(ImageFormat::Png);
+    reader.limits(limits);
+    let decoder = reader.into_decoder().map_err(Error::Decode)?;
+    let (width, height) = decoder.dimensions();
+    let expanded = u64::from(width)
+        .saturating_mul(u64::from(height))
+        .saturating_mul(4);
+    if width == 0
+        || height == 0
+        || width > MAX_SCREEN_SIDE
+        || height > MAX_SCREEN_SIDE
+        || expanded > MAX_DECODE_BYTES
+    {
+        return Err(Error::Decode(image::ImageError::Limits(
+            image::error::LimitError::from_kind(image::error::LimitErrorKind::DimensionError),
+        )));
+    }
+    DynamicImage::from_decoder(decoder).map_err(Error::Decode)
+}
+
 pub(super) struct Picture {
     pub(super) jpeg: Vec<u8>,
     pub(super) width: u32,
@@ -96,8 +125,7 @@ pub(super) fn fit(screen: &DynamicImage) -> Result<Picture, Error> {
         let scaled = if edge == longest {
             screen.to_rgb8()
         } else {
-            // `resize` keeps the aspect ratio within edge x edge.
-            screen.resize(edge, edge, FilterType::Triangle).to_rgb8()
+            resize_to_rgb8(screen, edge)
         };
         for quality in QUALITIES {
             let mut jpeg = Vec::new();
@@ -117,4 +145,37 @@ pub(super) fn fit(screen: &DynamicImage) -> Result<Picture, Error> {
         }
         edge = (edge * 3 / 4).max(MIN_EDGE);
     }
+}
+
+/// Resizes `screen` to fit within `max_edge` x `max_edge` while preserving
+/// aspect ratio, avoiding a full-resolution RGBA copy for common RGB8/RGBA8
+/// screenshots.
+fn resize_to_rgb8(screen: &DynamicImage, max_edge: u32) -> image::RgbImage {
+    let (width, height) = scaled_dimensions(screen.width(), screen.height(), max_edge);
+    match screen {
+        DynamicImage::ImageRgb8(rgb) => {
+            image::imageops::resize(rgb, width, height, FilterType::Triangle)
+        }
+        DynamicImage::ImageRgba8(rgba) => DynamicImage::ImageRgba8(image::imageops::resize(
+            rgba,
+            width,
+            height,
+            FilterType::Triangle,
+        ))
+        .into_rgb8(),
+        _ => screen
+            .resize(max_edge, max_edge, FilterType::Triangle)
+            .into_rgb8(),
+    }
+}
+
+fn scaled_dimensions(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
+    let longest = width.max(height);
+    if longest <= max_edge || longest == 0 {
+        return (width.max(1), height.max(1));
+    }
+    let ratio = f64::from(max_edge) / f64::from(longest);
+    let scaled_width = (f64::from(width) * ratio).round().max(1.0) as u32;
+    let scaled_height = (f64::from(height) * ratio).round().max(1.0) as u32;
+    (scaled_width.min(max_edge), scaled_height.min(max_edge))
 }

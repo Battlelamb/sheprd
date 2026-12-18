@@ -121,6 +121,8 @@ fn a_screenshot_is_a_jpeg_image_with_its_click_scale_and_its_file_is_removed() {
     let scale = data["click_scale"].as_f64().unwrap();
     assert!((scale * f64::from(decoded.width()) - 2560.0).abs() < 1e-6);
     assert!(text.contains("2560x1600"), "{text}");
+    assert!(text.contains("directly to machine_click"), "{text}");
+    assert!(!text.contains("multiply"), "{text}");
     // The private file the app wrote is gone once the call answered.
     let written = paths.borrow();
     assert_eq!(written.len(), 1);
@@ -163,4 +165,57 @@ fn a_failed_screenshot_is_the_apps_error_and_leaves_no_file() {
     let result = handler.call(call("machine_screenshot", json!({}))).unwrap();
     assert!(result.is_error);
     assert!(!paths.borrow()[0].exists());
+}
+
+/// Patches width and height in a PNG's IHDR chunk and updates its CRC so the
+/// decoder reaches the dimension and allocation limit checks without failing
+/// checksum verification first.
+fn png_claiming(mut png: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
+    png[16..20].copy_from_slice(&width.to_be_bytes());
+    png[20..24].copy_from_slice(&height.to_be_bytes());
+    let mut crc = flate2::Crc::new();
+    crc.update(&png[12..29]);
+    png[29..33].copy_from_slice(&crc.sum().to_be_bytes());
+    png
+}
+
+#[test]
+fn a_screenshot_claiming_a_huge_size_is_refused_before_allocating() {
+    let mut rgb = Vec::new();
+    image::DynamicImage::ImageRgb8(RgbImage::new(8, 8))
+        .write_to(&mut io::Cursor::new(&mut rgb), image::ImageFormat::Png)
+        .unwrap();
+    let mut gray = Vec::new();
+    image::DynamicImage::ImageLuma8(image::GrayImage::new(8, 8))
+        .write_to(&mut io::Cursor::new(&mut gray), image::ImageFormat::Png)
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for (label, base) in [("rgb", rgb), ("gray", gray)] {
+        for (width, height) in [
+            (60_000_u32, 60_000_u32),
+            (8_193, 1),
+            (1, 8_193),
+            // 8192x8192 gray would decode to 64 MiB but expand to 256 MiB RGBA.
+            (8_192, 8_192),
+        ] {
+            let path = dir.path().join(format!("{label}-{width}x{height}.png"));
+            std::fs::write(&path, png_claiming(base.clone(), width, height)).unwrap();
+            let err = picture::answer("dev", &path).unwrap_err();
+            assert!(
+                matches!(err, Error::Decode(image::ImageError::Limits(_))),
+                "{label} {width}x{height}: expected Limits error, got {err:?}"
+            );
+        }
+    }
+    // Non-PNG bytes (even a valid JPEG) are refused because screenshots are always PNG.
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80)
+        .encode_image(&RgbImage::new(8, 8))
+        .unwrap();
+    let fake = dir.path().join("fake.png");
+    std::fs::write(&fake, jpeg).unwrap();
+    assert!(matches!(
+        picture::answer("dev", &fake),
+        Err(Error::Decode(_))
+    ));
 }

@@ -101,6 +101,93 @@ fn machines_still_reserved_when_the_client_leaves_are_released() {
 }
 
 #[test]
+fn disabling_switches_mid_session_still_allows_releasing_owned_claims() {
+    let switches = Rc::new(RefCell::new(Switches {
+        mcp: true,
+        machines: true,
+    }));
+    let read_switches = Rc::clone(&switches);
+    let ran = Ran::default();
+    let record = Rc::clone(&ran);
+    let mut handler = Sheprd::new(
+        move || *read_switches.borrow(),
+        move |command: ControlCommand, context: &Context| {
+            record.borrow_mut().push((command, context.window));
+            done()
+        },
+    );
+    assert!(
+        !handler
+            .call(call("machine_claim", json!({ "name": "dev" })))
+            .unwrap()
+            .is_error
+    );
+    assert!(
+        !handler
+            .call(call("machine_claim", json!({ "name": "two" })))
+            .unwrap()
+            .is_error
+    );
+    ran.borrow_mut().clear();
+
+    // Turning off `mcp_machines` refuses clicks and unclaimed releases,
+    // but still lets the client release its own claimed machine.
+    switches.borrow_mut().machines = false;
+    assert!(
+        handler
+            .call(call(
+                "machine_click",
+                json!({ "name": "dev", "x": 1, "y": 1 })
+            ))
+            .unwrap()
+            .is_error
+    );
+    assert!(
+        handler
+            .call(call("machine_release", json!({ "name": "unclaimed" })))
+            .unwrap()
+            .is_error
+    );
+    assert!(ran.borrow().is_empty());
+    assert!(
+        !handler
+            .call(call("machine_release", json!({ "name": "dev" })))
+            .unwrap()
+            .is_error
+    );
+    assert_eq!(
+        ran.borrow().as_slice(),
+        [(
+            ControlCommand::Machine(MachineCommand::Release { name: "dev".into() }),
+            None
+        )]
+    );
+    ran.borrow_mut().clear();
+
+    // Turning off `mcp` altogether still lets the client release its remaining claim.
+    switches.borrow_mut().mcp = false;
+    assert!(
+        handler
+            .call(call("machine_release", json!({ "name": "dev" })))
+            .unwrap()
+            .is_error
+    );
+    assert!(
+        !handler
+            .call(call("machine_release", json!({ "name": "two" })))
+            .unwrap()
+            .is_error
+    );
+    assert_eq!(
+        ran.borrow().as_slice(),
+        [(
+            ControlCommand::Machine(MachineCommand::Release { name: "two".into() }),
+            None
+        )]
+    );
+}
+
+#[test]
 fn every_request_carries_this_processs_session() {
     let (mut handler, _, _) = recording(|_| {
         assert_eq!(

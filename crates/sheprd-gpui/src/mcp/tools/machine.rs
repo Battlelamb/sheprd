@@ -168,7 +168,7 @@ pub(super) const TOOLS: &[Spec] = &[
     Spec {
         name: "machine_screenshot",
         title: "See a virtual machine's screen",
-        description: "A JPEG of a running virtual machine's screen, scaled to fit. The data gives its size, the screen's size in the pixels `sheprd machine click` takes, and click_scale, the factor from this picture's pixels to those. Refused while someone else has reserved the machine.",
+        description: "A JPEG of a running virtual machine's screen, scaled to fit. Pass coordinates from this picture directly to machine_click (it applies click_scale automatically); the data also gives the picture size, the full screen size, and click_scale. Refused while someone else has reserved the machine.",
         effect: Effect::Reads,
         properties: || json!({ "name": name_property() }),
         required: &[],

@@ -349,10 +349,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         incoming.respond(not_found(format!("Sheprd has no window {id}")));
         return;
     }
-    if let Some(refusal) = incoming
-        .request
-        .via()
-        .and_then(|via| relay::refusal(via, cx))
+    if let Some(refusal) = relay::refusal(&incoming.request, cx)
         .or_else(|| relay::lent(&incoming.request, cx))
         .or_else(|| relay::mcp_machines(&incoming.request, cx))
     {

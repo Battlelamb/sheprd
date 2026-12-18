@@ -225,11 +225,17 @@ where
     fn call(&mut self, call: Call) -> Result<ToolResult, UnknownTool> {
         let spec = tools::find(&call.name).ok_or(UnknownTool)?;
         let switches = (self.enabled)();
-        if !switches.mcp {
-            return Ok(failure(&Error::Off.into()));
-        }
-        if spec.needs_machines() && !switches.machines {
-            return Ok(failure(&Error::MachinesOff.into()));
+        let mut switch_off = if !switches.mcp {
+            Some(Error::Off)
+        } else if spec.needs_machines() && !switches.machines {
+            Some(Error::MachinesOff)
+        } else {
+            None
+        };
+        if !(spec.name == "machine_release" && self.machines.borrow().has_claimed())
+            && let Some(off) = switch_off.take()
+        {
+            return Ok(failure(&off.into()));
         }
         let mut arguments = Arguments::new(call.arguments);
         let parsed = arguments
@@ -238,8 +244,21 @@ where
             .and_then(|parsed| arguments.finish().map(|()| parsed));
         let (window, mut command) = match parsed {
             Ok(parsed) => parsed,
-            Err(error) => return Ok(failure(&error.into())),
+            Err(error) => {
+                let error = switch_off.unwrap_or(error);
+                return Ok(failure(&error.into()));
+            }
         };
+        if let Some(off) = switch_off {
+            let releasing_own = matches!(
+                &command,
+                ControlCommand::Machine(crate::cli::control::MachineCommand::Release { name })
+                    if self.machines.borrow().is_claimed(name)
+            );
+            if !releasing_own {
+                return Ok(failure(&off.into()));
+            }
+        }
         // Removed when the call ends, whatever happened.
         let png = match picture::prepare(&mut command) {
             Ok(png) => png,

@@ -1,5 +1,5 @@
 sidebar-search-spaces-label = 搜索工作区
-sidebar-search-spaces-placeholder = 搜索设备、工作树、分支、PR 和笔记
+sidebar-search-spaces-placeholder = 搜索设备、工作树、分支、PR、笔记、会话和轨迹
 sidebar-search-devices-label = 搜索设备
 sidebar-search-devices-placeholder = 搜索设备和智能体
 sidebar-search-clear = 清除搜索
@@ -9,4 +9,8 @@ sidebar-search-worktrees = 工作树
 sidebar-search-branches = 分支
 sidebar-search-pull-requests = 拉取请求
 sidebar-search-notes = 笔记
+sidebar-search-sessions = 会话
+sidebar-search-traces = 轨迹
+sidebar-search-traces-searching = 正在搜索轨迹…
+sidebar-search-traces-failed = 无法搜索轨迹历史
 sidebar-search-spaces = { $count } 个工作区

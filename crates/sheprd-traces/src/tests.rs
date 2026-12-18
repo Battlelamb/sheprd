@@ -15,6 +15,7 @@ mod pi;
 mod profile_roots;
 mod resume;
 mod scan_links;
+mod search;
 mod structured_redaction;
 mod watch;
 

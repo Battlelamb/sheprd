@@ -19,6 +19,7 @@ mod pods;
 pub(crate) mod replication;
 pub(crate) mod service;
 mod view;
+pub(crate) use view::agent_label;
 
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
@@ -60,6 +61,10 @@ pub(crate) struct Page {
     pub(crate) filter: Filter,
     /// The session whose events show, by id.
     pub(crate) selected: Option<String>,
+    /// Metadata for a session opened directly (for example from sidebar
+    /// search), so its detail pane still opens when outside the current filter
+    /// or the recent-session snapshot.
+    pub(crate) selected_session: Option<sheprd_traces::Session>,
     pub(crate) detail: Option<Detail>,
     /// The read of `detail` in flight; replacing it drops the old one.
     load: Option<Task<()>>,
@@ -111,6 +116,7 @@ impl SheprdWindow {
             page.filter.scope = filter;
             page.overlap.reset();
             page.selected = None;
+            page.selected_session = None;
             page.detail = None;
             page.load = None;
             page.scroll.set_offset(Point::default());
@@ -169,6 +175,7 @@ impl SheprdWindow {
             detail_scroll: ScrollHandle::new(),
             filter: Filter::default(),
             selected: None,
+            selected_session: None,
             detail: None,
             load: None,
             _changed: changed,
@@ -196,6 +203,7 @@ impl SheprdWindow {
                 self.refresh_trace_activity(cx);
             }
         }
+        self.refresh_sidebar_trace_search(cx);
         let Some(service) = cx.try_global::<Service>() else {
             return;
         };
@@ -207,6 +215,7 @@ impl SheprdWindow {
         self.traces.status = service.status();
         self.traces.peers = service.peers();
         self.refresh_trace_activity(cx);
+        self.rerun_sidebar_trace_search(cx);
         // An open session's new events.
         if let Some(session) = self
             .traces
@@ -219,6 +228,28 @@ impl SheprdWindow {
         cx.notify();
     }
 
+    /// Opens the Traces panel with `session` selected and starts loading its
+    /// events, even when `session` is older than the current filter or outside
+    /// the recent-session snapshot.
+    pub(crate) fn open_trace_session(
+        &mut self,
+        session: sheprd_traces::Session,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_activity_panel(ActivityPanel::Traces, window, cx);
+        self.ensure_traces_page(cx);
+        let id = session.id.clone();
+        if let Some(page) = &mut self.traces.page {
+            page.pods.visible = false;
+            page.overlap.reset();
+            page.selected = Some(id.clone());
+            page.selected_session = Some(session);
+        }
+        self.load_trace_events(id, true, cx);
+        cx.notify();
+    }
+
     /// Shows `session`'s events, or closes them when it is already shown.
     pub(crate) fn select_trace(&mut self, session: String, cx: &mut Context<Self>) {
         let Some(page) = &mut self.traces.page else {
@@ -226,12 +257,14 @@ impl SheprdWindow {
         };
         if page.selected.as_deref() == Some(session.as_str()) {
             page.selected = None;
+            page.selected_session = None;
             page.detail = None;
             page.load = None;
             cx.notify();
             return;
         }
         page.selected = Some(session.clone());
+        page.selected_session = None;
         self.load_trace_events(session, true, cx);
         cx.notify();
     }

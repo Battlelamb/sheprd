@@ -63,6 +63,7 @@ data class UserSettings(
     val detailLines: Int = RowLines.DETAIL_DEFAULT,
     val agentSort: AgentSort = AgentSort.PRIORITY,
     val unreadOnly: Boolean = false,
+    val onlineOnly: Boolean = false,
     val effectSounds: Boolean = true,
     val haptics: Boolean = true,
     val voiceSpeaks: Boolean = true,
@@ -148,6 +149,7 @@ class AppRepository(private val context: Context) {
             detailLines = p[KEY_DETAIL_LINES] ?: RowLines.DETAIL_DEFAULT,
             agentSort = p[KEY_SORT]?.let { runCatching { AgentSort.valueOf(it) }.getOrNull() } ?: AgentSort.PRIORITY,
             unreadOnly = p[KEY_UNREAD_ONLY] ?: false,
+            onlineOnly = p[KEY_ONLINE_ONLY] ?: false,
             effectSounds = p[KEY_SOUNDS] ?: true,
             haptics = p[KEY_HAPTICS] ?: true,
             voiceSpeaks = p[KEY_VOICE_SPEAKS] ?: true,
@@ -186,6 +188,7 @@ class AppRepository(private val context: Context) {
                 detailLines = p[KEY_DETAIL_LINES] ?: RowLines.DETAIL_DEFAULT,
                 agentSort = p[KEY_SORT]?.let { runCatching { AgentSort.valueOf(it) }.getOrNull() } ?: AgentSort.PRIORITY,
                 unreadOnly = p[KEY_UNREAD_ONLY] ?: false,
+                onlineOnly = p[KEY_ONLINE_ONLY] ?: false,
                 effectSounds = p[KEY_SOUNDS] ?: true,
                 haptics = p[KEY_HAPTICS] ?: true,
                 voiceSpeaks = p[KEY_VOICE_SPEAKS] ?: true,
@@ -220,6 +223,7 @@ class AppRepository(private val context: Context) {
             p[KEY_DETAIL_LINES] = next.detailLines
             p[KEY_SORT] = next.agentSort.name
             p[KEY_UNREAD_ONLY] = next.unreadOnly
+            p[KEY_ONLINE_ONLY] = next.onlineOnly
             p[KEY_SOUNDS] = next.effectSounds
             p[KEY_HAPTICS] = next.haptics
             p[KEY_VOICE_SPEAKS] = next.voiceSpeaks
@@ -375,6 +379,7 @@ class AppRepository(private val context: Context) {
         private val KEY_DETAIL_LINES = intPreferencesKey("detail_lines")
         private val KEY_SORT = stringPreferencesKey("agent_sort")
         private val KEY_UNREAD_ONLY = booleanPreferencesKey("unread_only")
+        private val KEY_ONLINE_ONLY = booleanPreferencesKey("home_online_only")
         private val KEY_SOUNDS = booleanPreferencesKey("effect_sounds")
         private val KEY_HAPTICS = booleanPreferencesKey("haptics")
         private val KEY_VOICE_SPEAKS = booleanPreferencesKey("voice_speaks")

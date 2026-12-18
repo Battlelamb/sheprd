@@ -1,5 +1,10 @@
 # Mobile chat inbox
 
+Choose **Home → Filter agents → Online Computers Only** to hide chats and
+terminal agents on disconnected computers, including chats in inbox folders.
+They return automatically when the computer reconnects. Each device remembers
+this choice. Turn it off in the same menu or choose **Show All Agents**.
+
 In Home on iOS or Android, open the filter menu and choose **Select chats**,
 or use **Select** in a chat's long-press menu. Select visible respects the
 current scope, unread filter and collapsed sections. The selection covers

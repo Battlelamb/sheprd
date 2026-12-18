@@ -9,6 +9,12 @@ import SwiftUI
 final class AgentScopeStore {
     private static let key = "agentScope"
 
+    private static let onlineKey = "homeOnlineOnly"
+
+    var onlineOnly: Bool {
+        didSet { UserDefaults.standard.set(onlineOnly, forKey: Self.onlineKey) }
+    }
+
     /// A tapped label is a temporary filter, separate from saved computer tags.
     var label: String?
 
@@ -21,6 +27,7 @@ final class AgentScopeStore {
     }
 
     init() {
+        onlineOnly = UserDefaults.standard.bool(forKey: Self.onlineKey)
         scope = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(AgentScope.self, from: $0) }
     }
 }
@@ -38,7 +45,11 @@ extension AppModel {
     /// a computer the tag filter leaves, in the chosen repository or
     /// workspace. Read once per list, not per row.
     func agentListFilter() -> (Computer, Home.Workspace, [String]?) -> Bool {
-        let shown = tagFilter.shown(among: shownComputers)
+        // Keep the selected workspace in force while its computer reconnects.
+        var shown = tagFilter.shown(among: shownComputers)
+        if agentScopeStore.onlineOnly {
+            shown.formIntersection(fleet.signals.connections.filter(\.isOnline).map(\.id))
+        }
         let scope = agentScope
         let label = agentScopeStore.label
         return { computer, workspace, labels in
@@ -74,7 +85,6 @@ struct AgentFilterMenu: View {
         StableMenu(
             systemImage: choices.filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
             accessibilityLabel: choices.filtered ? "Filter agents, filtered" : "Filter agents",
-            isDisabled: inbox == nil && !choices.filtered && choices.tags.isEmpty && choices.hosts.count < 2 && choices.repositories.isEmpty,
             entries: entries(choices)
         )
     }
@@ -94,10 +104,12 @@ struct AgentFilterMenu: View {
                 withAnimation(.snappy) {
                     model.tagFilter.tag = nil
                     model.tagFilter.device = nil
+                    model.agentScopeStore.onlineOnly = false
                     model.agentScopeStore.scope = nil
                     model.agentScopeStore.label = nil
                 }
             },
+            toggle("Online Computers Only", on: choices.onlineOnly) { model.agentScopeStore.onlineOnly = $0 },
         ]
         if let inbox {
             let listed = model.agentListFilter()
@@ -165,6 +177,7 @@ struct AgentFilterMenu: View {
                 return .init(name: repoName, scope: .repository(repoName), places: items)
             }
         return AgentFilterChoices(
+            onlineOnly: model.agentScopeStore.onlineOnly,
             tags: ComputerTags.all(in: computers),
             tag: tag,
             hosts: computers.filter { $0.matches(tag: tag) }.map { .init(device: $0.device, name: model.displayName($0)) },
@@ -194,6 +207,7 @@ private struct AgentFilterChoices: Equatable {
         var scope: AgentScope
     }
 
+    var onlineOnly: Bool
     var tags: [String]
     var tag: String?
     var hosts: [Host]
@@ -202,7 +216,7 @@ private struct AgentFilterChoices: Equatable {
     var label: String?
     var repositories: [Repository]
 
-    var filtered: Bool { tag != nil || device != nil || scope != nil || label != nil }
+    var filtered: Bool { onlineOnly || tag != nil || device != nil || scope != nil || label != nil }
 }
 
 /// Give the active label a visible way out even when the last match closes.

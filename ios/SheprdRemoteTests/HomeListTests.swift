@@ -11,6 +11,36 @@ import XCTest
 final class HomeListTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+    func testOnlineOnlyTracksLinkChangesWithCachedAgents() throws {
+        let model = AppModel()
+        model.fleet.startDemo()
+        let store = model.agentScopeStore
+        let saved = (store.onlineOnly, store.scope, model.tagFilter.tag, model.tagFilter.device)
+        defer { (store.onlineOnly, store.scope, model.tagFilter.tag, model.tagFilter.device) = saved }
+        store.scope = nil
+        model.tagFilter.tag = nil
+        model.tagFilter.device = nil
+        store.onlineOnly = false
+        func rows() -> Set<String> {
+            Set(HomeTab.sections(model, sort: .priority, unreadOnly: false).0.flatMap(\.items).map(\.id))
+        }
+        let all = rows()
+        XCTAssertFalse(all.isEmpty)
+        let online = try XCTUnwrap(model.fleet.machines.first?.status)
+        model.fleet.updateDemo { $0[0].status = .offline(reason: "Disconnected") }
+        XCTAssertEqual(rows(), all)
+        store.onlineOnly = true
+        XCTAssertTrue(AgentScopeStore().onlineOnly)
+        let remaining = rows()
+        XCTAssertFalse(remaining.isEmpty)
+        XCTAssertTrue(remaining.isStrictSubset(of: all))
+        XCTAssertTrue(HomeTab.sections(model, sort: .priority, unreadOnly: true).1.isEmpty)
+        model.fleet.updateDemo { $0[0].status = .connecting }
+        XCTAssertEqual(rows(), remaining)
+        model.fleet.updateDemo { $0[0].status = online }
+        XCTAssertEqual(rows(), all)
+    }
+
     func testLabelTapsFollowReusedButtonsAndToggleOnlyThatFilter() throws {
         let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .large), titleLines: 1, detailLines: 1)
         let view = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))

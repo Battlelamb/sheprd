@@ -9,7 +9,12 @@ use super::{
 };
 use crate::{SheprdWindow, menu::worktree_backend::Backend};
 use gpui::{App, Context};
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{
+    cell::RefCell,
+    path::Path,
+    rc::Rc,
+    sync::mpsc::{Receiver, TryRecvError},
+};
 
 /// A worktree made and kept as a workspace for a command-line request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,11 +37,17 @@ pub(crate) enum NotMade {
     Unkept { path: String },
 }
 
+#[derive(Debug, Default)]
+struct Completion {
+    result: Option<Result<Created, NotMade>>,
+    shell: Option<Receiver<crate::core_terminals::StartReply>>,
+}
+
 /// Where a command-line creation reports how it ended, once Git and the
 /// landing are done: what it made, or why it did not.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Answer {
-    result: Rc<RefCell<Option<Result<Created, NotMade>>>>,
+    completion: Rc<RefCell<Completion>>,
     for_chat: bool,
     setup: Rc<RefCell<Option<crate::worktree_scripts::Launch>>>,
 }
@@ -56,11 +67,28 @@ impl Answer {
 
     /// How the creation ended, once it has; taken, so it is told once.
     pub(crate) fn take(&self) -> Option<Result<Created, NotMade>> {
-        self.result.borrow_mut().take()
+        let mut completion = self.completion.borrow_mut();
+        if let Some(Ok(created)) = &completion.result
+            && let Some(shell) = &completion.shell
+        {
+            let reason = match shell.try_recv() {
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => Some("Terminal start was interrupted".into()),
+                Ok(result) => result.err(),
+            };
+            if let Some(reason) = reason {
+                let reason = crate::control::sanitize_daemon_message(&reason, 512);
+                completion.result = Some(Err(NotMade::Refused(format!(
+                    "The checkout exists at {}, but its Sheprd terminal did not start. {reason}",
+                    created.path
+                ))));
+            }
+        }
+        completion.result.take()
     }
 
     pub(crate) fn tell(&self, result: Result<Created, NotMade>) {
-        *self.result.borrow_mut() = Some(result);
+        self.completion.borrow_mut().result = Some(result);
     }
 }
 
@@ -148,6 +176,56 @@ fn is_commit_id(text: &str) -> bool {
 }
 
 impl SheprdWindow {
+    /// Keep Git's checkout on failure. Only the empty space belongs to the
+    /// failed start, and an existing workspace with tabs needs no new shell.
+    pub(super) fn start_cli_worktree_shell(
+        &mut self,
+        asked: &Asked,
+        scope: &crate::browser::Scope,
+        path: &Path,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let workspace = match self.kept_workspace_in(scope, path, cx) {
+            Some(id) => {
+                if cx
+                    .global::<crate::browser::Store>()
+                    .in_workspace(scope, &id)
+                    .next()
+                    .is_some()
+                {
+                    return;
+                }
+                id
+            }
+            None => {
+                let Some(id) = self.keep_workspace_in(scope, None, Some(path), cx) else {
+                    return;
+                };
+                id
+            }
+        };
+        let rx = self.start_space_program(
+            crate::core_terminals::Purpose::Tab {
+                focus: false,
+                group: None,
+                scope: scope.clone(),
+                workspace: workspace.clone(),
+            },
+            sheprd_backend::Spawn {
+                cwd: Some(path.to_owned()),
+                ..Default::default()
+            },
+            crate::config::TerminalBackend::Sheprd,
+            cx,
+        );
+        if let Some(rx) = rx {
+            asked.answer.completion.borrow_mut().shell = Some(rx);
+        } else {
+            self.forget_empty_kept_workspace(scope, &workspace, window, cx);
+        }
+    }
+
     /// Makes a new worktree of the kept workspace `id` on the shown host,
     /// with `branch` (else a generated one) from `base`, landing it in a
     /// shell of a new workspace kept in the background. `answer` is told

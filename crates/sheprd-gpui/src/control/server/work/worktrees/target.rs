@@ -22,15 +22,19 @@ pub(super) fn workspace_at(
     view: &SheprdWindow,
     caller: String,
     cwd: &str,
+    wait_for_git: bool,
 ) -> Result<String, Response> {
     let sessions = view.sessions(view.selected_endpoint);
+    let scope = crate::browser::scope(&view.endpoints[view.selected_endpoint]);
     let found = sessions
         .each()
         .flat_map(|session| &session.workspaces)
-        .filter(|workspace| workspace.worktree.is_some())
         .filter_map(|workspace| {
-            let tree = workspace.worktree.as_ref()?;
-            let root = crate::worktree::checkout_root(&tree.key).filter(|_| !tree.linked);
+            let root = match &workspace.worktree {
+                Some(tree) => crate::worktree::checkout_root(&tree.key).filter(|_| !tree.linked),
+                None if wait_for_git && discovering(view, &scope, workspace) => None,
+                None => return None,
+            };
             let depth = [Some(workspace.cwd.as_str()), root]
                 .into_iter()
                 .flatten()
@@ -40,7 +44,18 @@ pub(super) fn workspace_at(
             Some((depth, workspace.id == caller, &workspace.id))
         })
         .max_by_key(|(depth, own, _)| (*depth, *own))
-        .map(|(_, _, id)| id.clone());
+        .map(|(_, _, id)| id.clone())
+        // An open folder that Git already ruled out must get the same
+        // checkout error as one whose negative answer arrives while waiting.
+        .or_else(|| {
+            sessions
+                .core
+                .as_ref()?
+                .workspaces
+                .iter()
+                .find(|workspace| !cwd.is_empty() && workspace.cwd == cwd)
+                .map(|workspace| workspace.id.clone())
+        });
     found.ok_or_else(|| {
         Response::error(
             ErrorCode::WorkspaceNotFound,
@@ -50,6 +65,18 @@ pub(super) fn workspace_at(
             ),
         )
     })
+}
+
+/// Space creation can finish before the host's first checkout batch.
+pub(super) fn discovering(
+    view: &SheprdWindow,
+    scope: &crate::browser::Scope,
+    workspace: &sheprd_session::Workspace,
+) -> bool {
+    workspace.keeper == sheprd_session::Keeper::App
+        && workspace.worktree.is_none()
+        && !workspace.cwd.is_empty()
+        && !view.checkout_answered(scope, &workspace.cwd)
 }
 
 /// Whether `path` is `folder` or inside it. These are host paths, so either

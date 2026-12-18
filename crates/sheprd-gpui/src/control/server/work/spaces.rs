@@ -6,6 +6,7 @@ use super::{
     super::{Watches, not_found, socket, window_for},
     find,
 };
+use crate::control::sanitize_daemon_message;
 use crate::{
     NavigationTarget, SheprdWindow,
     browser::Scope,
@@ -880,32 +881,6 @@ struct ParsedHerdr {
 fn clean_daemon_field(text: &str, max_bytes: usize) -> Option<String> {
     (!text.is_empty() && text.len() <= max_bytes && !text.chars().any(char::is_control))
         .then(|| text.to_owned())
-}
-
-/// Removes all control characters (including ANSI/OSC/CSI escapes) and bounds
-/// length so untrusted daemon diagnostics cannot inject escape sequences into
-/// a caller's terminal.
-fn sanitize_daemon_message(text: &str, max_bytes: usize) -> String {
-    let mut cleaned = String::with_capacity(text.len().min(max_bytes));
-    for ch in text.chars() {
-        let ch = if matches!(ch, '\n' | '\r' | '\t') {
-            ' '
-        } else if ch.is_control() {
-            continue;
-        } else {
-            ch
-        };
-        if cleaned.len() + ch.len_utf8() > max_bytes {
-            break;
-        }
-        cleaned.push(ch);
-    }
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        "Daemon refused the request".to_owned()
-    } else {
-        trimmed.to_owned()
-    }
 }
 
 fn parse_herdr_created(response: &Value) -> Option<ParsedHerdr> {

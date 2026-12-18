@@ -592,6 +592,15 @@ A custom command (`-- COMMAND`) keeps agent switching off, and passing
 
 - Prompts sent while the agent works are queued and sent in order; cancelling
   ends the turn, declines pending permission requests, and holds the queue.
+- If a live agent ends a prompt with a DNS or offline error, the chat keeps
+  the turn open and retries in the same session. Codex connection and stream
+  failures without an HTTP status also qualify. Delays start at 2 seconds
+  and double up to 60 seconds, for at most 12 retries. Stop cancels the wait.
+  Before any reported work the chat resends the prepared prompt. After output,
+  tool activity or a permission request it asks the agent to check progress
+  and continue instead. An agent may have made changes it did not report.
+  Guest prompts, agent slash commands, sign-in requests, usage limits and
+  exited processes do not trigger recovery.
 - The agent runs in its own process group and stops with the program.
 - The program advertises no file system, terminal, or elicitation support, so
   agents use their own tools; it answers only permission requests.

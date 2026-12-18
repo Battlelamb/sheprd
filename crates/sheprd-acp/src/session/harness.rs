@@ -368,6 +368,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.pending.clear();
         self.pictures = super::pictures::Pictures::default();
         self.ready = false;
+        self.recovery.clear();
         self.turn = None;
         self.watchdog.clear();
         // The agent started again keeps its name and launch settings.

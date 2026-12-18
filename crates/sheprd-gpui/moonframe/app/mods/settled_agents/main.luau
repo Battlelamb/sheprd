@@ -187,7 +187,11 @@ local function android_entry(item, multi: boolean, compact: boolean)
 	local where = if ws and ws.linked == true then (ws.label or item.branch)
 		elseif ws and ws.branch and ws.branch ~= "" and ws.branch ~= "main" and ws.branch ~= "master" and not is_random_slug(ws.branch) then ws.branch
 		else item.proj
-	local place = if multi or item.host ~= "Local" then `{where} · {item.host}` else where
+	-- An explicit `show_host = false` (the Hide host setting) wins, as in
+	-- `sheprd-meta-row`.
+	local hidden = (ws and ws.show_host == false) or item.agent.show_host == false
+	local shown = (ws and ws.show_host == true) or item.agent.show_host == true or multi or item.host ~= "Local"
+	local place = if shown and not hidden then `{where} · {item.host}` else where
 	local has_preview = item.preview ~= nil and item.preview ~= ""
 	local title_lines = if compact or #item.title <= 30 then 1 else 2
 	local preview_lines = if not has_preview then 0 elseif compact or #item.preview <= 40 then 1 else 2

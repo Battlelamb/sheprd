@@ -25,9 +25,15 @@ fn agent(pane: &str, title: &str, status: &str, preview: &str, time: &str) -> Da
 }
 
 fn settled_stream_texts() -> Vec<String> {
+    settled_stream_texts_with(false)
+}
+
+/// The Settled Stream's texts, its workspace's host hidden by the Hide host
+/// setting when `hide_host`.
+fn settled_stream_texts_with(hide_host: bool) -> Vec<String> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let mut workspace = Workspace::open(Roots::new([root]), true);
-    let ws = Data::map([
+    let mut fields = vec![
         ("id", "w-moon".into()),
         ("endpoint", "ssh:m4max".into()),
         ("host", "m4max".into()),
@@ -38,7 +44,11 @@ fn settled_stream_texts() -> Vec<String> {
         ("branch", "worktree/misty-meadow-227a".into()),
         ("linked", true.into()),
         ("pr", "#440".into()),
-    ]);
+    ];
+    if hide_host {
+        fields.push(("show_host", false.into()));
+    }
+    let ws = Data::map(fields);
     workspace.set_host(
         "sheprd",
         Data::map([
@@ -100,4 +110,14 @@ fn settled_stream_rows_show_preview_place_and_status_like_android() {
     }
     // No inline Settle button: settling lives in the right-click menu.
     assert!(!texts.iter().any(|text| text == "Settle ✓"), "{texts:?}");
+}
+
+#[test]
+fn settled_stream_rows_honor_the_hide_host_setting() {
+    let texts = settled_stream_texts_with(true);
+    assert!(
+        texts.iter().any(|text| text == "v2 moonframe")
+            && !texts.iter().any(|text| text == "v2 moonframe · m4max"),
+        "the host hidden: {texts:?}"
+    );
 }

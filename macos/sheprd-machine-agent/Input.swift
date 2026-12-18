@@ -99,7 +99,8 @@ func scroll(_ request: [String: Any]) throws -> [String: Any] {
     } else {
         deltaY = 0
     }
-    guard abs(deltaX) <= maxScrollDelta, abs(deltaY) <= maxScrollDelta else {
+    let scrollRange = -maxScrollDelta...maxScrollDelta
+    guard scrollRange.contains(deltaX), scrollRange.contains(deltaY) else {
         throw Refusal.invalid("scroll delta must be between -\(maxScrollDelta) and \(maxScrollDelta)")
     }
     guard deltaX != 0 || deltaY != 0 else {

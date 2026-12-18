@@ -198,8 +198,8 @@ impl Work {
             }
             Self::Post(Request::Scroll {
                 delta_x, delta_y, ..
-            }) if delta_x.abs() > MAX_MACHINE_SCROLL_DELTA
-                || delta_y.abs() > MAX_MACHINE_SCROLL_DELTA =>
+            }) if !(-MAX_MACHINE_SCROLL_DELTA..=MAX_MACHINE_SCROLL_DELTA).contains(delta_x)
+                || !(-MAX_MACHINE_SCROLL_DELTA..=MAX_MACHINE_SCROLL_DELTA).contains(delta_y) =>
             {
                 Err("scroll delta must be between -100 and 100")
             }

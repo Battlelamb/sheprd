@@ -59,6 +59,26 @@ fn only_a_borrowers_peek_skips_the_claim() {
     assert!(needs_claim(&lent, &shot));
 }
 
+#[test]
+fn scroll_bounds_reject_i32_min_without_overflow() {
+    for (delta_x, delta_y) in [(i32::MIN, 0), (0, i32::MIN), (101, 0), (0, 0)] {
+        let work = Work::Post(Request::Scroll {
+            x: 10,
+            y: 20,
+            delta_x,
+            delta_y,
+        });
+        assert!(work.check().is_err(), "{delta_x}, {delta_y}");
+    }
+    let valid = Work::Post(Request::Scroll {
+        x: 10,
+        y: 20,
+        delta_x: -100,
+        delta_y: 100,
+    });
+    assert!(valid.check().is_ok());
+}
+
 #[gpui::test]
 async fn wait_settles_on_matching_consecutive_frames(cx: &mut gpui::TestAppContext) {
     let hashes = std::rc::Rc::new(std::cell::RefCell::new(

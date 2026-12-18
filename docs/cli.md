@@ -1266,9 +1266,11 @@ ticked, with how it would install:
 
 - **herdr-core**: the release's pinned build, as the device menu's
   **Install herdr-core** does.
-- **Chats (sheprd-acp)**: the release's static build for a Linux host, or
-  this app's own build for a host like this computer, where chats there
-  look for it first. A development build never builds it from source here.
+- **Chats (sheprd-acp)** also powers the Sheprd terminal backend. Setup
+  offers a compatible helper when the host has only older, chat-only builds.
+  It installs the release's static build on Linux or this app's own build
+  on a matching platform, in a version-specific folder that Sheprd checks
+  first. It leaves existing installations and running sessions alone.
 - **Agents**: with mise when the host has mise (installing Node.js through
   mise when the host has no npm), else with the agent's own installer
   (Claude Code, OpenCode) or `npm install -g`. Claude Code always uses its

@@ -24,13 +24,11 @@ pub enum Error {
     #[error(transparent)]
     Rex(#[from] sheprd_rex::Error),
     /// Remote host has no `sheprd-acp` supporting `multiplex` v3.
-    #[error(
-        "This remote host has no sheprd-acp supporting multiplex v3; install or update sheprd-acp there to use the Sheprd daemon"
-    )]
+    #[error("This host needs sheprd-acp with multiplex v3. Run `sheprd host setup` to install it.")]
     SheprdRemoteUnavailable,
     /// Remote host's `sheprd-acp` greeted with an older multiplex protocol version.
     #[error(
-        "This remote host's sheprd-acp speaks multiplex v{version} (v3 required); update sheprd-acp there to use the Sheprd daemon"
+        "This host has sheprd-acp multiplex v{version} (v3 required). Run `sheprd host setup` to update it."
     )]
     SheprdUnsupportedMultiplex { version: u32 },
     /// The core's executable was replaced while it ran, so it starts no

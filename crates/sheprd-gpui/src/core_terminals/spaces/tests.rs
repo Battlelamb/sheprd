@@ -262,3 +262,46 @@ fn mixed_core_and_sheprd_sync_routes_each_worktree_to_its_owning_daemon() {
     let all = store.shared_view(&scope());
     assert_eq!(all.tabs.len(), 2);
 }
+
+#[test]
+fn first_sheprd_tab_can_start_while_its_workspace_is_being_adopted() {
+    let mut desk = Client::new();
+    let mut daemon = FakeCore::default();
+    let mut sync = CoreSync::new_for(scope(), SpacesKind::Sheprd);
+    let workspace = desk.keep("checkout", "/src/checkout");
+    let pending = HashSet::from([workspace.clone()]);
+    let offer = sync
+        .next_for(&desk.store, desk.now, false, &pending)
+        .unwrap();
+    let answer = daemon.run(offer);
+    assert!(daemon.spaces().workspace(&workspace).is_some());
+
+    // The launch finishes before the first sync reply. The app assigns a
+    // document ID to the tab only when it sends the next job.
+    let tab = desk.open(&workspace, "sheprd-first");
+    let idle = HashSet::new();
+    sync.finish_for(&mut desk.store, answer, desk.now, false, &idle);
+    assert!(desk.store.kept_workspace(&scope(), &workspace).is_some());
+    assert!(desk.store.get(tab).unwrap().space.is_none());
+
+    desk.store.name_shared_tabs(&scope(), || new_id(TAB_PREFIX));
+    desk.now += LOOK_EVERY;
+    let job = sync.next_for(&desk.store, desk.now, false, &idle).unwrap();
+    let answer = daemon.run(job);
+    sync.finish_for(&mut desk.store, answer, desk.now, false, &idle);
+    let spaces = daemon.spaces();
+    let shared = spaces.tab_holding(&id("sheprd-first")).unwrap();
+    assert_eq!(shared.workspace_id, workspace);
+    assert_eq!(
+        desk.store.get(tab).unwrap().space.as_ref(),
+        Some(&shared.id)
+    );
+
+    desk.store.forget_kept(&scope(), &workspace);
+    desk.now += READ_EVERY;
+    let job = sync.next_for(&desk.store, desk.now, false, &idle).unwrap();
+    let answer = daemon.run(job);
+    sync.finish_for(&mut desk.store, answer, desk.now, false, &idle);
+    assert!(daemon.spaces().workspace(&workspace).is_none());
+    assert!(desk.store.kept_workspace(&scope(), &workspace).is_none());
+}

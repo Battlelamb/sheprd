@@ -61,8 +61,8 @@ done
     ));
     script.push_str(&format!(
         // i18n: data
-        "if ( {} ) >/dev/null 2>&1; then printf 'chats\\n'; fi\n",
-        crate::chat::remote_program_script("--version"),
+        "{}\nif [ -n \"$daemon_acp\" ]; then printf 'chats\\n'; fi\n",
+        crate::chat::remote_daemon_probe_script(),
     ));
     for agent in Agent::ALL {
         let program = recipe::program(*agent);

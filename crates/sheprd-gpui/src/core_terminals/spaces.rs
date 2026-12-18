@@ -160,12 +160,18 @@ impl CoreSync {
         }
     }
 
-    fn scope_view(&self, store: &Store, primary: bool, pending_sheprd: &HashSet<String>) -> View {
+    fn scope_view(
+        &self,
+        store: &Store,
+        primary: bool,
+        pending_sheprd: &HashSet<String>,
+        owned: Option<&View>,
+    ) -> View {
         filter_view(
             store.shared_view(&self.scope),
             self.kind,
             primary,
-            self.base.as_ref(),
+            owned,
             pending_sheprd,
         )
     }
@@ -212,7 +218,7 @@ impl CoreSync {
             return None;
         }
         let Some(base) = &self.base else {
-            let view = self.scope_view(store, primary, pending_sheprd);
+            let view = self.scope_view(store, primary, pending_sheprd, None);
             let synced = store
                 .synced_key(&self.synced_key())
                 .cloned()
@@ -227,7 +233,7 @@ impl CoreSync {
         }
         if (self.looked).is_none_or(|looked| now.saturating_duration_since(looked) >= LOOK_EVERY) {
             self.looked = Some(now);
-            let local = self.scope_view(store, primary, pending_sheprd);
+            let local = self.scope_view(store, primary, pending_sheprd, Some(base));
             let edits = diff::edits(base, &local);
             if !edits.is_empty() {
                 if !self.writable {
@@ -393,7 +399,10 @@ impl CoreSync {
                 (self.base.take().unwrap_or_default(), Default::default())
             }
         };
-        let local = self.scope_view(store, primary, pending_sheprd);
+        // A terminal may have started since the offer, clearing its pending
+        // marker before its tab gets a document ID. Keep the offered or
+        // previously synced workspace in this daemon's view across that gap.
+        let local = self.scope_view(store, primary, pending_sheprd, Some(&before));
         // After a refusal `before` is the view the refused edits made, so
         // only what changed here since stays pending.
         let pending = Pending::of(&diff::edits(&before, &local));
@@ -408,7 +417,7 @@ impl CoreSync {
         self.version = answer.version;
         // The document's records the store holds, and those removed here
         // and not written yet, so the next edits are told against it.
-        let holding = self.scope_view(store, primary, pending_sheprd);
+        let holding = self.scope_view(store, primary, pending_sheprd, Some(&document));
         let base = (document.clone()).only(|record| holding.has(record) || pending.removed(record));
         self.incomplete = (document.workspaces.iter())
             .map(|workspace| Record::Workspace(&workspace.id))

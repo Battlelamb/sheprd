@@ -137,6 +137,7 @@ impl Selection {
 
     /// Each selected row's columns, as a terminal selects: to the end of
     /// the first row, whole rows between, and the last row up to the head.
+    #[cfg(test)]
     pub(crate) fn rows(&self, width: u16) -> Vec<(u32, Range<u16>)> {
         let Some(TextRange { start, end }) = self.range().filter(|_| width > 0) else {
             return Vec::new();

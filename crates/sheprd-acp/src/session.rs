@@ -23,6 +23,7 @@ mod keep;
 mod known;
 mod library;
 pub(crate) mod media;
+pub(crate) mod network;
 mod picks;
 mod pictures;
 mod pod;
@@ -370,6 +371,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     thread: thread::Thread,
     transcript: Transcript,
     turn: Option<i64>,
+    recovery: network::Recovery,
     /// The pull requests the running turn created or pushed to.
     turn_pulls: pull_requests::TurnPulls,
     watchdog: watchdog::Watchdog,
@@ -558,6 +560,7 @@ impl<R: FnMut(Update)> Session<R> {
             thread,
             transcript,
             turn: None,
+            recovery: network::Recovery::default(),
             turn_pulls: pull_requests::TurnPulls::default(),
             watchdog: watchdog::Watchdog::default(),
             components: component::Shown::new(),
@@ -689,6 +692,7 @@ impl<R: FnMut(Update)> Session<R> {
             .next_deadline(self.antigravity_quiet_after_reply());
         watchdog
             .into_iter()
+            .chain(self.recovery.deadline())
             .chain(self.idle.deadline())
             .chain(self.sign_in.next_tick())
             .chain(self.auth_poll_deadline())
@@ -703,6 +707,7 @@ impl<R: FnMut(Update)> Session<R> {
     /// watchdog and worktree rail panel sync) as of `now`.
     pub(crate) fn tick(&mut self, now: std::time::Instant) {
         self.release_unused_pod();
+        self.retry_network(now);
         self.poll_pod(now, false);
         self.poll_inbox(now);
         self.poll_auth_runner();
@@ -738,6 +743,7 @@ impl<R: FnMut(Update)> Session<R> {
                     ),
                 );
                 self.emit(notice);
+                self.recovery.clear();
                 // Cancel the stuck turn without dropping any follow-up prompts
                 // the person queued behind it.
                 if let Some(session) = self.acp_session.clone()
@@ -939,6 +945,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// The session cannot continue: say why, and stop taking prompts.
     fn fail(&mut self, message: &str) {
+        self.recovery.clear();
         self.cancel_sign_in();
         let notice = self
             .projector

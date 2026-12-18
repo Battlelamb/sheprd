@@ -1036,6 +1036,29 @@ act on the repository of the directory the client starts `sheprd mcp` in.
 | `ports_list`, `usage`, `system`, `security_list` | `worktree_create`, `fan_out`, `teleport` (dialogs) |
 | `wait` | |
 
+**Virtual machine tools.** With **MCP virtual machine tools** on too
+(`[features] mcp_machines = true`, off by default), a client can also see
+and drive a [virtual machine](#working-inside-a-virtual-mac). Each tool takes
+an optional `name` (default `default`).
+
+| Tool | What it does |
+| --- | --- |
+| `machine_list`, `machine_agent` | Read, as `machine list` and `machine agent` |
+| `machine_screenshot` | A JPEG image the model sees, at most 1280 pixels on its longest edge and small enough for one MCP message, plus `width`, `height`, `screen_width`, `screen_height`, and `click_scale` |
+| `machine_claim`, `machine_release` | Reserve the machine for this client (`wait_seconds` up to 600), or let it go |
+| `machine_click` | Click at `x`, `y` in the pixels of this client's last screenshot of that machine (screen pixels before any), with `button` and `count` |
+| `machine_type`, `machine_key` | Type text (at most 4096 characters), or press a key such as `cmd+q` |
+| `machine_exec` | Run `command` (a list, not a shell line) with `cwd` and `timeout_seconds`, as `machine exec` |
+
+Clicking, typing, keys, and commands need the client's own reservation:
+the app refuses them otherwise, so two clients never drive one screen. A
+reservation belongs to the `sheprd mcp` process (`via.mcp.session`, control
+protocol 37), apart from any pane's, even the one the client runs in. It
+lasts 15 idle minutes and ends when the client disconnects. Like `machine
+screenshot`, a screenshot is refused while someone else holds the machine.
+The app refuses MCP requests for virtual machine work while the switch is
+off.
+
 Requests `sheprd mcp` sends are marked as relayed for the client, by the name
 it gave (control protocol 16). The app refuses them while the switch is off,
 and when one opens a dialog the window says which client asked. Restoring a
@@ -1374,9 +1397,10 @@ request is `{"method", "caller", "op"}`, where `caller` carries the pane,
 workspace, daemon socket, and window, and `op` is tagged with `"op"`. Browser
 requests keep their original flat form (`browser.open`, `browser.reload`,
 `browser.feedback`, `notes.send`). A request `sheprd mcp` relays also carries
-`"via": {"mcp": {"client": NAME}}`, in its `caller` or, for
-`browser.feedback`, beside `pane_id`. `status` reports the protocol version,
-currently 16. Requests and responses are bounded to 256 KiB, a request that
+`"via": {"mcp": {"client": NAME, "session": ID}}`, in its `caller` or, for
+`browser.feedback`, beside `pane_id`; `session` (at most 64 ASCII letters,
+digits, and `-`) owns the virtual machines the client reserves. `status`
+reports the protocol version, currently 37. Requests and responses are bounded to 256 KiB, a request that
 waits says for how long (at most 600 seconds), and the app answers at most a
 few requests at a time.
 

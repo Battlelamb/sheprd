@@ -384,6 +384,8 @@ pub(super) const CORE: &[Entry] = &[
     feature(Feature::CloudSprites),
     #[cfg(feature = "mcp")]
     feature(Feature::Mcp),
+    #[cfg(feature = "mcp")]
+    feature(Feature::McpMachines),
     feature(Feature::MoonframeLayouts),
     feature(Feature::MoonframeTools),
     feature(Feature::MoonframeWindow),

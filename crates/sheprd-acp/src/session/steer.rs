@@ -190,7 +190,11 @@ impl HookSteer {
 impl<R: FnMut(Update)> Session<R> {
     /// Whether the running turn takes a prompt now.
     fn steers_now(&self) -> bool {
-        self.can_steer && self.turn.is_some() && self.ready && !self.carrying()
+        self.can_steer
+            && self.recovery.deadline().is_none()
+            && self.turn.is_some()
+            && self.ready
+            && !self.carrying()
     }
 
     /// Sends a queued or held prompt ahead of the others: into the running
@@ -419,6 +423,7 @@ impl<R: FnMut(Update)> Session<R> {
         if queued.len() != self.transcript.queued.len() {
             self.update_queue(queued);
         }
+        self.recovery.progressed();
         self.show_prompt(
             &outgoing.shown,
             outgoing.files,

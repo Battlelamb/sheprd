@@ -755,3 +755,39 @@ fn failover_requires_both_thread_and_turn_ids() {
         assert_eq!(data["sheprd_codex_limit"], true);
     }
 }
+
+#[test]
+fn network_details_reach_the_session_without_a_premature_error_notice() {
+    let mut bridge = opened();
+    prompt(&mut bridge, 2);
+    let error = json!({"message":"Connection failed", "additionalDetails":"dns error: nodename nor servname provided, or not known"});
+    assert!(
+        notify(
+            &mut bridge,
+            "error",
+            json!({"threadId":THREAD,"error":error,"willRetry":false})
+        )
+        .is_empty()
+    );
+    let end = notify(
+        &mut bridge,
+        "turn/completed",
+        json!({"threadId":THREAD,"turn":{"id":"turn-1","status":"failed","error":error}}),
+    );
+    let failure = response(&end[0], 2).as_ref().unwrap_err();
+    assert_eq!(failure.data.as_ref().unwrap()["sheprd_network"], true);
+}
+
+#[test]
+fn network_disconnect_is_distinct_from_http_refusal() {
+    for kind in [
+        "httpConnectionFailed",
+        "responseStreamConnectionFailed",
+        "responseStreamDisconnected",
+    ] {
+        for status in [None, Some(403), Some(429)] {
+            let error = json!({"message":"request failed","codexErrorInfo":{(kind):{"httpStatusCode":status}}});
+            assert_eq!(network_error(&error), status.is_none());
+        }
+    }
+}

@@ -158,6 +158,7 @@ fn run_cli_updates_refuses_pane_terminal_and_mcp_callers(cx: &mut gpui::TestAppC
             Caller {
                 via: Some(Via::Mcp {
                     client: Some("test-agent".into()),
+                    session: None,
                 }),
                 ..Caller::default()
             },

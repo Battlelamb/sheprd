@@ -15,6 +15,8 @@ fn minimal(tool: &Tool) -> Value {
         let property = &schema["properties"][name];
         let value = if let Some(choices) = property["enum"].as_array() {
             choices[0].clone()
+        } else if property["type"] == "array" {
+            json!(["x"])
         } else if property["type"] == "integer" {
             Value::from(property["minimum"].as_u64().unwrap_or(0).max(1))
         } else {

@@ -550,11 +550,16 @@ impl<R: FnMut(Update)> Session<R> {
             if handed_over {
                 self.keep_entries();
             }
+            // A continuation must never turn guest input into an owner instruction.
+            let recoverable = guest.is_none() && !self.runs_command(&shown);
             (self.report)(Update::Prompt(shown));
             if let Some(pod) = self.pod.as_mut() {
                 pod.recording = guest.is_none();
             }
             self.turn = Some(self.next_request);
+            if recoverable {
+                self.recovery.start(request);
+            }
             self.watchdog.start(std::time::Instant::now());
             self.emit(Change::Turn {
                 turn: Some(Turn {
@@ -657,6 +662,9 @@ impl<R: FnMut(Update)> Session<R> {
         self.inbox.stopping = self.turn.is_some();
         self.resolve_all();
         self.watchdog.clear();
+        if self.cancel_network_wait() {
+            return Ok(());
+        }
         if self.turn.is_some()
             && let Some(session) = self.acp_session.clone()
             && let Err(error) = self

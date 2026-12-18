@@ -45,7 +45,8 @@ fn on_it_lists_every_tool_and_runs_a_call_relayed_in_its_window() {
     assert_eq!(
         crate::control::relay(),
         Some(Via::Mcp {
-            client: Some("Test Client".into())
+            client: Some("Test Client".into()),
+            session: Some(session().into()),
         })
     );
     crate::control::relay_as(None);

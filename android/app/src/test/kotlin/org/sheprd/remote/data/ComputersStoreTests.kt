@@ -1,6 +1,7 @@
 package org.sheprd.remote.data
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
@@ -123,6 +124,71 @@ class ComputersStoreTests {
     }
 
     @Test
+    fun failedBackupWriteDeletesStaleBackupSoForgottenComputerCannotResurrect() {
+        val dir = tempDir()
+        try {
+            val file = File(dir, "computers.json")
+            val backup = File(dir, "computers.json.bak")
+            val forgotten = computer("dev-forgotten", hexChar = 'F').copy(
+                keyKind = Computer.KeyKind.SOFTWARE,
+                keyRef = "software-private-key-material",
+            )
+            val kept = computer("dev-kept", hexChar = '9')
+
+            var failBackup = false
+            val store = ComputersStore(
+                file = file,
+                writeFile = { target, bytes ->
+                    if (failBackup && target == backup) throw IOException("Simulated ENOSPC on backup")
+                    ComputersStore.writeAtomicFile(target, bytes)
+                },
+            )
+            assertTrue(store.save(listOf(forgotten, kept)))
+            assertTrue(backup.isFile)
+
+            // Forgetting while the backup write fails removes the stale backup and still updates primary.
+            failBackup = true
+            store.mutate { current -> current.filterNot { it.device == forgotten.device } to Unit }
+            assertFalse("Stale backup must be deleted when backup update fails", backup.exists())
+            assertEquals(listOf(kept), store.load())
+
+            // Even if primary is later truncated before backup is re-seeded, the forgotten computer never returns.
+            file.writeText("")
+            assertEquals(emptyList<Computer>(), ComputersStore(file).load())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedBackupWriteThatCannotDeleteStaleBackupAbortsPrimaryWrite() {
+        val dir = tempDir()
+        try {
+            val file = File(dir, "computers.json")
+            val backup = File(dir, "computers.json.bak")
+            val original = listOf(computer("dev-1", hexChar = 'A'))
+            assertTrue(ComputersStore(file).save(original))
+
+            // Replace backup path with a non-empty directory so deleting the stale backup fails too.
+            assertTrue(backup.delete())
+            assertTrue(backup.mkdir())
+            File(backup, "blocker").writeText("locked")
+
+            val store = ComputersStore(
+                file = file,
+                writeFile = { target, bytes ->
+                    if (target == backup) throw IOException("Backup path blocked")
+                    ComputersStore.writeAtomicFile(target, bytes)
+                },
+            )
+            assertFalse(store.save(emptyList()))
+            assertEquals(original, ComputersStore(file).load())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun unreadableStoreWithoutBackupIsNeverClobberedByBackgroundMutation() {
         val dir = tempDir()
         try {
@@ -131,7 +197,7 @@ class ComputersStoreTests {
             file.writeText(corrupt)
 
             val warnings = mutableListOf<String>()
-            val store = ComputersStore(file) { msg, _ -> warnings.add(msg) }
+            val store = ComputersStore(file, logWarning = { msg, _ -> warnings.add(msg) })
 
             // Background update (fallback = null) refuses to overwrite the corrupt file with `[]`.
             val result = store.mutate { current ->

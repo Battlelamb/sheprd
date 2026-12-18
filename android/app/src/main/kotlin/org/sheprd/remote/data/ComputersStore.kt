@@ -2,7 +2,6 @@ package org.sheprd.remote.data
 
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -15,13 +14,15 @@ import org.sheprd.model.SheprdJson
 /**
  * Crash-safe, thread-safe persistence for paired computers (`computers.json`).
  *
- * Every write goes through a synced temporary file and atomic rename, followed by a matching
- * backup (`computers.json.bak`), all serialized under one lock so concurrent updates cannot
- * interleave or overwrite the file with an empty list on a transient read error.
+ * Every write updates the synced backup (`computers.json.bak`) before atomically replacing
+ * `computers.json`, all serialized under one lock so concurrent updates cannot interleave,
+ * overwrite the file with an empty list on a transient read error, or leave a stale backup
+ * that could resurrect a forgotten pairing.
  */
 internal class ComputersStore(
     private val file: File,
     private val logWarning: (String, Throwable?) -> Unit = { _, _ -> },
+    private val writeFile: (File, ByteArray) -> Unit = ComputersStore::writeAtomicFile,
 ) {
     private val backupFile = File(file.parentFile, "${file.name}.bak")
     private val lock = Any()
@@ -95,7 +96,7 @@ internal class ComputersStore(
             try {
                 val list = decode(file.readText())
                 if (!backupFile.exists()) {
-                    runCatching { writeAtomic(backupFile, encode(list)) }
+                    runCatching { writeFile(backupFile, encode(list)) }
                         .onFailure { logWarning("Could not seed ${backupFile.name}", it) }
                 }
                 return ReadOutcome.Loaded(list)
@@ -108,7 +109,7 @@ internal class ComputersStore(
             try {
                 val recovered = decode(backupFile.readText())
                 logWarning("Recovered ${file.name} from ${backupFile.name}", primaryError)
-                runCatching { writeAtomic(file, encode(recovered)) }
+                runCatching { writeFile(file, encode(recovered)) }
                     .onFailure { logWarning("Could not repair ${file.name} from backup", it) }
                 return ReadOutcome.Loaded(recovered)
             } catch (e: Exception) {
@@ -125,47 +126,69 @@ internal class ComputersStore(
     private fun decode(text: String): List<Computer> =
         SheprdJson.decodeFromString(ListSerializer(Computer.serializer()), text)
 
+    /**
+     * Updates the backup before replacing the primary file so a crash or I/O error never leaves
+     * an older backup alongside a newer primary. If updating the backup fails, the stale backup
+     * is deleted before writing the primary; if deletion also fails, the write aborts.
+     */
     private fun writeBoth(list: List<Computer>) {
         val bytes = encode(list)
-        writeAtomic(file, bytes)
-        runCatching { writeAtomic(backupFile, bytes) }
-            .onFailure { logWarning("Could not update ${backupFile.name}", it) }
+        try {
+            writeFile(backupFile, bytes)
+        } catch (e: Exception) {
+            logWarning("Could not update ${backupFile.name}; removing stale backup", e)
+            deleteStaleBackupOrThrow(e)
+        }
+        writeFile(file, bytes)
     }
 
-    private fun writeAtomic(target: File, bytes: ByteArray) {
-        val parent = target.parentFile
-        if (parent != null && !parent.exists()) parent.mkdirs()
-        val tmp = File(parent, "${target.name}.tmp")
+    private fun deleteStaleBackupOrThrow(cause: Exception) {
         try {
-            FileOutputStream(tmp).use { out ->
-                out.write(bytes)
-                out.flush()
-                out.fd.sync()
+            if (Files.deleteIfExists(backupFile.toPath())) {
+                backupFile.parentFile?.let(::syncDirectory)
             }
-            try {
-                Files.move(
-                    tmp.toPath(),
-                    target.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(
-                    tmp.toPath(),
-                    target.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            }
-            if (parent != null) syncDirectory(parent)
-        } catch (e: IOException) {
-            tmp.delete()
-            throw e
+        } catch (deleteError: Exception) {
+            cause.addSuppressed(deleteError)
+            throw cause
         }
     }
 
-    private fun syncDirectory(dir: File) {
-        runCatching {
-            FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
+    companion object {
+        internal fun writeAtomicFile(target: File, bytes: ByteArray) {
+            val parent = target.parentFile
+            if (parent != null && !parent.exists()) parent.mkdirs()
+            val tmp = File(parent, "${target.name}.tmp")
+            try {
+                FileOutputStream(tmp).use { out ->
+                    out.write(bytes)
+                    out.flush()
+                    out.fd.sync()
+                }
+                try {
+                    Files.move(
+                        tmp.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(
+                        tmp.toPath(),
+                        target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }
+                if (parent != null) syncDirectory(parent)
+            } catch (e: Exception) {
+                tmp.delete()
+                throw e
+            }
+        }
+
+        private fun syncDirectory(dir: File) {
+            runCatching {
+                FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
+            }
         }
     }
 }

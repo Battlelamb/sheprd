@@ -513,7 +513,7 @@ final class HomeListTests: XCTestCase {
         XCTAssertEqual(statusOnly.status.maxX, layout.status.maxX)
     }
 
-    func testAStoppedAgentsRowHasItsLineRailAndButton() throws {
+    func testReadFailureKeepsItsLineAndButtonWithoutARail() throws {
         let traits = UITraitCollection(preferredContentSizeCategory: .large)
         let style = HomeRowStyle(traits: traits, titleLines: 1, detailLines: 1)
         let layout = { (content: HomeRowContent) in content.layout(style, width: 360, leading: 20, trailing: 20) }
@@ -523,7 +523,7 @@ final class HomeListTests: XCTestCase {
             $0.summary?.status = .failed(message: "agent stopped answering", restarts: true)
         }
         XCTAssertEqual(failed.face.line?.words, "Failed · agent stopped answering")
-        XCTAssertEqual(failed.face.rail, .blocked)
+        XCTAssertNil(failed.face.rail)
         XCTAssertEqual(failed.face.trailing, .time("11m", unread: false))
         let shown = layout(failed)
         XCTAssertGreaterThanOrEqual(shown.status.minY, shown.detail.maxY)
@@ -536,15 +536,16 @@ final class HomeListTests: XCTestCase {
         XCTAssertLessThan(layout(older).height, shown.height)
     }
 
-    func testTheLineCarriesTheTimeAndBackgroundWorkDashesTheRail() throws {
+    func testReadBackgroundWorkKeepsItsStatusWithoutARail() throws {
         let answered = now.addingTimeInterval(-180)
         let finished = try content(lastAnswer: answered) { $0.unread = true }
         XCTAssertEqual(finished.face.line?.text(at: now), "Finished 3m ago")
         XCTAssertEqual(finished.face.trailing, .none)
         XCTAssertTrue(finished.face.unread)
         let background = try content(lastAnswer: answered) { $0.summary?.running = 1 }
-        XCTAssertEqual(background.face.rail, .working)
-        XCTAssertTrue(background.face.dashedRail)
+        XCTAssertNil(background.face.rail)
+        XCTAssertFalse(background.face.dashedRail)
+        XCTAssertEqual(background.face.line?.glyph, .background)
         XCTAssertEqual(background.face.trailing, .time("3m", unread: false))
     }
 
@@ -579,9 +580,11 @@ final class HomeListTests: XCTestCase {
         }
     }
 
-    func testUnreadDotReplacesChevronWithoutTakingTitleSpace() throws {
+    func testUnreadRailKeepsChevronAndTitleSpace() throws {
         let read = try content { $0.unread = false }
         let unread = try content { $0.unread = true }
+        XCTAssertNil(read.face.rail)
+        XCTAssertEqual(unread.face.rail, .done)
         XCTAssertTrue(unread.face.accessibility.contains(String(localized: "Unread")))
         let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .large), titleLines: 2, detailLines: 3)
         let chevron = try XCTUnwrap(style.chevron)
@@ -589,7 +592,7 @@ final class HomeListTests: XCTestCase {
             let before = read.layout(style, width: width, leading: 20, trailing: 20)
             let after = unread.layout(style, width: width, leading: 20, trailing: 20)
             XCTAssertEqual(before.accessory.size, chevron.size)
-            XCTAssertEqual(after.accessory.size, CGSize(width: Tokens.Size.unreadDot, height: Tokens.Size.unreadDot))
+            XCTAssertEqual(after.accessory.size, chevron.size)
             XCTAssertEqual(after.accessory.midX, before.accessory.midX, accuracy: 0.5)
             XCTAssertEqual(after.accessory.midY, after.height / 2, accuracy: 0.5)
             XCTAssertEqual(after.title.width, before.title.width)
@@ -635,6 +638,28 @@ final class HomeListTests: XCTestCase {
         ]}
         """
         return try JSONDecoder().decode(Home.Workspace.self, from: Data(json.utf8))
+    }
+
+    func testRailTracksReadStateWhileTheAgentKeepsWorking() throws {
+        let workspace = try terminalWorkspace()
+        var terminal = try XCTUnwrap(workspace.terminals.first)
+        for unread in [true, false] {
+            let chat = try content {
+                $0.summary?.standing = .working
+                $0.unread = unread
+            }
+            XCTAssertEqual(chat.face.line?.glyph, .working)
+            XCTAssertEqual(chat.face.rail, unread ? .working : nil)
+
+            terminal.agent?.unread = unread
+            let row = HomeRow.agent(TerminalItem(computer: DemoData.studio, workspace: workspace, terminal: terminal))
+            let face = HomeRowContent.make(row, grouped: false, showsComputer: true, pullRequest: nil, now: now).face
+            XCTAssertEqual(face.rail, unread ? .working : nil)
+            XCTAssertEqual(face.trailing, .status(.working))
+            XCTAssertEqual(face.accessibility.contains(String(localized: "Unread")), unread)
+        }
+        XCTAssertEqual(Home.AgentStatus.unknown.unreadRail(unread: true), .done)
+        XCTAssertEqual(Home.AgentStatus.blocked.unreadRail(unread: true), .blocked)
     }
 
     func testTerminalPreviewKeepsCustomTabNameWhenWorkspaceHidden() throws {

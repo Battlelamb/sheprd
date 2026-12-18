@@ -144,6 +144,17 @@ impl Peers {
         self.shared().parent
     }
 
+    /// The members that currently keep an open inbound `follow` stream directly
+    /// to this computer.
+    pub(crate) fn follower_ids(&self) -> Vec<MemberId> {
+        self.shared()
+            .streams
+            .iter()
+            .filter(|(_, stream)| !stream.outbound)
+            .map(|(member, _)| *member)
+            .collect()
+    }
+
     /// Records the relay endpoint URL that carried a verified tunnel with `member`.
     pub(crate) fn record_relay(&self, member: MemberId, relay: String) {
         if !relay.is_empty() {

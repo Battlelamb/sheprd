@@ -93,16 +93,13 @@ pub(crate) enum FleetRole {
         tunneled: bool,
         anchor: bool,
         follow_parent: bool,
+        follows_me: bool,
     },
     SharedSheprd,
     SharedAgent,
 }
 
 impl FleetRole {
-    pub(crate) fn is_member(&self) -> bool {
-        matches!(self, Self::Member { .. })
-    }
-
     pub(crate) fn in_fleet(&self) -> bool {
         !matches!(self, Self::None)
     }
@@ -180,6 +177,7 @@ impl NetworkSnapshot {
     pub(crate) fn build(
         devices: &[Device],
         fleet: Option<&FleetView>,
+        proven_hosts: &BTreeMap<String, String>,
         health: &Health,
         remote_devices: Option<&[RemoteDevice]>,
         config_relays: &[Relay],
@@ -195,8 +193,14 @@ impl NetworkSnapshot {
             .collect();
         let all_relay_ids: Vec<String> = relay_map.keys().cloned().collect();
 
-        let (mut hosts, matched_fleet_hosts) =
-            collect_endpoint_hosts(devices, fleet, &listening_ids, &all_relay_ids, &relay_map);
+        let (mut hosts, matched_fleet_hosts) = collect_endpoint_hosts(
+            devices,
+            fleet,
+            proven_hosts,
+            &listening_ids,
+            &all_relay_ids,
+            &relay_map,
+        );
         if let Some(view) = fleet {
             append_unmatched_fleet_hosts(
                 &mut hosts,
@@ -207,7 +211,7 @@ impl NetworkSnapshot {
             );
         }
 
-        let phones = collect_phones(remote_devices, fleet);
+        let mut phones = collect_phones(remote_devices, fleet);
 
         // Apply search query to hosts, phones, and relays so the header search
         // narrows the Network tab consistently with the table view.
@@ -226,6 +230,15 @@ impl NetworkSnapshot {
                         || relay_labels
                             .iter()
                             .any(|label| label.to_lowercase().contains(word))
+                })
+            });
+            phones.retain(|phone| {
+                words.iter().all(|word| {
+                    phone.name.to_lowercase().contains(word)
+                        || phone
+                            .via
+                            .as_deref()
+                            .is_some_and(|via| via.to_lowercase().contains(word))
                 })
             });
             let kept_relays: HashSet<&str> = hosts
@@ -260,14 +273,14 @@ impl NetworkSnapshot {
         let listening_relays = relays.iter().filter(|r| r.state.is_listening()).count();
         let this_device = devices.iter().find(|device| device.route == Route::This);
         let this_label = this_device
-            .map(|device| device.label.clone())
+            .map(|device| safe_name(&device.label))
             .or_else(|| match health {
                 Health::Running(status) if !status.computer.is_empty() => {
-                    Some(status.computer.clone())
+                    Some(safe_name(&status.computer))
                 }
                 _ => None,
             })
-            .unwrap_or(fallback_this_label);
+            .unwrap_or_else(|| safe_name(&fallback_this_label));
 
         let local_fleet = match fleet {
             Some(view) => {
@@ -402,12 +415,15 @@ impl NetworkSnapshot {
                 .active_relay
                 .as_deref()
                 .filter(|id| visible_relays.contains(id));
-            let mut assigned_primary = host.direct && active_relay.is_none();
+            // A direct host keeps its direct edge as primary; any relay links
+            // (fleet sync or fallback) render as secondary standby edges so a
+            // direct SSH host is never misrepresented as relay-only.
+            let mut assigned_primary = host.direct;
             for relay_id in &host.relays {
                 if !visible_relays.contains(relay_id.as_str()) {
                     continue;
                 }
-                let is_active = active_relay == Some(relay_id.as_str());
+                let is_active = !host.direct && active_relay == Some(relay_id.as_str());
                 let is_listening = self
                     .relays
                     .iter()
@@ -420,14 +436,18 @@ impl NetworkSnapshot {
                         Link::Offline => EdgeKind::Offline,
                         Link::Disabled => EdgeKind::Standby,
                     }
-                } else if active_relay.is_none() && !assigned_primary && is_listening {
+                } else if !host.direct
+                    && active_relay.is_none()
+                    && !assigned_primary
+                    && is_listening
+                {
                     assigned_primary = true;
                     match host.link {
                         Link::Online | Link::Connecting => EdgeKind::RelayTunnel,
                         Link::Offline => EdgeKind::Offline,
                         Link::Disabled => EdgeKind::Standby,
                     }
-                } else if active_relay.is_none() && !assigned_primary && !host.direct {
+                } else if !host.direct && active_relay.is_none() && !assigned_primary {
                     assigned_primary = true;
                     match host.link {
                         Link::Offline => EdgeKind::Offline,
@@ -460,54 +480,23 @@ impl NetworkSnapshot {
             }
         }
 
-        // Fleet sync links: prefer exact Fleet v2 follow-tree edges when the
-        // daemon reports `follow_parent` or `anchor`, else link peer members.
+        // Fleet sync links: draw only exact follow relationships reported by
+        // the daemon (`follow_parent` upward and `followers` directly below).
         if show_fleet {
-            let follow_parent = self.hosts.iter().find(|host| {
-                matches!(
+            for host in &self.hosts {
+                if matches!(
                     host.fleet,
                     FleetRole::Member {
                         follow_parent: true,
                         ..
+                    } | FleetRole::Member {
+                        follows_me: true,
+                        ..
                     }
-                )
-            });
-            if let Some(parent) = follow_parent {
-                edges.push(Edge {
-                    from: NodeKey::This,
-                    to: NodeKey::Host(parent.id.clone()),
-                    kind: EdgeKind::FleetLink,
-                });
-            } else if self.this.is_anchor {
-                for host in self
-                    .hosts
-                    .iter()
-                    .filter(|host| matches!(host.fleet, FleetRole::Member { online: true, .. }))
-                {
+                ) {
                     edges.push(Edge {
                         from: NodeKey::This,
                         to: NodeKey::Host(host.id.clone()),
-                        kind: EdgeKind::FleetLink,
-                    });
-                }
-            } else {
-                let fleet_hosts: Vec<&HostNode> = self
-                    .hosts
-                    .iter()
-                    .filter(|host| host.fleet.is_member())
-                    .collect();
-                if fleet_hosts.len() >= 2 {
-                    for pair in fleet_hosts.windows(2) {
-                        edges.push(Edge {
-                            from: NodeKey::Host(pair[0].id.clone()),
-                            to: NodeKey::Host(pair[1].id.clone()),
-                            kind: EdgeKind::FleetLink,
-                        });
-                    }
-                } else if let Some(only) = fleet_hosts.first() {
-                    edges.push(Edge {
-                        from: NodeKey::This,
-                        to: NodeKey::Host(only.id.clone()),
                         kind: EdgeKind::FleetLink,
                     });
                 }
@@ -515,6 +504,23 @@ impl NetworkSnapshot {
         }
 
         edges
+    }
+
+    /// Whether the daemon reported any known direct follow relationship
+    /// (`follow_parent` or immediate `followers`) among visible hosts.
+    pub(crate) fn has_fleet_links(&self) -> bool {
+        self.hosts.iter().any(|host| {
+            matches!(
+                host.fleet,
+                FleetRole::Member {
+                    follow_parent: true,
+                    ..
+                } | FleetRole::Member {
+                    follows_me: true,
+                    ..
+                }
+            )
+        })
     }
 
     /// Returns the set of nodes connected to `selected` (including transitive
@@ -581,8 +587,8 @@ fn collect_relays(
             canonical.clone(),
             RelayNode {
                 id: canonical,
-                label,
-                endpoint: relay.endpoint.clone(),
+                label: safe_name(&label),
+                endpoint: safe_addr(&relay.endpoint),
                 state,
                 private,
                 host_ids: Vec::new(),
@@ -608,8 +614,8 @@ fn collect_relays(
                     .unwrap_or_else(|| short_relay_host(&canonical));
                 RelayNode {
                     id: canonical,
-                    label,
-                    endpoint: endpoint.clone(),
+                    label: safe_name(&label),
+                    endpoint: safe_addr(endpoint),
                     state,
                     private: status.token,
                     host_ids: Vec::new(),
@@ -631,8 +637,8 @@ fn collect_relays(
             let canonical = canonical_relay(endpoint);
             map.entry(canonical.clone()).or_insert_with(|| RelayNode {
                 id: canonical.clone(),
-                label: short_relay_host(&canonical),
-                endpoint: endpoint.clone(),
+                label: safe_name(&short_relay_host(&canonical)),
+                endpoint: safe_addr(endpoint),
                 state: RelayStanding::Off,
                 private: false,
                 host_ids: Vec::new(),
@@ -646,6 +652,7 @@ fn collect_relays(
 fn collect_endpoint_hosts(
     devices: &[Device],
     fleet: Option<&FleetView>,
+    proven_hosts: &BTreeMap<String, String>,
     listening_ids: &[String],
     all_relay_ids: &[String],
     relay_map: &BTreeMap<String, RelayNode>,
@@ -654,7 +661,8 @@ fn collect_endpoint_hosts(
     let mut matched_fleet_hosts = HashSet::new();
 
     for device in devices.iter().filter(|device| device.route != Route::This) {
-        let matched = fleet.and_then(|view| match_fleet_host(device, view, &matched_fleet_hosts));
+        let matched = fleet
+            .and_then(|view| match_fleet_host(device, view, proven_hosts, &matched_fleet_hosts));
         let (fleet_role, mut relays, active_relay, grants, held, flagged) = match (fleet, matched) {
             (Some(view), Some(host)) => {
                 matched_fleet_hosts.insert(host.id.clone());
@@ -698,8 +706,8 @@ fn collect_endpoint_hosts(
         hosts.push(HostNode {
             id: device.id.clone(),
             endpoint_id: Some(device.id.clone()),
-            label: device.label.clone(),
-            address: device.address.clone(),
+            label: safe_name(&device.label),
+            address: safe_addr(&device.address),
             route: device.route,
             link: device.link,
             fleet: fleet_role,
@@ -760,11 +768,12 @@ fn append_unmatched_fleet_hosts(
         if relays.is_empty() && !all_relay_ids.is_empty() {
             relays = all_relay_ids.to_vec();
         }
+        let raw_addr = host.target.as_deref().unwrap_or(&host.user);
         hosts.push(HostNode {
             id: format!("fleet-{}", short_id(&host.id)),
             endpoint_id: None,
-            label: host.name.clone(),
-            address: host.target.clone().unwrap_or_else(|| host.user.clone()),
+            label: safe_name(&host.name),
+            address: safe_addr(raw_addr),
             route: Route::Relay,
             link,
             fleet: role,
@@ -785,41 +794,36 @@ fn collect_phones(
     fleet: Option<&FleetView>,
 ) -> Vec<PhoneNode> {
     let mut phones = Vec::new();
-    let mut seen_names: HashSet<String> = HashSet::new();
 
+    // Keep paired remote devices and fleet phone members distinct rather than
+    // guessing equivalence by display name, which can collide or be spoofed.
     if let Some(devices) = remote_devices {
         for device in devices {
-            let in_fleet = fleet.is_some_and(|view| {
-                view.members
-                    .iter()
-                    .any(|member| member.kind == Kind::Phone && member.name == device.name)
-            });
-            seen_names.insert(device.name.to_lowercase());
             phones.push(PhoneNode {
                 id: device.id.0.clone(),
-                name: device.name.clone(),
+                name: safe_name(&device.name),
                 connected: device.connected,
-                in_fleet,
-                via: device.via.clone(),
+                in_fleet: false,
+                via: device.via.as_deref().map(safe_name),
             });
         }
     }
 
     if let Some(view) = fleet {
         for member in &view.members {
-            if member.kind != Kind::Phone || seen_names.contains(&member.name.to_lowercase()) {
+            if member.kind != Kind::Phone {
                 continue;
             }
             phones.push(PhoneNode {
                 id: format!("fleet-phone-{}", short_id(&member.id)),
-                name: member.name.clone(),
+                name: safe_name(&member.name),
                 connected: view.online.iter().any(|id| id == &member.id),
                 in_fleet: true,
                 via: member.admitted_by.as_ref().and_then(|admitter| {
                     view.members
                         .iter()
                         .find(|m| m.id == *admitter)
-                        .map(|m| m.name.clone())
+                        .map(|m| safe_name(&m.name))
                 }),
             });
         }
@@ -831,31 +835,34 @@ fn collect_phones(
 fn match_fleet_host<'a>(
     device: &Device,
     view: &'a FleetView,
+    proven_hosts: &BTreeMap<String, String>,
     already_matched: &HashSet<String>,
 ) -> Option<&'a HostView> {
-    // 1. Exact saved fleet device ID match.
+    // 1. Cryptographically proven host ID from sync or SSH host-key matching.
+    if let Some(host_id) = proven_hosts.get(&device.id)
+        && !already_matched.contains(host_id)
+        && let Some(host) = view.hosts.iter().find(|host| host.id == *host_id)
+    {
+        return Some(host);
+    }
+    // 2. Exact saved fleet device ID match.
     if let Some(host) = view.hosts.iter().find(|host| {
         !already_matched.contains(&host.id)
             && crate::fleet::saved::device_id(&host.id).as_deref() == Some(device.id.as_str())
     }) {
         return Some(host);
     }
-    // 2. Relay target embedded in the device's address line.
-    if let Some(host) = view.hosts.iter().find(|host| {
-        !already_matched.contains(&host.id)
-            && host
-                .target
-                .as_deref()
-                .is_some_and(|target| device.address.contains(target))
-    }) {
-        return Some(host);
+    // 3. Cryptographic relay route target (`USER@r-<route>.sheprd.invalid`).
+    if device.route == Route::Relay {
+        return view.hosts.iter().find(|host| {
+            !already_matched.contains(&host.id)
+                && host
+                    .target
+                    .as_deref()
+                    .is_some_and(|target| device.address.contains(target))
+        });
     }
-    // 3. Name match (ignoring this computer's own member host record).
-    view.hosts.iter().find(|host| {
-        !already_matched.contains(&host.id)
-            && !(host.kind == HostKind::Member && host.added_by == view.me)
-            && host.name.eq_ignore_ascii_case(&device.label)
-    })
+    None
 }
 
 fn host_fleet_role(view: &FleetView, host: &HostView) -> FleetRole {
@@ -865,10 +872,19 @@ fn host_fleet_role(view: &FleetView, host: &HostView) -> FleetRole {
             tunneled: view.tunneled.iter().any(|id| id == &host.id),
             anchor: view.anchor.as_deref() == Some(host.added_by.as_str()),
             follow_parent: view.follow_parent.as_deref() == Some(host.added_by.as_str()),
+            follows_me: view.followers.iter().any(|id| id == &host.added_by),
         },
         HostKind::Sheprd => FleetRole::SharedSheprd,
         HostKind::Agent => FleetRole::SharedAgent,
     }
+}
+
+fn safe_name(text: &str) -> String {
+    crate::notifications::safe_text(text, 64)
+}
+
+fn safe_addr(text: &str) -> String {
+    crate::notifications::safe_text(text, 200)
 }
 
 pub(crate) fn canonical_relay(endpoint: &str) -> String {
@@ -890,7 +906,7 @@ pub(crate) fn short_relay_host(endpoint: &str) -> String {
 }
 
 fn short_id(id: &str) -> String {
-    id.chars().take(6).collect()
+    safe_name(&id.chars().take(6).collect::<String>())
 }
 
 fn relay_sort_rank(state: &RelayStanding) -> u8 {

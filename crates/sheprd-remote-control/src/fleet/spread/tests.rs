@@ -262,6 +262,7 @@ fn peers_tracks_anchor_parent_and_active_relays() {
     let peers = Peers::default();
     let anchor = member(1);
     let parent = member(2);
+    let child = member(4);
     let stale = member(3);
     {
         let mut shared = peers.shared();
@@ -272,6 +273,13 @@ fn peers_tracks_anchor_parent_and_active_relays() {
             follow::Stream {
                 id: 1,
                 outbound: true,
+            },
+        );
+        shared.streams.insert(
+            child,
+            follow::Stream {
+                id: 2,
+                outbound: false,
             },
         );
         shared.active_relays.insert(
@@ -287,6 +295,7 @@ fn peers_tracks_anchor_parent_and_active_relays() {
 
     assert_eq!(peers.anchor(), Some(anchor));
     assert_eq!(peers.parent(), Some(parent));
+    assert_eq!(peers.follower_ids(), vec![child]);
     let active = peers.active_relays(Duration::from_secs(60));
     assert_eq!(
         active.get(&parent).map(String::as_str),

@@ -77,7 +77,8 @@ impl SheprdWindow {
             NodeKey::Host(id) => {
                 let host = snapshot.hosts.iter().find(|h| h.id == *id)?;
                 let via = host_route_summary(host, snapshot);
-                let detail = if host.address.is_empty() {
+                let sync_note = direct_fleet_sync_note(host, snapshot);
+                let mut detail = if host.address.is_empty() {
                     via
                 } else {
                     fl!(
@@ -86,6 +87,9 @@ impl SheprdWindow {
                         second = host.address.clone()
                     )
                 };
+                if let Some(note) = sync_note {
+                    detail = fl!("devices-overview-net-join", first = detail, second = note);
+                }
                 let mut btns = Vec::new();
                 if let Some(endpoint_id) = host.endpoint_id.clone() {
                     btns.push(self.network_insp_button(
@@ -291,6 +295,9 @@ pub(super) fn host_node_subtitle(host: &HostNode) -> String {
                 follow_parent: true,
                 ..
             } => fl!("devices-overview-net-fleet-following"),
+            FleetRole::Member {
+                follows_me: true, ..
+            } => fl!("devices-overview-net-fleet-follower"),
             FleetRole::Member { tunneled: true, .. } => fl!("devices-overview-net-fleet-tunneled"),
             FleetRole::Member { .. } => fl!("devices-overview-net-fleet-member"),
             FleetRole::SharedAgent => fl!("devices-overview-net-relay-agent"),
@@ -302,15 +309,24 @@ pub(super) fn host_node_subtitle(host: &HostNode) -> String {
     }
 }
 
-pub(super) fn host_route_summary(host: &HostNode, snapshot: &NetworkSnapshot) -> String {
-    if let Some(active_id) = &host.active_relay
-        && let Some(relay) = snapshot.relays.iter().find(|r| r.id == *active_id)
-    {
-        return fl!(
-            "devices-overview-net-route-via",
-            relay = relay.label.clone()
-        );
+/// Optional label describing a direct host's separate fleet-log sync relay, so
+/// the direct SSH route stays distinct from its background fleet sync tunnel.
+pub(super) fn direct_fleet_sync_note(
+    host: &HostNode,
+    snapshot: &NetworkSnapshot,
+) -> Option<String> {
+    if !host.direct {
+        return None;
     }
+    let active_id = host.active_relay.as_deref()?;
+    let relay = snapshot.relays.iter().find(|r| r.id == active_id)?;
+    Some(fl!(
+        "devices-overview-net-fleet-synced-via",
+        relay = relay.label.clone()
+    ))
+}
+
+pub(super) fn host_route_summary(host: &HostNode, snapshot: &NetworkSnapshot) -> String {
     if host.direct {
         return match host.route {
             crate::devices_overview::Route::Local | crate::devices_overview::Route::This => {
@@ -323,6 +339,14 @@ pub(super) fn host_route_summary(host: &HostNode, snapshot: &NetworkSnapshot) ->
                 fl!("devices-overview-net-route-direct")
             }
         };
+    }
+    if let Some(active_id) = &host.active_relay
+        && let Some(relay) = snapshot.relays.iter().find(|r| r.id == *active_id)
+    {
+        return fl!(
+            "devices-overview-net-route-via",
+            relay = relay.label.clone()
+        );
     }
     if let Some(relay) = host
         .relays

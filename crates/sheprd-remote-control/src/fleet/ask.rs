@@ -319,6 +319,7 @@ pub(crate) fn view(fleet: &Fleet) -> Option<View> {
     let online = fleet.peers.online(fleet.me());
     let anchor = fleet.peers.anchor();
     let follow_parent = fleet.peers.parent();
+    let followers = fleet.peers.follower_ids();
     let active_relays = fleet.peers.active_relays(2 * super::spread::REFRESH);
     inner.log.as_ref().map(|log| {
         let host_id = |member: &super::MemberId| {
@@ -352,6 +353,11 @@ pub(crate) fn view(fleet: &Fleet) -> Option<View> {
             follow_parent: follow_parent
                 .filter(|member| log.state().members.contains_key(member))
                 .map(|member| member.to_string()),
+            followers: followers
+                .iter()
+                .filter(|member| log.state().members.contains_key(member))
+                .map(ToString::to_string)
+                .collect(),
             active_relays: active_relays
                 .iter()
                 .filter_map(|(member, relay)| Some((host_id(member)?.to_string(), relay.clone())))

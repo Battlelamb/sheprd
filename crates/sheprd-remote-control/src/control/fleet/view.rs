@@ -53,6 +53,10 @@ pub struct View {
     /// sync tree (`fleet::spread`), when it is not the root anchor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_parent: Option<String>,
+    /// The member ids (hex) that currently keep an open inbound `follow`
+    /// stream directly to this computer (`fleet::spread`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub followers: Vec<String>,
     /// The relay endpoint URL last used by an active or recent tunnel with
     /// each fleet host, keyed by host id (hex). Absent on older daemons.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -153,6 +157,7 @@ impl View {
             online: Vec::new(),
             anchor: None,
             follow_parent: None,
+            followers: Vec::new(),
             active_relays: std::collections::BTreeMap::new(),
         }
     }

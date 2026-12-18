@@ -42,6 +42,7 @@ fn member_view() -> View {
         online: Vec::new(),
         anchor: None,
         follow_parent: None,
+        followers: Vec::new(),
         active_relays: Default::default(),
         heads: Vec::new(),
         locators: Vec::new(),

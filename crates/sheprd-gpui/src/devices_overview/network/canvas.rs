@@ -552,7 +552,7 @@ fn canvas_toolbar(
             .child(label)
     };
     let has_standby = snapshot.relays.iter().any(|r| r.state.is_standby());
-    let has_fleet = snapshot.hosts.iter().any(|h| h.fleet.is_member());
+    let has_fleet = snapshot.has_fleet_links();
     let chip = |key: &'static str, label: String, on: bool, toggle_fleet: bool| {
         div()
             .id(SharedString::from(slot.selector(key)))

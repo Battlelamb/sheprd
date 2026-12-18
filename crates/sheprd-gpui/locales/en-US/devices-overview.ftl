@@ -119,7 +119,9 @@ devices-overview-net-badge-public = Public
 devices-overview-net-status-online = Online
 devices-overview-net-fleet-member = Fleet member
 devices-overview-net-fleet-following = Fleet · following
+devices-overview-net-fleet-follower = Fleet · follows this computer
 devices-overview-net-fleet-tunneled = Fleet · synced via tunnel
+devices-overview-net-fleet-synced-via = Fleet · synced via { $relay }
 devices-overview-net-relay-agent = sheprd-relay-agent
 devices-overview-net-grants = { $count ->
     [one] 1 computer granted

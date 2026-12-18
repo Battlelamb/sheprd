@@ -5,7 +5,9 @@
 use super::{
     FleetRole, HostNode, NetworkSnapshot, NodeKey, Palette, PhoneNode, RelayNode, State,
     host_color,
-    inspector::{host_role_badge, host_route_summary, relay_standing_short},
+    inspector::{
+        direct_fleet_sync_note, host_role_badge, host_route_summary, relay_standing_short,
+    },
     pill_badge, relay_color, status_dot,
 };
 use crate::{
@@ -124,7 +126,7 @@ impl SheprdWindow {
             Link::Disabled => fl!("devices-overview-disabled"),
         };
         let (dot_color, hollow) = host_color(host.link, palette, theme);
-        let description = host_row_description(host);
+        let description = host_row_description(host, snapshot);
         let sel = slot.selector(&format!("devices-net-row-host-{}", host.id));
 
         div()
@@ -603,28 +605,37 @@ fn route_pill(theme: &crate::config::Theme, text: String, size: Pixels) -> Div {
         .child(text)
 }
 
-fn host_row_description(host: &HostNode) -> String {
+fn host_row_description(host: &HostNode, snapshot: &NetworkSnapshot) -> String {
     let mut parts = Vec::new();
     if !host.address.is_empty() {
         parts.push(host.address.clone());
     }
-    match host.fleet {
-        FleetRole::Member {
-            follow_parent: true,
-            ..
-        } => {
-            parts.push(fl!("devices-overview-net-fleet-following"));
+    if let Some(sync_note) = direct_fleet_sync_note(host, snapshot) {
+        parts.push(sync_note);
+    } else {
+        match host.fleet {
+            FleetRole::Member {
+                follow_parent: true,
+                ..
+            } => {
+                parts.push(fl!("devices-overview-net-fleet-following"));
+            }
+            FleetRole::Member {
+                follows_me: true, ..
+            } => {
+                parts.push(fl!("devices-overview-net-fleet-follower"));
+            }
+            FleetRole::Member { tunneled: true, .. } => {
+                parts.push(fl!("devices-overview-net-fleet-tunneled"));
+            }
+            FleetRole::Member { .. } => {
+                parts.push(fl!("devices-overview-net-fleet-member"));
+            }
+            FleetRole::SharedSheprd | FleetRole::SharedAgent => {
+                parts.push(fl!("devices-overview-net-grants", count = host.grants));
+            }
+            FleetRole::None => {}
         }
-        FleetRole::Member { tunneled: true, .. } => {
-            parts.push(fl!("devices-overview-net-fleet-tunneled"));
-        }
-        FleetRole::Member { .. } => {
-            parts.push(fl!("devices-overview-net-fleet-member"));
-        }
-        FleetRole::SharedSheprd | FleetRole::SharedAgent => {
-            parts.push(fl!("devices-overview-net-grants", count = host.grants));
-        }
-        FleetRole::None => {}
     }
     if host.link == Link::Online && host.agents_total > 0 {
         parts.push(fl!(

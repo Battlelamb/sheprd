@@ -1,7 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use crate::config::remote::Relay;
+use crate::{
+    config::remote::Relay,
+    devices_overview::network::inspector::{direct_fleet_sync_note, host_route_summary},
+};
 use sheprd_client::protocol::AgentStatus;
 use sheprd_remote_control::control::{
     DeviceId, RelayStatus, Status,
@@ -13,6 +16,12 @@ fn device(id: &str, label: &str, route: Route, link: Link) -> Device {
     let mut dev = Device::for_test(label, link, &[AgentStatus::Working, AgentStatus::Idle]);
     dev.id = id.into();
     dev.route = route;
+    dev
+}
+
+fn relay_device(id: &str, label: &str, target: &str, link: Link) -> Device {
+    let mut dev = device(id, label, Route::Relay, link);
+    dev.address = format!("ssh {target}");
     dev
 }
 
@@ -140,18 +149,25 @@ fn sample_fleet() -> FleetView {
         online: vec!["me0001".into(), "m_build".into(), "m_studio".into()],
         anchor: None,
         follow_parent: None,
+        followers: Vec::new(),
         active_relays: BTreeMap::new(),
     }
 }
 
 #[test]
-fn builds_relays_hosts_phones_and_typed_edges() {
+fn builds_relays_hosts_phones_and_exact_follow_edges() {
     let devices = vec![
         device("local", "This Mac", Route::This, Link::Online),
         device("ssh:build", "Build Mac", Route::Ssh, Link::Online),
-        device("relay:studio", "Studio Linux", Route::Relay, Link::Online),
+        relay_device(
+            "relay:studio",
+            "Studio Linux",
+            "penso@r-studio.sheprd.invalid",
+            Link::Online,
+        ),
         device("ssh:staging", "staging-vm", Route::Ssh, Link::Connecting),
     ];
+    let proven = BTreeMap::from([("ssh:build".into(), "h_build".into())]);
     let mut relays = BTreeMap::new();
     relays.insert(
         "https://us-west.sheprd.org".into(),
@@ -175,7 +191,7 @@ fn builds_relays_hosts_phones_and_typed_edges() {
     ];
     let phone = RemoteDevice {
         id: DeviceId("p1".into()),
-        name: "iPhone 16 Pro".into(),
+        name: "Work iPhone".into(),
         created_ms: 0,
         last_seen_ms: None,
         push: true,
@@ -184,10 +200,15 @@ fn builds_relays_hosts_phones_and_typed_edges() {
         via: None,
         hosts: Vec::new(),
     };
-    let fleet = sample_fleet();
+    let mut fleet = sample_fleet();
+    fleet.anchor = Some("me0001".into());
+    // Only Build Mac is a direct follower; Studio Linux is a grandchild (online
+    // but NOT in `followers`), so no direct FleetLink may be drawn to Studio.
+    fleet.followers = vec!["m_build".into()];
     let snap = NetworkSnapshot::build(
         &devices,
         Some(&fleet),
+        &proven,
         &running_status(relays),
         Some(&[phone]),
         &config_relays,
@@ -197,6 +218,7 @@ fn builds_relays_hosts_phones_and_typed_edges() {
     );
 
     assert_eq!(snap.this.label, "This Mac");
+    assert!(snap.this.is_anchor);
     assert_eq!(
         snap.this.fleet,
         LocalFleetRole::Member {
@@ -207,11 +229,10 @@ fn builds_relays_hosts_phones_and_typed_edges() {
     assert_eq!(snap.this.listening_relays, 2);
     // 3 endpoint hosts + 1 unmatched fleet shared host (gpu-box-01).
     assert_eq!(snap.hosts.len(), 4);
-    assert_eq!(snap.phones.len(), 1);
-    assert!(snap.phones[0].in_fleet);
+    // Paired phone + fleet phone remain distinct.
+    assert_eq!(snap.phones.len(), 2);
     assert_eq!(snap.online_peer_count(), 3);
 
-    // Check edges with fleet links + standby relays enabled.
     let edges = snap.edges(true, true);
     assert!(edges.iter().any(|e| {
         e.from == NodeKey::This
@@ -223,10 +244,14 @@ fn builds_relays_hosts_phones_and_typed_edges() {
             && e.to == NodeKey::Host("relay:studio".into())
             && e.kind == EdgeKind::RelayTunnel
     }));
+    // Direct follower gets FleetLink; grandchild does NOT.
     assert!(edges.iter().any(|e| {
-        e.from == NodeKey::Host("ssh:build".into())
-            && e.to == NodeKey::Host("relay:studio".into())
+        e.from == NodeKey::This
+            && e.to == NodeKey::Host("ssh:build".into())
             && e.kind == EdgeKind::FleetLink
+    }));
+    assert!(!edges.iter().any(|e| {
+        e.to == NodeKey::Host("relay:studio".into()) && e.kind == EdgeKind::FleetLink
     }));
     // Hiding fleet links removes FleetLink edges.
     assert!(
@@ -260,6 +285,7 @@ fn selecting_a_relayed_host_highlights_its_relay_and_this_computer() {
     let snap = NetworkSnapshot::build(
         &devices,
         None,
+        &BTreeMap::new(),
         &running_status(relays),
         None,
         &[Relay::from("https://us-west.sheprd.org")],
@@ -276,7 +302,7 @@ fn selecting_a_relayed_host_highlights_its_relay_and_this_computer() {
 }
 
 #[test]
-fn search_query_filters_hosts_and_keeps_their_relays() {
+fn search_query_filters_hosts_relays_and_phones() {
     let devices = vec![
         device("local", "This Mac", Route::This, Link::Online),
         device("ssh:build", "Build Mac", Route::Ssh, Link::Online),
@@ -287,11 +313,23 @@ fn search_query_filters_hosts_and_keeps_their_relays() {
         "https://us-west.sheprd.org".into(),
         RelayStatus::from(RelayState::Listening { rtt_ms: Some(18) }),
     );
+    let phone = RemoteDevice {
+        id: DeviceId("p1".into()),
+        name: "iPhone 16 Pro".into(),
+        created_ms: 0,
+        last_seen_ms: None,
+        push: true,
+        connected: true,
+        share_github: true,
+        via: None,
+        hosts: Vec::new(),
+    };
     let snap = NetworkSnapshot::build(
         &devices,
         None,
-        &running_status(relays),
-        None,
+        &BTreeMap::new(),
+        &running_status(relays.clone()),
+        Some(&[phone.clone()]),
         &[Relay::from("https://us-west.sheprd.org")],
         0,
         "studio",
@@ -301,15 +339,38 @@ fn search_query_filters_hosts_and_keeps_their_relays() {
     assert_eq!(snap.hosts.len(), 1);
     assert_eq!(snap.hosts[0].label, "Studio Linux");
     assert_eq!(snap.relays.len(), 1);
+    assert!(snap.phones.is_empty());
+    assert_eq!(snap.online_peer_count(), 1);
+
+    let phone_snap = NetworkSnapshot::build(
+        &devices,
+        None,
+        &BTreeMap::new(),
+        &running_status(relays),
+        Some(&[phone]),
+        &[Relay::from("https://us-west.sheprd.org")],
+        0,
+        "iphone",
+        "This computer".into(),
+    );
+    assert!(phone_snap.hosts.is_empty());
+    assert_eq!(phone_snap.phones.len(), 1);
+    assert_eq!(phone_snap.online_peer_count(), 1);
 }
 
 #[test]
-fn uses_exact_anchor_follow_parent_and_active_relay_when_reported() {
+fn uses_exact_anchor_follow_parent_followers_and_active_relay() {
     let devices = vec![
         device("local", "This Mac", Route::This, Link::Online),
         device("ssh:build", "Build Mac", Route::Ssh, Link::Online),
-        device("relay:studio", "Studio Linux", Route::Relay, Link::Online),
+        relay_device(
+            "relay:studio",
+            "Studio Linux",
+            "penso@r-studio.sheprd.invalid",
+            Link::Online,
+        ),
     ];
+    let proven = BTreeMap::from([("ssh:build".into(), "h_build".into())]);
     let mut relays = BTreeMap::new();
     relays.insert(
         "https://us-west.sheprd.org".into(),
@@ -326,14 +387,20 @@ fn uses_exact_anchor_follow_parent_and_active_relay_when_reported() {
     let mut fleet = sample_fleet();
     fleet.anchor = Some("m_studio".into());
     fleet.follow_parent = Some("m_studio".into());
-    // Report the SECOND relay as the exact active relay for Studio Linux.
+    fleet.followers = vec!["m_build".into()];
+    // Report the SECOND relay as active for Studio Linux, and also record a
+    // sync relay for direct-SSH Build Mac.
     fleet
         .active_relays
         .insert("h_studio".into(), "https://eu-central.sheprd.org".into());
+    fleet
+        .active_relays
+        .insert("h_build".into(), "https://us-west.sheprd.org".into());
 
     let snap = NetworkSnapshot::build(
         &devices,
         Some(&fleet),
+        &proven,
         &running_status(relays),
         None,
         &config_relays,
@@ -359,11 +426,30 @@ fn uses_exact_anchor_follow_parent_and_active_relay_when_reported() {
             tunneled: true,
             anchor: true,
             follow_parent: true,
+            follows_me: false,
         }
     );
 
+    // Direct SSH host keeps its Direct SSH route even with a fleet sync relay,
+    // and exposes the sync relay separately.
+    let plain = |s: &str| s.replace(['\u{2068}', '\u{2069}'], "");
+    let build = snap
+        .hosts
+        .iter()
+        .find(|host| host.id == "ssh:build")
+        .unwrap();
+    assert!(build.direct);
+    assert_eq!(plain(&host_route_summary(build, &snap)), "Direct SSH");
+    assert_eq!(
+        direct_fleet_sync_note(build, &snap).as_deref().map(plain),
+        Some("Fleet · synced via us-west.sheprd.org".to_string())
+    );
+    assert_eq!(
+        plain(&host_route_summary(studio, &snap)),
+        "via eu-central.sheprd.org"
+    );
+
     let edges = snap.edges(true, true);
-    // Exact active relay gets RelayTunnel; the non-active relay is Standby.
     assert!(edges.iter().any(|e| {
         e.from == NodeKey::Relay("https://eu-central.sheprd.org".into())
             && e.to == NodeKey::Host("relay:studio".into())
@@ -374,10 +460,111 @@ fn uses_exact_anchor_follow_parent_and_active_relay_when_reported() {
             && e.to == NodeKey::Host("relay:studio".into())
             && e.kind == EdgeKind::Standby
     }));
-    // Follow-parent edge runs directly from This computer to Studio Linux.
+    // Direct host keeps Direct edge; its sync relay is Standby, not RelayTunnel.
+    assert!(edges.iter().any(|e| {
+        e.from == NodeKey::This
+            && e.to == NodeKey::Host("ssh:build".into())
+            && e.kind == EdgeKind::Direct
+    }));
+    assert!(
+        !edges.iter().any(|e| {
+            e.to == NodeKey::Host("ssh:build".into()) && e.kind == EdgeKind::RelayTunnel
+        })
+    );
+    // Both follow_parent (Studio) and direct follower (Build) get FleetLink.
     assert!(edges.iter().any(|e| {
         e.from == NodeKey::This
             && e.to == NodeKey::Host("relay:studio".into())
             && e.kind == EdgeKind::FleetLink
     }));
+    assert!(edges.iter().any(|e| {
+        e.from == NodeKey::This
+            && e.to == NodeKey::Host("ssh:build".into())
+            && e.kind == EdgeKind::FleetLink
+    }));
+}
+
+#[test]
+fn does_not_merge_unrelated_hosts_or_phones_by_display_name() {
+    let devices = vec![
+        device("local", "This Mac", Route::This, Link::Online),
+        // Same label as fleet's "Build Mac", but no proven host ID or relay route.
+        device("ssh:unrelated", "Build Mac", Route::Ssh, Link::Online),
+    ];
+    let paired_phone = RemoteDevice {
+        id: DeviceId("p-same-name".into()),
+        name: "iPhone 16 Pro".into(),
+        created_ms: 0,
+        last_seen_ms: None,
+        push: true,
+        connected: true,
+        share_github: true,
+        via: None,
+        hosts: Vec::new(),
+    };
+    let fleet = sample_fleet();
+    let snap = NetworkSnapshot::build(
+        &devices,
+        Some(&fleet),
+        &BTreeMap::new(),
+        &running_status(BTreeMap::new()),
+        Some(&[paired_phone]),
+        &[],
+        0,
+        "",
+        "This computer".into(),
+    );
+
+    let unrelated = snap
+        .hosts
+        .iter()
+        .find(|host| host.id == "ssh:unrelated")
+        .unwrap();
+    assert_eq!(unrelated.fleet, FleetRole::None);
+    assert!(unrelated.relays.is_empty());
+    // Fleet's own Build Mac remains separate.
+    assert!(snap.hosts.iter().any(|host| host.id == "fleet-h_buil"));
+
+    // Both phones stay separate and the paired phone does not inherit Fleet.
+    assert_eq!(snap.phones.len(), 2);
+    let paired = snap
+        .phones
+        .iter()
+        .find(|phone| phone.id == "p-same-name")
+        .unwrap();
+    assert!(!paired.in_fleet);
+    assert!(snap.phones.iter().any(|phone| phone.in_fleet));
+}
+
+#[test]
+fn sanitizes_peer_provided_names_targets_and_relay_urls() {
+    let mut fleet = sample_fleet();
+    fleet.hosts[1].name = "Build\u{202E}Mac\x07\nEvil".into();
+    fleet.hosts[1].target = Some("ops@\u{202E}r-evil.sheprd.invalid\x1b[31m".into());
+    fleet.hosts[1].relays = vec!["https://relay\u{202E}.example\x07/path".into()];
+    fleet.members[3].name = "iPhone\u{202E}Spoof\x00".into();
+
+    let snap = NetworkSnapshot::build(
+        &[],
+        Some(&fleet),
+        &BTreeMap::new(),
+        &running_status(BTreeMap::new()),
+        None,
+        &[],
+        0,
+        "",
+        "This computer".into(),
+    );
+
+    for host in &snap.hosts {
+        assert!(!host.label.contains('\u{202E}') && !host.label.contains('\x07'));
+        assert!(!host.address.contains('\u{202E}') && !host.address.contains('\x1b'));
+    }
+    for relay in &snap.relays {
+        assert!(!relay.label.contains('\u{202E}') && !relay.label.contains('\x07'));
+        assert!(!relay.endpoint.contains('\u{202E}') && !relay.endpoint.contains('\x07'));
+    }
+    for phone in &snap.phones {
+        assert!(!phone.name.contains('\u{202E}') && !phone.name.contains('\x00'));
+    }
 }

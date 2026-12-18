@@ -136,6 +136,7 @@ fn seed_network_state(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
                 online: vec!["me".into(), "build".into(), "studio".into()],
                 anchor: Some("me".into()),
                 follow_parent: None,
+                followers: vec!["studio".into()],
                 active_relays: BTreeMap::from([(
                     "h-studio".into(),
                     "https://us-west.sheprd.org".into(),

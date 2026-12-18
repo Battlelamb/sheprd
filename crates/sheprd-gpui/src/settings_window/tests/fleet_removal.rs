@@ -20,6 +20,7 @@ fn view(admitted: usize) -> View {
         online: Vec::new(),
         anchor: None,
         follow_parent: None,
+        followers: Vec::new(),
         active_relays: Default::default(),
         fleet: "f".repeat(64),
         me: "me".into(),

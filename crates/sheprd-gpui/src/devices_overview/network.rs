@@ -65,12 +65,14 @@ impl SheprdWindow {
         cx: &App,
     ) -> NetworkSnapshot {
         let fleet = Fleet::view(cx);
+        let proven_hosts = Fleet::proven_host_ids(cx);
         let health = Supervisor::health(cx);
         let remote_devices = Supervisor::devices(cx);
         let pending_joins = Fleet::joins(cx).len();
         NetworkSnapshot::build(
             devices,
             fleet,
+            &proven_hosts,
             &health,
             remote_devices,
             self.config.remote.relays(),

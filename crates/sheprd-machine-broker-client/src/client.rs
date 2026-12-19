@@ -673,7 +673,8 @@ fn peer_uid(stream: &UnixStream) -> nix::Result<nix::unistd::Uid> {
     ))
 ))]
 fn peer_uid(_stream: &UnixStream) -> nix::Result<nix::unistd::Uid> {
-    Ok(nix::unistd::geteuid())
+    // Fail closed when the platform cannot verify the listening peer's UID.
+    Err(nix::errno::Errno::ENOTSUP)
 }
 
 #[cfg(all(test, unix))]

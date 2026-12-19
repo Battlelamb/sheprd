@@ -10,7 +10,7 @@ use sheprd_machine_broker_client::protocol::{
     ImageInfo, LeaseId, LeasePolicy, LeaseRole, MAX_EXEC_TIMEOUT_MS, NetworkPolicy, Owner, Reply,
     clamp_ttl,
 };
-use sheprd_machine_protocol::Request as AgentRequest;
+use sheprd_machine_protocol::{MAX_MACHINE_TYPE_CHARS, Request as AgentRequest};
 use std::time::Duration;
 
 /// RAII guard that keeps a lease alive while a backend operation is in flight
@@ -296,9 +296,17 @@ impl<B: Backend> BrokerEngine<B> {
         mut request: AgentRequest,
         clock: Clock,
     ) -> Result<Reply> {
-        let is_exec = match &mut request {
+        let release_gate_before_io = match &mut request {
             AgentRequest::Exec { timeout_ms, .. } => {
                 *timeout_ms = (*timeout_ms).clamp(1, MAX_EXEC_TIMEOUT_MS);
+                true
+            }
+            AgentRequest::Type { text } => {
+                if text.chars().count() > MAX_MACHINE_TYPE_CHARS {
+                    return Err(Error::InvalidRequest(format!(
+                        "type text exceeds {MAX_MACHINE_TYPE_CHARS} characters"
+                    )));
+                }
                 true
             }
             _ => false,
@@ -334,11 +342,11 @@ impl<B: Backend> BrokerEngine<B> {
             )
         };
 
-        // Long-running `Exec` commands release the machine gate once authorized
-        // so human `take_over` / `handoff` can preempt immediately without
-        // waiting minutes behind a guest command, while `InFlightGuard` still
-        // shields the lease from premature expiry.
-        if is_exec {
+        // Long-running `Exec` and `Type` operations release the machine gate
+        // once authorized so human `take_over` / `handoff` can preempt
+        // immediately without blocking behind guest execution, while
+        // `InFlightGuard` still shields the lease from premature expiry.
+        if release_gate_before_io {
             drop(gate);
         }
 

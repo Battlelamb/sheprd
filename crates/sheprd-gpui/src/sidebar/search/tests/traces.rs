@@ -31,7 +31,7 @@ fn trace_session(id: &str, host: &str, title: &str, branch: Option<&str>) -> Ses
 fn trace_hits_deduplicates_snapshot_and_db_matches_and_excerpts_snippets() {
     let recent = trace_session("s1", "studio", "Fix OAuth flow", Some("feat/oauth"));
     let fts_only = trace_session("s2", "framework", "Investigate latency", Some("main"));
-    let db = vec![
+    let db = [
         SessionMatch {
             session: recent.clone(),
             snippet: None,

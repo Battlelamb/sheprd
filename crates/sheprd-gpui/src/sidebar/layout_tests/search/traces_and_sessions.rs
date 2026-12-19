@@ -202,7 +202,7 @@ fn sidebar_search_finds_live_sessions_and_synced_traces_following_tag_tabs(
         full_draw(window, cx).clear(cx);
         let view = view.read(cx);
         assert_eq!(view.activity_section(), Some(ActivityPanel::Traces));
-        let page = view.traces.page.as_ref().expect("traces page opened");
+        let page = view.traces.page.as_ref().unwrap();
         assert_eq!(page.selected.as_deref(), Some(work_session_id.as_str()));
         assert!(matches!(page.detail, Some(crate::traces::Detail::Loaded(ref e)) if !e.is_empty()));
         assert!(view.sidebar_search.query().is_none());

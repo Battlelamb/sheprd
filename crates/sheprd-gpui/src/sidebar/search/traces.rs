@@ -299,9 +299,7 @@ impl SheprdWindow {
         }
         let mut ids = BTreeSet::new();
         if all_devices {
-            let Some(tag) = tag else {
-                return None;
-            };
+            let tag = tag?;
             let filter = TraceFilter::Tag {
                 tag: tag.to_owned(),
             };

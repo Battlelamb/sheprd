@@ -170,12 +170,12 @@ Every non-classic Moonframe layout runs on Moonframe's `split-tree` component:
 
 - **Live drag resizing**: drag any split border between panes.
 - **Full-Canvas command centers**: `War Room`, `Factory Pipeline`, `Fleet Table`, `Chrono-River`, `Agent Arena`, and `Swarm Radar` open at 100% canvas width and unzoom to a resizable split when you click an agent/worktree or click **Split Pane**.
-- **⌘-drag pane moves**: hold **⌘** (or **Ctrl** on Linux/Windows) and drag any pane onto another pane's center to swap them, or onto its left/right/top/bottom edge to re-split the tree. Click **Save Layout** in the top-right bar to save the rearranged tree as a custom layout, or **Reset** to restore the layout's default splits.
+- **⌃⌥-drag pane moves**: hold **Ctrl+Option** (**Ctrl+Alt** on Linux/Windows) and drag any pane onto another pane's center to swap them, or onto its left/right/top/bottom edge to re-split the tree. Click **Save Layout** in the top-right bar to save the rearranged tree as a custom layout, or **Reset** to restore the layout's default splits.
 
 The top-right Layout Switcher lists the built-in window layouts alongside any
 user-created layouts discovered from `~/.config/sheprd/layouts/*.json` (via the
 `sheprd_layouts` provider). Click **+ New** in the Layout Switcher to save your
-current ⌘-dragged split tree or compose a slot-based layout (name, icon,
+current ⌃⌥-dragged split tree or compose a slot-based layout (name, icon,
 left/top/right panels, activity/status bar toggles, and an optional starter
 Luau mod in `~/.config/sheprd/mods/`), or drop a JSON file directly into
 `~/.config/sheprd/layouts/`:

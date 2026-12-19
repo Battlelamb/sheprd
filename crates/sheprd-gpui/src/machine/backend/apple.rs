@@ -2,15 +2,14 @@
 //! (`sheprd-vm`) and go on while the app quits, restarts, or updates.
 //!
 //! This is the app's side: [`link`] talks to the service, [`view`] shows a
-//! machine's screen, and [`AppleVm`] is a machine the service has. Making a
-//! machine's files and installing macOS still happen in the app.
+//! machine's screen, and [`AppleVm`] is a machine the service has. A
+//! machine's files and its macOS install are made by `sheprd-machine-host`.
 #![allow(unsafe_code)]
 
 mod link;
 mod view;
 
 pub(in crate::machine) use link::{adopt, send};
-pub(crate) use sheprd_vm::configuration::{description, file_url};
 pub(crate) use view::MachineView;
 
 use crate::machine::{
@@ -19,17 +18,12 @@ use crate::machine::{
         BootFiles, Bundle, FIT_HEIGHT, FIT_WIDTH, LINUX_DEFAULT_HEIGHT, LINUX_DEFAULT_WIDTH,
         mac_address,
     },
-    metadata::BootMetadata,
     store,
 };
 use gpui::{App, AsyncApp, Task};
-use objc2::{AnyThread as _, rc::Retained};
-use objc2_virtualization::{
-    VZEFIVariableStore, VZEFIVariableStoreInitializationOptions, VZGenericMachineIdentifier,
-    VZMacMachineIdentifier,
-};
+use objc2::rc::Retained;
 use sheprd_vm::protocol::{Boot, Request, Spec};
-use std::{os::fd::OwnedFd, path::Path};
+use std::os::fd::OwnedFd;
 
 /// A machine's display, which takes a page's place in a tab.
 pub(crate) type View = Retained<MachineView>;
@@ -163,33 +157,4 @@ pub(crate) fn spec(name: &Name, bundle: &Bundle) -> Result<Spec> {
             .then(|| bundle.disk.with_file_name(store::STATE)),
         resume: bundle.saved.is_some(),
     })
-}
-
-/// Generates a fresh machine identifier appropriate for `boot`.
-pub(crate) fn new_identity(boot: &BootMetadata) -> Vec<u8> {
-    // SAFETY: plain value objects, made and read on this thread.
-    unsafe {
-        match boot {
-            BootMetadata::AppleMacos => VZMacMachineIdentifier::new().dataRepresentation().to_vec(),
-            BootMetadata::AppleLinuxEfi { .. } | BootMetadata::LinuxKvm { .. } => {
-                VZGenericMachineIdentifier::new()
-                    .dataRepresentation()
-                    .to_vec()
-            }
-        }
-    }
-}
-
-/// Creates a new EFI variable store file at `path` for an ARM64 Linux EFI VM.
-pub(crate) fn create_efi_variable_store(path: &Path) -> Result<()> {
-    // SAFETY: creates a new EFI variable store value/file on the calling thread.
-    unsafe {
-        VZEFIVariableStore::initCreatingVariableStoreAtURL_options_error(
-            VZEFIVariableStore::alloc(),
-            &file_url(path),
-            VZEFIVariableStoreInitializationOptions::AllowOverwrite,
-        )
-        .map_err(|error| Error::Framework(description(&error)))?;
-    }
-    Ok(())
 }

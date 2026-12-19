@@ -117,7 +117,11 @@ fn a_software_only_gpg_key_is_refused() {
 fn the_backend_enrolls_a_phone_keeps_its_request_and_never_removes_the_last_method() {
     use crate::vault::{backend::Backend, keys::MemorySource};
     let dir = tempfile::tempdir().unwrap();
-    let backend = Backend::new(dir.path().join("vault"), Box::new(MemorySource::default()));
+    let backend = Backend::new(
+        dir.path().join("vault"),
+        Box::new(MemorySource::default()),
+        TestPresence::granted(),
+    );
     let key = backend.unlock().unwrap();
     let phone = XWingSecretKey::generate().unwrap();
     let (me, phone_id) = ("a".repeat(64), "b".repeat(64));

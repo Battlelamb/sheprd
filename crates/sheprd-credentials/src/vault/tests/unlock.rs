@@ -87,6 +87,18 @@ fn software_only_keys_and_missing_presence_are_refused() {
         wrappers.wrap(&key, UnlockMethod::PlatformKeyring, b"s", absent),
         Err(Error::HardwarePresenceRequired)
     ));
+    // The keyring's secret is software: a click alone never opens it.
+    assert!(matches!(
+        wrappers.wrap(&key, UnlockMethod::PlatformKeyring, b"s", software),
+        Err(Error::HardwarePresenceRequired)
+    ));
+    wrappers
+        .wrap(&key, UnlockMethod::PlatformKeyring, b"s", PRESENT)
+        .unwrap();
+    assert!(matches!(
+        wrappers.unwrap(&UnlockMethod::PlatformKeyring, b"s", software),
+        Err(Error::HardwarePresenceRequired)
+    ));
     // Platform authenticators need presence, not a token.
     wrappers
         .wrap(&key, UnlockMethod::WindowsHello, b"sig", software)

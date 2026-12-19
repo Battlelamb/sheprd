@@ -69,6 +69,11 @@ impl DesktopVault {
             async {}
         })
         .detach();
+        // Screen lock, sleep, and user switch end the window too.
+        #[cfg(not(test))]
+        if cx.global::<Self>().backend.is_some() {
+            super::os_lock::start(cx);
+        }
         Self::refresh(cx);
     }
 
@@ -86,7 +91,8 @@ impl DesktopVault {
     #[cfg(test)]
     pub(crate) fn install_for_tests(dir: PathBuf, cx: &mut App) {
         let keys = super::keys::MemorySource::default();
-        Self::install_with(Backend::new(dir, Box::new(keys)), cx);
+        let presence = super::unlockers::TestPresence::granted();
+        Self::install_with(Backend::new(dir, Box::new(keys), presence), cx);
     }
 
     pub(crate) fn get(cx: &App) -> Option<&Self> {
@@ -123,6 +129,13 @@ impl DesktopVault {
 
     pub(crate) fn remaining_secs(&self, now: Instant) -> Option<u64> {
         self.lock.remaining_secs(now)
+    }
+
+    /// Whether a lock event has anything to end: an open window or a
+    /// revealed value.
+    #[cfg_attr(test, allow(dead_code))]
+    pub(super) fn holds_secret(&self, now: Instant) -> bool {
+        self.lock.is_unlocked(now) || self.revealed.is_some()
     }
 
     /// The value shown for `name`, and the seconds before it hides.
@@ -335,7 +348,9 @@ impl DesktopVault {
                 let saved = backend.put(&key, entry, value, previous.as_deref(), unix_now())?;
                 if let Some(source) = source {
                     let now = unix_now();
-                    // A rename keeps no id: the old entry is a deletion.
+                    // A rename keeps its id, so it is one update; an
+                    // entry whose id changed anyway reaches peers as a
+                    // deletion.
                     if let Some(old) = renamed.filter(|old| old.id != saved.id) {
                         push_change(backend, &*source, &key, &Change::Delete(old), now);
                     }
@@ -442,16 +457,36 @@ impl DesktopVault {
     }
 
     /// Ends the window on a screen lock, sleep, user switch, a phone's
-    /// removal, or quit.
+    /// removal, or quit, and hides a revealed value whatever granted it.
     pub(crate) fn on_lock_event(cx: &mut App, event: &LockEvent) {
         if cx.try_global::<Self>().is_some() {
-            let ended = cx.update_global::<Self, _>(|vault, _| {
-                vault.revealed = None;
-                vault.lock.on_lock_event(event)
-            });
-            if ended {
+            let changed = cx.update_global::<Self, _>(|vault, _| vault.lock_event(event));
+            if changed {
                 cx.refresh_windows();
             }
+        }
+    }
+
+    /// [`Self::on_lock_event`] on the state alone: true when something
+    /// was locked or hidden.
+    pub(super) fn lock_event(&mut self, event: &LockEvent) -> bool {
+        let hid = self.revealed.take().is_some();
+        // A pending hide timer for the old value no longer matches.
+        self.reveal_seq = self.reveal_seq.wrapping_add(1);
+        let ended = self.lock.on_lock_event(event);
+        hid || ended
+    }
+
+    /// Ends what a phone that left the fleet's vault sync granted: each id
+    /// in `before` missing from `after`.
+    pub(super) fn phones_removed(cx: &mut App, before: &[String], after: &[String]) {
+        for gone in before.iter().filter(|id| !after.contains(id)) {
+            Self::on_lock_event(
+                cx,
+                &LockEvent::PhoneRemoved {
+                    device_id: gone.clone(),
+                },
+            );
         }
     }
 }
@@ -495,7 +530,8 @@ pub(super) fn unix_now() -> u64 {
 fn default_backend() -> Option<Arc<Backend>> {
     let dir = Backend::default_dir().ok()?;
     let keys = KeyringSource::new(dir.clone());
-    Some(Arc::new(Backend::new(dir, Box::new(keys))))
+    let presence = Arc::new(super::unlockers::SystemPresence);
+    Some(Arc::new(Backend::new(dir, Box::new(keys), presence)))
 }
 
 /// Unit tests never touch the person's keyring or vault.

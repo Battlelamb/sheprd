@@ -13,9 +13,21 @@ use sheprd_credentials::vault::{
 };
 use std::time::{Duration, Instant};
 
+mod guards;
+
 fn backend() -> (tempfile::TempDir, Backend) {
+    backend_with(super::unlockers::TestPresence::granted())
+}
+
+fn backend_with(
+    presence: std::sync::Arc<dyn super::unlockers::PresenceAuthenticator>,
+) -> (tempfile::TempDir, Backend) {
     let dir = tempfile::tempdir().unwrap();
-    let backend = Backend::new(dir.path().join("vault"), Box::new(MemorySource::default()));
+    let backend = Backend::new(
+        dir.path().join("vault"),
+        Box::new(MemorySource::default()),
+        presence,
+    );
     (dir, backend)
 }
 

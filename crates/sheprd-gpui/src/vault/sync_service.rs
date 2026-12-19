@@ -15,7 +15,7 @@ use super::{
     unlockers::{CardKey, check_card_gpg},
 };
 use gpui::{App, BorrowAppContext as _};
-use sheprd_credentials::vault::{Entry, Member, Role, UnlockMethod, VaultKey};
+use sheprd_credentials::vault::{Entry, LockEvent, Member, Role, UnlockMethod, VaultKey};
 use std::sync::Arc;
 
 /// Where this computer stands in the fleet's vault sync.
@@ -117,6 +117,10 @@ pub(super) fn push_change(
     }
 }
 
+fn phone_ids(phones: &[Peer]) -> Vec<String> {
+    phones.iter().map(|phone| phone.member.id.clone()).collect()
+}
+
 fn phones(peers: &[Peer]) -> Vec<Peer> {
     peers
         .iter()
@@ -157,19 +161,25 @@ impl DesktopVault {
                 if cx.try_global::<Self>().is_none() {
                     return;
                 }
-                cx.update_global::<Self, _>(|vault, _| match context {
-                    Ok(Some(context)) => {
-                        vault.sync.peers = context.peers.len();
-                        vault.sync.phones = phones(&context.peers);
-                        vault.sync.me = Some(context.me.id);
+                let (before, after) = cx.update_global::<Self, _>(|vault, _| {
+                    let before = phone_ids(&vault.sync.phones);
+                    match context {
+                        Ok(Some(context)) => {
+                            vault.sync.peers = context.peers.len();
+                            vault.sync.phones = phones(&context.peers);
+                            vault.sync.me = Some(context.me.id);
+                        }
+                        Ok(None) => {
+                            vault.sync.peers = 0;
+                            vault.sync.phones.clear();
+                            vault.sync.me = None;
+                        }
+                        Err(error) => vault.error = Some(error.to_string()),
                     }
-                    Ok(None) => {
-                        vault.sync.peers = 0;
-                        vault.sync.phones.clear();
-                        vault.sync.me = None;
-                    }
-                    Err(error) => vault.error = Some(error.to_string()),
+                    (before, phone_ids(&vault.sync.phones))
                 });
+                // A phone gone from the fleet ends the window it granted.
+                Self::phones_removed(cx, &before, &after);
                 cx.refresh_windows();
             });
         })
@@ -206,8 +216,15 @@ impl DesktopVault {
             },
             Box::new(
                 |vault, (status, context, report): (SyncStatus, SyncContext, SyncReport), _| {
+                    let before = phone_ids(&vault.sync.phones);
                     vault.sync.peers = context.peers.len();
                     vault.sync.phones = phones(&context.peers);
+                    let after = phone_ids(&vault.sync.phones);
+                    for gone in before.iter().filter(|id| !after.contains(id)) {
+                        vault.lock_event(&LockEvent::PhoneRemoved {
+                            device_id: gone.clone(),
+                        });
+                    }
                     vault.sync.me = Some(context.me.id);
                     vault.sync.status = Some(status);
                     vault.notice = (!report.pull.conflicts.is_empty()).then(|| {
@@ -249,14 +266,20 @@ impl DesktopVault {
         )
     }
 
-    /// Removes `method`; the last one stays.
+    /// Removes `method`; the last one stays. Removing a paired phone ends
+    /// the window it granted.
     pub(crate) fn remove_method(cx: &mut App, method: UnlockMethod) -> bool {
+        let removed = method.clone();
         Self::run(
             cx,
             Busy::Removing,
             false,
             move |backend, _| backend.remove_method(&method).map(drop),
-            Box::new(|_, (), _| {}),
+            Box::new(move |vault, (), _| {
+                if let UnlockMethod::PairedPhone { device_id } = removed {
+                    vault.lock_event(&LockEvent::PhoneRemoved { device_id });
+                }
+            }),
         )
     }
 

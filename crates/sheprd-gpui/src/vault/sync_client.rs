@@ -26,7 +26,7 @@ use sheprd_remote_control::control::vault::sync::{
     MAX_SYNC_ENVELOPES, SyncAck, SyncAckReply, SyncEnvelope, SyncKind, SyncPullQuery,
     SyncPullReply, SyncPush, SyncPushReply,
 };
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use state::FILE as STATE_FILE;
 use state::Logged;
 pub(crate) use state::{LastSync, SyncState};
@@ -338,7 +338,11 @@ impl SyncClient {
         Ok(pushed)
     }
 
-    /// Pulls, opens, merges, stores, and acknowledges what waits.
+    /// Pulls, opens, merges, stores, and acknowledges what waits, a batch
+    /// at a time. Each batch reaches disk before the daemon hears of it:
+    /// first the records, then the sync state, and only then the ack. A
+    /// failed write leaves the batch unacknowledged on the daemon and this
+    /// session as it was before the batch, so the next pull takes it again.
     pub(crate) fn pull(
         &mut self,
         transport: &dyn SyncTransport,
@@ -346,20 +350,39 @@ impl SyncClient {
         now: u64,
     ) -> Result<PullReport> {
         let mut report = PullReport::default();
-        let mut changed = BTreeSet::new();
         for _ in 0..MAX_PULL_ROUNDS {
             let reply = transport.pull(&SyncPullQuery {
                 recipient: self.me.id.clone(),
                 after_seq: self.state.applied_seq.clone(),
             })?;
+            let checkpoint = self.state.clone();
             if reply.resync_required && !self.state.resync_required {
                 self.state.resync_required = true;
                 self.state.resync_requested = false;
             }
+            let mut batch = PullReport::default();
+            let mut changed = BTreeSet::new();
             let mut senders = BTreeSet::new();
             for envelope in &reply.envelopes {
-                if self.receive(envelope, peers, &mut report, &mut changed) {
+                if self.receive(envelope, peers, &mut batch, &mut changed) {
                     senders.insert(envelope.sender_member_id.clone());
+                }
+            }
+            let persisted = self.persist_batch(&changed, &checkpoint, now);
+            let conflicts = match persisted {
+                Ok(conflicts) => conflicts,
+                Err(error) => {
+                    self.restore(checkpoint)?;
+                    return Err(error);
+                }
+            };
+            report.opened += batch.opened;
+            report.applied += batch.applied;
+            report.staged += batch.staged;
+            report.rejected += batch.rejected;
+            for name in conflicts {
+                if !report.conflicts.contains(&name) {
+                    report.conflicts.push(name);
                 }
             }
             if !senders.is_empty() {
@@ -370,6 +393,7 @@ impl SyncClient {
                     .filter(|(sender, _)| senders.contains(*sender))
                     .map(|(sender, seq)| (sender.clone(), *seq))
                     .collect();
+                // Only now, with both files on disk.
                 transport.ack(&SyncAck {
                     recipient: self.me.id.clone(),
                     through_seq,
@@ -379,12 +403,36 @@ impl SyncClient {
                 break;
             }
         }
-        report.conflicts = self.materialize(&changed, now)?;
         if self.state.resync_required && !self.state.resync_requested {
             self.request_resync(peers, now)?;
         }
         self.state.bound();
         Ok(report)
+    }
+
+    /// Writes a pulled batch: the records first, then the sync state when
+    /// it moved past `checkpoint`. Returns the names a local entry already
+    /// has.
+    fn persist_batch(
+        &mut self,
+        changed: &BTreeSet<String>,
+        checkpoint: &SyncState,
+        now: u64,
+    ) -> Result<Vec<String>> {
+        let conflicts = self.materialize(changed, now)?;
+        if self.state != *checkpoint {
+            self.state.bound();
+            self.save()?;
+        }
+        Ok(conflicts)
+    }
+
+    /// Puts the session back to `state`, as saved before a batch whose
+    /// writes failed: the trees are rebuilt from its log.
+    fn restore(&mut self, state: SyncState) -> Result<()> {
+        self.state = state;
+        self.replica = Replica::new(self.me.clone());
+        self.replay()
     }
 
     /// Takes one envelope; whether it advanced its sender's sequence.
@@ -470,7 +518,10 @@ impl SyncClient {
         }
         for revocation in payload.revocations {
             let entry_id = revocation.entry_id.clone();
-            if self.replica.revoke(from, revocation.clone()).is_ok() {
+            // `Replica::revoke` checks this too; a revocation that is not
+            // a phone's own never reaches the replica or the log.
+            let own_phone = from.role == Role::Phone && revocation.version.member == from.id;
+            if own_phone && self.replica.revoke(from, revocation.clone()).is_ok() {
                 report.applied += 1;
                 changed.insert(entry_id);
                 self.state.log.push(Logged::Revocation {

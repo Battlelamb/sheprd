@@ -267,3 +267,56 @@ fn recipient_secret_needs_the_vault_key() {
             .is_err()
     );
 }
+
+#[test]
+fn adding_never_overwrites_an_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let key = VaultKey::generate().unwrap();
+    store
+        .add(&key, named("API_KEY"), &SecretString::from("one"), 1)
+        .unwrap();
+    assert!(matches!(
+        store.add(&key, named("API_KEY"), &SecretString::from("two"), 2),
+        Err(Error::DuplicateName { name }) if name == "API_KEY"
+    ));
+    let value = store.reveal(&key, "API_KEY").unwrap().unwrap();
+    assert_eq!(value.expose_secret(), "one");
+}
+
+#[test]
+fn renaming_keeps_the_id_and_never_overwrites_another_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let key = VaultKey::generate().unwrap();
+    let old = store
+        .add(&key, named("OLD"), &SecretString::from("old"), 1)
+        .unwrap();
+    store
+        .add(&key, named("TAKEN"), &SecretString::from("taken"), 1)
+        .unwrap();
+    assert!(matches!(
+        store.rename_and_put(&key, "OLD", named("TAKEN"), &SecretString::from("old"), 2),
+        Err(Error::DuplicateName { name }) if name == "TAKEN"
+    ));
+    let taken = store.reveal(&key, "TAKEN").unwrap().unwrap();
+    assert_eq!(taken.expose_secret(), "taken");
+
+    let renamed = store
+        .rename_and_put(&key, "OLD", named("NEW"), &SecretString::from("old"), 3)
+        .unwrap()
+        .unwrap();
+    assert_eq!(renamed.id, old.id);
+    assert_eq!((renamed.created, renamed.updated), (1, 3));
+    let records = store.load().unwrap();
+    assert_eq!(records.entries.len(), 2);
+    assert!(records.by_name("OLD").is_none());
+    let value = store.reveal(&key, "NEW").unwrap().unwrap();
+    assert_eq!(value.expose_secret(), "old");
+    assert!(
+        store
+            .rename_and_put(&key, "GONE", named("X"), &SecretString::from("x"), 4)
+            .unwrap()
+            .is_none()
+    );
+}

@@ -7,12 +7,12 @@ use super::{
     error::{Error, Result},
     keys::{KeySource, Slot, decode_key, encode_key},
     sync_client::{LastSync, SyncClient, SyncState},
-    unlockers::enroll_paired_phone,
+    unlockers::{PresenceAuthenticator, enroll_paired_phone},
 };
 use secrecy::{ExposeSecret as _, SecretString, zeroize::Zeroizing};
 use sheprd_credentials::vault::{
-    Absorbed, Entry, Envelope, KeyWrappers, Member, MetadataKey, NewEntry, Presence, Sender,
-    UnlockMethod, VaultKey, VaultStore, XWingPublicKey,
+    Absorbed, Entry, Envelope, Error as VaultError, KeyWrappers, Member, MetadataKey, NewEntry,
+    Sender, UnlockMethod, VaultKey, VaultStore, XWingPublicKey,
 };
 use std::{
     path::{Path, PathBuf},
@@ -46,18 +46,27 @@ pub(crate) struct SyncSummary {
     pub(crate) last: Option<LastSync>,
 }
 
-/// One vault directory and the source of its keys.
+/// One vault directory, the source of its keys, and what confirms the
+/// person is there before the vault key unwraps.
 pub(crate) struct Backend {
     dir: PathBuf,
     keys: Box<dyn KeySource>,
+    presence: Arc<dyn PresenceAuthenticator>,
     store: OnceLock<Arc<VaultStore>>,
 }
 
 impl Backend {
-    pub(crate) fn new(dir: PathBuf, keys: Box<dyn KeySource>) -> Self {
+    /// The vault in `dir`. Production passes
+    /// [`super::unlockers::SystemPresence`]; tests pass a fixed answer.
+    pub(crate) fn new(
+        dir: PathBuf,
+        keys: Box<dyn KeySource>,
+        presence: Arc<dyn PresenceAuthenticator>,
+    ) -> Self {
         Self {
             dir,
             keys,
+            presence,
             store: OnceLock::new(),
         }
     }
@@ -240,17 +249,22 @@ impl Backend {
         Ok(self.dir.join(format!("phone-unlock-{phone_id}.json")))
     }
 
-    /// The vault key, after a person's click asked for it. The first
-    /// unlock of an empty vault makes the key and enrolls the platform
-    /// keyring method.
+    /// The vault key, once the presence authenticator confirmed the person
+    /// is there: a click alone never unlocks. The first unlock of an empty
+    /// vault makes the key and enrolls the platform keyring method.
     pub(crate) fn unlock(&self) -> Result<VaultKey> {
         let store = self.store()?;
         let mut wrappers = self.wrappers()?;
-        // The click on Unlock, Fill, or Reveal is the person's presence.
-        let presence = Presence {
-            user_present: true,
-            hardware_backed: false,
-        };
+        let methods: Vec<UnlockMethod> = wrappers
+            .wrappers
+            .iter()
+            .map(|wrapped| wrapped.method.clone())
+            .collect();
+        // Asked before any secret is read; a refusal reads nothing.
+        let presence = self.presence.verify(&methods)?;
+        if !presence.user_present {
+            return Err(Error::PresenceDenied);
+        }
         let method = UnlockMethod::PlatformKeyring;
         let key = if wrappers.wrappers.iter().any(|w| w.method == method) {
             let secret = self.keys.read(Slot::Unlock)?.ok_or(Error::KeyLost)?;
@@ -282,8 +296,11 @@ impl Backend {
         Ok(self.store()?.absorb_pending(key, now)?)
     }
 
-    /// Adds or updates `entry`. With no `value`, an edit keeps the value
-    /// it had, sealed again with the new metadata.
+    /// Adds `entry` (no `previous`) or updates the entry named `previous`,
+    /// renaming it in place under its own id. Neither ever overwrites
+    /// another entry: a name already taken fails with
+    /// [`Error::DuplicateName`]. With no `value`, an edit keeps the value it
+    /// had, sealed again with the new metadata.
     pub(crate) fn put(
         &self,
         key: &VaultKey,
@@ -302,12 +319,23 @@ impl Backend {
                 })?
             }
         };
-        let renamed = previous.filter(|previous| *previous != entry.name);
-        let saved = store.put(key, entry, &value, now)?;
-        if let Some(previous) = renamed {
-            store.remove(previous)?;
+        let name = entry.name.clone();
+        let duplicate = |error| match error {
+            VaultError::DuplicateName { .. } => Error::DuplicateName { name: name.clone() },
+            other => Error::Vault(other),
+        };
+        match previous {
+            None => store.add(key, entry, &value, now).map_err(duplicate),
+            Some(previous) if previous == entry.name => {
+                store.put(key, entry, &value, now).map_err(duplicate)
+            }
+            Some(previous) => store
+                .rename_and_put(key, previous, entry, &value, now)
+                .map_err(duplicate)?
+                .ok_or_else(|| Error::Missing {
+                    name: previous.to_owned(),
+                }),
         }
-        Ok(saved)
     }
 
     /// The value of `name`.

@@ -12,6 +12,12 @@
 //! security key may enroll: `gpg --with-colons --list-secret-keys` must show
 //! a card serial on it. A software key reduces to a passphrase and is
 //! refused.
+//!
+//! **Presence.** Before any method's secret unwraps the vault key, a
+//! [`PresenceAuthenticator`] asks the person to prove they are here; the
+//! system one is in [`presence`].
+
+mod presence;
 
 use super::error::{Error, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -21,6 +27,67 @@ use sheprd_credentials::vault::{
     SyncMode, SyncPayload, SyncValue, UnlockMethod, UpdateBody, VaultKey, Version, XWingPublicKey,
     XWingSecretKey, open_update, seal_update,
 };
+
+// Unit tests never ask the system; production installs it.
+#[cfg_attr(test, allow(unused_imports))]
+pub(crate) use presence::SystemPresence;
+
+/// Confirms the person is at this computer before the vault key unwraps.
+/// Blocking: it waits on a biometric, PIN, or touch prompt.
+pub(crate) trait PresenceAuthenticator: Send + Sync {
+    /// What the authenticator confirmed, given the enrolled `methods`; an
+    /// error when the person refused or no authenticator can ask.
+    fn verify(&self, methods: &[UnlockMethod]) -> Result<Presence>;
+}
+
+/// A fixed answer, for tests.
+#[cfg(test)]
+pub(crate) struct TestPresence {
+    answer: Option<Presence>,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(test)]
+impl TestPresence {
+    /// A hardware-backed approval every time.
+    pub(crate) fn granted() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            answer: Some(Presence {
+                user_present: true,
+                hardware_backed: true,
+            }),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    /// No authenticator answers.
+    pub(crate) fn denied() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            answer: None,
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    /// Answers `presence` as reported, for software-only authenticators.
+    pub(crate) fn reporting(presence: Presence) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            answer: Some(presence),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    pub(crate) fn calls(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+impl PresenceAuthenticator for TestPresence {
+    fn verify(&self, _: &[UnlockMethod]) -> Result<Presence> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.answer.ok_or(Error::AuthenticatorRequired)
+    }
+}
 
 /// The name the phone sees in the unlock request's one update.
 pub(crate) const PHONE_UNLOCK_NAME: &str = "SHEPRD_VAULT_UNLOCK";

@@ -1,6 +1,8 @@
+#[cfg(unix)]
+use crate::vault::CredentialOrigin;
 use crate::vault::{
-    CredentialOrigin, Error, Member, MetadataKey, NewEntry, Recipient, Role, Route, Scope, Sender,
-    SyncMode, SyncPayload, UpdateBody, VaultKey, VaultStore, XWingSecretKey,
+    Error, Member, MetadataKey, NewEntry, Recipient, Role, Route, Scope, Sender, SyncMode,
+    SyncPayload, UpdateBody, VaultKey, VaultStore, XWingSecretKey,
     auto_capture::{
         AutoCaptureSink, CapturePolicy, CredentialClass, LEASE_MARKER, capture, capture_to_vault,
         discover_existing_credentials,

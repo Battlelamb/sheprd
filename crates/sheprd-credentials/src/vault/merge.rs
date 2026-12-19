@@ -49,6 +49,8 @@ pub enum Rejection {
     InvalidReceipt,
     #[error("this computer is not in the entry's scope")]
     NotEntitled,
+    #[error("a revocation older than what this computer holds")]
+    StaleRevocation,
     #[error("too many updates are waiting on a missing parent")]
     TooManyWaiting,
     // keep-sorted end
@@ -170,6 +172,21 @@ impl VersionTree {
     #[must_use]
     pub fn get(&self, version: &Version) -> Option<&EntryUpdate> {
         self.nodes.get(version)
+    }
+
+    /// The highest counter held or waiting, `None` for an empty tree.
+    #[must_use]
+    pub fn max_counter(&self) -> Option<u64> {
+        self.nodes
+            .keys()
+            .map(|version| version.counter)
+            .chain(
+                self.waiting
+                    .values()
+                    .flatten()
+                    .map(|update| update.version.counter),
+            )
+            .max()
     }
 
     #[must_use]
@@ -424,9 +441,49 @@ impl Replica {
 
     /// Deletes the entry here because its scope no longer covers this
     /// computer, and remembers the version so it cannot come back.
+    ///
+    /// Only a phone narrows a scope, so only a phone's revocation counts,
+    /// signed in its own name; a phone holds every entry and never takes
+    /// one. Its version must follow what this computer holds: never zero,
+    /// never older than the entry's current version or an earlier
+    /// revocation, and, while a tree is held, at most one past its highest
+    /// counter, so a forged `u64::MAX` cannot bury the entry for good.
     pub fn revoke(&mut self, from: &Member, revocation: Revocation) -> Result<(), Rejection> {
-        if from.role == Role::Headless {
-            return Err(Rejection::HeadlessWriter);
+        match from.role {
+            Role::Headless => return Err(Rejection::HeadlessWriter),
+            Role::Desktop => return Err(Rejection::DesktopScope),
+            Role::Phone => {}
+        }
+        if revocation.version.member != from.id {
+            return Err(Rejection::AuthorMismatch);
+        }
+        if self.me.role == Role::Phone {
+            return Err(Rejection::NotEntitled);
+        }
+        let counter = revocation.version.counter;
+        if counter == 0 {
+            return Err(Rejection::CounterSkip);
+        }
+        if self
+            .revoked
+            .get(&revocation.entry_id)
+            .is_some_and(|held| revocation.version <= held.version)
+        {
+            return Err(Rejection::StaleRevocation);
+        }
+        if let Some(tree) = self.trees.get(&revocation.entry_id) {
+            if tree
+                .winner()
+                .is_some_and(|winner| revocation.version < winner.version)
+            {
+                return Err(Rejection::StaleRevocation);
+            }
+            if tree
+                .max_counter()
+                .is_some_and(|max| counter > max.saturating_add(1))
+            {
+                return Err(Rejection::CounterSkip);
+            }
         }
         self.trees.remove(&revocation.entry_id);
         self.revoked.insert(revocation.entry_id.clone(), revocation);

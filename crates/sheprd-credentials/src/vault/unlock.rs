@@ -57,9 +57,15 @@ impl UnlockMethod {
     }
 
     /// FIDO2 and GPG secrets come from a hardware key; the others from a
-    /// platform authenticator or a phone that checks presence itself.
+    /// platform authenticator or a phone that checks presence itself. The
+    /// platform keyring's secret is software, readable by any process of
+    /// the user's, so it opens only after a hardware-backed check (a GPG
+    /// card, or Windows Hello) confirms the person is there.
     fn needs_hardware(&self) -> bool {
-        matches!(self, Self::Fido2 { .. } | Self::CardGpg { .. })
+        matches!(
+            self,
+            Self::Fido2 { .. } | Self::CardGpg { .. } | Self::PlatformKeyring
+        )
     }
 }
 

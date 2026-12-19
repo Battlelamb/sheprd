@@ -342,3 +342,187 @@ fn the_state_file_is_private_and_sealed() {
     // Another metadata key cannot read it.
     assert!(SyncState::load(a.store.dir(), &MetadataKey::generate().unwrap()).is_err());
 }
+
+/// Seals `payload` from `from` to `to` as its `seq`th envelope and leaves
+/// it on the daemon, as a member running other code could.
+fn send(daemon: &Daemon, from: &Device, to: &Device, seq: u64, payload: &SyncPayload) {
+    let secret = from.store.ensure_recipient(&from.key).unwrap();
+    let to_public = to.client().public();
+    let sealed = seal_update(
+        &Sender {
+            member_id: &from.member.id,
+            secret: &secret,
+        },
+        seq,
+        &[Recipient {
+            member_id: &to.member.id,
+            public: &to_public,
+        }],
+        payload,
+    )
+    .unwrap();
+    let envelope = SyncEnvelope {
+        id: uuid::Uuid::new_v4().simple().to_string(),
+        sender_member_id: from.member.id.clone(),
+        recipient_member_id: to.member.id.clone(),
+        seq,
+        created_secs: 1,
+        kind: SyncKind::Entry,
+        ciphertext_b64: STANDARD.encode(serde_json::to_vec(&sealed).unwrap()),
+    };
+    daemon
+        .push(&SyncPush {
+            envelopes: vec![envelope],
+        })
+        .unwrap();
+}
+
+fn revoking(entry_id: &str, counter: u64, member: &str) -> SyncPayload {
+    SyncPayload {
+        revocations: vec![Revocation {
+            entry_id: entry_id.to_owned(),
+            version: Version {
+                counter,
+                member: member.to_owned(),
+            },
+            at: 1,
+        }],
+        ..SyncPayload::default()
+    }
+}
+
+#[test]
+fn a_desktop_or_a_forged_member_cannot_revoke_anothers_entry() {
+    let daemon = Daemon::default();
+    let (phone, a, b) = (
+        Device::new('1', Role::Phone),
+        Device::new('a', Role::Desktop),
+        Device::new('b', Role::Desktop),
+    );
+    let peers = vec![phone.peer(), a.peer(), b.peer()];
+    let entry = phone.put("SHARED_TOKEN", computers(&[&a, &b]), "v1");
+    let mut from_phone = phone.client();
+    from_phone.record_upsert(&entry, &peers, 10).unwrap();
+    from_phone.flush(&daemon).unwrap();
+    a.client().sync(&daemon, &peers, 20).unwrap();
+    assert_eq!(a.value("SHARED_TOKEN").as_deref(), Some("v1"));
+
+    // Desktop B revokes in its own name, at u64::MAX and at the next
+    // counter, then signs one as the phone.
+    send(
+        &daemon,
+        &b,
+        &a,
+        1,
+        &revoking(&entry.id, u64::MAX, &b.member.id),
+    );
+    send(&daemon, &b, &a, 2, &revoking(&entry.id, 2, &b.member.id));
+    send(
+        &daemon,
+        &b,
+        &a,
+        3,
+        &revoking(&entry.id, 2, &phone.member.id),
+    );
+    let report = a.client().sync(&daemon, &peers, 30).unwrap();
+    assert_eq!((report.pull.opened, report.pull.rejected), (3, 3));
+    assert_eq!(a.value("SHARED_TOKEN").as_deref(), Some("v1"));
+    let reopened = a.client();
+    assert!(reopened.replica().tree(&entry.id).is_some());
+    assert!(
+        !reopened
+            .state()
+            .log
+            .iter()
+            .any(|logged| matches!(logged, Logged::Revocation { .. }))
+    );
+
+    // The phone itself cannot jump to u64::MAX or sign as another member.
+    send(
+        &daemon,
+        &phone,
+        &a,
+        2,
+        &revoking(&entry.id, u64::MAX, &phone.member.id),
+    );
+    send(
+        &daemon,
+        &phone,
+        &a,
+        3,
+        &revoking(&entry.id, 2, &b.member.id),
+    );
+    let report = a.client().sync(&daemon, &peers, 40).unwrap();
+    assert_eq!(report.pull.rejected, 2);
+    assert_eq!(a.value("SHARED_TOKEN").as_deref(), Some("v1"));
+
+    assert!(a.client().replica().tree(&entry.id).is_some());
+}
+
+/// Counts acknowledgements, passing everything to the daemon.
+struct Acks<'a> {
+    daemon: &'a Daemon,
+    acks: Mutex<usize>,
+}
+
+impl SyncTransport for Acks<'_> {
+    fn push(&self, push: &SyncPush) -> Result<SyncPushReply> {
+        self.daemon.push(push)
+    }
+    fn pull(&self, query: &SyncPullQuery) -> Result<SyncPullReply> {
+        self.daemon.pull(query)
+    }
+    fn ack(&self, ack: &SyncAck) -> Result<SyncAckReply> {
+        *self.acks.lock().unwrap() += 1;
+        self.daemon.ack(ack)
+    }
+}
+
+#[test]
+fn a_pull_whose_writes_fail_is_never_acknowledged() {
+    let daemon = Daemon::default();
+    let (phone, a) = (
+        Device::new('1', Role::Phone),
+        Device::new('a', Role::Desktop),
+    );
+    let peers = vec![phone.peer(), a.peer()];
+    let entry = phone.put("SHARED_TOKEN", computers(&[&a]), "v1");
+    let mut from_phone = phone.client();
+    from_phone.record_upsert(&entry, &peers, 10).unwrap();
+    from_phone.flush(&daemon).unwrap();
+
+    let transport = Acks {
+        daemon: &daemon,
+        acks: Mutex::new(0),
+    };
+    let mut client = a.client();
+    // A directory where the records file goes: the records cannot be
+    // read or replaced.
+    let records = a.store.dir().join("records.enc");
+    std::fs::create_dir(&records).unwrap();
+    std::fs::write(records.join("squatter"), b"x").unwrap();
+    let failed = client.pull(&transport, &peers, 20);
+    std::fs::remove_dir_all(&records).unwrap();
+    assert!(failed.is_err());
+    assert_eq!(*transport.acks.lock().unwrap(), 0);
+    assert_eq!(daemon.boxes.lock().unwrap()[&a.member.id].len(), 1);
+    // Neither memory nor disk moved past the batch.
+    assert!(client.state().applied_seq.get(&phone.member.id).is_none());
+    assert!(client.replica().tree(&entry.id).is_none());
+    assert!(
+        a.client()
+            .state()
+            .applied_seq
+            .get(&phone.member.id)
+            .is_none()
+    );
+    assert_eq!(a.value("SHARED_TOKEN"), None);
+
+    // With the disk back, the same batch lands, then is acknowledged.
+    let report = client.pull(&transport, &peers, 30).unwrap();
+    assert_eq!(report.applied, 1);
+    assert_eq!(*transport.acks.lock().unwrap(), 1);
+    assert!(daemon.boxes.lock().unwrap()[&a.member.id].is_empty());
+    assert_eq!(a.value("SHARED_TOKEN").as_deref(), Some("v1"));
+    assert_eq!(a.client().state().applied_seq[&phone.member.id], 1);
+}

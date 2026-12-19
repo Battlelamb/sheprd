@@ -235,6 +235,10 @@ impl SettingsWindow {
     /// entry is on disk.
     fn save_vault_form(&mut self, cx: &mut Context<Self>) {
         let computer = DesktopVault::get(cx).and_then(|vault| vault.computers(cx).first().cloned());
+        let names: Vec<String> = DesktopVault::get(cx)
+            .and_then(DesktopVault::snapshot)
+            .map(|snapshot| snapshot.entries.iter().map(|e| e.name.clone()).collect())
+            .unwrap_or_default();
         let Some(form) = self.vault.form.as_mut() else {
             return;
         };
@@ -247,8 +251,16 @@ impl SettingsWindow {
         // The value leaves the input at once, kept or not.
         let raw = form.value.read(cx).text().to_owned();
         form.value.update(cx, |input, cx| input.clear(cx));
+        // Saving never overwrites another secret; the backend refuses it
+        // too, for a list that changed since it was read.
+        let taken = form.editing.as_deref() != Some(name.as_str()) && names.contains(&name);
         let error = if validate_name(&name).is_err() {
             Some(fl!("settings-vault-form-invalid-name"))
+        } else if taken {
+            Some(fl!(
+                "settings-vault-form-duplicate-name",
+                name = name.clone()
+            ))
         } else if validate_label(&label).is_err() || validate_note(&note).is_err() {
             Some(fl!("settings-vault-form-invalid-text"))
         } else if raw.trim().is_empty() && form.editing.is_none() {

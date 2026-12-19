@@ -326,3 +326,103 @@ fn delivery_records_merge_as_a_location_set() {
     forged.receipt = Some("forged".to_owned());
     assert_eq!(set.merge(forged, &Signed), Err(Rejection::InvalidReceipt));
 }
+
+fn revocation(entry_id: &str, version: Version) -> Revocation {
+    Revocation {
+        entry_id: entry_id.to_owned(),
+        version,
+        at: 0,
+    }
+}
+
+/// A desktop holding the phone's entry "e" at version 1, scoped to it.
+fn desktop_holding_entry() -> (Replica, Member) {
+    let phone = member("phone", Role::Phone);
+    let mut desktop = Replica::new(member("desk", Role::Desktop));
+    desktop
+        .apply(&phone, upsert("e", 1, "phone", None, "x"))
+        .unwrap();
+    (desktop, phone)
+}
+
+#[test]
+fn only_a_phone_may_revoke_in_its_own_name() {
+    let (mut desktop, phone) = desktop_holding_entry();
+    let other = member("other-desk", Role::Desktop);
+    // Another desktop cannot delete or bury the entry, even at u64::MAX.
+    for counter in [2, u64::MAX] {
+        assert_eq!(
+            desktop.revoke(&other, revocation("e", v(counter, "other-desk"))),
+            Err(Rejection::DesktopScope)
+        );
+    }
+    assert_eq!(
+        desktop.revoke(&member("vm", Role::Headless), revocation("e", v(2, "vm"))),
+        Err(Rejection::HeadlessWriter)
+    );
+    // A desktop cannot pass its revocation off as the phone's either.
+    assert_eq!(
+        desktop.revoke(&other, revocation("e", v(2, "phone"))),
+        Err(Rejection::DesktopScope)
+    );
+    // A phone cannot sign a revocation in another member's name.
+    assert_eq!(
+        desktop.revoke(&phone, revocation("e", v(2, "other-phone"))),
+        Err(Rejection::AuthorMismatch)
+    );
+    assert!(desktop.tree("e").is_some());
+    // The entry still takes the phone's next version.
+    assert_eq!(
+        desktop.apply(&phone, upsert("e", 2, "phone", Some(v(1, "phone")), "y")),
+        Ok(Applied::Applied)
+    );
+}
+
+#[test]
+fn a_revocation_must_follow_the_entry_it_revokes() {
+    let (mut desktop, phone) = desktop_holding_entry();
+    desktop
+        .apply(&phone, upsert("e", 2, "phone", Some(v(1, "phone")), "y"))
+        .unwrap();
+    assert_eq!(
+        desktop.revoke(&phone, revocation("e", v(0, "phone"))),
+        Err(Rejection::CounterSkip)
+    );
+    // Older than what the entry holds now.
+    assert_eq!(
+        desktop.revoke(&phone, revocation("e", v(1, "phone"))),
+        Err(Rejection::StaleRevocation)
+    );
+    // A jump past the next counter, which would hide the entry for good.
+    for counter in [4, u64::MAX] {
+        assert_eq!(
+            desktop.revoke(&phone, revocation("e", v(counter, "phone"))),
+            Err(Rejection::CounterSkip)
+        );
+    }
+    assert!(desktop.tree("e").is_some());
+    desktop
+        .revoke(&phone, revocation("e", v(3, "phone")))
+        .unwrap();
+    assert!(desktop.tree("e").is_none());
+    // The same revocation again, or an older one, is stale.
+    assert_eq!(
+        desktop.revoke(&phone, revocation("e", v(3, "phone"))),
+        Err(Rejection::StaleRevocation)
+    );
+}
+
+#[test]
+fn a_phone_never_takes_a_revocation() {
+    let phone = member("phone", Role::Phone);
+    let mut on_phone = Replica::new(phone.clone());
+    on_phone
+        .apply(&phone, upsert("e", 1, "phone", None, "x"))
+        .unwrap();
+    let other = member("phone-2", Role::Phone);
+    assert_eq!(
+        on_phone.revoke(&other, revocation("e", v(2, "phone-2"))),
+        Err(Rejection::NotEntitled)
+    );
+    assert!(on_phone.tree("e").is_some());
+}

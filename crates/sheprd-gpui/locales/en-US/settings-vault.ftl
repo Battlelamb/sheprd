@@ -76,6 +76,7 @@ settings-vault-form-destination = Default destination
 settings-vault-form-save = Save
 settings-vault-form-saving = Saving…
 settings-vault-form-invalid-name = Use letters, digits, and underscores, starting with a letter or an underscore.
+settings-vault-form-duplicate-name = Another secret is already named { $name }.
 settings-vault-form-invalid-text = The label or note is too long.
 settings-vault-form-missing-value = Enter a value.
 settings-vault-form-invalid-destination = Use env-file:PATH, file:PATH, keychain:NAME, or env.

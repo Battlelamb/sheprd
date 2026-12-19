@@ -1,7 +1,6 @@
-use crate::{
-    vault::{Error, env_store},
-    writer::SecretValue,
-};
+#[cfg(unix)]
+use crate::vault::Error;
+use crate::{vault::env_store, writer::SecretValue};
 use secrecy::ExposeSecret as _;
 
 fn value(text: &str) -> SecretValue {

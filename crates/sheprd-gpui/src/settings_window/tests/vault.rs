@@ -102,6 +102,19 @@ fn the_add_form_saves_an_entry_into_the_list(cx: &mut TestAppContext) {
         cx.update(|_, cx| DesktopVault::matching(cx, "STRIPE_KEY", None)),
         Some("STRIPE_KEY".to_owned())
     );
+    // Adding another secret under the same name never overwrites it.
+    click(cx, "vault-add");
+    view.update(cx, |view, cx| {
+        let (name, value) = view.vault_form_inputs_for_tests().unwrap();
+        name.update(cx, |input, cx| input.set_text_quiet("STRIPE_KEY", cx));
+        value.update(cx, |input, cx| input.set_text_quiet("clobbered", cx));
+    });
+    click(cx, "vault-form-save");
+    assert!(
+        cx.debug_bounds("vault-form-name").is_some(),
+        "a taken name keeps the form"
+    );
+    click(cx, "vault-form-cancel");
     // Reveal shows the value, and Hide takes it away.
     click(cx, "vault-entry-0-reveal");
     assert!(cx.debug_bounds("vault-entry-0-value").is_some());
@@ -111,6 +124,36 @@ fn the_add_form_saves_an_entry_into_the_list(cx: &mut TestAppContext) {
     click(cx, "vault-entry-0-delete");
     click(cx, "vault-entry-0-confirm");
     assert!(cx.debug_bounds("vault-entry-0").is_none());
+}
+
+#[gpui::test]
+fn without_confirmed_presence_the_page_stays_locked(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    cx.update(|_, cx| {
+        let backend = crate::vault::backend_for_tests(
+            dir.path().join("vault"),
+            crate::vault::TestPresence::denied(),
+        );
+        DesktopVault::install_with(backend, cx);
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.select_section(Section::Vault, window, cx)
+    });
+    cx.simulate_resize(size(px(960.), px(2400.)));
+    cx.run_until_parked();
+    draw(cx);
+    click(cx, "vault-unlock-window");
+    let (unlocked, error) = cx.update(|_, cx| {
+        let vault = DesktopVault::get(cx).unwrap();
+        (
+            vault.is_unlocked(std::time::Instant::now()),
+            vault.error().map(str::to_owned),
+        )
+    });
+    assert!(!unlocked);
+    assert!(error.is_some_and(|error| error.contains("hardware key")));
+    assert!(cx.debug_bounds("vault-lock-now").is_none());
 }
 
 /// A fleet of this desktop and one phone, behind a daemon that holds

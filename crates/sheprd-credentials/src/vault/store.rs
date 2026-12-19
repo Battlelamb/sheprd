@@ -202,6 +202,69 @@ impl VaultStore {
         Ok(saved)
     }
 
+    /// Adds `entry` as a new entry; refuses a name another entry already
+    /// has, so adding never overwrites a secret.
+    pub fn add(
+        &self,
+        key: &VaultKey,
+        entry: NewEntry,
+        value: &SecretString,
+        now: u64,
+    ) -> Result<Entry> {
+        check_new(&entry)?;
+        validate_value(value)?;
+        let _guard = MUTATION.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut records = self.load()?;
+        if records.by_name(&entry.name).is_some() {
+            return Err(Error::DuplicateName { name: entry.name });
+        }
+        let saved = upsert(&mut records, key, entry, value, None, now)?;
+        self.save(&records)?;
+        Ok(saved)
+    }
+
+    /// Updates the entry named `previous` in place, under `entry.name`:
+    /// its id and created time stay, so the rename is one change to one
+    /// entry. Refuses a name another entry already has. `None` when there
+    /// is no entry `previous`.
+    pub fn rename_and_put(
+        &self,
+        key: &VaultKey,
+        previous: &str,
+        entry: NewEntry,
+        value: &SecretString,
+        now: u64,
+    ) -> Result<Option<Entry>> {
+        check_new(&entry)?;
+        validate_value(value)?;
+        let _guard = MUTATION.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut records = self.load()?;
+        let Some(index) = records.entries.iter().position(|e| e.name == previous) else {
+            return Ok(None);
+        };
+        if records
+            .entries
+            .iter()
+            .enumerate()
+            .any(|(other, held)| other != index && held.name == entry.name)
+        {
+            return Err(Error::DuplicateName { name: entry.name });
+        }
+        let held = &mut records.entries[index];
+        held.sealed = seal_value(key, &held.id, &entry.name, value)?;
+        held.name = entry.name;
+        held.label = entry.label;
+        held.note = entry.note;
+        held.scope = entry.scope;
+        held.default_destination = entry.default_destination;
+        held.origin = entry.origin;
+        held.sync = entry.sync;
+        held.updated = now;
+        let saved = held.clone();
+        self.save(&records)?;
+        Ok(Some(saved))
+    }
+
     /// The value of the entry named `name`.
     pub fn reveal(&self, key: &VaultKey, name: &str) -> Result<Option<SecretString>> {
         self.load()?

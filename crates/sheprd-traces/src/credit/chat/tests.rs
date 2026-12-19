@@ -355,6 +355,180 @@ fn unpriced_model_on_supported_provider_shows_tokens_and_bars() {
 }
 
 #[test]
+fn copilot_prefix_picks_copilot_plan_over_codex() {
+    let now = 500 * HOUR;
+    let month_s = 30 * 86_400;
+    let reads = [
+        PlanRead {
+            at: now - 70 * 60_000,
+            host: "local".into(),
+            provider: "copilot".into(),
+            account: None,
+            window: "usage-copilot-premium".into(),
+            used: 40.0,
+            resets_at: Some(now + month_s * 500),
+            length_s: Some(month_s),
+        },
+        PlanRead {
+            at: now - 5 * 60_000,
+            host: "local".into(),
+            provider: "copilot".into(),
+            account: None,
+            window: "usage-copilot-premium".into(),
+            used: 42.0,
+            resets_at: Some(now + month_s * 500),
+            length_s: Some(month_s),
+        },
+    ];
+    let replies = [Reply {
+        at: now - 10 * 60_000,
+        session: "codex-other".into(),
+        model: "gpt-6.1-sol".into(),
+        speed: Speed::Standard,
+        tokens: Tokens {
+            input: 100_000,
+            output: 20_000,
+            ..Tokens::default()
+        },
+    }];
+    let est = estimate(&reads, &[], &replies, now);
+    let pi_copilot = Chat {
+        agent: Some("Pi".into()),
+        model: Some(setting(
+            "model",
+            &[("github-copilot/gpt-6.1-sol", "GPT-6.1 Sol")],
+            "github-copilot/gpt-6.1-sol",
+        )),
+        effort: None,
+        session: Some("pi-copilot-1".into()),
+        idle: true,
+    };
+    let credit = credit(&pi_copilot, &est, "").unwrap();
+    assert_eq!(credit.basis, Basis::Plan);
+    assert_eq!(credit.hour, "2.0%");
+    assert_eq!(credit.pace.unwrap().window, PaceWindow::Monthly);
+
+    // Without a Copilot plan fit, github-copilot/* must not fall back to Codex.
+    let codex_only = estimate(&[], &[], &replies, now);
+    let unsupported = credit_for(&pi_copilot, &codex_only);
+    assert_eq!(unsupported.basis, Basis::Unsupported);
+}
+
+fn credit_for(chat: &Chat, estimate: &Estimate) -> ChatCredit {
+    credit(chat, estimate, "").unwrap()
+}
+
+#[test]
+fn unpriced_work_keeps_token_bars_when_same_provider_has_priced_replies() {
+    let now = 500 * HOUR + 30 * 60_000;
+    let replies = [
+        Reply {
+            at: now - 3 * HOUR,
+            session: "codex-priced".into(),
+            model: "gpt-6.2-astra".into(),
+            speed: Speed::Standard,
+            tokens: Tokens {
+                input: 100_000,
+                output: 10_000,
+                ..Tokens::default()
+            },
+        },
+        Reply {
+            at: now - 10 * 60_000,
+            session: "codex-unpriced".into(),
+            model: "gpt-9.9-future".into(),
+            speed: Speed::Standard,
+            tokens: Tokens {
+                input: 400_000,
+                output: 100_000,
+                ..Tokens::default()
+            },
+        },
+    ];
+    let est = estimate(&[], &[], &replies, now);
+    let unpriced = Chat {
+        agent: Some("Codex".into()),
+        model: Some(setting(
+            "model",
+            &[("gpt-9.9-future", "GPT-9.9 Future")],
+            "gpt-9.9-future",
+        )),
+        effort: None,
+        session: Some("codex-unpriced".into()),
+        idle: true,
+    };
+    let credit = credit(&unpriced, &est, "").unwrap();
+    assert_eq!(credit.basis, Basis::Tokens);
+    assert_eq!(credit.chat.as_ref().unwrap().amount, "500K tok");
+    assert_eq!(credit.hour, "500K tok");
+    let day = credit.day.unwrap();
+    assert_eq!(day.hours[23].amount, "500K tok");
+    assert_eq!(day.total, "610K tok");
+}
+
+#[test]
+fn unanchored_plan_reads_leave_last_hour_empty_instead_of_faking_zero() {
+    let now = 500 * HOUR + 5 * 60_000;
+    let session_s = 5 * 3600;
+    let week_s = 7 * 86_400;
+    // Reads started 15 minutes ago (at 13:50 and 14:05): no read before 13:05
+    // to anchor the rolling hour, and all usage fell in the previous clock hour.
+    let reads = [
+        PlanRead {
+            at: now - 25 * 60_000,
+            host: "local".into(),
+            provider: "antigravity".into(),
+            account: None,
+            window: "usage-antigravity-window(cadence=session,group=Gemini,name=)".into(),
+            used: 2.0,
+            resets_at: Some(now + 3 * HOUR),
+            length_s: Some(session_s),
+        },
+        PlanRead {
+            at: now - 15 * 60_000,
+            host: "local".into(),
+            provider: "antigravity".into(),
+            account: None,
+            window: "usage-antigravity-window(cadence=session,group=Gemini,name=)".into(),
+            used: 5.0,
+            resets_at: Some(now + 3 * HOUR),
+            length_s: Some(session_s),
+        },
+        PlanRead {
+            at: now,
+            host: "local".into(),
+            provider: "antigravity".into(),
+            account: None,
+            window: "usage-antigravity-window(cadence=weekly,group=Gemini,name=)".into(),
+            used: 55.0,
+            resets_at: Some(now + week_s * 500),
+            length_s: Some(week_s),
+        },
+    ];
+    let est = estimate(&reads, &[], &[], now);
+    let agy = Chat {
+        agent: Some("Antigravity".into()),
+        model: Some(setting(
+            "model",
+            &[("gemini-4-neon", "Gemini Neon")],
+            "gemini-4-neon",
+        )),
+        effort: None,
+        session: Some("agy-unanchored".into()),
+        idle: true,
+    };
+    let credit = credit(&agy, &est, "").unwrap();
+    assert_eq!(credit.basis, Basis::Plan);
+    assert!(
+        credit.hour.is_empty(),
+        "expected empty hour, got {:?}",
+        credit.hour
+    );
+    assert!(credit.pace.is_some());
+    assert_eq!(credit.day.unwrap().hours.len(), 24);
+}
+
+#[test]
 fn pace_formats_over_under_and_exhausted_windows() {
     let now = 1_000 * HOUR;
     let week_s = 7 * 86_400;

@@ -2,6 +2,7 @@ chat-credit-per-prompt = { $amount }/提示
 chat-credit-chat = 本对话 { $amount }
 chat-credit-hour = 最近一小时 { $amount }
 chat-credit-unsupported = 用量：不支持该提供商
+chat-credit-plan-collecting = 正在收集套餐用量
 chat-credit-day = 24小时 { $amount }
 chat-credit-day-hour = { $time } · { $amount }
 chat-credit-day-now = 现在 · { $amount }

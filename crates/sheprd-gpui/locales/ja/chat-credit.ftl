@@ -2,6 +2,7 @@ chat-credit-per-prompt = { $amount }/プロンプト
 chat-credit-chat = このチャット { $amount }
 chat-credit-hour = 直近1時間 { $amount }
 chat-credit-unsupported = 使用量: 非対応のプロバイダー
+chat-credit-plan-collecting = プラン使用量を集計中
 chat-credit-day = 24時間 { $amount }
 chat-credit-day-hour = { $time } · { $amount }
 chat-credit-day-now = 現在 · { $amount }

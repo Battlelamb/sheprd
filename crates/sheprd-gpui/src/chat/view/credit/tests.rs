@@ -231,3 +231,41 @@ fn unsupported_provider_shows_message_with_optional_tokens_and_day_bars() {
     );
     assert_eq!(credit.day.unwrap().hours.len(), 24);
 }
+
+#[test]
+fn plan_only_provider_without_hour_shows_pace_or_collecting_placeholder() {
+    let now = 500 * HOUR + 5 * 60_000;
+    let week_s = 7 * 86_400;
+    let reads = [PlanRead {
+        at: now,
+        host: "local".into(),
+        provider: "antigravity".into(),
+        account: None,
+        window: "usage-antigravity-window(cadence=weekly,group=Gemini,name=)".into(),
+        used: 60.0,
+        resets_at: Some(now + week_s * 500),
+        length_s: Some(week_s),
+    }];
+    let est = estimate(&reads, &[], &[], now);
+    let mut transcript = Transcript::new("Antigravity");
+    transcript.status = Status::Idle;
+    let paced = credit(&transcript, &est, "").unwrap();
+    let paced_line = line(&paced);
+    assert!(paced_line.parts.is_empty(), "{:?}", paced_line.parts);
+    assert!(paced_line.pace.is_some());
+
+    // When neither hour nor pace is ready yet, a placeholder keeps the row non-empty.
+    let quiet_reads = [PlanRead {
+        at: now,
+        host: "local".into(),
+        provider: "antigravity".into(),
+        account: None,
+        window: "usage-antigravity-window(cadence=session,group=Gemini,name=)".into(),
+        used: 0.0,
+        resets_at: Some(now + 4 * HOUR),
+        length_s: Some(5 * 3600),
+    }];
+    let quiet = credit(&transcript, &estimate(&quiet_reads, &[], &[], now), "").unwrap();
+    let quiet_line = line(&quiet);
+    assert_eq!(quiet_line.parts, vec!["collecting plan usage"]);
+}

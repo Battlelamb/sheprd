@@ -87,10 +87,9 @@ pub(super) async fn post(
     let estimate = tokio::task::spawn_blocking(estimate)
         .await
         .map_err(|_| Error::Stopped)??;
-    Ok(Json(
-        chat::credit(&chat, &estimate, &request.draft)
-            .filter(|credit| credit.basis != chat::Basis::Unsupported),
-    ))
+    Ok(Json(chat::credit(&chat, &estimate, &request.draft).filter(
+        |credit| credit.basis != chat::Basis::Unsupported && !credit.hour.is_empty(),
+    )))
 }
 
 /// The chat's settings, session, and state as the credit takes them.

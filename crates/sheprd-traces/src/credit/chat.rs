@@ -291,12 +291,14 @@ fn agent_provider(agent: &str) -> Option<String> {
     }
 }
 
-fn model_provider(model_id: &str) -> Option<&'static str> {
+/// Explicit provider prefix in a model id whose billing plan differs from the
+/// underlying model maker (such as `github-copilot/gpt-6.1-sol` -> `"copilot"`).
+fn explicit_provider(model_id: &str) -> Option<&'static str> {
     let lower = model_id.trim().to_ascii_lowercase();
     if lower.starts_with("github-copilot/") {
         Some("copilot")
     } else {
-        provider(&lower)
+        None
     }
 }
 
@@ -329,6 +331,15 @@ fn resolve<'a>(chat: &Chat, estimate: &'a Estimate) -> Option<Resolved<'a>> {
             .filter(|(family, _)| provider(family) == Some(agent_id.as_str()));
         return Some(Resolved { fit, priced });
     }
+    if let Some(prefix_provider) = chat
+        .model
+        .as_ref()
+        .and_then(|model| explicit_provider(&model.current))
+    {
+        return estimate
+            .provider(prefix_provider)
+            .map(|fit| Resolved { fit, priced: None });
+    }
     if let Some((family, effort)) = selection(chat, estimate)
         && let Some(fit) = provider(&family).and_then(|name| estimate.provider(name))
     {
@@ -340,7 +351,7 @@ fn resolve<'a>(chat: &Chat, estimate: &'a Estimate) -> Option<Resolved<'a>> {
     let fit = chat
         .model
         .as_ref()
-        .and_then(|model| model_provider(&model.current))
+        .and_then(|model| provider(&model.current))
         .and_then(|name| estimate.provider(name))?;
     Some(Resolved { fit, priced: None })
 }
@@ -398,32 +409,36 @@ pub fn credit(chat: &Chat, estimate: &Estimate, draft: &str) -> Option<ChatCredi
         });
     };
     let Some((family, effort)) = priced else {
-        let hour = if let Some(last) = fit.last_hour {
-            if last <= 0. {
-                "0%".to_owned()
-            } else {
-                amount(Some(last), 0.)
-            }
-        } else if fit.day.percent {
-            let current = fit.day.hours.last().map_or(0., |hour| hour.used);
-            if current <= 0. {
-                "0%".to_owned()
-            } else {
-                amount(Some(current), 0.)
-            }
-        } else if fit.last_hour_dollars > 0. {
-            amount(None, fit.last_hour_dollars)
-        } else if fit.last_hour_tokens > 0 || fit.day.tokens {
-            tokens(fit.last_hour_tokens)
+        let use_plan_percent = fit.day.percent || fit.last_hour.is_some();
+        let (chat_spent, hour, basis, day) = if use_plan_percent {
+            // Leave `hour` unavailable when plan reads lack the anchor required
+            // by `last_hour`, rather than substituting a partial clock-hour bucket.
+            let hour = fit.last_hour.map_or_else(String::new, |last| {
+                if last <= 0. {
+                    "0%".to_owned()
+                } else {
+                    amount(Some(last), 0.)
+                }
+            });
+            (
+                session_spend.and_then(spent_of),
+                hour,
+                Basis::Plan,
+                day_of(&fit.day).or_else(|| fallback_day(estimate, true, false)),
+            )
         } else {
-            "$0.00".to_owned()
-        };
-        let basis = if fit.day.percent || fit.last_hour.is_some() || fit.pace.is_some() {
-            Basis::Plan
-        } else if fit.day.tokens || fit.last_hour_tokens > 0 {
-            Basis::Tokens
-        } else {
-            Basis::Estimated
+            let spent = session_spend
+                .filter(|spend| spend.tokens > 0)
+                .map(|spend| Spent {
+                    amount: tokens(spend.tokens),
+                    dollars: String::new(),
+                });
+            let day = if !fit.day_tokens.hours.is_empty() {
+                day_of(&fit.day_tokens)
+            } else {
+                fallback_day(estimate, false, true)
+            };
+            (spent, tokens(fit.last_hour_tokens), Basis::Tokens, day)
         };
         return Some(ChatCredit {
             family: chat
@@ -432,15 +447,14 @@ pub fn credit(chat: &Chat, estimate: &Estimate, draft: &str) -> Option<ChatCredi
                 .map(|model| model.current.clone())
                 .unwrap_or_else(|| fit.provider.clone()),
             prompt: None,
-            chat: session_spend.and_then(spent_of),
+            chat: chat_spent,
             hour,
             basis,
             spans: fit.spans,
             factors: BTreeMap::new(),
             suggestion: None,
             pace: fit.pace.map(pace_of),
-            day: day_of(&fit.day)
-                .or_else(|| fallback_day(estimate, fit.day.percent, fit.day.tokens)),
+            day,
         });
     };
     let turn = estimate.turn(&family, effort.as_deref());

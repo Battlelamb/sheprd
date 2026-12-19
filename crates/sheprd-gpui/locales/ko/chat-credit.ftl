@@ -2,6 +2,7 @@ chat-credit-per-prompt = { $amount }/프롬프트
 chat-credit-chat = 이 채팅 { $amount }
 chat-credit-hour = 최근 1시간 { $amount }
 chat-credit-unsupported = 사용량: 지원되지 않는 제공자
+chat-credit-plan-collecting = 플랜 사용량 수집 중
 chat-credit-day = 24시간 { $amount }
 chat-credit-day-hour = { $time } · { $amount }
 chat-credit-day-now = 지금 · { $amount }

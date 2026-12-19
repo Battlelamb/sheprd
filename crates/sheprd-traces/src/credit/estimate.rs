@@ -142,6 +142,11 @@ pub struct ProviderFit {
     /// Use in each of the last 24 clock hours, for the credit line's bars.
     #[serde(default)]
     pub day: DayUse,
+    /// Processed tokens in each of the last 24 clock hours, kept separately so
+    /// unpriced chats keep their bars even when the provider also has priced
+    /// replies in the same day.
+    #[serde(default)]
+    pub day_tokens: DayUse,
 }
 
 /// What a chat session has spent.
@@ -316,6 +321,7 @@ fn fit(
         per_dollar.map(|_| &models[..]),
         (now, offset),
     );
+    let day_tokens = day::day_tokens(replies, &mine, (now, offset));
     let (reply, effort_fits) = replies_of(replies, efforts, &mine);
     let hour = now - HOUR_MS;
     let pace = pace::window_pace(name, account.as_ref(), reads, now);
@@ -347,6 +353,7 @@ fn fit(
         used: activity.last().map(|read| read.used),
         pace,
         day,
+        day_tokens,
     }
 }
 

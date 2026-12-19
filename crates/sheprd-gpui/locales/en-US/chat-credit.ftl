@@ -5,6 +5,7 @@ chat-credit-per-prompt = { $amount }/prompt
 chat-credit-chat = { $amount } this chat
 chat-credit-hour = { $amount } last hour
 chat-credit-unsupported = usage: provider not supported
+chat-credit-plan-collecting = collecting plan usage
 # The bars of the last 24 hours beside the credit line: the day's total, and
 # while a bar is hovered, its hour ($time, such as 14:00) and amount.
 chat-credit-day = 24h { $amount }

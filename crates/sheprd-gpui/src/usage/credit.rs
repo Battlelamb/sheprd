@@ -16,12 +16,15 @@ use std::{
 /// How often the estimate is learned again. Replies and reads arrive over
 /// minutes; learning reads two weeks of rows.
 const REFRESH: Duration = Duration::from_secs(2 * 60);
+/// Short backoff while the traces index is still opening or migrating at
+/// startup, so the first estimate does not wait a full refresh interval.
+const RETRY: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(crate) struct Credit {
     estimate: Option<Arc<Estimate>>,
     learning: Option<Task<()>>,
-    attempted: Option<Instant>,
+    next_attempt: Option<Instant>,
 }
 
 impl Global for Credit {}
@@ -38,8 +41,8 @@ pub(crate) fn poll(cx: &mut App) {
     let credit = cx.default_global::<Credit>();
     if credit.learning.is_some()
         || credit
-            .attempted
-            .is_some_and(|attempted| now.duration_since(attempted) < REFRESH)
+            .next_attempt
+            .is_some_and(|next_attempt| now < next_attempt)
     {
         return;
     }
@@ -49,7 +52,6 @@ pub(crate) fn poll(cx: &mut App) {
     let Some(path) = sheprd_traces::credit::path() else {
         return;
     };
-    cx.default_global::<Credit>().attempted = Some(now);
     let learn = cx.background_executor().spawn(async move {
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -64,13 +66,20 @@ pub(crate) fn poll(cx: &mut App) {
         cx.update(|cx| {
             let credit = cx.default_global::<Credit>();
             credit.learning = None;
+            let done = Instant::now();
             match learned {
                 Ok(Some(estimate)) => {
                     credit.estimate = Some(Arc::new(estimate));
+                    credit.next_attempt = Some(done + REFRESH);
                     cx.refresh_windows();
                 }
-                Ok(None) => {}
-                Err(error) => tracing::debug!("credit estimate: {error}"),
+                Ok(None) => {
+                    credit.next_attempt = Some(done + RETRY);
+                }
+                Err(error) => {
+                    credit.next_attempt = Some(done + REFRESH);
+                    tracing::debug!("credit estimate: {error}");
+                }
             }
         });
     });

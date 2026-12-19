@@ -153,6 +153,9 @@ pub(in crate::chat) fn line(credit: &ChatCredit) -> Line {
         hint.push(pace_hint);
         (text, tone)
     });
+    if parts.is_empty() && pace.is_none() {
+        parts.push(fl!("chat-credit-plan-collecting"));
+    }
     hint.push(match credit.basis {
         Basis::Measured => fl!("chat-credit-hint-measured", spans = credit.spans),
         Basis::Partly => fl!("chat-credit-hint-partly", spans = credit.spans),
@@ -182,6 +185,7 @@ impl SheprdWindow {
         let (foreground, surface) = (self.theme.foreground, self.theme.surface);
         let subtext = self.theme.subtext();
         let hues = super::Hues::of(&self.theme);
+        let has_parts = !line.parts.is_empty();
         // The tooltip belongs to the figures, not the day's bars, whose own
         // label answers the pointer.
         let summary = div()
@@ -189,7 +193,9 @@ impl SheprdWindow {
             .min_w_0()
             .flex()
             .items_center()
-            .child(div().min_w_0().truncate().child(line.parts.join(" · ")))
+            .when(has_parts, |summary| {
+                summary.child(div().min_w_0().truncate().child(line.parts.join(" · ")))
+            })
             .children(line.pace.map(|(pace_text, tone)| {
                 let color = match tone {
                     PaceTone::Normal => subtext,
@@ -200,7 +206,7 @@ impl SheprdWindow {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .child(" · ")
+                    .when(has_parts, |pace| pace.child(" · "))
                     .child(div().text_color(rgb(color)).child(pace_text))
             }))
             .tooltip(move |_, cx| {

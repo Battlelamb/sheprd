@@ -246,3 +246,47 @@ fn sync_now_reports_its_status_and_a_phone_enrolls_to_unlock(cx: &mut TestAppCon
     assert!(cx.debug_bounds("vault-method-1").is_none());
     assert!(cx.debug_bounds("vault-enroll-phone-0").is_some());
 }
+
+#[gpui::test]
+fn editing_an_entry_without_changing_scope_preserves_explicit_computers(cx: &mut TestAppContext) {
+    let (_view, cx, _dir) = page(cx);
+    let custom_scope = sheprd_credentials::vault::Scope {
+        any_computer: false,
+        computers: vec!["mac-a".to_owned(), "linux-b".to_owned()],
+        repositories: Vec::new(),
+    };
+    click(cx, "vault-unlock-window");
+    cx.update(|_, cx| {
+        assert!(DesktopVault::save(
+            cx,
+            sheprd_credentials::vault::NewEntry {
+                name: "SHARED_KEY".to_owned(),
+                label: "Original".to_owned(),
+                scope: custom_scope.clone(),
+                ..Default::default()
+            },
+            Some(secrecy::SecretString::from("secret-value".to_owned())),
+            None,
+            |_| {},
+        ));
+    });
+    cx.run_until_parked();
+    draw(cx);
+
+    click(cx, "vault-entry-0-edit");
+    click(cx, "vault-form-save");
+    cx.run_until_parked();
+
+    let saved = cx.update(|_, cx| {
+        DesktopVault::get(cx)
+            .unwrap()
+            .snapshot()
+            .unwrap()
+            .entries
+            .iter()
+            .find(|entry| entry.name == "SHARED_KEY")
+            .cloned()
+            .unwrap()
+    });
+    assert_eq!(saved.scope, custom_scope);
+}

@@ -455,3 +455,65 @@ fn the_service_unlocks_for_a_window_saves_and_matches(cx: &mut gpui::TestAppCont
         assert!(vault.revealed("STRIPE_KEY", Instant::now()).is_none());
     });
 }
+
+#[test]
+fn concurrent_first_store_opens_write_one_metadata_key() {
+    use super::keys::{KeySource, Slot};
+    use std::sync::{
+        Arc, Barrier,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct CountingKeys {
+        inner: MemorySource,
+        metadata_writes: AtomicUsize,
+    }
+
+    impl KeySource for CountingKeys {
+        fn read(&self, slot: Slot) -> super::error::Result<Option<SecretString>> {
+            self.inner.read(slot)
+        }
+        fn write(&self, slot: Slot, value: &SecretString) -> super::error::Result<()> {
+            if slot == Slot::Metadata {
+                self.metadata_writes.fetch_add(1, Ordering::SeqCst);
+            }
+            self.inner.write(slot, value)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(CountingKeys {
+        inner: MemorySource::default(),
+        metadata_writes: AtomicUsize::new(0),
+    });
+    struct SharedKeys(Arc<CountingKeys>);
+    impl KeySource for SharedKeys {
+        fn read(&self, slot: Slot) -> super::error::Result<Option<SecretString>> {
+            self.0.read(slot)
+        }
+        fn write(&self, slot: Slot, value: &SecretString) -> super::error::Result<()> {
+            self.0.write(slot, value)
+        }
+    }
+
+    let backend = Arc::new(Backend::new(
+        dir.path().to_path_buf(),
+        Box::new(SharedKeys(Arc::clone(&keys))),
+        super::unlockers::TestPresence::granted(),
+    ));
+    let barrier = Arc::new(Barrier::new(8));
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let backend = Arc::clone(&backend);
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                backend.snapshot().unwrap();
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    assert_eq!(keys.metadata_writes.load(Ordering::SeqCst), 1);
+}

@@ -88,16 +88,32 @@ pub enum Applied {
     Revoked,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WaitingUpdate {
+    update: EntryUpdate,
+    /// Set when the waiting update was written by a desktop so its parent's
+    /// scope is checked again the moment that parent arrives.
+    desktop_owner: Option<String>,
+}
+
 /// One entry's versions: winners, losers, and those waiting on a parent.
 #[derive(Clone, Debug, Default)]
 pub struct VersionTree {
     nodes: BTreeMap<Version, EntryUpdate>,
-    waiting: BTreeMap<Version, Vec<EntryUpdate>>,
+    waiting: BTreeMap<Version, Vec<WaitingUpdate>>,
 }
 
 impl VersionTree {
     /// Adds `update`, then any update that was waiting on it.
     pub fn insert(&mut self, update: EntryUpdate) -> Result<Applied, Rejection> {
+        self.insert_with_owner(update, None)
+    }
+
+    pub(crate) fn insert_with_owner(
+        &mut self,
+        update: EntryUpdate,
+        desktop_owner: Option<&str>,
+    ) -> Result<Applied, Rejection> {
         let expected = update
             .parent
             .as_ref()
@@ -117,19 +133,30 @@ impl VersionTree {
         {
             let total: usize = self.waiting.values().map(Vec::len).sum();
             let queue = self.waiting.entry(parent.clone()).or_default();
-            if queue.contains(&update) {
+            if queue.iter().any(|queued| queued.update == update) {
                 return Ok(Applied::Duplicate);
             }
             if total >= MAX_WAITING {
                 return Err(Rejection::TooManyWaiting);
             }
-            queue.push(update);
+            queue.push(WaitingUpdate {
+                update,
+                desktop_owner: desktop_owner.map(str::to_owned),
+            });
             return Ok(Applied::Waiting);
         }
         let mut ready = vec![update];
         while let Some(next) = ready.pop() {
             if let Some(children) = self.waiting.remove(&next.version) {
-                ready.extend(children);
+                for child in children {
+                    if let Some(owner) = &child.desktop_owner {
+                        let allowed = next.body.scope().is_some_and(|scope| scope.is_only(owner));
+                        if !allowed {
+                            continue;
+                        }
+                    }
+                    ready.push(child.update);
+                }
             }
             // A waiting child that equivocates with a held version drops.
             if !self.nodes.contains_key(&next.version) {
@@ -137,6 +164,12 @@ impl VersionTree {
             }
         }
         Ok(Applied::Applied)
+    }
+
+    /// Restores a previously compacted head directly into the tree without
+    /// requiring its pruned ancestors.
+    pub fn restore_checkpoint(&mut self, update: EntryUpdate) {
+        self.nodes.entry(update.version.clone()).or_insert(update);
     }
 
     /// Versions no other version names as parent, highest last.
@@ -184,7 +217,7 @@ impl VersionTree {
                 self.waiting
                     .values()
                     .flatten()
-                    .map(|update| update.version.counter),
+                    .map(|waiting| waiting.update.version.counter),
             )
             .max()
     }
@@ -412,10 +445,11 @@ impl Replica {
                 return Ok(Applied::Staged);
             }
         }
+        let desktop_owner = (from.role == Role::Desktop).then_some(from.id.as_str());
         self.trees
             .entry(update.entry_id.clone())
             .or_default()
-            .insert(update)
+            .insert_with_owner(update, desktop_owner)
     }
 
     /// Applies the proposal at `index` after the person's tap.
@@ -495,6 +529,41 @@ impl Replica {
         self.trees.get(entry_id)
     }
 
+    /// Restores a compacted head written by a previous session.
+    pub fn restore_checkpoint(&mut self, update: EntryUpdate) {
+        self.trees
+            .entry(update.entry_id.clone())
+            .or_default()
+            .restore_checkpoint(update);
+    }
+
+    /// Restores a compacted revocation written by a previous session.
+    pub fn restore_revocation(&mut self, revocation: Revocation) {
+        if self.me.role == Role::Phone {
+            return;
+        }
+        self.trees.remove(&revocation.entry_id);
+        self.revoked.insert(revocation.entry_id.clone(), revocation);
+    }
+
+    /// Every active head (winner and losing heads) across all trees.
+    #[must_use]
+    pub fn all_heads(&self) -> Vec<&EntryUpdate> {
+        self.trees
+            .values()
+            .flat_map(|tree| {
+                tree.heads()
+                    .into_iter()
+                    .filter_map(|version| tree.get(version))
+            })
+            .collect()
+    }
+
+    /// Every remembered revocation.
+    pub fn revocations(&self) -> impl Iterator<Item = &Revocation> {
+        self.revoked.values()
+    }
+
     /// Each entry's winning update.
     pub fn winners(&self) -> impl Iterator<Item = &EntryUpdate> {
         self.trees.values().filter_map(VersionTree::winner)
@@ -519,13 +588,38 @@ impl Replica {
         {
             return Err(Rejection::DesktopScope);
         }
-        let parent_scope = update
-            .parent
-            .as_ref()
-            .and_then(|parent| self.trees.get(&update.entry_id)?.get(parent))
-            .and_then(|parent| parent.body.scope());
-        if parent_scope.is_some_and(|scope| !scope.is_only(&from.id)) {
-            return Err(Rejection::DesktopScope);
+        match &update.parent {
+            None => {
+                if update.body.scope().is_none() {
+                    return Err(Rejection::DesktopScope);
+                }
+                if let Some(winner) = self
+                    .trees
+                    .get(&update.entry_id)
+                    .and_then(VersionTree::winner)
+                    && !winner
+                        .body
+                        .scope()
+                        .is_some_and(|scope| scope.is_only(&from.id))
+                {
+                    return Err(Rejection::DesktopScope);
+                }
+            }
+            Some(parent_version) => {
+                if let Some(parent) = self
+                    .trees
+                    .get(&update.entry_id)
+                    .and_then(|tree| tree.get(parent_version))
+                {
+                    let allowed = parent
+                        .body
+                        .scope()
+                        .is_some_and(|scope| scope.is_only(&from.id));
+                    if !allowed {
+                        return Err(Rejection::DesktopScope);
+                    }
+                }
+            }
         }
         Ok(())
     }

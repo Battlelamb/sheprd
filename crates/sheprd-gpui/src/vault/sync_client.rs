@@ -143,20 +143,25 @@ impl SyncClient {
                     // Refusals were refused when first applied too.
                     let _ = self.replica.apply(&from, update);
                 }
-                Logged::Revocation {
-                    from,
-                    role,
-                    revocation,
-                } => {
-                    let from = Member {
-                        id: from.clone(),
-                        role: (*role).into(),
-                    };
-                    let _ = self.replica.revoke(&from, revocation.clone());
+                Logged::Checkpoint { update } => {
+                    let update = state::open_logged(update, &self.key)?;
+                    self.replica.restore_checkpoint(update);
+                }
+                Logged::Revocation { revocation, .. } => {
+                    self.replica.restore_revocation(revocation.clone());
                 }
             }
         }
         Ok(())
+    }
+
+    fn bound_state(&mut self) -> Result<()> {
+        self.state.compact(&self.replica, &self.key, state::MAX_LOG)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn compact_for_test(&mut self, max_log: usize) -> Result<()> {
+        self.state.compact(&self.replica, &self.key, max_log)
     }
 
     /// This computer's X-Wing public key, as the fleet publishes it.
@@ -274,7 +279,7 @@ impl SyncClient {
             self.enqueue(peer, SyncKind::Entry, &payload, now)?;
             queued += 1;
         }
-        self.state.bound();
+        self.bound_state()?;
         Ok(Recorded::Queued(queued))
     }
 
@@ -406,7 +411,7 @@ impl SyncClient {
         if self.state.resync_required && !self.state.resync_requested {
             self.request_resync(peers, now)?;
         }
-        self.state.bound();
+        self.bound_state()?;
         Ok(report)
     }
 
@@ -421,7 +426,7 @@ impl SyncClient {
     ) -> Result<Vec<String>> {
         let conflicts = self.materialize(changed, now)?;
         if self.state != *checkpoint {
-            self.state.bound();
+            self.bound_state()?;
             self.save()?;
         }
         Ok(conflicts)

@@ -13,7 +13,7 @@ use secrecy::{ExposeSecret as _, SecretString, zeroize::Zeroizing};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sheprd_credentials::vault::{
-    EntryUpdate, MetadataKey, Revocation, Role, VaultKey, open_value, seal_value,
+    EntryUpdate, MetadataKey, Replica, Revocation, Role, VaultKey, open_value, seal_value,
 };
 use sheprd_remote_control::control::vault::sync::SyncEnvelope;
 use std::{collections::BTreeMap, path::Path};
@@ -70,11 +70,26 @@ pub(crate) enum Logged {
         role: RoleTag,
         update: Value,
     },
+    /// A compacted head saved when the log reached [`MAX_LOG`]; restored
+    /// directly into the version tree without requiring pruned ancestors.
+    Checkpoint { update: Value },
     Revocation {
         from: String,
         role: RoleTag,
         revocation: Revocation,
     },
+}
+
+fn seal_logged(update: &EntryUpdate, key: &VaultKey) -> Result<Value> {
+    let mut json = serde_json::to_value(update).map_err(|_| Error::SyncState)?;
+    if let Some(body) = json.get_mut("body").and_then(Value::as_object_mut)
+        && let Some(Value::String(value)) = body.remove("value")
+    {
+        let value = SecretString::from(value);
+        let sealed = seal_value(key, &update.entry_id, &aad(update), &value)?;
+        body.insert("sealed_value".to_owned(), Value::String(sealed));
+    }
+    Ok(json)
 }
 
 impl Logged {
@@ -85,18 +100,17 @@ impl Logged {
         update: &EntryUpdate,
         key: &VaultKey,
     ) -> Result<Self> {
-        let mut json = serde_json::to_value(update).map_err(|_| Error::SyncState)?;
-        if let Some(body) = json.get_mut("body").and_then(Value::as_object_mut)
-            && let Some(Value::String(value)) = body.remove("value")
-        {
-            let value = SecretString::from(value);
-            let sealed = seal_value(key, &update.entry_id, &aad(update), &value)?;
-            body.insert("sealed_value".to_owned(), Value::String(sealed));
-        }
         Ok(Self::Update {
             from: from.to_owned(),
             role: role.into(),
-            update: json,
+            update: seal_logged(update, key)?,
+        })
+    }
+
+    /// Saves a compacted tree head, sealing its value under `key`.
+    pub(crate) fn checkpoint(update: &EntryUpdate, key: &VaultKey) -> Result<Self> {
+        Ok(Self::Checkpoint {
+            update: seal_logged(update, key)?,
         })
     }
 }
@@ -183,12 +197,35 @@ impl SyncState {
         }
     }
 
-    /// Keeps the log and the outbox within their bounds.
-    pub(crate) fn bound(&mut self) {
-        if self.log.len() > MAX_LOG {
-            let over = self.log.len() - MAX_LOG;
-            self.log.drain(..over);
+    /// Keeps the log and the outbox within their bounds. When the log passes
+    /// `max_log`, compacts `replica`'s current heads and revocations into
+    /// recoverable checkpoints instead of dropping ancestors out from under
+    /// surviving descendants.
+    pub(crate) fn compact(
+        &mut self,
+        replica: &Replica,
+        key: &VaultKey,
+        max_log: usize,
+    ) -> Result<()> {
+        if self.log.len() > max_log {
+            let mut compacted = Vec::new();
+            for head in replica.all_heads() {
+                compacted.push(Logged::checkpoint(head, key)?);
+            }
+            for revocation in replica.revocations() {
+                compacted.push(Logged::Revocation {
+                    from: revocation.version.member.clone(),
+                    role: RoleTag::Phone,
+                    revocation: revocation.clone(),
+                });
+            }
+            self.log = compacted;
         }
+        self.bound_outbound();
+        Ok(())
+    }
+
+    pub(crate) fn bound_outbound(&mut self) {
         if self.outbound.len() > MAX_OUTBOUND {
             let over = self.outbound.len() - MAX_OUTBOUND;
             self.outbound.drain(..over);

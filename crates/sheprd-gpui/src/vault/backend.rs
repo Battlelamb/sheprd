@@ -16,7 +16,7 @@ use sheprd_credentials::vault::{
 };
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
 /// The file naming this computer in scopes when it is in no fleet.
@@ -52,6 +52,7 @@ pub(crate) struct Backend {
     dir: PathBuf,
     keys: Box<dyn KeySource>,
     presence: Arc<dyn PresenceAuthenticator>,
+    store_init: Mutex<()>,
     store: OnceLock<Arc<VaultStore>>,
 }
 
@@ -67,6 +68,7 @@ impl Backend {
             dir,
             keys,
             presence,
+            store_init: Mutex::new(()),
             store: OnceLock::new(),
         }
     }
@@ -84,8 +86,16 @@ impl Backend {
         &self.dir
     }
 
-    /// The store, its metadata key made on first use.
+    /// The store, its metadata key made on first use. Serialized so two
+    /// concurrent first calls never generate and save different metadata keys.
     pub(super) fn store(&self) -> Result<&Arc<VaultStore>> {
+        if let Some(store) = self.store.get() {
+            return Ok(store);
+        }
+        let _guard = self
+            .store_init
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(store) = self.store.get() {
             return Ok(store);
         }

@@ -12,7 +12,8 @@ use crate::{
 use gpui::{prelude::*, *};
 use secrecy::SecretString;
 use sheprd_credentials::vault::{
-    CredentialOrigin, Entry, NewEntry, SyncMode, validate_label, validate_name, validate_note,
+    CredentialOrigin, Entry, NewEntry, Scope, SyncMode, validate_label, validate_name,
+    validate_note,
 };
 
 /// What the form holds while it shows.
@@ -26,6 +27,11 @@ pub(in crate::settings_window) struct Form {
     repositories: Entity<SearchInput>,
     destination: Entity<SearchInput>,
     scope: ScopeChoice,
+    /// The entry's original scope and repository text when editing, kept
+    /// intact unless the user edits the scope controls.
+    original_scope: Option<Scope>,
+    original_repositories: String,
+    scope_dirty: bool,
     /// Kept from the entry being edited.
     origin: CredentialOrigin,
     sync: SyncMode,
@@ -52,6 +58,7 @@ impl Form {
             input
         };
         let editing = entry.as_ref().map(|entry| entry.name.clone());
+        let original_scope = entry.as_ref().map(|entry| entry.scope.clone());
         let entry = entry.unwrap_or_else(|| Entry {
             id: String::new(),
             name: String::new(),
@@ -72,6 +79,7 @@ impl Form {
             fl!("settings-vault-form-value-placeholder")
         };
         let name = input(&entry.name, fl!("settings-vault-form-name"), false);
+        let original_repositories = entry.scope.repositories.join(", ");
         let form = Self {
             label: input(
                 &entry.label,
@@ -81,7 +89,7 @@ impl Form {
             note: input(&entry.note, fl!("settings-vault-form-note"), false),
             value: input("", value_placeholder, true),
             repositories: input(
-                &entry.scope.repositories.join(", "),
+                &original_repositories,
                 fl!("settings-vault-form-repositories-placeholder"),
                 false,
             ),
@@ -95,6 +103,9 @@ impl Form {
             } else {
                 ScopeChoice::default()
             },
+            original_scope,
+            original_repositories,
+            scope_dirty: false,
             origin: entry.origin,
             sync: entry.sync,
             editing,
@@ -148,6 +159,7 @@ impl SettingsWindow {
                 let _ = view.update(cx, |view, cx| {
                     if let Some(form) = view.vault.form.as_mut() {
                         form.scope = choice;
+                        form.scope_dirty = true;
                         cx.notify();
                     }
                 });
@@ -280,13 +292,20 @@ impl SettingsWindow {
             return;
         }
         form.error = None;
+        let scope = if !form.scope_dirty
+            && repositories == form.original_repositories.trim()
+            && let Some(original) = form.original_scope.clone()
+        {
+            original
+        } else {
+            form.scope
+                .scope(computer.as_deref().unwrap_or_default(), &repositories)
+        };
         let entry = NewEntry {
             name,
             label,
             note,
-            scope: form
-                .scope
-                .scope(computer.as_deref().unwrap_or_default(), &repositories),
+            scope,
             default_destination: (!destination.is_empty()).then_some(destination),
             origin: form.origin.clone(),
             sync: form.sync.clone(),

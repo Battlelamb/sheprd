@@ -426,3 +426,72 @@ fn a_phone_never_takes_a_revocation() {
     );
     assert!(on_phone.tree("e").is_some());
 }
+
+#[test]
+fn out_of_order_desktop_tombstone_cannot_delete_shared_entry() {
+    let phone = member("phone", Role::Phone);
+    let rogue = member("desk-rogue", Role::Desktop);
+    let victim = member("desk-victim", Role::Desktop);
+    let mut on_victim = Replica::new(victim);
+
+    // The rogue desktop sends a tombstone before the phone's shared parent arrives.
+    let tombstone = EntryUpdate {
+        entry_id: "shared".to_owned(),
+        version: v(2, "desk-rogue"),
+        parent: Some(v(1, "phone")),
+        body: UpdateBody::Tombstone { at: 5 },
+    };
+    assert_eq!(
+        on_victim.apply(&rogue, tombstone),
+        Ok(Applied::Waiting),
+        "missing parent queues the update until parent scope is known"
+    );
+
+    // When the phone's shared entry arrives, the waiting desktop tombstone must be dropped.
+    let mut shared = upsert("shared", 1, "phone", None, "secret");
+    if let UpdateBody::Upsert { scope, .. } = &mut shared.body {
+        *scope = Scope {
+            any_computer: true,
+            ..Scope::default()
+        };
+    }
+    assert_eq!(on_victim.apply(&phone, shared), Ok(Applied::Applied));
+    let winner = on_victim.tree("shared").unwrap().winner().unwrap();
+    assert_eq!(winner.version, v(1, "phone"));
+    assert!(matches!(winner.body, UpdateBody::Upsert { .. }));
+
+    // A parentless desktop tombstone must be rejected outright as well.
+    let root_tombstone = EntryUpdate {
+        entry_id: "shared".to_owned(),
+        version: v(1, "desk-rogue"),
+        parent: None,
+        body: UpdateBody::Tombstone { at: 6 },
+    };
+    assert_eq!(
+        on_victim.apply(&rogue, root_tombstone),
+        Err(Rejection::DesktopScope)
+    );
+}
+
+#[test]
+fn out_of_order_desktop_tombstone_still_applies_to_its_own_entry() {
+    let desk = member("desk", Role::Desktop);
+    let mut replica = Replica::new(desk.clone());
+
+    let tombstone = EntryUpdate {
+        entry_id: "own".to_owned(),
+        version: v(2, "desk"),
+        parent: Some(v(1, "desk")),
+        body: UpdateBody::Tombstone { at: 5 },
+    };
+    assert_eq!(replica.apply(&desk, tombstone), Ok(Applied::Waiting));
+
+    let mut own = upsert("own", 1, "desk", None, "mine");
+    if let UpdateBody::Upsert { scope, .. } = &mut own.body {
+        *scope = Scope::only("desk");
+    }
+    assert_eq!(replica.apply(&desk, own), Ok(Applied::Applied));
+    let winner = replica.tree("own").unwrap().winner().unwrap();
+    assert_eq!(winner.version, v(2, "desk"));
+    assert!(matches!(winner.body, UpdateBody::Tombstone { .. }));
+}

@@ -525,3 +525,53 @@ fn a_pull_whose_writes_fail_is_never_acknowledged() {
     assert_eq!(a.value("SHARED_TOKEN").as_deref(), Some("v1"));
     assert_eq!(a.client().state().applied_seq[&phone.member.id], 1);
 }
+
+#[test]
+fn compacting_saved_history_preserves_heads_and_continues_version_counters() {
+    let daemon = Daemon::default();
+    let (phone, a) = (
+        Device::new('1', Role::Phone),
+        Device::new('a', Role::Desktop),
+    );
+    let peers = vec![phone.peer(), a.peer()];
+    let mut from_phone = phone.client();
+    let mut entry = phone.put("ROTATED", computers(&[&a]), "v1");
+    from_phone.record_upsert(&entry, &peers, 10).unwrap();
+    for version in 2..=5 {
+        entry = phone.put("ROTATED", computers(&[&a]), &format!("v{version}"));
+        from_phone
+            .record_upsert(&entry, &peers, 10 * version)
+            .unwrap();
+    }
+    // Compact down below the current 5-entry log, save, and reopen.
+    from_phone.compact_for_test(2).unwrap();
+    from_phone.save().unwrap();
+    from_phone.flush(&daemon).unwrap();
+
+    let mut reopened = phone.client();
+    let head = reopened
+        .replica()
+        .tree(&entry.id)
+        .unwrap()
+        .winner()
+        .unwrap();
+    assert_eq!(head.version.counter, 5);
+
+    // A sixth update after compaction builds cleanly on version 5 instead of restarting at 1.
+    let sixth = phone.put("ROTATED", computers(&[&a]), "v6");
+    reopened.record_upsert(&sixth, &peers, 60).unwrap();
+    reopened.flush(&daemon).unwrap();
+    a.client().sync(&daemon, &peers, 70).unwrap();
+    assert_eq!(a.value("ROTATED").as_deref(), Some("v6"));
+    assert_eq!(
+        a.client()
+            .replica()
+            .tree(&entry.id)
+            .unwrap()
+            .winner()
+            .unwrap()
+            .version
+            .counter,
+        6
+    );
+}

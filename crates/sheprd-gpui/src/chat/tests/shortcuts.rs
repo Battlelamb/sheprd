@@ -415,22 +415,29 @@ fn popover_shortcuts_stay_one_line_and_truncate_within_width(cx: &mut TestAppCon
     let short = cx.debug_bounds("chat-shortcut-1").unwrap();
     let long_untitled = cx.debug_bounds("chat-shortcut-2").unwrap();
 
+    // Titled shortcuts show a uniform two-line row (title + 1-line preview);
+    // untitled shortcuts stay on a single line. None wrap further or overflow.
+    assert!(
+        (long_titled.size.height - short.size.height).abs() <= gpui::px(1.),
+        "long-titled height {:?} should match titled two-line row {:?}",
+        long_titled.size.height,
+        short.size.height
+    );
+    assert!(
+        long_titled.size.height <= gpui::px(56.),
+        "long-titled should stay bounded to two lines, got {:?}",
+        long_titled.size.height
+    );
+    assert!(
+        long_untitled.size.height <= gpui::px(32.),
+        "long-untitled should fit on one line, got {:?}",
+        long_untitled.size.height
+    );
     for (name, row) in [
         ("long-titled", long_titled),
         ("short", short),
         ("long-untitled", long_untitled),
     ] {
-        assert!(
-            row.size.height <= gpui::px(32.),
-            "{name} should fit on one line, got height {:?}",
-            row.size.height
-        );
-        assert!(
-            (row.size.height - short.size.height).abs() <= gpui::px(1.),
-            "{name} height {:?} should match single-line row {:?}",
-            row.size.height,
-            short.size.height
-        );
         assert!(
             row.right() <= menu.right(),
             "{name} right {:?} overflowed the menu {:?}",
@@ -438,6 +445,53 @@ fn popover_shortcuts_stay_one_line_and_truncate_within_width(cx: &mut TestAppCon
             menu.right()
         );
     }
+}
+
+#[gpui::test]
+fn root_menu_shows_preview_mode_badge_file_chip_action_pill_and_hint(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Store::hold(
+            cx,
+            TextShortcuts::new(
+                [
+                    TextShortcut {
+                        id: "review".into(),
+                        title: "Review agent".into(),
+                        text: "Create a Sheprd tab and read ~/.config/sheprd/prompts/review.md."
+                            .into(),
+                        uses: 2,
+                        pinned: true,
+                    },
+                    TextShortcut {
+                        id: "untitled".into(),
+                        title: String::new(),
+                        text: "Proceed with anything left.".into(),
+                        uses: 0,
+                        pinned: false,
+                    },
+                ],
+                10,
+            ),
+        );
+    });
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, with_commands(), cx);
+    click(cx, "chat-attach");
+    poll(&view, &program, cx);
+
+    assert!(cx.debug_bounds("chat-shortcuts-mode").is_some());
+    assert!(cx.debug_bounds("chat-shortcuts-root-hint").is_some());
+    assert!(cx.debug_bounds("chat-shortcut-preview-0").is_some());
+    assert!(cx.debug_bounds("chat-shortcut-file-0").is_some());
+    assert!(cx.debug_bounds("chat-shortcut-preview-1").is_none());
+    assert!(cx.debug_bounds("chat-shortcut-file-1").is_none());
+
+    // Hovering a shortcut reveals the inline Send/Insert action pill.
+    assert!(cx.debug_bounds("chat-shortcut-action-0").is_none());
+    hover(cx, "chat-shortcut-0");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcut-action-0").is_some());
 }
 
 #[gpui::test]

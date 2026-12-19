@@ -771,6 +771,7 @@ impl SheprdWindow {
                 for wanted in &here {
                     if let Some(tx) = &wanted.notify {
                         let _ = tx.send(Err(error.to_string()));
+                        self.forget_unstarted_space(&wanted.purpose, window, cx);
                     }
                 }
                 if let Some(wanted) = here.into_iter().next() {

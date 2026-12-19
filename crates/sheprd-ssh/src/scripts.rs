@@ -607,13 +607,26 @@ pub fn configure_services_script(os: RemoteOs, relays: &[RelayConfigEntry]) -> R
         String::new()
     } else {
         let relays_line = shell_quote(&format!("relays = [{toml_relays}]"));
+        let reload_daemon = match os {
+            RemoteOs::Linux => {
+                r#"if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet sheprd-remote-control.service 2>/dev/null; then
+    systemctl --user restart sheprd-remote-control.service || true
+  fi"#
+            }
+            RemoteOs::Macos => {
+                r#"uid=$(id -u)
+  launchctl kickstart -k "gui/$uid/so.pen.herdr-gpui.remote" >/dev/null 2>&1 || true"#
+            }
+        };
         format!(
             r#"cfg_dir="${{XDG_CONFIG_HOME:-$HOME/.config}}/sheprd"
 mkdir -p "$cfg_dir"
 cfg="$cfg_dir/config-gpui.local.toml"
 relays_line={relays_line}
+wrote_relays=0
 if [ ! -f "$cfg" ]; then
   printf '[remote]\n%s\n' "$relays_line" > "$cfg"
+  wrote_relays=1
 elif ! grep -Eq '^[[:space:]]*relays[[:space:]]*=' "$cfg"; then
   if grep -Eq '^[[:space:]]*\[remote\][[:space:]]*$' "$cfg"; then
     tmp=$(mktemp)
@@ -624,6 +637,10 @@ elif ! grep -Eq '^[[:space:]]*relays[[:space:]]*=' "$cfg"; then
   else
     printf '\n[remote]\n%s\n' "$relays_line" >> "$cfg"
   fi
+  wrote_relays=1
+fi
+if [ "$wrote_relays" = "1" ]; then
+  {reload_daemon}
 fi
 "#
         )

@@ -140,3 +140,41 @@ fn use_between_reads_counts_once_across_a_covered_and_an_uncovered_hour() {
     assert!(close(used[HOURS - 2], 7.5), "{used:?}");
     assert!(close(used[HOURS - 1], 2.5), "{used:?}");
 }
+
+#[test]
+fn plan_read_only_provider_spreads_rises_without_replies() {
+    let now = 500 * HOUR_MS + 30 * MINUTE;
+    let current = 500 * HOUR_MS;
+    let reads = [
+        read(current - 20 * MINUTE, 10.),
+        read(now - 10 * MINUTE, 14.),
+    ];
+    let window: Vec<&PlanRead> = reads.iter().collect();
+    let day = day(&window, &[], &[], None, (now, 0));
+    assert!(day.percent);
+    assert!(!day.tokens);
+    let used = used(&day);
+    assert!(close(used.iter().sum(), 4.), "{used:?}");
+    assert!(close(used[HOURS - 2], 2.), "{used:?}");
+    assert!(close(used[HOURS - 1], 2.), "{used:?}");
+}
+
+#[test]
+fn unpriced_replies_fall_back_to_token_bars() {
+    let now = 500 * HOUR_MS + 20 * MINUTE;
+    let replies = [Reply {
+        at: now - 5 * MINUTE,
+        session: "s1".into(),
+        model: "gpt-9.9-unpriced".into(),
+        speed: Speed::Standard,
+        tokens: Tokens {
+            input: 500_000,
+            output: 100_000,
+            ..Tokens::default()
+        },
+    }];
+    let day = day(&[], &replies, &[0], None, (now, 0));
+    assert!(!day.percent);
+    assert!(day.tokens);
+    assert_eq!(day.hours[HOURS - 1].used, 600_000.);
+}

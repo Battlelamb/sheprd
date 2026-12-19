@@ -189,3 +189,45 @@ fn the_day_label_gives_the_total_the_running_hour_and_a_hovered_hour() {
     assert!(hovered.contains(':'), "a clock time: {hovered}");
     assert_eq!(label(Some(99)), format!("24h {}", day.total));
 }
+
+#[test]
+fn unsupported_provider_shows_message_with_optional_tokens_and_day_bars() {
+    let now = 500 * HOUR;
+    let replies = [Reply {
+        at: now - 5 * 60_000,
+        session: "q1".into(),
+        model: "qwen3-coder".into(),
+        speed: Speed::Standard,
+        tokens: Tokens {
+            input: 200_000,
+            output: 50_000,
+            ..Tokens::default()
+        },
+    }];
+    let est = estimate(&[], &[], &replies, now);
+    let mut transcript = Transcript::new("Pi");
+    transcript.status = Status::Idle;
+    transcript.session = Some(SessionInfo {
+        restored_entries: Default::default(),
+        can_steer: false,
+        continued: None,
+        cwd: None,
+        id: "q1".into(),
+        title: None,
+    });
+    transcript.options = vec![select(
+        "model",
+        OptionCategory::Model,
+        &[("qwen3-coder", "Qwen3 Coder")],
+        "qwen3-coder",
+    )];
+    let credit = credit(&transcript, &est, "").unwrap();
+    let line = line(&credit);
+    assert_eq!(line.parts[0], "usage: provider not supported");
+    assert!(
+        line.parts.iter().any(|p| p.contains("250K tok")),
+        "{:?}",
+        line.parts
+    );
+    assert_eq!(credit.day.unwrap().hours.len(), 24);
+}

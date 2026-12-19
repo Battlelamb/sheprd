@@ -87,7 +87,10 @@ pub(super) async fn post(
     let estimate = tokio::task::spawn_blocking(estimate)
         .await
         .map_err(|_| Error::Stopped)??;
-    Ok(Json(chat::credit(&chat, &estimate, &request.draft)))
+    Ok(Json(
+        chat::credit(&chat, &estimate, &request.draft)
+            .filter(|credit| credit.basis != chat::Basis::Unsupported),
+    ))
 }
 
 /// The chat's settings, session, and state as the credit takes them.
@@ -107,6 +110,7 @@ pub(crate) fn inputs(transcript: &Transcript) -> chat::Chat {
         })
     };
     chat::Chat {
+        agent: (!transcript.agent.is_empty()).then(|| transcript.agent.clone()),
         model: setting(OptionCategory::Model),
         effort: setting(OptionCategory::ThoughtLevel),
         session: transcript

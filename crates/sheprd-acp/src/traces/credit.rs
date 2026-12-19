@@ -71,6 +71,11 @@ fn factors_text(estimate: &Estimate) {
         println!("{}: {per_dollar}, {} spans", fit.provider, fit.spans);
         if let Some(hour) = fit.last_hour {
             println!("  last hour: {hour:.1}% (${:.2})", fit.last_hour_dollars);
+        } else if fit.last_hour_dollars == 0. && fit.last_hour_tokens > 0 {
+            println!(
+                "  last hour: {}",
+                sheprd_traces::credit::chat::tokens(fit.last_hour_tokens)
+            );
         } else {
             println!("  last hour: ${:.2}", fit.last_hour_dollars);
         }

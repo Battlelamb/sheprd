@@ -26,6 +26,7 @@ fn setting(id: &str, choices: &[(&str, &str)], current: &str) -> Setting {
 
 pub(crate) fn chat(model: &str, effort: &str) -> Chat {
     Chat {
+        agent: None,
         model: Some(setting(
             "model",
             &[("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")],
@@ -184,17 +185,173 @@ fn amounts_read_as_shares_or_prices() {
 }
 
 #[test]
-fn a_chat_without_a_known_model_has_none() {
-    let estimate = learned(500 * HOUR);
-    let mut chat = chat("opus", "high");
-    chat.model = None;
-    assert_eq!(credit(&chat, &estimate, ""), None);
-    let json = serde_json::to_value(
-        credit(&self::chat("opus", "high"), &estimate, "fix the typo").unwrap(),
-    )
-    .unwrap();
+fn an_empty_chat_has_none_and_unsupported_providers_keep_bars_and_tokens() {
+    let now = 500 * HOUR;
+    let estimate = learned(now);
+    assert_eq!(credit(&Chat::default(), &estimate, ""), None);
+
+    // Unsupported provider with no traces still gets the unsupported basis and 24 bars.
+    let muse = Chat {
+        agent: Some("Muse".into()),
+        model: Some(setting("model", &[("muse-1", "Muse 1")], "muse-1")),
+        effort: None,
+        session: Some("muse-session".into()),
+        idle: true,
+    };
+    let muse_credit = credit(&muse, &estimate, "").unwrap();
+    assert_eq!(muse_credit.basis, Basis::Unsupported);
+    assert_eq!(muse_credit.chat, None);
+    assert!(muse_credit.hour.is_empty());
+    let muse_day = muse_credit.day.unwrap();
+    assert_eq!(muse_day.hours.len(), 24);
+    assert_eq!(muse_day.total, "0 tok");
+
+    // Unsupported provider with local token replies (e.g. Pi on an unpriced model)
+    // still shows token usage without cost and 24-hour token bars.
+    let replies = [Reply {
+        at: now - 10 * 60_000,
+        session: "qwen-s1".into(),
+        model: "qwen3-coder".into(),
+        speed: Speed::Standard,
+        tokens: Tokens {
+            input: 400_000,
+            output: 50_000,
+            ..Tokens::default()
+        },
+    }];
+    let token_estimate = self::estimate(&[], &[], &replies, now);
+    let pi_qwen = Chat {
+        agent: Some("Pi".into()),
+        model: Some(setting(
+            "model",
+            &[("qwen3-coder", "Qwen3 Coder")],
+            "qwen3-coder",
+        )),
+        effort: None,
+        session: Some("qwen-s1".into()),
+        idle: true,
+    };
+    let qwen_credit = credit(&pi_qwen, &token_estimate, "").unwrap();
+    assert_eq!(qwen_credit.basis, Basis::Unsupported);
+    let spent = qwen_credit.chat.as_ref().unwrap();
+    assert_eq!(spent.amount, "450K tok");
+    assert!(spent.dollars.is_empty());
+    assert_eq!(qwen_credit.hour, "450K tok");
+    let day = qwen_credit.day.unwrap();
+    assert_eq!(day.hours.len(), 24);
+    assert_eq!(day.total, "450K tok");
+    assert_eq!(day.hours[22].amount, "450K tok");
+
+    let json =
+        serde_json::to_value(credit(&chat("opus", "high"), &estimate, "fix the typo").unwrap())
+            .unwrap();
     assert_eq!(json["suggestion"]["need"], "light");
     assert_eq!(json["basis"], "partly");
+}
+
+#[test]
+fn plan_read_only_providers_like_antigravity_get_hour_pace_and_day_bars() {
+    let now = 500 * HOUR;
+    let week_s = 7 * 86_400;
+    let session_s = 5 * 3600;
+    let reads = [
+        PlanRead {
+            at: now - 70 * 60_000,
+            host: "local".into(),
+            provider: "antigravity".into(),
+            account: None,
+            window: "usage-antigravity-window(cadence=session,group=Gemini,name=)".into(),
+            used: 4.0,
+            resets_at: Some(now + 3 * HOUR),
+            length_s: Some(session_s),
+        },
+        PlanRead {
+            at: now - 20 * 60_000,
+            host: "local".into(),
+            provider: "antigravity".into(),
+            account: None,
+            window: "usage-antigravity-window(cadence=session,group=Gemini,name=)".into(),
+            used: 6.5,
+            resets_at: Some(now + 3 * HOUR),
+            length_s: Some(session_s),
+        },
+        PlanRead {
+            at: now - 5 * 60_000,
+            host: "local".into(),
+            provider: "antigravity".into(),
+            account: None,
+            window: "usage-antigravity-window(cadence=session,group=Gemini,name=)".into(),
+            used: 7.5,
+            resets_at: Some(now + 3 * HOUR),
+            length_s: Some(session_s),
+        },
+        PlanRead {
+            at: now - 5 * 60_000,
+            host: "local".into(),
+            provider: "antigravity".into(),
+            account: None,
+            window: "usage-antigravity-window(cadence=weekly,group=Gemini,name=)".into(),
+            used: 60.0,
+            resets_at: Some(now + week_s * 500),
+            length_s: Some(week_s),
+        },
+    ];
+    let estimate = estimate(&reads, &[], &[], now);
+    let agy = Chat {
+        agent: Some("Antigravity".into()),
+        model: Some(setting(
+            "model",
+            &[("gemini-4-neon", "Gemini Neon")],
+            "gemini-4-neon",
+        )),
+        effort: None,
+        session: Some("agy-1".into()),
+        idle: true,
+    };
+    let credit = credit(&agy, &estimate, "").unwrap();
+    assert_eq!(credit.basis, Basis::Plan);
+    assert_eq!(credit.hour, "3.5%");
+    let pace = credit.pace.unwrap();
+    assert_eq!(pace.window, PaceWindow::Weekly);
+    assert_eq!(pace.rate, "1.2×");
+    let day = credit.day.unwrap();
+    assert_eq!(day.hours.len(), 24);
+    assert!(day.total.ends_with('%'), "{day:?}");
+}
+
+#[test]
+fn unpriced_model_on_supported_provider_shows_tokens_and_bars() {
+    let now = 500 * HOUR;
+    let replies = [Reply {
+        at: now - 15 * 60_000,
+        session: "codex-unpriced".into(),
+        model: "gpt-9.9-future".into(),
+        speed: Speed::Standard,
+        tokens: Tokens {
+            input: 800_000,
+            output: 200_000,
+            ..Tokens::default()
+        },
+    }];
+    let estimate = estimate(&[], &[], &replies, now);
+    let codex = Chat {
+        agent: Some("Codex".into()),
+        model: Some(setting(
+            "model",
+            &[("gpt-9.9-future", "GPT-9.9 Future")],
+            "gpt-9.9-future",
+        )),
+        effort: None,
+        session: Some("codex-unpriced".into()),
+        idle: true,
+    };
+    let credit = credit(&codex, &estimate, "").unwrap();
+    assert_eq!(credit.basis, Basis::Tokens);
+    assert_eq!(credit.chat.as_ref().unwrap().amount, "1M tok");
+    assert_eq!(credit.hour, "1M tok");
+    let day = credit.day.unwrap();
+    assert_eq!(day.hours.len(), 24);
+    assert_eq!(day.total, "1M tok");
 }
 
 #[test]

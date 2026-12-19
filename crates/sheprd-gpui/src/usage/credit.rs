@@ -43,13 +43,13 @@ pub(crate) fn poll(cx: &mut App) {
     {
         return;
     }
-    credit.attempted = Some(now);
     let Some(readers) = cx.try_global::<Service>().and_then(Service::read_pool) else {
         return;
     };
     let Some(path) = sheprd_traces::credit::path() else {
         return;
     };
+    cx.default_global::<Credit>().attempted = Some(now);
     let learn = cx.background_executor().spawn(async move {
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)

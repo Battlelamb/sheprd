@@ -17,10 +17,12 @@
 
 mod day;
 mod pace;
+mod window;
 
 use super::{PlanRead, TurnSetting};
 use crate::usage::{Speed, Tokens, price};
 pub use day::{DayUse, HourUse};
+pub(crate) use day::{empty as empty_day, local_offset};
 pub use pace::{PaceWindow, WindowPace};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -128,6 +130,9 @@ pub struct ProviderFit {
     pub last_hour: Option<f64>,
     /// API dollars of this computer's replies in the last hour.
     pub last_hour_dollars: f64,
+    /// Processed tokens of this computer's replies in the last hour.
+    #[serde(default)]
+    pub last_hour_tokens: i64,
     /// The window's latest read.
     pub used: Option<f64>,
     /// How fast the provider's budget window (weekly when available) is being
@@ -148,6 +153,9 @@ pub struct SessionSpend {
     /// Percent of the window, when the provider is fitted and the chat
     /// used only its plan.
     pub percent: Option<f64>,
+    /// Processed tokens across this session's replies.
+    #[serde(default)]
+    pub tokens: i64,
     pub replies: usize,
 }
 
@@ -177,6 +185,12 @@ pub struct Estimate {
     pub sessions: Vec<SessionSpend>,
     /// The family each chat model choice ran as, learned from prompts.
     pub choices: BTreeMap<String, String>,
+    /// Processed tokens in the last hour from replies without a known provider.
+    #[serde(default)]
+    pub other_hour_tokens: i64,
+    /// Last 24 clock hours of tokens from replies without a known provider.
+    #[serde(default)]
+    pub other_day: DayUse,
 }
 
 /// Learns the estimate from the ledger's `reads` and `turns` and this
@@ -188,33 +202,43 @@ pub fn estimate(
     now: i64,
 ) -> Estimate {
     let efforts = efforts_of(turns, replies);
-    let mut providers: Vec<&'static str> = replies
+    let mut providers: Vec<String> = replies
         .iter()
-        .filter_map(|reply| provider(&reply.model))
+        .filter_map(|reply| provider(&reply.model).map(str::to_owned))
         .chain(
             reads
                 .iter()
-                .filter_map(|read| known_provider(&read.provider)),
+                .filter(|read| read.host == "local" && !read.provider.is_empty())
+                .map(|read| read.provider.clone()),
         )
         .collect();
     providers.sort_unstable();
     providers.dedup();
+    let offset = local_offset(now);
     let fits: Vec<ProviderFit> = providers
-        .into_iter()
-        .map(|name| fit(name, reads, replies, &efforts, turns, now))
+        .iter()
+        .map(|name| fit(name, reads, replies, &efforts, turns, now, offset))
         .collect();
+    let other: Vec<usize> = (0..replies.len())
+        .filter(|&index| provider(&replies[index].model).is_none())
+        .collect();
+    let hour = now - HOUR_MS;
+    let other_hour_tokens = other
+        .iter()
+        .map(|&index| &replies[index])
+        .filter(|reply| reply.at > hour && reply.at <= now)
+        .fold(0_i64, |sum, reply| {
+            sum.saturating_add(reply.tokens.processed())
+        });
+    let other_day = day::day_tokens(replies, &other, (now, offset));
     Estimate {
         at: now,
         sessions: sessions(replies, &fits, now),
         choices: choices(turns, replies),
         providers: fits,
+        other_hour_tokens,
+        other_day,
     }
-}
-
-fn known_provider(name: &str) -> Option<&'static str> {
-    ["claude", "codex", "gemini"]
-        .into_iter()
-        .find(|known| *known == name)
 }
 
 /// The thinking level each reply ran at, from the chat prompt before it in
@@ -235,39 +259,22 @@ fn efforts_of<'a>(turns: &'a [TurnSetting], replies: &[Reply]) -> Vec<Option<&'a
 }
 
 fn fit(
-    name: &'static str,
+    name: &str,
     reads: &[PlanRead],
     replies: &[Reply],
     efforts: &[Option<&str>],
     turns: &[TurnSetting],
     now: i64,
+    offset: i64,
 ) -> ProviderFit {
     let mine: Vec<usize> = (0..replies.len())
         .filter(|&index| provider(&replies[index].model) == Some(name))
         .collect();
-    let account = reads
-        .iter()
-        .rev()
-        .find(|read| read.provider == name && read.window == WINDOW && read.host == "local")
-        .or_else(|| {
-            reads
-                .iter()
-                .rev()
-                .find(|read| read.provider == name && read.host == "local")
-        })
-        .map(|read| read.account.clone());
-    let window: Vec<&PlanRead> = reads
-        .iter()
-        .filter(|read| {
-            read.provider == name
-                && read.window == WINDOW
-                && read.host == "local"
-                && account
-                    .as_ref()
-                    .is_none_or(|account| &read.account == account)
-        })
-        .collect();
-    let spans = spans(&window, replies, &mine);
+    let account = window::latest_account(name, reads);
+    let session = window::session_reads(name, account.as_ref(), reads);
+    let activity =
+        window::activity_reads(name, account.as_ref(), reads, &session, !mine.is_empty());
+    let spans = spans(&session, replies, &mine);
     let families: Vec<&'static str> = {
         let mut families: Vec<_> = mine
             .iter()
@@ -303,15 +310,22 @@ fn fit(
         })
         .collect();
     let day = day::day(
-        &window,
+        &activity,
         replies,
         &mine,
         per_dollar.map(|_| &models[..]),
-        (now, day::local_offset(now)),
+        (now, offset),
     );
     let (reply, effort_fits) = replies_of(replies, efforts, &mine);
     let hour = now - HOUR_MS;
     let pace = pace::window_pace(name, account.as_ref(), reads, now);
+    let last_hour_tokens = mine
+        .iter()
+        .map(|&index| &replies[index])
+        .filter(|reply| reply.at > hour && reply.at <= now)
+        .fold(0_i64, |sum, reply| {
+            sum.saturating_add(reply.tokens.processed())
+        });
     ProviderFit {
         provider: name.to_owned(),
         account: account.flatten(),
@@ -322,14 +336,15 @@ fn fit(
         efforts: effort_fits,
         reply,
         replies_per_turn: replies_per_turn(name, turns, replies, &mine),
-        last_hour: last_hour(&window, now),
+        last_hour: last_hour(&activity, now),
         last_hour_dollars: mine
             .iter()
             .map(|&index| &replies[index])
             .filter(|reply| reply.at > hour && reply.at <= now)
             .map(Reply::dollars)
             .sum(),
-        used: window.last().map(|read| read.used),
+        last_hour_tokens,
+        used: activity.last().map(|read| read.used),
         pace,
         day,
     }
@@ -619,20 +634,21 @@ fn rise(from: &PlanRead, to: &PlanRead) -> f64 {
 fn sessions(replies: &[Reply], fits: &[ProviderFit], now: i64) -> Vec<SessionSpend> {
     let mut spend: HashMap<&str, (i64, SessionSpend)> = HashMap::new();
     for reply in replies {
-        let Some(name) = provider(&reply.model) else {
-            continue;
-        };
-        let fit = fits.iter().find(|fit| fit.provider == name);
+        let name = provider(&reply.model);
+        let fit = name.and_then(|name| fits.iter().find(|fit| fit.provider == name));
         let weight = fit.and_then(|fit| weight(fit, &reply.model));
         let dollars = reply.dollars();
+        let tokens = reply.tokens.processed();
+        let provider_name = name.unwrap_or_default();
         let entry = spend.entry(&reply.session).or_insert_with(|| {
             (
                 reply.at,
                 SessionSpend {
                     session: reply.session.clone(),
-                    provider: name.to_owned(),
+                    provider: provider_name.to_owned(),
                     dollars: 0.,
-                    percent: Some(0.),
+                    percent: name.map(|_| 0.),
+                    tokens: 0,
                     replies: 0,
                 },
             )
@@ -640,12 +656,13 @@ fn sessions(replies: &[Reply], fits: &[ProviderFit], now: i64) -> Vec<SessionSpe
         // Shares of different plans' windows cannot be added: a chat that
         // switched providers (Pi can) shows only its dollars, under the
         // provider it used last.
-        let mixed = entry.1.provider != name;
+        let mixed = entry.1.provider != provider_name;
         if reply.at >= entry.0 {
             entry.0 = reply.at;
-            entry.1.provider = name.to_owned();
+            entry.1.provider = provider_name.to_owned();
         }
         entry.1.dollars += dollars;
+        entry.1.tokens = entry.1.tokens.saturating_add(tokens);
         entry.1.replies += 1;
         entry.1.percent = match (entry.1.percent, weight) {
             (Some(percent), Some(weight)) if !mixed => Some(percent + weight * dollars),
@@ -735,7 +752,7 @@ const GENERIC: &[&str] = &[
 /// Whether a chat's choice `text`, such as `opus` or `Opus 5.5`, names the
 /// priced `family`: one of its own words, such as `opus`, is the family's,
 /// and so is every version number it gives. A version the family lacks,
-/// as `gpt-6.1-sol` for `gpt-6.2-sol`, is another model, left unmatched
+/// as `gpt-6.9-sol` for `gpt-6.2-sol`, is another model, left unmatched
 /// rather than priced as a neighbour.
 fn names(text: &str, family: &str) -> bool {
     let lower = text.to_ascii_lowercase();

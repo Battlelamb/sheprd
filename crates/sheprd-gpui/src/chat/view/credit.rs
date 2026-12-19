@@ -34,6 +34,7 @@ pub(in crate::chat) fn inputs(transcript: &Transcript) -> chat::Chat {
         })
     };
     chat::Chat {
+        agent: (!transcript.agent.is_empty()).then(|| transcript.agent.clone()),
         model: setting(OptionCategory::Model),
         effort: setting(OptionCategory::ThoughtLevel),
         session: transcript
@@ -117,6 +118,9 @@ fn format_pace(pace: &Pace) -> (String, PaceTone, String) {
 pub(in crate::chat) fn line(credit: &ChatCredit) -> Line {
     let mut parts = Vec::new();
     let mut hint = Vec::new();
+    if credit.basis == Basis::Unsupported {
+        parts.push(fl!("chat-credit-unsupported"));
+    }
     if let Some(prompt) = &credit.prompt {
         parts.push(fl!("chat-credit-per-prompt", amount = prompt.clone()));
         hint.push(fl!(
@@ -127,14 +131,23 @@ pub(in crate::chat) fn line(credit: &ChatCredit) -> Line {
     }
     if let Some(spent) = &credit.chat {
         parts.push(fl!("chat-credit-chat", amount = spent.amount.clone()));
-        hint.push(fl!(
-            "chat-credit-hint-chat",
-            amount = spent.amount.clone(),
-            dollars = spent.dollars.clone()
-        ));
+        if spent.dollars.is_empty() {
+            hint.push(fl!(
+                "chat-credit-hint-chat-tokens",
+                amount = spent.amount.clone()
+            ));
+        } else {
+            hint.push(fl!(
+                "chat-credit-hint-chat",
+                amount = spent.amount.clone(),
+                dollars = spent.dollars.clone()
+            ));
+        }
     }
-    parts.push(fl!("chat-credit-hour", amount = credit.hour.clone()));
-    hint.push(fl!("chat-credit-hint-hour", amount = credit.hour.clone()));
+    if !credit.hour.is_empty() {
+        parts.push(fl!("chat-credit-hour", amount = credit.hour.clone()));
+        hint.push(fl!("chat-credit-hint-hour", amount = credit.hour.clone()));
+    }
     let pace = credit.pace.as_ref().map(|pace| {
         let (text, tone, pace_hint) = format_pace(pace);
         hint.push(pace_hint);
@@ -144,6 +157,9 @@ pub(in crate::chat) fn line(credit: &ChatCredit) -> Line {
         Basis::Measured => fl!("chat-credit-hint-measured", spans = credit.spans),
         Basis::Partly => fl!("chat-credit-hint-partly", spans = credit.spans),
         Basis::Estimated => fl!("chat-credit-hint-estimated"),
+        Basis::Plan => fl!("chat-credit-hint-plan"),
+        Basis::Tokens => fl!("chat-credit-hint-tokens"),
+        Basis::Unsupported => fl!("chat-credit-hint-unsupported"),
     });
     Line { parts, pace, hint }
 }

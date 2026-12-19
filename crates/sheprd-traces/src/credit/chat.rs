@@ -10,7 +10,10 @@
 mod need;
 
 pub use super::estimate::PaceWindow;
-use super::estimate::{DayUse, Estimate, Factor, WindowPace, provider};
+use super::estimate::{
+    DayUse, Estimate, Factor, ProviderFit, SessionSpend, WindowPace, empty_day, local_offset,
+    provider,
+};
 pub use need::{Need, need};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -36,6 +39,8 @@ impl Setting {
 /// What the chat runs and says.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chat {
+    /// The chat's agent display name, such as `Claude` or `Antigravity`.
+    pub agent: Option<String>,
     pub model: Option<Setting>,
     pub effort: Option<Setting>,
     /// The agent's session id (the index's `native_id`).
@@ -56,6 +61,11 @@ pub fn amount(percent: Option<f64>, dollars: f64) -> String {
     }
 }
 
+/// A processed token count ready to show, such as `450K tok` or `1.2M tok`.
+pub fn tokens(count: i64) -> String {
+    format!("{} tok", crate::usage::share::compact(count.max(0)))
+}
+
 /// How sure the numbers are.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,6 +76,12 @@ pub enum Basis {
     Partly,
     /// API prices only, until the plan's usage was read enough times.
     Estimated,
+    /// Read directly from the plan's usage windows without per-token fitting.
+    Plan,
+    /// Token counts only, without API pricing or plan-window fitting.
+    Tokens,
+    /// This provider is not supported for plan usage yet.
+    Unsupported,
 }
 
 /// What a chat used.
@@ -199,8 +215,13 @@ pub struct Hour {
 }
 
 fn day_of(day: &DayUse) -> Option<Day> {
+    if day.hours.is_empty() {
+        return None;
+    }
     let show = |used: f64| {
-        if used <= 0. {
+        if day.tokens {
+            tokens(used.round() as i64)
+        } else if used <= 0. {
             if day.percent { "0%" } else { "$0.00" }.to_owned()
         } else if day.percent {
             amount(Some(used), 0.)
@@ -209,7 +230,7 @@ fn day_of(day: &DayUse) -> Option<Day> {
         }
     };
     let total: f64 = day.hours.iter().map(|hour| hour.used).sum();
-    (total > 0.).then(|| Day {
+    Some(Day {
         total: show(total),
         hours: day
             .hours
@@ -258,10 +279,170 @@ pub fn factor(
     }
 }
 
+/// Provider id for a chat's own dedicated agent (`Antigravity` -> `"antigravity"`),
+/// returning `None` for multi-provider harnesses (`Pi`, `Omp`, `OpenCode`) whose
+/// provider comes from the selected model.
+fn agent_provider(agent: &str) -> Option<String> {
+    let lower = agent.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "" | "pi" | "omp" | "opencode" => None,
+        "github copilot" => Some("copilot".to_owned()),
+        _ => Some(lower),
+    }
+}
+
+fn model_provider(model_id: &str) -> Option<&'static str> {
+    let lower = model_id.trim().to_ascii_lowercase();
+    if lower.starts_with("github-copilot/") {
+        Some("copilot")
+    } else {
+        provider(&lower)
+    }
+}
+
+fn spent_of(spend: &SessionSpend) -> Option<Spent> {
+    if spend.percent.is_some() || spend.dollars > 0. {
+        Some(Spent {
+            amount: amount(spend.percent, spend.dollars),
+            dollars: format!("${:.2}", spend.dollars),
+        })
+    } else if spend.tokens > 0 {
+        Some(Spent {
+            amount: tokens(spend.tokens),
+            dollars: String::new(),
+        })
+    } else {
+        None
+    }
+}
+
+struct Resolved<'a> {
+    fit: &'a ProviderFit,
+    priced: Option<(String, Option<String>)>,
+}
+
+fn resolve<'a>(chat: &Chat, estimate: &'a Estimate) -> Option<Resolved<'a>> {
+    if let Some(agent_id) = chat.agent.as_deref().and_then(agent_provider)
+        && let Some(fit) = estimate.provider(&agent_id)
+    {
+        let priced = selection(chat, estimate)
+            .filter(|(family, _)| provider(family) == Some(agent_id.as_str()));
+        return Some(Resolved { fit, priced });
+    }
+    if let Some((family, effort)) = selection(chat, estimate)
+        && let Some(fit) = provider(&family).and_then(|name| estimate.provider(name))
+    {
+        return Some(Resolved {
+            fit,
+            priced: Some((family, effort)),
+        });
+    }
+    let fit = chat
+        .model
+        .as_ref()
+        .and_then(|model| model_provider(&model.current))
+        .and_then(|name| estimate.provider(name))?;
+    Some(Resolved { fit, priced: None })
+}
+
+fn fallback_day(estimate: &Estimate, percent: bool, is_tokens: bool) -> Option<Day> {
+    day_of(&empty_day(
+        (estimate.at, local_offset(estimate.at)),
+        percent,
+        is_tokens,
+    ))
+}
+
 /// `chat`'s plan credit from `estimate`, with a suggestion for `draft`.
 pub fn credit(chat: &Chat, estimate: &Estimate, draft: &str) -> Option<ChatCredit> {
-    let (family, effort) = selection(chat, estimate)?;
-    let fit = estimate.provider(provider(&family)?)?;
+    if chat.agent.is_none() && chat.model.is_none() && chat.session.is_none() {
+        return None;
+    }
+    let session_spend = chat
+        .session
+        .as_deref()
+        .and_then(|session| estimate.session(session));
+    let Some(Resolved { fit, priced }) = resolve(chat, estimate) else {
+        let untracked_tokens =
+            session_spend.is_some_and(|spend| spend.provider.is_empty() && spend.tokens > 0);
+        let day = if untracked_tokens && !estimate.other_day.hours.is_empty() {
+            day_of(&estimate.other_day)
+        } else {
+            fallback_day(estimate, false, true)
+        };
+        return Some(ChatCredit {
+            family: chat
+                .model
+                .as_ref()
+                .map(|model| model.current.clone())
+                .or_else(|| chat.agent.clone())
+                .unwrap_or_default(),
+            prompt: None,
+            chat: session_spend
+                .filter(|spend| spend.tokens > 0)
+                .map(|spend| Spent {
+                    amount: tokens(spend.tokens),
+                    dollars: String::new(),
+                }),
+            hour: if untracked_tokens && estimate.other_hour_tokens > 0 {
+                tokens(estimate.other_hour_tokens)
+            } else {
+                String::new()
+            },
+            basis: Basis::Unsupported,
+            spans: 0,
+            factors: BTreeMap::new(),
+            suggestion: None,
+            pace: None,
+            day,
+        });
+    };
+    let Some((family, effort)) = priced else {
+        let hour = if let Some(last) = fit.last_hour {
+            if last <= 0. {
+                "0%".to_owned()
+            } else {
+                amount(Some(last), 0.)
+            }
+        } else if fit.day.percent {
+            let current = fit.day.hours.last().map_or(0., |hour| hour.used);
+            if current <= 0. {
+                "0%".to_owned()
+            } else {
+                amount(Some(current), 0.)
+            }
+        } else if fit.last_hour_dollars > 0. {
+            amount(None, fit.last_hour_dollars)
+        } else if fit.last_hour_tokens > 0 || fit.day.tokens {
+            tokens(fit.last_hour_tokens)
+        } else {
+            "$0.00".to_owned()
+        };
+        let basis = if fit.day.percent || fit.last_hour.is_some() || fit.pace.is_some() {
+            Basis::Plan
+        } else if fit.day.tokens || fit.last_hour_tokens > 0 {
+            Basis::Tokens
+        } else {
+            Basis::Estimated
+        };
+        return Some(ChatCredit {
+            family: chat
+                .model
+                .as_ref()
+                .map(|model| model.current.clone())
+                .unwrap_or_else(|| fit.provider.clone()),
+            prompt: None,
+            chat: session_spend.and_then(spent_of),
+            hour,
+            basis,
+            spans: fit.spans,
+            factors: BTreeMap::new(),
+            suggestion: None,
+            pace: fit.pace.map(pace_of),
+            day: day_of(&fit.day)
+                .or_else(|| fallback_day(estimate, fit.day.percent, fit.day.tokens)),
+        });
+    };
     let turn = estimate.turn(&family, effort.as_deref());
     let mut factors = BTreeMap::new();
     for (setting, is_model) in [(&chat.model, true), (&chat.effort, false)] {
@@ -280,17 +461,16 @@ pub fn credit(chat: &Chat, estimate: &Estimate, draft: &str) -> Option<ChatCredi
             factors.insert(setting.id.clone(), labels);
         }
     }
+    let hour = if fit.last_hour.is_some() || fit.last_hour_dollars > 0. || fit.last_hour_tokens == 0
+    {
+        amount(fit.last_hour, fit.last_hour_dollars)
+    } else {
+        tokens(fit.last_hour_tokens)
+    };
     Some(ChatCredit {
         prompt: turn.map(|turn| amount(turn.percent, turn.dollars)),
-        chat: chat
-            .session
-            .as_deref()
-            .and_then(|session| estimate.session(session))
-            .map(|spend| Spent {
-                amount: amount(spend.percent, spend.dollars),
-                dollars: format!("${:.2}", spend.dollars),
-            }),
-        hour: amount(fit.last_hour, fit.last_hour_dollars),
+        chat: session_spend.and_then(spent_of),
+        hour,
         basis: match fit.per_dollar {
             Some(_) if turn.is_some_and(|turn| turn.measured) => Basis::Measured,
             Some(_) => Basis::Partly,
@@ -301,7 +481,8 @@ pub fn credit(chat: &Chat, estimate: &Estimate, draft: &str) -> Option<ChatCredi
         factors,
         family,
         pace: fit.pace.map(pace_of),
-        day: day_of(&fit.day),
+        day: day_of(&fit.day)
+            .or_else(|| fallback_day(estimate, fit.per_dollar.is_some(), fit.day.tokens)),
     })
 }
 

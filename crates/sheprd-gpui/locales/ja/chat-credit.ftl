@@ -1,6 +1,7 @@
 chat-credit-per-prompt = { $amount }/プロンプト
 chat-credit-chat = このチャット { $amount }
 chat-credit-hour = 直近1時間 { $amount }
+chat-credit-unsupported = 使用量: 非対応のプロバイダー
 chat-credit-day = 24時間 { $amount }
 chat-credit-day-hour = { $time } · { $amount }
 chat-credit-day-now = 現在 · { $amount }
@@ -24,6 +25,7 @@ chat-credit-pace-spent = { $window ->
 }
 chat-credit-hint-prompt = { $model } で1プロンプトあたり約 { $amount }
 chat-credit-hint-chat = このチャットの使用量: { $amount }（API 価格で { $dollars }）
+chat-credit-hint-chat-tokens = このチャットの使用量: { $amount }
 chat-credit-hint-hour = 直近1時間の使用量: { $amount }
 chat-credit-hint-pace = { $window ->
     [weekly] 週間クレジットの { $rate } ペースで使用中。{ $resets_in }後のリセットまで持ちます。
@@ -46,6 +48,9 @@ chat-credit-hint-pace-spent = { $window ->
 chat-credit-hint-measured = プランの5時間枠を { $spans } 区間にわたって測定しました。
 chat-credit-hint-partly = プランの平均は { $spans } 区間で測定済みです。このモデルと思考レベルはまだ推定です。
 chat-credit-hint-estimated = プランの使用量を十分に読み取るまでは、API 価格からの推定です。
+chat-credit-hint-plan = プランの使用量ウィンドウから直接読み取りました。
+chat-credit-hint-tokens = このモデルの API 価格が未登録のため、費用なしでトークン使用量を表示しています。
+chat-credit-hint-unsupported = このプロバイダーはまだプラン使用量を報告していません。
 chat-credit-suggest-light = 軽い作業: { $model } で十分そうです（クレジット { $factor }）。
 chat-credit-suggest-deep = 深い作業: { $model } の方が良いかもしれません（クレジット { $factor }）。
 chat-credit-suggest-use = { $model } を使う

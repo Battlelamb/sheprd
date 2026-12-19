@@ -24,7 +24,9 @@ The first launch also opens a short welcome tour, as does the first launch after
 
 Each repository or folder you work in is a workspace in the sidebar.
 
-- Click **+ New Workspace** in the sidebar, or use **File > New Workspace**.
+- Click **new** in the sidebar or use **File > New Workspace** to use your default terminal.
+- To choose a backend for one workspace, click the arrow next to **new** (or right-click **+** in the collapsed sidebar). Choose Herdr 1, Herdr 2, Sheprd, T3 Code or tmux where supported. T3 Code needs a paired host. This leaves your terminal setting unchanged.
+- Pick an installed agent under **New Chat** in the same menu to open a workspace with just that ACP chat. To add a chat to an existing workspace, use its tab strip. The chat follows the selected terminal’s backend.
 - Or open the [command palette](#the-command-palette) on **Projects** and pick a folder.
 - From a terminal, run `sheprd open DIR`. It focuses the workspace already rooted in that folder or starts one, and starts the app first when it is not running.
 

@@ -123,7 +123,7 @@ fn the_plus_launcher_deals_the_agents_out_of_plus_and_gathers_them_back(cx: &mut
 /// tabs fill it, the deck deals to the left of "+", over the tabs.
 #[gpui::test]
 fn the_deck_deals_left_where_the_window_ends(cx: &mut TestAppContext) {
-    let (view, cx, _peer) = strip(cx, ChatLauncher::Plus);
+    let (view, cx, mut peer) = strip(cx, ChatLauncher::Plus);
     let plus = cx.debug_bounds("new-tab").unwrap();
     deal(&view, cx, Toward::Left);
     let claude = cx.debug_bounds(CLAUDE).unwrap();
@@ -131,7 +131,14 @@ fn the_deck_deals_left_where_the_window_ends(cx: &mut TestAppContext) {
     assert_eq!(cx.debug_bounds("new-tab").unwrap(), plus);
     assert_eq!(claude.right(), plus.left(), "the first card beside +");
     assert_eq!(codex.right(), claude.left());
+    cx.simulate_click(codex.center(), Modifiers::none());
+    assert!(view.read_with(cx, |view, _| view.chat_starting()));
+    assert_eq!(peer.request()["params"]["label"], "Codex");
+}
 
+#[gpui::test]
+fn the_deck_deals_right_when_there_is_room(cx: &mut TestAppContext) {
+    let (view, cx, _peer) = strip(cx, ChatLauncher::Plus);
     // Hovered with room past "+" for both cards, it picks the right.
     view.update(cx, |view, _| view.chats.launcher_deck = None);
     hover(cx, "new-tab");

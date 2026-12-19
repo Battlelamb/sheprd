@@ -86,9 +86,9 @@ const SLOTS: [(WorkspaceMenuAction, Label); 4] = {
     use WorkspaceMenuAction::Dialog;
     [
         (Dialog(NewWorktree), Label::NEW_WORKTREE),
-        (Dialog(DeleteWorktree), Label::DELETE_WORKTREE),
         (Dialog(Rename), Label::RENAME),
         (Dialog(Close), Label::CLOSE),
+        (Dialog(DeleteWorktree), Label::DELETE_WORKTREE),
     ]
 };
 

@@ -248,7 +248,12 @@ public struct ChatCredit: Decodable, Hashable, Sendable {
     /// The line under the composer, in parts: `1.1%/prompt`,
     /// `11% this chat`, `4.5% last hour`.
     public var parts: [String] {
-        [prompt.map { "\($0)/prompt" }, chat.map { "\($0.amount) this chat" }, "\(hour) last hour"].compactMap { $0 }
+        let trimmedHour = hour.trimmingCharacters(in: .whitespacesAndNewlines)
+        return [
+            prompt.map { "\($0)/prompt" },
+            chat.map { "\($0.amount) this chat" },
+            trimmedHour.isEmpty ? nil : "\(trimmedHour) last hour",
+        ].compactMap { $0 }
     }
 
     /// The line as one string, its parts apart by a middle dot.
@@ -259,7 +264,8 @@ public struct ChatCredit: Decodable, Hashable, Sendable {
         var sentences: [String] = []
         if let prompt { sentences.append("About \(prompt) of plan credit per prompt") }
         if let chat { sentences.append("this chat used \(chat.amount)") }
-        sentences.append("the last hour used \(hour)")
+        let trimmedHour = hour.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedHour.isEmpty { sentences.append("the last hour used \(trimmedHour)") }
         if let pace { sentences.append(pace.spokenLine) }
         return sentences.joined(separator: ", ")
     }

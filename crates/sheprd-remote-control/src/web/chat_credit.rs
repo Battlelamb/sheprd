@@ -88,7 +88,13 @@ pub(super) async fn post(
         .await
         .map_err(|_| Error::Stopped)??;
     Ok(Json(chat::credit(&chat, &estimate, &request.draft).filter(
-        |credit| credit.basis != chat::Basis::Unsupported && !credit.hour.is_empty(),
+        |credit| {
+            credit.basis != chat::Basis::Unsupported
+                && (credit.prompt.is_some()
+                    || credit.chat.is_some()
+                    || !credit.hour.is_empty()
+                    || credit.pace.is_some())
+        },
     )))
 }
 

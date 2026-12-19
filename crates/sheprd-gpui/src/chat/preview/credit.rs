@@ -214,7 +214,7 @@ pub(super) fn seed_plan(cx: &mut App) {
         .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
     let session_s = 5 * 3600;
     let week_s = 7 * 86_400;
-    let session_window = "usage-antigravity-window(cadence=session,group=Gemini,name=)";
+    let session_window = "usage-antigravity-window(cadence=session,group=Gemini,name=)"; // i18n: data
     let mut reads = Vec::new();
     let hourly = [
         0.0, 0.0, 0.4, 1.2, 2.0, 1.5, 0.8, 0.0, 0.6, 1.8, 3.2, 2.4, 1.1, 0.0, 0.0, 0.0, 0.0, 0.5,
@@ -256,6 +256,7 @@ pub(super) fn seed_plan(cx: &mut App) {
         host: "local".into(),
         provider: "antigravity".into(),
         account: None,
+        // i18n: data
         window: "usage-antigravity-window(cadence=weekly,group=Gemini,name=)".into(),
         used: 62.0,
         resets_at: Some(now + week_s * 500),

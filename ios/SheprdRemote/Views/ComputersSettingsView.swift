@@ -335,37 +335,20 @@ private struct ComputerHealthRow: View {
         if load != nil || waiting > 0 || working > 0 {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    if let load { loadGauges(load) }
+                    if let load { LoadGauge.processorAndMemory(load) }
                     Spacer(minLength: 0)
                     activityBadge(waiting: waiting, working: working)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     if let load {
-                        ViewThatFits(in: .horizontal) {
-                            loadGauges(load)
-                            VStack(alignment: .leading, spacing: 2) {
-                                LoadGauge(label: "CPU", percent: load.cpu)
-                                LoadGauge(label: "MEM", percent: load.memory)
-                            }
-                        }
+                        LoadGauge.adaptiveGauges(load)
                     }
                     activityBadge(waiting: waiting, working: working)
                 }
             }
         }
 
-        if let disk = load?.disk, let percent = disk.usedPercent {
-            let color: Color = percent >= 80 ? LoadBars.color(percent) : .secondary
-            let space = disk.available == 0 ? "Disk full" : "\(disk.freeSpace) free"
-            HStack(spacing: 10) {
-                LoadGauge(label: "DISK", percent: percent, barColor: color)
-                Text(space)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(color)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Disk \(percent) percent used, \(space)")
-        }
+        if let disk = load?.disk { LoadGauge.diskUsage(disk) }
 
         if let history {
             CompactLoadHistory(history: history)
@@ -395,13 +378,6 @@ private struct ComputerHealthRow: View {
                     TagPill(tag: tag)
                 }
             }
-        }
-    }
-
-    private func loadGauges(_ load: Home.Load) -> some View {
-        HStack(spacing: 10) {
-            LoadGauge(label: "CPU", percent: load.cpu)
-            LoadGauge(label: "MEM", percent: load.memory)
         }
     }
 
@@ -443,6 +419,41 @@ private struct ComputerHealthRow: View {
             }
         case .online:
             EmptyView()
+        }
+    }
+}
+
+extension LoadGauge {
+    static func processorAndMemory(_ load: Home.Load) -> some View {
+        HStack(spacing: 10) {
+            LoadGauge(label: "CPU", percent: load.cpu)
+            LoadGauge(label: "MEM", percent: load.memory)
+        }
+    }
+
+    static func adaptiveGauges(_ load: Home.Load) -> some View {
+        ViewThatFits(in: .horizontal) {
+            processorAndMemory(load)
+            VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+                LoadGauge(label: "CPU", percent: load.cpu)
+                LoadGauge(label: "MEM", percent: load.memory)
+            }
+        }
+    }
+
+    @ViewBuilder
+    static func diskUsage(_ disk: Home.Load.Disk) -> some View {
+        if let percent = disk.usedPercent {
+            let color: Color = percent >= 80 ? LoadBars.color(percent) : .secondary
+            let space = disk.available == 0 ? "Disk full" : "\(disk.freeSpace) free"
+            HStack(spacing: 10) {
+                LoadGauge(label: "DISK", percent: percent, barColor: color)
+                Text(space)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(color)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Disk \(percent) percent used, \(space)")
         }
     }
 }

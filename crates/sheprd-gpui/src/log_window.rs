@@ -380,8 +380,10 @@ impl LogWindow {
         let query = self.search.read(cx).text().to_owned();
         let minimum = self.minimum;
         let dropped = self.dropped;
-        let picker = save
-            .then(|| cx.prompt_for_new_path(std::path::Path::new("."), Some("herdr-gpui.jsonl")));
+        let picker = save.then(|| {
+            let directory = crate::chat::view::viewer::assets::downloads_dir();
+            cx.prompt_for_new_path(&directory, Some("herdr-gpui.jsonl"))
+        });
         cx.spawn(async move |this, cx| {
             let path = match picker {
                 Some(picker) => match picker.await {

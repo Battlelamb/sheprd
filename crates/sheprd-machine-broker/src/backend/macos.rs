@@ -7,7 +7,7 @@
 
 use crate::{Error, Result};
 use dispatch2::DispatchQueue;
-use sheprd_machine_broker_client::protocol::MachineState;
+use sheprd_machine_broker_client::protocol::{MAX_EXEC_TIMEOUT_MS, MachineState};
 use sheprd_machine_host::{
     Display, Name,
     configuration::{
@@ -136,7 +136,9 @@ impl MacosRuntime {
         })?;
         let stream = UnixStream::from(fd);
         let extra = match request {
-            AgentRequest::Exec { timeout_ms, .. } => Duration::from_millis(*timeout_ms),
+            AgentRequest::Exec { timeout_ms, .. } => {
+                Duration::from_millis((*timeout_ms).min(MAX_EXEC_TIMEOUT_MS))
+            }
             other => other.posting_time(),
         };
         stream.set_read_timeout(Some(extra + AGENT_SLACK))?;

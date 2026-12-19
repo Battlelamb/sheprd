@@ -188,11 +188,11 @@ fn bind_private_socket(path: &Path) -> Result<UnixListener> {
                 )));
             }
             let mode = meta.permissions().mode();
-            // Refuse world-writable parents without the sticky bit (unlike /tmp),
-            // without mutating permissions of existing shared directories.
-            if (mode & 0o002) != 0 && (mode & 0o1000) == 0 {
+            // Refuse group- or world-writable parents without the sticky bit
+            // (unlike /tmp), without mutating permissions of existing dirs.
+            if (mode & 0o022) != 0 && (mode & 0o1000) == 0 {
                 return Err(Error::InvalidRequest(format!(
-                    "socket parent {} is world-writable without sticky bit",
+                    "socket parent {} is group- or world-writable without sticky bit",
                     parent.display()
                 )));
             }

@@ -3,7 +3,9 @@
 
 use super::{Backend, BackendMachine};
 use crate::{Error, Result};
-use sheprd_machine_broker_client::protocol::{CapacityInfo, GuestOs, ImageInfo, MachineState};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use sheprd_machine_broker_client::protocol::GuestOs;
+use sheprd_machine_broker_client::protocol::{CapacityInfo, ImageInfo, MachineState};
 use sheprd_machine_host::Name;
 use sheprd_machine_protocol::Request as AgentRequest;
 

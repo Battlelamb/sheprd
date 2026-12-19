@@ -300,5 +300,16 @@ mod suite {
         assert_eq!(parent_mode, 0o755);
         assert_eq!(sock_mode, 0o600);
         server.shutdown();
+
+        // Group-writable directory without sticky bit must be refused.
+        let shared = tempfile::tempdir().expect("tempdir");
+        std::fs::set_permissions(shared.path(), std::fs::Permissions::from_mode(0o775))
+            .expect("set 0775");
+        let unsafe_sock = shared.path().join("unsafe.sock");
+        let refused = serve_on(
+            &unsafe_sock,
+            Arc::new(BrokerEngine::new(TestBackend::default())),
+        );
+        assert!(matches!(refused, Err(Error::InvalidRequest(_))));
     }
 }

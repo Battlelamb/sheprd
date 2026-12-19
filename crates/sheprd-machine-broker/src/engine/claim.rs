@@ -16,6 +16,32 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// RAII guard that guarantees a queued waiter is always removed on every exit
+/// path (success, timeout, or early `?` error), so no orphaned waiter can ever
+/// block subsequent claims.
+struct WaiterGuard<'a, B: Backend> {
+    engine: &'a BrokerEngine<B>,
+    seq: u64,
+}
+
+impl<'a, B: Backend> WaiterGuard<'a, B> {
+    fn enqueue(engine: &'a BrokerEngine<B>, priority: u8, target: WaitTarget) -> Result<Self> {
+        let seq = engine.lock_state().enqueue_waiter(priority, target)?;
+        Ok(Self { engine, seq })
+    }
+
+    fn seq(&self) -> u64 {
+        self.seq
+    }
+}
+
+impl<B: Backend> Drop for WaiterGuard<'_, B> {
+    fn drop(&mut self) {
+        self.engine.lock_state().remove_waiter(self.seq);
+        self.engine.notify.notify_all();
+    }
+}
+
 impl<B: Backend> BrokerEngine<B> {
     pub(super) fn claim(
         &self,
@@ -69,104 +95,108 @@ impl<B: Backend> BrokerEngine<B> {
         let start = clock.now();
         let deadline = start + wait;
         let target = WaitTarget::Machine(canonical.clone());
-        let mut guard = self.lock_state();
-        let waiter_seq = if !wait.is_zero() {
-            Some(guard.enqueue_waiter(owner.kind.priority(), target.clone())?)
+        let waiter = if !wait.is_zero() {
+            Some(WaiterGuard::enqueue(
+                self,
+                owner.kind.priority(),
+                target.clone(),
+            )?)
         } else {
             None
         };
 
         let mut queued_cleanup = false;
-        let result = loop {
-            let tick = if wait.is_zero() {
-                start
-            } else {
-                Instant::now()
-            };
-            if guard.prune_expired(tick) {
-                queued_cleanup = true;
-            }
-            if guard.pending_deletes.contains(&canonical) {
-                break Err(Error::NotFound(format!("machine {canonical}")));
-            }
-            if guard.pending_clones.contains(&canonical) {
-                break Err(Error::Busy(format!("{canonical} is being created")));
-            }
-            let is_free = !guard.drivers.contains_key(&canonical);
-            let our_turn = match waiter_seq {
-                Some(seq) => guard.is_front_waiter(seq, &target),
-                None => !guard.has_waiter_with_at_least_priority(owner.kind.priority(), &target),
-            };
-            if is_free && our_turn {
-                if guard.drivers.len() >= MAX_DRIVER_LEASES {
-                    break Err(Error::Busy("too many active driver leases".into()));
+        let result = {
+            let mut guard = self.lock_state();
+            loop {
+                let tick = if wait.is_zero() {
+                    start
+                } else {
+                    Instant::now()
+                };
+                if guard.prune_expired(tick) {
+                    queued_cleanup = true;
                 }
-                let lease_id = match new_lease_id() {
-                    Ok(id) => id,
-                    Err(error) => break Err(error),
+                if guard.pending_deletes.contains(&canonical) {
+                    break Err(Error::NotFound(format!("machine {canonical}")));
+                }
+                if guard.pending_clones.contains(&canonical) {
+                    break Err(Error::Busy(format!("{canonical} is being created")));
+                }
+                let is_free = !guard.drivers.contains_key(&canonical);
+                let our_turn = match waiter.as_ref() {
+                    Some(waiter) => guard.is_front_waiter(waiter.seq(), &target),
+                    None => {
+                        !guard.has_waiter_with_at_least_priority(owner.kind.priority(), &target)
+                    }
                 };
-                let disposable = guard.disposable_machines.contains_key(&canonical);
-                let source_image = guard
-                    .disposable_machines
-                    .get(&canonical)
-                    .and_then(Clone::clone);
-                let lease = ActiveLease {
-                    id: lease_id.clone(),
-                    machine: canonical.clone(),
-                    owner: owner.clone(),
-                    role: LeaseRole::Driver,
-                    disposable,
-                    source_image,
-                    network,
-                    ttl,
-                    expires_at: tick + ttl,
-                    paused_for_human: None,
-                };
-                let info = lease.to_info(tick);
-                guard.by_id.insert(
-                    lease_id,
-                    LeaseLocator {
+                if is_free && our_turn {
+                    if guard.drivers.len() >= MAX_DRIVER_LEASES {
+                        break Err(Error::Busy("too many active driver leases".into()));
+                    }
+                    let lease_id = match new_lease_id() {
+                        Ok(id) => id,
+                        Err(error) => break Err(error),
+                    };
+                    let disposable = guard.disposable_machines.contains_key(&canonical);
+                    let source_image = guard
+                        .disposable_machines
+                        .get(&canonical)
+                        .and_then(Clone::clone);
+                    let lease = ActiveLease {
+                        id: lease_id.clone(),
                         machine: canonical.clone(),
+                        owner: owner.clone(),
                         role: LeaseRole::Driver,
-                    },
-                );
-                guard.drivers.insert(canonical.clone(), lease);
-                guard
-                    .audit
-                    .record("claim", Some(canonical.clone()), Some(owner.clone()), "ok");
-                break Ok(Reply::Claimed { lease: info });
-            }
+                        disposable,
+                        source_image,
+                        network,
+                        ttl,
+                        expires_at: tick + ttl,
+                        paused_for_human: None,
+                    };
+                    let info = lease.to_info(tick);
+                    guard.by_id.insert(
+                        lease_id,
+                        LeaseLocator {
+                            machine: canonical.clone(),
+                            role: LeaseRole::Driver,
+                        },
+                    );
+                    guard.drivers.insert(canonical.clone(), lease);
+                    guard
+                        .audit
+                        .record("claim", Some(canonical.clone()), Some(owner.clone()), "ok");
+                    break Ok(Reply::Claimed { lease: info });
+                }
 
-            if wait.is_zero() || tick >= deadline {
-                let detail = guard
-                    .drivers
-                    .get(&canonical)
-                    .map(|holder| {
-                        format!(
-                            "{canonical} is held by {} ({}s remaining)",
-                            holder.owner.label,
-                            holder.remaining_seconds(tick)
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        format!("{canonical} is busy (higher-priority waiter queued)")
-                    });
-                break Err(Error::Busy(detail));
+                if wait.is_zero() || tick >= deadline {
+                    let detail = guard
+                        .drivers
+                        .get(&canonical)
+                        .map(|holder| {
+                            format!(
+                                "{canonical} is held by {} ({}s remaining)",
+                                holder.owner.label,
+                                holder.remaining_seconds(tick)
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            format!("{canonical} is busy (higher-priority waiter queued)")
+                        });
+                    break Err(Error::Busy(detail));
+                }
+                let remaining = deadline.saturating_duration_since(tick);
+                let slice = remaining.min(Duration::from_millis(250));
+                let (new_guard, _) = self
+                    .notify
+                    .wait_timeout(guard, slice)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard = new_guard;
             }
-            let remaining = deadline.saturating_duration_since(tick);
-            let slice = remaining.min(Duration::from_millis(250));
-            let (new_guard, _) = self
-                .notify
-                .wait_timeout(guard, slice)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard = new_guard;
         };
 
-        if let Some(seq) = waiter_seq {
-            guard.remove_waiter(seq);
-            self.notify.notify_all();
-        }
-        drop(guard);
+        drop(waiter);
         if queued_cleanup {
             let _ = self.drain_pending_deletes();
         }
@@ -186,6 +216,12 @@ impl<B: Backend> BrokerEngine<B> {
         clock: Clock,
     ) -> Result<Reply> {
         let image = parse_name(raw_image)?;
+        // Validate prefix BEFORE enqueueing any waiter so invalid requests
+        // never touch the wait queue.
+        let prefix = match name_prefix {
+            Some(raw) => parse_name(raw)?.as_str().to_owned(),
+            None => image.as_str().to_owned(),
+        };
         let images = self.backend.list_images()?;
         if !images.iter().any(|item| item.name == image.as_str()) {
             return Err(Error::NotFound(format!("image {}", image.as_str())));
@@ -193,18 +229,14 @@ impl<B: Backend> BrokerEngine<B> {
 
         let start = clock.now();
         let deadline = start + wait;
-        let waiter_seq = if !wait.is_zero() {
-            Some(
-                self.lock_state()
-                    .enqueue_waiter(owner.kind.priority(), WaitTarget::Capacity)?,
-            )
+        let waiter = if !wait.is_zero() {
+            Some(WaiterGuard::enqueue(
+                self,
+                owner.kind.priority(),
+                WaitTarget::Capacity,
+            )?)
         } else {
             None
-        };
-
-        let prefix = match name_prefix {
-            Some(raw) => parse_name(raw)?.as_str().to_owned(),
-            None => image.as_str().to_owned(),
         };
 
         let reserved_clone = loop {
@@ -222,8 +254,8 @@ impl<B: Backend> BrokerEngine<B> {
             let _cap_guard = self.lock_capacity();
             let cap = self.backend.capacity()?;
             let mut guard = self.lock_state();
-            let our_turn = match waiter_seq {
-                Some(seq) => guard.is_front_waiter(seq, &WaitTarget::Capacity),
+            let our_turn = match waiter.as_ref() {
+                Some(waiter) => guard.is_front_waiter(waiter.seq(), &WaitTarget::Capacity),
                 None => !guard.has_waiter_with_at_least_priority(
                     owner.kind.priority(),
                     &WaitTarget::Capacity,
@@ -254,10 +286,7 @@ impl<B: Backend> BrokerEngine<B> {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         };
 
-        if let Some(seq) = waiter_seq {
-            self.lock_state().remove_waiter(seq);
-            self.notify.notify_all();
-        }
+        drop(waiter);
         let clone_name = reserved_clone?;
         let clone_str = clone_name.as_str().to_owned();
 

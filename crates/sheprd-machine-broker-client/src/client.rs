@@ -2,7 +2,8 @@
 
 #[cfg(unix)]
 use crate::protocol::{
-    MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, WireResponse, read_frame, write_frame,
+    MAX_EXEC_TIMEOUT_MS, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, WireResponse, read_frame,
+    write_frame,
 };
 use crate::{
     Error, Result, paths,
@@ -47,7 +48,8 @@ impl Client {
         Self::connect(path)
     }
 
-    /// Connects to a broker listening at `path`.
+    /// Connects to a broker listening at `path` and verifies that the listening
+    /// peer runs as the current user before any request is sent.
     #[cfg(unix)]
     pub fn connect(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
@@ -55,6 +57,7 @@ impl Client {
             path: path.to_owned(),
             source,
         })?;
+        verify_same_user(&stream, path)?;
         let mut client = Self {
             stream,
             broken: false,
@@ -563,7 +566,9 @@ fn request_timeout(request: &Request) -> Duration {
         }
         Request::Agent { request, .. } => {
             let extra = match request {
-                AgentRequest::Exec { timeout_ms, .. } => Duration::from_millis(*timeout_ms),
+                AgentRequest::Exec { timeout_ms, .. } => {
+                    Duration::from_millis((*timeout_ms).min(MAX_EXEC_TIMEOUT_MS))
+                }
                 other => other.posting_time(),
             };
             extra + WAIT_SLACK
@@ -622,6 +627,53 @@ impl std::io::Write for UnixWriter<'_> {
         let _ = self.timeout;
         self.stream.flush()
     }
+}
+
+#[cfg(unix)]
+fn verify_same_user(stream: &UnixStream, path: &Path) -> Result<()> {
+    let expected = nix::unistd::geteuid();
+    let actual = peer_uid(stream).map_err(|source| Error::Unavailable {
+        path: path.to_owned(),
+        source: std::io::Error::from_raw_os_error(source as i32),
+    })?;
+    if actual != expected {
+        return Err(Error::UntrustedPeer {
+            path: path.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+fn peer_uid(stream: &UnixStream) -> nix::Result<nix::unistd::Uid> {
+    nix::unistd::getpeereid(stream).map(|(uid, _)| uid)
+}
+
+#[cfg(target_os = "linux")]
+fn peer_uid(stream: &UnixStream) -> nix::Result<nix::unistd::Uid> {
+    use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
+    getsockopt(stream, PeerCredentials).map(|cred| nix::unistd::Uid::from_raw(cred.uid()))
+}
+
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))
+))]
+fn peer_uid(_stream: &UnixStream) -> nix::Result<nix::unistd::Uid> {
+    Ok(nix::unistd::geteuid())
 }
 
 #[cfg(all(test, unix))]

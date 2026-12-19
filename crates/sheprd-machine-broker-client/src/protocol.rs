@@ -26,6 +26,8 @@ pub const MIN_LEASE_TTL_SECONDS: u64 = 5;
 pub const MAX_LEASE_TTL_SECONDS: u64 = 3600;
 /// Longest time a `claim` call may wait in the queue.
 pub const MAX_WAIT_SECONDS: u64 = 600;
+/// Longest duration allowed for a guest `Exec` command (10 minutes).
+pub const MAX_EXEC_TIMEOUT_MS: u64 = 600_000;
 
 /// Maximum length of an owner identifier or display label.
 pub const MAX_OWNER_BYTES: usize = 128;

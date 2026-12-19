@@ -7,7 +7,6 @@ use sheprd_machine_broker_client::protocol::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
-    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -87,10 +86,12 @@ pub(super) struct LeaseState {
     /// Number of in-flight backend operations currently executing on each
     /// lease. Leases with `in_flight > 0` are never expired by pruning.
     in_flight: HashMap<LeaseId, usize>,
-    /// Per-machine operation locks coordinating lease transitions (`take_over`,
-    /// `handoff`, `release`, `delete`) with backend calls so displaced drivers
-    /// cannot start operations after control changes.
-    machine_gates: HashMap<String, Arc<Mutex<()>>>,
+    /// Number of in-flight backend operations per machine (used to defer disk
+    /// deletion while a guest `Exec` is still running).
+    in_flight_by_machine: HashMap<String, usize>,
+    /// Machines whose exclusive operation gate is currently held. Coordinated
+    /// via `BrokerEngine::notify` so ownership calls support bounded waits.
+    pub(super) busy_machines: BTreeSet<String>,
     /// Recently preempted lease IDs with reason, so displaced agents receive a
     /// typed `Preempted` refusal instead of a generic expiry error.
     preempted: VecDeque<(LeaseId, String)>,
@@ -114,26 +115,33 @@ pub(super) struct LeaseState {
 }
 
 impl LeaseState {
-    pub(super) fn machine_gate(&mut self, machine: &str) -> Arc<Mutex<()>> {
-        self.machine_gates
-            .entry(machine.to_owned())
-            .or_insert_with(|| Arc::new(Mutex::new(())))
-            .clone()
-    }
-
     pub(super) fn is_reserved_or_deleting(&self, machine: &str) -> bool {
         self.pending_clones.contains(machine) || self.pending_deletes.contains(machine)
     }
 
-    pub(super) fn begin_in_flight(&mut self, lease_id: &LeaseId) {
-        *self.in_flight.entry(lease_id.clone()).or_insert(0) += 1;
+    pub(super) fn has_machine_in_flight(&self, machine: &str) -> bool {
+        self.in_flight_by_machine.get(machine).copied().unwrap_or(0) > 0
     }
 
-    pub(super) fn end_in_flight(&mut self, lease_id: &LeaseId, now: Instant) {
+    pub(super) fn begin_in_flight(&mut self, lease_id: &LeaseId, machine: &str) {
+        *self.in_flight.entry(lease_id.clone()).or_insert(0) += 1;
+        *self
+            .in_flight_by_machine
+            .entry(machine.to_owned())
+            .or_insert(0) += 1;
+    }
+
+    pub(super) fn end_in_flight(&mut self, lease_id: &LeaseId, machine: &str, now: Instant) {
         if let Some(count) = self.in_flight.get_mut(lease_id) {
             *count = count.saturating_sub(1);
             if *count == 0 {
                 self.in_flight.remove(lease_id);
+            }
+        }
+        if let Some(count) = self.in_flight_by_machine.get_mut(machine) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.in_flight_by_machine.remove(machine);
             }
         }
         // Extend the lease from operation completion so slow calls never leave

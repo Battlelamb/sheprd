@@ -1,7 +1,7 @@
 //! Linux QEMU/KVM runtime adapter backed by `sheprd-machine-host`.
 
 use crate::{Error, Result};
-use sheprd_machine_broker_client::protocol::MachineState;
+use sheprd_machine_broker_client::protocol::{MAX_EXEC_TIMEOUT_MS, MachineState};
 use sheprd_machine_host::{
     Name,
     backend::kvm::{
@@ -177,7 +177,9 @@ impl LinuxRuntime {
             .map(|vm| vm.transport.clone())
             .ok_or_else(|| Error::MachineNotRunning(name.as_str().to_owned()))?;
         let extra = match request {
-            AgentRequest::Exec { timeout_ms, .. } => Duration::from_millis(*timeout_ms),
+            AgentRequest::Exec { timeout_ms, .. } => {
+                Duration::from_millis((*timeout_ms).min(MAX_EXEC_TIMEOUT_MS))
+            }
             other => other.posting_time(),
         };
         let bytes = match transport {

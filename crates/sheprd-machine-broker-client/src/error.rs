@@ -32,6 +32,8 @@ pub enum Error {
     },
     #[error("machine broker local sockets are only supported on Unix")]
     Unsupported,
+    #[error("machine broker socket at {} is owned by another user", path.display())]
+    UntrustedPeer { path: PathBuf },
     // keep-sorted end
 }
 

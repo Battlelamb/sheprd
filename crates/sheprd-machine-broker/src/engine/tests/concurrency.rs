@@ -38,6 +38,7 @@ mod suite {
         images: BTreeMap<String, ImageInfo>,
         limit: u32,
         starts: u32,
+        last_exec_timeout_ms: Option<u64>,
     }
 
     impl Default for RaceState {
@@ -47,6 +48,7 @@ mod suite {
                 images: BTreeMap::new(),
                 limit: 2,
                 starts: 0,
+                last_exec_timeout_ms: None,
             }
         }
     }
@@ -205,11 +207,10 @@ mod suite {
             Ok(MachineState::Stopped)
         }
 
-        fn agent_request(
-            &self,
-            _name: &Name,
-            _request: &AgentRequest,
-        ) -> Result<serde_json::Value> {
+        fn agent_request(&self, _name: &Name, request: &AgentRequest) -> Result<serde_json::Value> {
+            if let AgentRequest::Exec { timeout_ms, .. } = request {
+                self.inner.lock().expect("lock").last_exec_timeout_ms = Some(*timeout_ms);
+            }
             if let Some(delay) = self.slow_agent_delay {
                 thread::sleep(delay);
             }
@@ -571,5 +572,104 @@ mod suite {
             .map(|m| m.name)
             .collect();
         assert!(!names.contains(&disposable.machine));
+    }
+
+    #[test]
+    fn invalid_name_prefix_does_not_strand_capacity_waiter() {
+        let engine = BrokerEngine::new(RaceBackend::default().with_image("base"));
+
+        let err = engine
+            .handle(Request::Claim {
+                target: ClaimTarget::Image {
+                    image: "base".into(),
+                    name_prefix: Some("bad name!".into()),
+                },
+                owner: owner("alice", OwnerKind::Human),
+                policy: LeasePolicy {
+                    wait_seconds: 60,
+                    disposable: true,
+                    ..LeasePolicy::default()
+                },
+            })
+            .expect_err("invalid prefix must fail");
+        assert_eq!(err.to_wire().0, ErrorCode::InvalidRequest);
+
+        // Subsequent zero-wait image claim must NOT be blocked by a stale waiter.
+        let Reply::Claimed { lease } = engine
+            .handle(Request::Claim {
+                target: ClaimTarget::Image {
+                    image: "base".into(),
+                    name_prefix: Some("valid".into()),
+                },
+                owner: owner("moltis", OwnerKind::Agent),
+                policy: LeasePolicy::disposable(60),
+            })
+            .expect("image claim must succeed without orphaned waiter")
+        else {
+            panic!("expected claimed");
+        };
+        assert!(lease.machine.starts_with("valid-"));
+    }
+
+    #[test]
+    fn long_exec_is_clamped_and_does_not_block_human_takeover() {
+        let mut backend = RaceBackend::default().with_machine("dev", MachineState::Running);
+        backend.slow_agent_delay = Some(Duration::from_millis(250));
+        let engine = Arc::new(BrokerEngine::new(backend));
+
+        let Reply::Claimed { lease } = engine
+            .handle(Request::Claim {
+                target: ClaimTarget::Machine { name: "dev".into() },
+                owner: owner("moltis", OwnerKind::Agent),
+                policy: LeasePolicy::default(),
+            })
+            .expect("claim")
+        else {
+            panic!("expected claimed");
+        };
+
+        let e_exec = Arc::clone(&engine);
+        let lid = lease.lease_id.clone();
+        let exec_thread = thread::spawn(move || {
+            e_exec.handle(Request::Agent {
+                lease_id: lid,
+                request: AgentRequest::Exec {
+                    argv: vec!["sleep".into(), "1".into()],
+                    cwd: None,
+                    timeout_ms: u64::MAX,
+                },
+            })
+        });
+
+        thread::sleep(Duration::from_millis(30));
+        // Human takeover must complete immediately rather than waiting behind Exec.
+        let started = Instant::now();
+        let Reply::Claimed { lease: human_lease } = engine
+            .handle(Request::TakeOver {
+                machine: "dev".into(),
+                owner: owner("menubar", OwnerKind::Human),
+                ttl_seconds: Some(60),
+            })
+            .expect("takeover succeeds during exec")
+        else {
+            panic!("expected claimed");
+        };
+        assert!(
+            started.elapsed() < Duration::from_millis(120),
+            "human takeover blocked behind exec: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(human_lease.owner.kind, OwnerKind::Human);
+        assert!(human_lease.expires_in_seconds >= 59);
+
+        exec_thread.join().expect("join").expect("exec finished");
+        let observed_timeout = engine
+            .backend()
+            .inner
+            .lock()
+            .expect("lock")
+            .last_exec_timeout_ms
+            .expect("exec recorded");
+        assert!(observed_timeout <= sheprd_machine_broker_client::protocol::MAX_EXEC_TIMEOUT_MS);
     }
 }

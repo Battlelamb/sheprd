@@ -16,13 +16,19 @@ use sheprd_machine_broker_client::protocol::{
 use sheprd_machine_host::Name;
 use state::{ActiveLease, LeaseLocator, LeaseState, MAX_WATCHERS_PER_MACHINE};
 use std::{
-    sync::{Arc, Condvar, Mutex},
+    sync::{Condvar, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+/// Bounded time ownership transitions (`take_over`, `handoff`, `release`) and
+/// machine ops wait on a busy machine gate before returning a retryable `Busy`
+/// error. Strictly shorter than the client's 30-second default read timeout so
+/// ownership never mutates after the caller times out.
+pub(super) const OWNERSHIP_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Time source used by [`BrokerEngine`]: real wall clock in production so
-/// post-clone lease clocks start after slow disk copies finish, or an explicit
-/// fixed instant in deterministic unit tests.
+/// post-clone and post-transfer lease clocks start after waits/copies finish,
+/// or an explicit fixed instant in deterministic unit tests.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Clock {
     Real,
@@ -35,6 +41,19 @@ impl Clock {
             Self::Real => Instant::now(),
             Self::Fixed(instant) => instant,
         }
+    }
+}
+
+/// RAII guard holding one machine's exclusive operation gate.
+pub(super) struct MachineGateGuard<'a, B: Backend> {
+    engine: &'a BrokerEngine<B>,
+    machine: String,
+}
+
+impl<B: Backend> Drop for MachineGateGuard<'_, B> {
+    fn drop(&mut self) {
+        self.engine.lock_state().busy_machines.remove(&self.machine);
+        self.engine.notify.notify_all();
     }
 }
 
@@ -131,7 +150,7 @@ impl<B: Backend> BrokerEngine<B> {
                 machine,
                 owner,
                 ttl_seconds,
-            } => self.take_over(&machine, owner, ttl_seconds, clock.now()),
+            } => self.take_over(&machine, owner, ttl_seconds, clock),
             Request::PauseForHuman { lease_id, reason } => {
                 self.pause_for_human(&lease_id, reason, clock.now())
             }
@@ -139,7 +158,7 @@ impl<B: Backend> BrokerEngine<B> {
                 lease_id,
                 to,
                 ttl_seconds,
-            } => self.handoff(&lease_id, to, ttl_seconds, clock.now()),
+            } => self.handoff(&lease_id, to, ttl_seconds, clock),
             Request::Watch {
                 machine,
                 owner,
@@ -163,6 +182,50 @@ impl<B: Backend> BrokerEngine<B> {
         }
     }
 
+    /// Acquires the per-machine operation gate with an optional bounded wait.
+    pub(super) fn acquire_machine_gate(
+        &self,
+        machine: &str,
+        timeout: Option<Duration>,
+    ) -> Result<MachineGateGuard<'_, B>> {
+        let deadline = timeout.map(|limit| Instant::now() + limit);
+        let mut guard = self.lock_state();
+        loop {
+            if !guard.busy_machines.contains(machine) {
+                guard.busy_machines.insert(machine.to_owned());
+                return Ok(MachineGateGuard {
+                    engine: self,
+                    machine: machine.to_owned(),
+                });
+            }
+            match deadline {
+                Some(limit) => {
+                    let now = Instant::now();
+                    if now >= limit {
+                        return Err(Error::Busy(format!(
+                            "{machine} has an in-flight operation; retry"
+                        )));
+                    }
+                    let slice = limit
+                        .saturating_duration_since(now)
+                        .min(Duration::from_millis(100));
+                    let (next, _) = self
+                        .notify
+                        .wait_timeout(guard, slice)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    guard = next;
+                }
+                None => {
+                    let next = self
+                        .notify
+                        .wait(guard)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    guard = next;
+                }
+            }
+        }
+    }
+
     /// Expires idle leases and drains any queued disposable clone deletions
     /// (including retries of earlier failed stops/deletes).
     pub fn reap_expired(&self, now: Instant) -> Vec<String> {
@@ -179,7 +242,9 @@ impl<B: Backend> BrokerEngine<B> {
             state
                 .pending_deletes
                 .iter()
-                .filter(|name| !state.in_progress_deletes.contains(*name))
+                .filter(|name| {
+                    !state.in_progress_deletes.contains(*name) && !state.has_machine_in_flight(name)
+                })
                 .cloned()
                 .collect()
         };
@@ -199,15 +264,13 @@ impl<B: Backend> BrokerEngine<B> {
     }
 
     fn delete_pending_clone(&self, name: &str, owner: Option<Owner>) -> Result<bool> {
-        let gate = self.machine_gate(name);
-        let _gate_guard = gate
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _gate = self.acquire_machine_gate(name, Some(Duration::from_secs(1)))?;
         {
             let mut state = self.lock_state();
             if !state.pending_deletes.contains(name)
                 || state.in_progress_deletes.contains(name)
                 || state.drivers.contains_key(name)
+                || state.has_machine_in_flight(name)
             {
                 return Ok(false);
             }
@@ -264,10 +327,6 @@ impl<B: Backend> BrokerEngine<B> {
         self.capacity_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn machine_gate(&self, machine: &str) -> Arc<Mutex<()>> {
-        self.lock_state().machine_gate(machine)
     }
 
     fn build_machine_list(&self, now: Instant) -> Result<Vec<MachineInfo>> {
@@ -332,11 +391,8 @@ impl<B: Backend> BrokerEngine<B> {
 
     fn release(&self, lease_id: &LeaseId) -> Result<Reply> {
         let target_machine = self.lock_state().lookup_machine(lease_id)?;
-        let gate = self.machine_gate(&target_machine);
         let (machine, owner, delete_clone) = {
-            let _gate_guard = gate
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _gate = self.acquire_machine_gate(&target_machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
             let mut guard = self.lock_state();
             if let Some(reason) = guard.lookup_preempted(lease_id) {
                 return Err(Error::Preempted(reason.to_owned()));
@@ -401,7 +457,7 @@ impl<B: Backend> BrokerEngine<B> {
         raw_machine: &str,
         owner: Owner,
         ttl_seconds: Option<u64>,
-        now: Instant,
+        clock: Clock,
     ) -> Result<Reply> {
         owner.validate()?;
         if owner.kind != OwnerKind::Human {
@@ -415,10 +471,10 @@ impl<B: Backend> BrokerEngine<B> {
             return Err(Error::NotFound(format!("machine {canonical}")));
         }
 
-        let gate = self.machine_gate(&canonical);
-        let _gate_guard = gate
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _gate = self.acquire_machine_gate(&canonical, Some(OWNERSHIP_WAIT_TIMEOUT))?;
+        // Sample time AFTER acquiring the gate so waiting never consumes the
+        // new lease's lifetime.
+        let grant_now = clock.now();
         let ttl = Duration::from_secs(
             ttl_seconds
                 .map(clamp_ttl)
@@ -463,10 +519,10 @@ impl<B: Backend> BrokerEngine<B> {
             source_image,
             network,
             ttl,
-            expires_at: now + ttl,
+            expires_at: grant_now + ttl,
             paused_for_human: None,
         };
-        let info = lease.to_info(now);
+        let info = lease.to_info(grant_now);
         guard.by_id.insert(
             lease_id,
             LeaseLocator {
@@ -515,14 +571,12 @@ impl<B: Backend> BrokerEngine<B> {
         lease_id: &LeaseId,
         to: Owner,
         ttl_seconds: Option<u64>,
-        now: Instant,
+        clock: Clock,
     ) -> Result<Reply> {
         to.validate()?;
         let machine = self.lock_state().lookup_machine(lease_id)?;
-        let gate = self.machine_gate(&machine);
-        let _gate_guard = gate
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
+        let grant_now = clock.now();
         let new_id = new_lease_id()?;
         let mut guard = self.lock_state();
         if let Some(reason) = guard.lookup_preempted(lease_id) {
@@ -556,10 +610,10 @@ impl<B: Backend> BrokerEngine<B> {
             source_image: old.source_image,
             network: old.network,
             ttl,
-            expires_at: now + ttl,
+            expires_at: grant_now + ttl,
             paused_for_human: None,
         };
-        let info = new_lease.to_info(now);
+        let info = new_lease.to_info(grant_now);
         guard.by_id.insert(
             new_id,
             LeaseLocator {

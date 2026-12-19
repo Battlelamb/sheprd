@@ -194,6 +194,7 @@ impl SheprdWindow {
         changed |= self.name_generated_core_spaces(cx);
         changed |= self.poll_chat_audio(shown, cx);
         changed |= self.poll_chat_voice(shown, window, cx);
+        changed |= self.poll_chat_dictation(shown, cx);
         self.sync_chat_interactions(window, cx);
         self.poll_chat_components(window, cx);
         self.chats.log_focused_attachment(
@@ -696,6 +697,14 @@ impl SheprdWindow {
         }
         if self.chat_viewer_open(pane_id) {
             self.chat_viewer_key(pane_id, event, window, cx);
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
+        if event.keystroke.key == "escape"
+            && !event.keystroke.modifiers.modified()
+            && self.cancel_chat_dictation(pane_id, cx)
+        {
             cx.stop_propagation();
             window.prevent_default();
             return;

@@ -397,7 +397,7 @@ impl SettingsWindow {
             "shut-down",
             fl!("settings-machines-shut-down"),
             |this, name, cx| {
-                this.machines.failure = machine::shut_down(name).err().map(|e| e.localize());
+                this.machines.failure = machine::shut_down(name, cx).err().map(|e| e.localize());
                 cx.notify();
             },
         );

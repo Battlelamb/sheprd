@@ -50,6 +50,8 @@ pub(crate) enum Error {
     TranscriptionUnreadable,
     #[error("The transcription provider returned HTTP {0}: {1}")]
     TranscriptionStatus(u16, String),
+    #[error("{0}")]
+    Microphone(String),
     #[error(transparent)]
     Account(#[from] sheprd_remote_control::app::voice::Error),
     #[error(transparent)]

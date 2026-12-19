@@ -97,9 +97,13 @@ public struct ReviewSnapshot: Codable, Sendable {
 public actor ReviewArchive {
     public static let shared = ReviewArchive(directory: URL.applicationSupportDirectory.appending(path: "Review-v1"))
     private let directory: URL
+    private let protection: Data.WritingOptions
     private var epoch = 0
     private let fm = FileManager.default
-    init(directory: URL) { self.directory = directory }
+    init(directory: URL, protection: Data.WritingOptions = .completeFileProtection) {
+        self.directory = directory
+        self.protection = protection
+    }
 
     private func file(_ target: PullRequestTarget, _ login: String, _ kind: String) -> URL {
         let key = [target.host.name, target.owner, target.repo, String(target.number), login].joined(separator: "/").lowercased()
@@ -127,7 +131,7 @@ public actor ReviewArchive {
                 .sorted { $0.1 > $1.1 }
             for (old, _) in sorted.dropFirst(7) { try fm.removeItem(at: old) }
         } else if existing.count >= 100 { throw CocoaError(.fileWriteOutOfSpace) }
-        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        try data.write(to: url, options: [.atomic, protection])
     }
 
     private func read<T: Decodable>(_ type: T.Type, from url: URL, limit: Int) throws -> T? {

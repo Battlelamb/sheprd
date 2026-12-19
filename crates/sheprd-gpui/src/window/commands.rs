@@ -531,14 +531,17 @@ impl SheprdWindow {
                 return;
             }
             // A new workspace starts where the one in front is.
-            Command::Workspace if self.new_workspaces_use_core() => {
-                let cwd = self.front_workspace_cwd();
-                self.record_kept_space_backend(cx);
+            Command::Workspace => {
+                let backend = if self.new_workspaces_use_core() {
+                    self.kept_space_provider()
+                } else {
+                    crate::config::TerminalBackend::Herdr
+                };
                 self.dismiss_menu(window, cx);
-                self.new_kept_workspace(None, cwd, cx);
+                self.new_space_on(backend, window, cx);
                 return;
             }
-            Command::Tab | Command::Workspace if self.open_name_prompt(command, window, cx) => {
+            Command::Tab if self.open_name_prompt(command, window, cx) => {
                 return;
             }
             Command::Keybinds => {
@@ -824,9 +827,6 @@ impl SheprdWindow {
         if let Some(snapshot) = &self.live.snapshot
             && let Some((method, params)) = controls::request(command, snapshot)
         {
-            if method == sheprd_client::Method::WorkspaceCreate {
-                self.record_space_backend(crate::config::TerminalBackend::Herdr, cx);
-            }
             self.request_focus_change(method.as_str(), None, |handle, boot| {
                 handle.request(boot, method, params)
             });

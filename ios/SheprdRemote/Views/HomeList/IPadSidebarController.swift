@@ -186,7 +186,6 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
         var nextItems: [String: SidebarItem] = [:]
         var nextUnseparated: Set<String> = []
 
-        let showsComputer = model.shownComputers.count > 1
         for section in HomeRow.sections(sort, chats: chats, agents: agents) {
             var ids: [String] = []
             for row in section.items {
@@ -195,7 +194,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
                 case let .agent(item): GitHubDirect.shared.badge(for: item.workspace)
                 }
                 let content = HomeRowContent.make(
-                    row, grouped: sort == .workspace && !row.favorite, showsComputer: showsComputer, pullRequest: pr, now: now
+                    row, grouped: sort == .workspace && !row.favorite, pullRequest: pr, now: now
                 )
                 ids.append(content.id)
                 nextItems[content.id] = .agent(content)

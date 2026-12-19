@@ -45,6 +45,7 @@ enum Step {
 
 pub(super) struct Job {
     source: Option<Source>,
+    creator: Option<EndpointId>,
     host: String,
     target: ConnectTarget,
     agent: Agent,
@@ -169,16 +170,18 @@ impl Job {
                     return Ok(());
                 }
                 let workspace = self.workspace.as_deref().ok_or_else(unavailable)?;
-                let (_, endpoint) = view
-                    .start_chat_in_existing_workspace_with_settings(
-                        &self.host,
-                        &self.target,
-                        workspace,
-                        self.agent,
-                        self.carry.as_ref(),
-                        false,
-                        cx,
-                    )
+                view.chats.creator = self.creator.clone();
+                let started = view.start_chat_in_existing_workspace_with_settings(
+                    &self.host,
+                    &self.target,
+                    workspace,
+                    self.agent,
+                    self.carry.as_ref(),
+                    false,
+                    cx,
+                );
+                view.chats.creator = None;
+                let (_, endpoint) = started
                     .map_err(|error| error.to_string())?
                     .ok_or_else(unavailable)?;
                 self.starting(endpoint, Instant::now());
@@ -644,6 +647,7 @@ impl SheprdWindow {
         Ok(job)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn create_chat_worktree(
         &mut self,
         id: &str,
@@ -651,12 +655,14 @@ impl SheprdWindow {
         base: Option<&str>,
         agent: Agent,
         prompt: Option<String>,
+        creator: Option<EndpointId>,
         cx: &mut Context<Self>,
     ) -> Result<KeptAnswer, String> {
         if self.chats.home.jobs.len() >= 16 {
             return Err(unavailable());
         }
-        let job = self.local_chat_worktree(id, branch, base, agent, prompt, cx)?;
+        let mut job = self.local_chat_worktree(id, branch, base, agent, prompt, cx)?;
+        job.creator = creator;
         let answer = job.answer.clone();
         self.chats.home.jobs.push(job);
         Ok(answer)
@@ -673,6 +679,7 @@ impl Job {
     ) -> Self {
         Self {
             source: None,
+            creator: None,
             host,
             target,
             agent,

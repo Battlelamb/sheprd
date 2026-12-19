@@ -35,6 +35,9 @@ class SignStandalone(unittest.TestCase):
         for name in ("sheprd", "sheprd-acp", "sheprd-remote-control", "sheprd-automate", "sheprd-notify",
                      "sheprd-nearby", "herdr-core"):
             (self.app / "Contents/MacOS" / name).write_text("never run")
+        vm = self.app / "Contents/Helpers/SheprdVM.app/Contents/MacOS"
+        vm.mkdir(parents=True)
+        (vm / "sheprd-vm").write_text("never run")
         for helper in ("acp", "remote-control", "automate", "nearby"):
             (self.app / f"Contents/MacOS/herdr-{helper}").symlink_to(f"sheprd-{helper}")
         (self.app / "Contents/MacOS/sheprd").chmod(0o755)

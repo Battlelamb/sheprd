@@ -26,20 +26,20 @@ fn every_slot_keeps_its_place_and_grays_what_is_unavailable() {
                 Label::NEW_WORKTREE,
                 false
             ),
+            tile(Dialog(WorkspaceAction::Rename), Label::RENAME, true),
+            tile(Dialog(WorkspaceAction::Close), Label::CLOSE, true),
             tile(
                 Dialog(WorkspaceAction::DeleteWorktree),
                 Label::DELETE_WORKTREE,
                 false
             ),
-            tile(Dialog(WorkspaceAction::Rename), Label::RENAME, true),
-            tile(Dialog(WorkspaceAction::Close), Label::CLOSE, true),
         ]
     );
     assert!(rest.is_empty());
 }
 
 #[test]
-fn delete_is_second_and_group_close_preserves_its_scope() {
+fn delete_is_last_and_group_close_preserves_its_scope() {
     use WorkspaceMenuAction::*;
     let items = [
         (Dialog(WorkspaceAction::NewWorktree), Label::NEW_WORKTREE),
@@ -56,8 +56,10 @@ fn delete_is_second_and_group_close_preserves_its_scope() {
     ];
     let (tiles, rest) = layout(&items);
     assert!(tiles.iter().all(|tile| tile.enabled));
-    assert_eq!(tiles[1].action, Dialog(WorkspaceAction::DeleteWorktree));
-    assert_eq!(tiles[3].label, Label::CLOSE_GROUP);
+    assert_eq!(tiles[0].action, Dialog(WorkspaceAction::NewWorktree));
+    assert_eq!(tiles[1].action, Dialog(WorkspaceAction::Rename));
+    assert_eq!(tiles[2].label, Label::CLOSE_GROUP);
+    assert_eq!(tiles[3].action, Dialog(WorkspaceAction::DeleteWorktree));
     assert_eq!(
         rest,
         [
@@ -162,9 +164,9 @@ fn one_shortcut_row_above_aligned_secondary_actions(cx: &mut gpui::TestAppContex
         "w4",
         &[
             "New worktree",
-            "Delete worktree checkout",
             "Rename",
             "Close",
+            "Delete worktree checkout",
         ],
     );
     for pair in shortcuts.windows(2) {

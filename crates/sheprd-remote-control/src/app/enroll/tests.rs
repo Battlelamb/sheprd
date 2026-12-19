@@ -236,3 +236,104 @@ fn an_older_release_in_a_home_that_needs_escaping_is_still_sheprds() {
     assert!(agent.contains("&amp; &lt;me&gt;"));
     assert!(ours(&agent, &program));
 }
+
+#[test]
+fn a_stale_answer_restores_the_previous_unit_before_enrollment() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host {
+        file: dir.path().join(service::UNIT),
+        manager: Manager::Systemd,
+        state_dir: dir.path().join("state"),
+        program: None,
+        release: None,
+    };
+    fs::write(&host.file, "old").unwrap();
+    let mut restarts = Vec::new();
+    let mut stops = Vec::new();
+    let result = switch_unit(
+        &host,
+        "old",
+        "new",
+        || stops.push(fs::read_to_string(&host.file).unwrap()),
+        |step| {
+            if step.args.iter().any(|arg| arg == "restart") {
+                restarts.push(fs::read_to_string(&host.file).unwrap());
+            }
+            Ok(())
+        },
+        || checked_version("20261213.203".into(), Some("20261217.316")).map(drop),
+    );
+    assert!(matches!(
+        result,
+        Err(crate::app::Error::Enroll(Error::Outdated))
+    ));
+    assert_eq!(stops, ["new", "old"]);
+    assert_eq!(restarts, ["new", "old"]);
+    assert_eq!(fs::read_to_string(&host.file).unwrap(), "old");
+}
+
+#[test]
+#[cfg(unix)]
+fn an_older_desktop_keeps_only_the_newer_release_selected_by_the_unit() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let program =
+        home.join(".local/share/herdr-remote-control/bin/20261217.316/herdr-remote-control");
+    let host = Host {
+        file: home.join(service::UNIT),
+        manager: Manager::Systemd,
+        state_dir: home.join("state"),
+        program: Some("/usr/bin/sheprd-remote-control".into()),
+        release: Some("20261213.203".into()),
+    };
+    let plan = service::Plan {
+        program: program.clone(),
+        state_dir: host.state_dir.clone(),
+        config: RemoteConfig::default(),
+        herdr_socket: None,
+        chat_dir: None,
+        wsl_catalog: None,
+        core_endpoint: Default::default(),
+    };
+    fs::write(&host.file, host.manager.text(&plan).unwrap()).unwrap();
+    assert!(host.newer_install(home).is_none());
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::write(&program, "installed").unwrap();
+    let selected = host.newer_install(home).unwrap();
+    assert_eq!(selected.release.as_deref(), Some("20261217.316"));
+    assert_eq!(selected.program, Some(program));
+    assert!(selected.newer_install(home).is_none());
+}
+
+#[test]
+fn a_verified_upgrade_stops_the_manual_daemon_before_loading_the_unit() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host {
+        file: dir.path().join(service::UNIT),
+        manager: Manager::Systemd,
+        state_dir: dir.path().join("state"),
+        program: None,
+        release: None,
+    };
+    fs::write(&host.file, "old").unwrap();
+    let mut commands = Vec::new();
+    let listening = std::cell::Cell::new(true);
+    switch_unit(
+        &host,
+        "old",
+        "new",
+        || {
+            assert_eq!(fs::read_to_string(&host.file).unwrap(), "new");
+            assert!(listening.replace(false));
+        },
+        |step| {
+            assert!(!listening.get());
+            commands.push(step.args[1].clone());
+            Ok(())
+        },
+        || checked_version("20261217.316".into(), Some("20261217.316")).map(drop),
+    )
+    .unwrap();
+    assert_eq!(commands, ["daemon-reload", "enable", "restart"]);
+    assert_eq!(fs::read_to_string(&host.file).unwrap(), "new");
+}

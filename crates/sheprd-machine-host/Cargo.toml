@@ -38,3 +38,4 @@ block2.workspace               = true
 objc2.workspace                = true
 objc2-foundation.workspace     = true
 objc2-virtualization.workspace = true
+sheprd-vm.workspace            = true

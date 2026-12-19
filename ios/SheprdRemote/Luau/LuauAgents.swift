@@ -86,15 +86,13 @@ final class LuauAgents {
         if row.icon != "{symbol}" { face.symbol = row.icon }
         if !row.pull { face.pill = nil }
         if !row.labels { face.tags = [] }
-        // Filter the trailing host first. A host left on its own becomes
-        // the leading label, without a separator.
-        if !row.host, face.place.count == 2 { face.place.removeLast() }
-        if !row.workspace, !face.place.isEmpty { face.place.removeFirst() }
+        if !row.workspace { face.place = nil }
+        if !row.agent { face.agentName = nil }
         rowsDrawn += 1
     }
 
     fileprivate nonisolated struct Layout: MoonLayout {
-        static let schema = "org.sheprd.agents.v1"
+        static let schema = "org.sheprd.agents.v2"
         let title, count: MoonText
         let chat, chatUnread, terminal, terminalUnread: Row
 
@@ -125,13 +123,13 @@ final class LuauAgents {
     fileprivate nonisolated struct Row: Codable, Sendable {
         let title, detail: MoonText
         let icon: String?
-        let bold, primary, workspace, host, pull, labels: Bool
+        let bold, primary, workspace, agent, pull, labels: Bool
 
         /// The identity case of bind(_:terminal:) for every possible agent.
         func preservesNativeOutput(unread: Bool, terminal: Bool) -> Bool {
             title.isIdentity && detail.isIdentity && bold == unread && primary == unread
                 && (icon == "{symbol}" || (terminal && icon == HomeRowContent.terminalSymbol))
-                && workspace && host && pull && labels
+                && workspace && agent && pull && labels
         }
 
         init?(_ section: Node, key: String) {
@@ -148,7 +146,7 @@ final class LuauAgents {
             icon = preview.children.first { $0.kind == .icon }?.text
             let slots = Set(footer.children.compactMap(\.text))
             workspace = slots.contains("{workspace}")
-            host = slots.contains("{host}")
+            agent = slots.contains("{agent}")
             pull = slots.contains("{pull}")
             labels = slots.contains("{label}")
         }

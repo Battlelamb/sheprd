@@ -14,6 +14,17 @@ import java.io.File
  * (`native/tests/changed_homes.rs`).
  */
 class LiveHomeTests {
+    @Test
+    fun originUsesTheDirectCreatorAndNeverFallsBackToAnotherChat() {
+        val home = (LiveHome().event(v2("home")) as LiveEvent.HomeEvent).home
+        val parent = home.workspaces.first().chats.first()
+        val child = Home.ChatRow(pane = "child", tab = "t", title = parent.title, creator = parent.labelTarget)
+        assertEquals(parent, home.originOf(child))
+        assertNull(home.originOf(child.copy(creator = "gone", coordinator = parent.labelTarget)))
+        assertNull(home.originOf(child.copy(labelTarget = parent.labelTarget)))
+        assertEquals(parent, home.originOf(child.copy(creator = null, coordinator = parent.labelTarget)))
+    }
+
     private fun v2(name: String): String {
         val path = "ios/SheprdRemoteCore/Tests/SheprdRemoteCoreTests/Fixtures/v2/$name.json"
         val file = listOf(File("../../$path"), File("../$path"), File(path)).firstOrNull { it.exists() }

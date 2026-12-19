@@ -106,8 +106,27 @@ struct ChatScreen: View {
         .toolbar(.hidden, for: .tabBar)
         .hidesConnectionToast()
         .safeAreaInset(edge: .top, spacing: 0) {
-            if let space = observer.workspacePill {
-                LinkedIssue(key: WorkspaceKey(device: key.device, workspace: space.id))
+            VStack(spacing: 0) {
+                if !LockState.shared.hidesNames,
+                   let origin = model.fleet.machines.first(where: { $0.id == key.device })?.home?.origin(of: key.pane) {
+                    let parent = origin.chat
+                    let name = parent.title.isEmpty ? (parent.agent ?? "Chat") : parent.title
+                    RouteLink(.chat(PaneKey(device: key.device, pane: parent.pane), title: name)) {
+                        Label {
+                            if origin.direct { Text("Created by · \(name)") }
+                            else { Text("Coordinator · \(name)") }
+                        } icon: {
+                            Image(systemName: "arrow.turn.up.left")
+                        }
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .frame(minHeight: Tokens.Size.tapTargetIOS)
+                    }
+                    .padding(.horizontal)
+                }
+                if let space = observer.workspacePill {
+                    LinkedIssue(key: WorkspaceKey(device: key.device, workspace: space.id))
+                }
             }
         }
         .toolbar {

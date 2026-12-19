@@ -102,6 +102,11 @@ for executable in sheprd "${helpers[@]}"; do
         lipo "$app/Contents/MacOS/$executable" -verify_arch "$arch"
     done
 done
+vm=$app/Contents/Helpers/SheprdVM.app
+[[ -f $vm/Contents/MacOS/sheprd-vm && ! -L $vm/Contents/MacOS/sheprd-vm ]] || fail 'Regular executable required: sheprd-vm'
+for arch in arm64 x86_64; do
+    lipo "$vm/Contents/MacOS/sheprd-vm" -verify_arch "$arch"
+done
 # Nested code is signed before the app that seals it. sheprd-acp, a command
 # line program, sheprd-remote-control, the remote control daemon,
 # sheprd-automate, the automation daemon, sheprd-notify, the notification
@@ -125,6 +130,9 @@ sign_with_timestamp() {
 for executable in "${helpers[@]}"; do
     sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --timestamp "$app/Contents/MacOS/$executable"
 done
+# The service that runs virtual machines, which Virtualization refuses without
+# its entitlement. The app keeps its own to install macOS.
+sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --entitlements "$release_root/assets/macos/SheprdVM.entitlements" --timestamp "$vm"
 if [[ -d "$app/Contents/PlugIns/SheprdShare.appex" ]]; then
     for arch in arm64 x86_64; do
         lipo "$app/Contents/PlugIns/SheprdShare.appex/Contents/MacOS/SheprdShare" -verify_arch "$arch"

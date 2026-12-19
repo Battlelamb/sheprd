@@ -407,10 +407,13 @@ impl SheprdWindow {
     /// their bound; else the new chat starts with its agent's own.
     pub(crate) fn chat_env(&self, carry: Option<&Settings>) -> Cow<'_, BTreeMap<String, String>> {
         let brief = self.chats.brief.as_ref();
-        if carry.is_none() && brief.is_none() {
-            return Cow::Owned(self.app_chat_env());
-        }
         let mut env = self.app_chat_env();
+        if let Some(creator) = &self.chats.creator {
+            env.insert(
+                sheprd_chat_protocol::EndpointId::CREATOR_ENV.into(),
+                creator.to_string(),
+            );
+        }
         if let Some(brief) = brief {
             if let Some(parent) = &brief.parent
                 && let Ok(value) = serde_json::to_string(parent)
@@ -455,7 +458,7 @@ impl SheprdWindow {
     /// runs with, for a new chat like it; `None` when no chat this window
     /// shows runs there, or it runs a custom command.
     pub(crate) fn like_chat(&self, key: &str) -> Option<(Agent, Settings)> {
-        let transcript = self.chats.pane(key)?.session.transcript();
+        let transcript = self.chats.launching_chat(key)?.session.transcript();
         let agent = Self::home_agent(transcript)?;
         Some((agent, Settings::of(agent, transcript)))
     }
@@ -621,10 +624,8 @@ impl SheprdWindow {
     /// [`Self::start_chat`], reporting a failure as a flash.
     /// Herdr-core chats open in a new tab, like Herdr 1 chats.
     pub(crate) fn start_chat_or_flash(&mut self, agent: Agent, cx: &mut Context<Self>) {
-        if let Err(error) = self.start_chat_here(agent, cx) {
-            self.flash_chat_error(&error, cx);
-        }
-        cx.notify();
+        let started = self.start_chat_here(agent, cx);
+        self.report_chat_start(agent, started, cx);
     }
 
     /// [`Self::start_chat_or_flash`] with `brief` as the chat's first
@@ -662,26 +663,32 @@ impl SheprdWindow {
     /// strip's group as one from the strip's "+" does.
     /// Herdr-core chats use the same group ownership as terminal tabs.
     pub(crate) fn start_chat_in(&mut self, agent: Agent, group: GroupId, cx: &mut Context<Self>) {
-        if let Some(tab) = self.core_chat_group_tab(Some(group), cx) {
-            if let Err(error) = self.start_core_chat_in_tab(agent, tab, Some(group), cx) {
-                self.flash_chat_error(&error, cx);
-            }
-            cx.notify();
-            return;
-        }
-        if self.kept_in_front().is_some() {
-            if let Err(error) = self.start_kept_core_chat(agent, None, Some(group), true, cx) {
-                self.flash_chat_error(&error, cx);
-            }
-            cx.notify();
-            return;
-        }
-        let started = self.start_chat(agent, None, None);
+        let started = if let Some(tab) = self.core_chat_group_tab(Some(group), cx) {
+            self.start_core_chat_in_tab(agent, tab, Some(group), cx)
+        } else if self.kept_in_front().is_some() {
+            self.start_kept_core_chat(agent, None, Some(group), true, cx)
+        } else {
+            self.start_chat(agent, None, None)
+                .map(|()| self.expect_new_tab_in(group))
+        };
+        self.report_chat_start(agent, started, cx);
+    }
+
+    fn report_chat_start(
+        &mut self,
+        agent: Agent,
+        started: Result<(), Error>,
+        cx: &mut Context<Self>,
+    ) {
         match started {
-            Ok(()) => self.expect_new_tab_in(group),
             Err(error) => self.flash_chat_error(&error, cx),
+            // Herdr 1 already shows the pending tab request in the status bar.
+            Ok(()) if self.chat_starting() => cx.notify(),
+            Ok(()) => self.show_flash(
+                Flash::hint(fl!("chat-home-starting", agent = agent.display_name())),
+                cx,
+            ),
         }
-        cx.notify();
     }
 
     pub(in crate::chat) fn flash_chat_error(&mut self, error: &Error, cx: &mut Context<Self>) {

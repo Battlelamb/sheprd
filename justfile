@@ -211,7 +211,7 @@ bundle profile="release" features="":
     esac
     app=target/{{profile}}/Sheprd.app
     cargo build --locked $flags --target-dir target -p sheprd-gpui --features "{{features}}" -p sheprd-acp
-    cargo build --locked $flags --target-dir target -p sheprd-automate -p sheprd-notify -p sheprd-remote-control
+    cargo build --locked $flags --target-dir target -p sheprd-automate -p sheprd-notify -p sheprd-remote-control -p sheprd-vm
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     # Replace the executables rather than rewrite them in place: macOS keeps
     # a signed file's old signature with its inode, so reading the rewritten
@@ -228,6 +228,15 @@ bundle profile="release" features="":
     cp target/{{profile}}/sheprd-remote-control "$app/Contents/MacOS/sheprd-remote-control"
     # Notifications post from the sheprd-notify beside it while it is closed.
     cp target/{{profile}}/sheprd-notify "$app/Contents/MacOS/sheprd-notify"
+    # Virtual machines run in the sheprd-vm service, in a bundle of its own.
+    # Virtualization refuses a process without the entitlement.
+    vm="$app/Contents/Helpers/SheprdVM.app"
+    rm -rf "$vm"
+    mkdir -p "$vm/Contents/MacOS"
+    cp target/{{profile}}/sheprd-vm "$vm/Contents/MacOS/sheprd-vm"
+    cp assets/macos/SheprdVM-Info.plist "$vm/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string so.pen.herdr-gpui.dev.vm "$vm/Contents/Info.plist"
+    codesign --force --sign - --entitlements assets/macos/SheprdVM.entitlements "$vm"
     # Bluetooth pairing and presence run the Swift helper beside it; without
     # it the app pairs over the network only.
     xcrun swiftc -O -swift-version 6 macos/sheprd-nearby/main.swift macos/sheprd-nearby/Framing.swift \
@@ -287,8 +296,8 @@ bundle profile="release" features="":
     # The linker's ad-hoc signature names the bare executable and binds no
     # Info.plist, so services that trust the bundle ID refuse the app:
     # notification authorization fails without a prompt. Ad-hoc sign the
-    # assembled bundle so its identity is so.pen.herdr-gpui.dev. Machine tabs
-    # need the entitlements: Virtualization refuses a process without its own.
+    # assembled bundle so its identity is so.pen.herdr-gpui.dev. Making a
+    # virtual Mac needs the entitlements: the app itself installs macOS.
     codesign --force --sign - --entitlements assets/macos/Sheprd.entitlements "$app"
 
 # Link the actual optimized application and exercise its CLI without a desktop.

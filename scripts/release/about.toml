@@ -30,8 +30,9 @@ accepted = [
 # unmodified dependencies retain MPL and have exact source links in the report.
 # Re-review these exceptions and source availability when Cargo.lock changes.
 # https://crates.io/api/v1/crates/cbindgen/0.28.0/download
+# https://crates.io/api/v1/crates/cbindgen/0.29.4/download
 [cbindgen]
-accepted = ["MPL-2.0"] # 0.28.0, build tool
+accepted = ["MPL-2.0"] # 0.28.0, 0.29.4, build tool
 # https://crates.io/api/v1/crates/option-ext/0.2.0/download
 [option-ext]
 accepted = ["MPL-2.0"] # 0.2.0, runtime dependency

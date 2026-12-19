@@ -711,6 +711,11 @@ impl SheprdWindow {
         }
     }
 
+    pub(crate) fn creator_title(&self, chat: &ChatPane, cx: &App) -> Option<String> {
+        self.chat_pane_name(chat, cx)
+            .or_else(|| super::window::space_title::first_prompt_label(chat.session.transcript()))
+    }
+
     pub(super) fn chat_pane_name(&self, chat: &ChatPane, cx: &App) -> Option<String> {
         match &chat.target.surface {
             crate::chat::Surface::Herdr => {

@@ -385,8 +385,10 @@ async fn run(name: &Name, counter: &Arc<Counter>, cx: &mut AsyncApp) -> Result<(
     let done = cx.update(|cx| -> Result<_> {
         cancelled(counter)?;
         crate::machine::check_capacity(name)?;
-        let installing =
-            Installing::start(&*backend::apple::build_configuration(&bundle)?, &image)?;
+        let installing = Installing::start(
+            &*sheprd_vm::configuration::build(&super::backend::apple::spec(name, &bundle)?)?,
+            &image,
+        )?;
         let done = installing.done.clone();
         set(|current| current.installing = Some(installing));
         cx.refresh_windows();

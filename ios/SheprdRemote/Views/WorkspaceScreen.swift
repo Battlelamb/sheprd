@@ -164,7 +164,7 @@ struct WorkspaceScreen: View {
                 ForEach(chats) { item in
                     RouteLink(.chat(item.key, title: item.chat.title), manageLabels: manageLabels(item.key)) {
                         WorkspaceRowLabel(showsDisclosure: opener == nil) {
-                            ChatRowLabel(item: item, showsComputer: false, showsWorkspace: false, showsPullRequest: false)
+                            ChatRowLabel(item: item, showsWorkspace: false, showsPullRequest: false)
                         }
                     }
                     .closeSwipe(.chat(item.key, title: item.chat.title), closing: $closing)
@@ -174,7 +174,7 @@ struct WorkspaceScreen: View {
                     if let route = item.route {
                         RouteLink(route, manageLabels: manageLabels(HomeRow.agent(item).readTarget?.key)) {
                             WorkspaceRowLabel(showsDisclosure: opener == nil) {
-                                AgentTerminalRowLabel(item: item, showsComputer: false, showsWorkspace: false, showsPullRequest: false)
+                                AgentTerminalRowLabel(item: item, showsWorkspace: false, showsPullRequest: false)
                             }
                         }
                         .closeSwipe(item.closeTarget, closing: $closing)

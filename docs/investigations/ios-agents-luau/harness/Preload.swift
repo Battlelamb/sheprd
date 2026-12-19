@@ -27,7 +27,7 @@ import SheprdRemoteCore
   if mode != "swift" { builder.luau=LuauAgents(preparation: preparation) }
   let setup=ms(t)
   let groups=HomeRow.sections(.priority,chats:chats,agents:terminals)
-  let data=builder.state(groups,sort:.priority,folded:{_ in false},showsComputer:true,unpaired:[],now:now,pullRequest:{_ in nil})
+  let data=builder.state(groups,sort:.priority,folded:{_ in false},unpaired:[],now:now,pullRequest:{_ in nil})
   let time=ms(t)
   let all=ms(t0)
   if mode != "swift" {precondition(builder.luau?.rowsDrawn == data.contents.count && data.contents.count>0)}

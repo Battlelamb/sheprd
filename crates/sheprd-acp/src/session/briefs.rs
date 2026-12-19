@@ -24,6 +24,16 @@ pub(super) struct Briefs {
 }
 
 impl<R: FnMut(Update)> Session<R> {
+    /// Unlike a Live Activity, the launching chat need not be in a turn.
+    pub(crate) fn link_creator(&mut self) {
+        use sheprd_chat_protocol::EndpointId;
+        if let Ok(value) = std::env::var(EndpointId::CREATOR_ENV)
+            && let Ok(endpoint) = value.parse::<EndpointId>()
+        {
+            self.transcript.creator = Some(endpoint.chat_target());
+        }
+    }
+
     /// Set before accepting subscribers, only for a launch with a brief.
     pub(crate) fn link_delegation(&mut self, text: &str, muted: bool) {
         if muted && let Some(state) = &mut self.transcript.inbox {
@@ -45,7 +55,11 @@ impl<R: FnMut(Update)> Session<R> {
     /// prompts that were briefs.
     pub(crate) fn keep_briefs(&mut self, dir: PathBuf) {
         if let Some(session) = &self.config.load {
-            self.briefs.known = briefs::load(&dir, session);
+            let file = briefs::load(&dir, session);
+            self.briefs.known = file.briefs;
+            if self.transcript.creator.is_none() {
+                self.transcript.creator = file.creator;
+            }
         }
         self.briefs.dir = Some(dir);
         let ids: Vec<EntryId> = self
@@ -64,6 +78,19 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
+    /// Persist the launch relationship as soon as the agent has a session ID.
+    pub(super) fn save_creator(&mut self, session: &str) {
+        if let Some(dir) = &self.briefs.dir
+            && let Some(creator) = &self.transcript.creator
+            && let Err(error) = briefs::save_creator(dir, session, creator)
+        {
+            self.notice(
+                NoticeLevel::Warning,
+                format!("A continued chat may lose its creator link: {error}"),
+            );
+        }
+    }
+
     /// Sends `brief` as the first prompt, like a client's, and marks its
     /// entry once the prompt shows.
     pub(crate) fn brief(&mut self, brief: briefs::Brief) {
@@ -71,11 +98,12 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         }
         let known = Known::of(&brief.text, brief.from);
+        let sum = known.sum;
         self.briefs.known.retain(|kept| kept.sum != known.sum);
         self.briefs.known.push(known);
-        self.briefs.unsaved.push(known.sum);
+        self.briefs.unsaved.push(sum);
         if let Err(rejection) = self.prompt(CommandId::random(), brief.text, Vec::new(), None) {
-            self.briefs.unsaved.retain(|sum| *sum != known.sum);
+            self.briefs.unsaved.retain(|kept| *kept != sum);
             self.notice(
                 NoticeLevel::Warning,
                 format!("The brief this chat was started with was not sent: {rejection:?}"),
@@ -154,7 +182,7 @@ impl<R: FnMut(Update)> Session<R> {
             .known
             .iter()
             .find(|known| known.sum == sum)
-            .copied()
+            .cloned()
         else {
             return;
         };

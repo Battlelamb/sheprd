@@ -54,6 +54,7 @@ pub(crate) type Connect<'a> =
     dyn FnMut(&Target, Option<Cursor>, Vec<ClientMessage>) -> Result<Link> + 'a;
 
 pub(crate) struct ChatPane {
+    pub(crate) chat_target: String,
     /// Whether each prompt shows what was sent to the agent ahead of it.
     pub(crate) as_sent: bool,
     /// The sign-in method started from this window, until its page opens.
@@ -83,6 +84,7 @@ pub(crate) struct ChatPane {
     /// Closes the open menu once the person types in the composer, as a
     /// click outside it would.
     pub(super) composer_typed: Option<gpui::Subscription>,
+    pub(super) dictation: super::dictation::Dictation,
     /// The version of the kept draft this composer restored or last wrote,
     /// the only one it may clear (`super::drafts`).
     pub(crate) draft_seen: super::drafts::Seen,
@@ -271,6 +273,7 @@ impl ChatPane {
         // Until the window's poll applies `[chat]`, as the default config would.
         prepared.set_long_message(crate::config::chat::ChatConfig::default().long_message());
         Self {
+            chat_target: target.endpoint.chat_target(),
             as_sent: false,
             sign_in: Default::default(),
             attachments: Vec::new(),
@@ -286,6 +289,7 @@ impl ChatPane {
             long_form: Default::default(),
             composer_typed: None,
             dialed: None,
+            dictation: Default::default(),
             draft_seen: None,
             shared_draft: Default::default(),
             effects: Default::default(),
@@ -624,6 +628,8 @@ enum SelectedRoute {
 /// Every chat pane of the window's daemon, in its snapshot's order.
 #[derive(Default)]
 pub(crate) struct Chats {
+    /// Scoped to the synchronous spawn, like the initial brief.
+    pub(crate) creator: Option<sheprd_chat_protocol::EndpointId>,
     pub(super) home: super::home::Cache,
     pub(crate) audio: Option<crate::chat::audio::Playback>,
     pub(crate) opening_file: Option<crate::window::FileLink>,

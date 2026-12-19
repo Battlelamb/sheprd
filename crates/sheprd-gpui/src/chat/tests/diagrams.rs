@@ -46,7 +46,7 @@ fn a_diagram_card_fits_the_column_and_is_laid_out_once(cx: &mut TestAppContext) 
     );
     assert!(tall_card.size.height >= px(view::diagram::MOST_HEIGHT));
     // Drawing put back gpui-kit's theme as it found it: none.
-    assert!(!cx.update(|_, cx| cx.has_global::<gpui_component::Theme>()));
+    assert!(!cx.update(|_, cx| cx.has_global::<gpui_kit::component::Theme>()));
 
     // Drawn again and again, each chart was laid out once.
     for _ in 0..5 {

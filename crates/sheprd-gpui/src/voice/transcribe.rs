@@ -49,9 +49,13 @@ impl Wav {
         data
     }
 
-    #[cfg(test)]
     pub(crate) fn seconds(&self) -> f64 {
         self.samples.len() as f64 / f64::from(self.rate.max(1))
+    }
+
+    /// Whether the recording holds any audible speech above silence.
+    pub(crate) fn has_audio(&self) -> bool {
+        self.samples.iter().any(|&sample| sample.abs() > 32)
     }
 }
 
@@ -80,6 +84,7 @@ pub(crate) fn derived(speaking: &Account) -> Option<TranscriptionAccount> {
         model: provider.default_model().into(),
         key: speaking.key.clone(),
         address: None,
+        language: None,
     })
     .filter(TranscriptionAccount::valid)
 }
@@ -103,6 +108,20 @@ pub(crate) fn language(provider: TranscriptionProvider) -> Option<String> {
     } else {
         first.language.as_str().to_owned()
     })
+}
+
+/// The language hint sent for `account`: its explicit override if set, else
+/// `None` so providers auto-detect the spoken language (with a system BCP-47
+/// fallback for Google Cloud, which requires `languageCode`).
+pub(crate) fn effective_language(account: &TranscriptionAccount) -> Option<String> {
+    if let Some(explicit) = account.language() {
+        return Some(explicit.to_owned());
+    }
+    if account.provider == TranscriptionProvider::Google {
+        language(TranscriptionProvider::Google)
+    } else {
+        None
+    }
 }
 
 /// A transcription request, always a POST.
@@ -148,30 +167,36 @@ impl<'a> Multipart<'a> {
         self.body.extend_from_slice(b"\r\n");
     }
 
-    fn post(mut self, url: String, auth: (&'static str, String)) -> Request {
+    fn post(mut self, url: String, auth: Option<(&'static str, String)>) -> Request {
         let boundary = self.boundary;
         self.body
             .extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        let mut headers = Vec::with_capacity(2);
+        if let Some(auth) = auth {
+            headers.push(auth);
+        }
+        headers.push((
+            "Content-Type",
+            format!("multipart/form-data; boundary={boundary}"),
+        ));
         Request {
             url,
-            headers: vec![
-                auth,
-                (
-                    "Content-Type",
-                    format!("multipart/form-data; boundary={boundary}"),
-                ),
-            ],
+            headers,
             body: self.body,
         }
     }
 }
 
-/// The request that transcribes `audio` in `language` (such as "en"), when
-/// known, separating form fields with `boundary`.
-pub(crate) fn request(
+/// The most context-hint bytes sent as a transcription `prompt` field.
+const MAX_PROMPT_HINT: usize = 512;
+
+/// The request that transcribes `audio`, with an optional terminology `prompt`
+/// hint for providers whose transcription API accepts one.
+pub(crate) fn request_with_prompt(
     account: &TranscriptionAccount,
     audio: &Wav,
     language: Option<&str>,
+    prompt: Option<&str>,
     boundary: &str,
 ) -> Result<Request, Error> {
     if !account.valid() {
@@ -179,6 +204,20 @@ pub(crate) fn request(
     }
     let key = account.key.expose();
     let model = account.model.as_str();
+    let prompt = prompt
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| {
+            if text.len() <= MAX_PROMPT_HINT {
+                text
+            } else {
+                let mut end = MAX_PROMPT_HINT;
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                &text[..end]
+            }
+        });
     Ok(match account.provider {
         TranscriptionProvider::OpenAI
         | TranscriptionProvider::Groq
@@ -207,9 +246,17 @@ pub(crate) fn request(
             if let Some(language) = language {
                 form.add("language", language);
             }
+            if let Some(prompt) = prompt
+                && account.provider != TranscriptionProvider::Mistral
+            {
+                form.add("prompt", prompt);
+            }
             form.add("response_format", "json");
             form.file("file", &audio.to_bytes());
-            form.post(url, ("Authorization", format!("Bearer {key}")))
+            // A local OpenAI-compatible server may ask for no key.
+            let auth = (!(account.provider == TranscriptionProvider::Compatible && key.is_empty()))
+                .then(|| ("Authorization", format!("Bearer {key}")));
+            form.post(url, auth)
         }
         TranscriptionProvider::ElevenLabs => {
             let mut form = Multipart::new(boundary);
@@ -220,16 +267,26 @@ pub(crate) fn request(
             form.file("file", &audio.to_bytes());
             form.post(
                 "https://api.elevenlabs.io/v1/speech-to-text".into(),
-                ("xi-api-key", key.to_owned()),
+                Some(("xi-api-key", key.to_owned())),
             )
         }
         TranscriptionProvider::Deepgram => {
             let mut url = url::Url::parse("https://api.deepgram.com/v1/listen")
                 .map_err(|_| Error::TranscriptionInvalid)?;
-            url.query_pairs_mut()
-                .append_pair("model", model)
-                .append_pair("smart_format", "true")
-                .extend_pairs(language.map(|language| ("language", language)));
+            {
+                let mut pairs = url.query_pairs_mut();
+                pairs
+                    .append_pair("model", model)
+                    .append_pair("smart_format", "true");
+                match language.map(str::trim).filter(|code| !code.is_empty()) {
+                    Some(language) => {
+                        pairs.append_pair("language", language);
+                    }
+                    None => {
+                        pairs.append_pair("detect_language", "true");
+                    }
+                }
+            }
             Request {
                 url: url.into(),
                 headers: vec![
@@ -296,6 +353,17 @@ pub(crate) fn transcribe(
     audio: &Wav,
     language: Option<&str>,
 ) -> Result<String, Error> {
+    transcribe_with_prompt(account, audio, language, None)
+}
+
+/// Transcribes `audio` with `account` and an optional terminology `prompt`
+/// hint, blocking until the provider answers.
+pub(crate) fn transcribe_with_prompt(
+    account: &TranscriptionAccount,
+    audio: &Wav,
+    language: Option<&str>,
+    prompt: Option<&str>,
+) -> Result<String, Error> {
     let mut random = [0u8; 16];
     getrandom::fill(&mut random)?;
     let boundary = format!(
@@ -305,7 +373,7 @@ pub(crate) fn transcribe(
             .map(|b| format!("{b:02x}"))
             .collect::<String>()
     );
-    let request = request(account, audio, language, &boundary)?;
+    let request = request_with_prompt(account, audio, language, prompt, &boundary)?;
     let mut post = http_agent_lenient(30).post(&request.url);
     for (name, value) in &request.headers {
         post = post.header(*name, value);

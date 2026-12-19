@@ -82,11 +82,11 @@
             lib.importTOML ./Cargo.lock
           ).package;
           moonframeRev = lib.last (lib.splitString "#" moonframePackage.source);
-          moonframeHashRev = "1cffc75e4d58252e5759de72e1b67ff15a71eeca";
+          moonframeHashRev = "f7da99fd4bfc3fb2dff0f40389dd04a66733b5f8";
           moonframeHash =
             assert lib.assertMsg (moonframeRev == moonframeHashRev)
               "flake.nix moonframeHash is for ${moonframeHashRev}, but Cargo.lock pins ${moonframeRev}";
-            "sha256-hAz414OmMDwzrOMHkPhfhccZJn0dqeJPbkuyeyuhIMk=";
+            "sha256-cVu1x6QbCwNz0IFvmsVyhIQNjJq2/yDjQAKcnrYgdas=";
           moonframeSrc = pkgs.fetchgit {
             url = "https://github.com/moonframehq/moonframe";
             rev = moonframeRev;
@@ -123,8 +123,6 @@
             # All Moonframe crates (including moonframe-diagram) share this
             # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
-            # gpui-kit on the official GPUI, pinned in Cargo.toml and by Moonframe.
-            outputHashes."gpui-component-0.13.0" = "sha256-4eZQT0t+ZcLI8J9oMq4OG0EkR2eqTvo0yJVxH/zJ7C8=";
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };

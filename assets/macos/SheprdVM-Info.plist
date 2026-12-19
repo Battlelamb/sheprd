@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The service that runs virtual machines (crates/sheprd-vm), in a bundle of
+     its own inside the app's: directly beside the app's executable, macOS
+     would take it for a second copy of the app. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleExecutable</key><string>sheprd-vm</string>
+    <key>CFBundleIdentifier</key><string>so.pen.herdr-gpui.vm</string>
+    <key>CFBundleName</key><string>Sheprd Virtual Machines</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>0.1.0</string>
+    <key>LSBackgroundOnly</key><true/>
+    <key>LSMinimumSystemVersion</key><string>14.2</string>
+</dict>
+</plist>

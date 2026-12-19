@@ -1,5 +1,6 @@
 use super::*;
-use gpui::{Modifiers, px};
+use crate::chat::tests::selection::acknowledge_size;
+use gpui::{Modifiers, px, size};
 use sheprd_chat_protocol::{Choice, ConfigOption, OptionCategory, OptionKind, Usage};
 
 #[gpui::test]
@@ -51,6 +52,9 @@ fn terminal_footer_keeps_all_controls_on_one_line(cx: &mut TestAppContext) {
             cx,
         );
         switch(&view, ChatLayoutMode::Terminal, cx);
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        cx.run_until_parked();
+        acknowledge_size(&view, cx);
         let mut model_width = None;
         for width in [800, 640, 560, 320] {
             view.update(cx, |view, cx| {
@@ -98,7 +102,8 @@ fn terminal_footer_keeps_all_controls_on_one_line(cx: &mut TestAppContext) {
             } else if width == 560 {
                 assert!(
                     model.size.width < model_width.unwrap(),
-                    "model yields width"
+                    "model yields width ({status:?}: 800={model_width:?}, 560={:?}, options={options:?}, footer={footer:?})",
+                    model.size.width
                 );
             }
         }

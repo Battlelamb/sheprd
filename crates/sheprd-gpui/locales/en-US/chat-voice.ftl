@@ -34,3 +34,11 @@ chat-voice-retry = Try again
 chat-voice-end = End voice mode
 # Under a prompt the person said aloud in voice mode.
 chat-voice-spoken = Spoken
+
+# Inline dictation adds editable text to the draft without sending it.
+chat-voice-dictation-start = Dictate prompt
+chat-voice-dictation-stop = Stop dictation
+chat-voice-dictation-recording = Recording · { $seconds }s · Click to stop, Esc to cancel
+chat-voice-dictation-transcribing = Transcribing…
+chat-voice-dictation-silent = No speech detected. Try recording again.
+chat-voice-dictation-dismiss = Dismiss

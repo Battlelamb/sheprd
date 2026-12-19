@@ -3,7 +3,6 @@ use super::{Landing, Remembered};
 use crate::{
     SheprdWindow, browser,
     chat::StartError,
-    config::TerminalBackend,
     core_terminals::{Host, Purpose},
     i18n::{Localize, fl},
     menu::worktree_backend::Backend,
@@ -56,13 +55,7 @@ impl SheprdWindow {
         let host = Host::of(&scope);
         let provider = match backend {
             Backend::Terminal(backend) => backend,
-            Backend::T3 if self.config.terminal_backend == TerminalBackend::Tmux => {
-                TerminalBackend::Tmux
-            }
-            Backend::T3 if self.config.terminal_backend == TerminalBackend::Sheprd => {
-                TerminalBackend::Sheprd
-            }
-            Backend::T3 => TerminalBackend::Core,
+            Backend::T3 => self.kept_space_provider(),
         };
         let Some(workspace) = self.keep_workspace_in(&scope, label.as_deref(), Some(&checkout), cx)
         else {
@@ -121,7 +114,7 @@ impl SheprdWindow {
         started
     }
 
-    fn t3_worktree_spawn(&self, host: &Host) -> Result<Spawn, StartError> {
+    pub(crate) fn t3_worktree_spawn(&self, host: &Host) -> Result<Spawn, StartError> {
         if !self.config.features.acp_chats {
             return Err(StartError::Disabled);
         }

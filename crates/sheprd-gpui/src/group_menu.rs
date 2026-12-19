@@ -17,7 +17,10 @@ use crate::{
     menu::Page,
 };
 use gpui::{prelude::*, *};
+use sheprd_backend::WorktreeBackend as Backend;
 use sheprd_chat_protocol::Agent;
+
+mod spaces;
 
 /// The most a port's process name takes in its row. Names run to 32
 /// characters, and the address beside it is what tells ports apart.
@@ -29,6 +32,7 @@ const ICON_SIZE: f32 = 14.;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Action {
+    Space(Backend),
     NewBrowserTab,
     /// The review tab of the checkout the Git chip tracks.
     Review,
@@ -65,6 +69,12 @@ impl Action {
     /// The row's text, which for a port is where its page opens.
     fn label(&self) -> SharedString {
         match self {
+            Self::Space(Backend::T3) => fl!("workspace-dialog-backend-t3").into(),
+            Self::Space(Backend::Terminal(backend)) => {
+                crate::window::backend_label::WorkspaceBackend::Single(*backend)
+                    .label()
+                    .into()
+            }
             Self::NewBrowserTab => fl!("group-menu-new-browser-tab").into(),
             Self::Review => fl!("group-menu-review").into(),
             Self::Orchestrator => fl!("group-menu-orchestrator").into(),
@@ -86,6 +96,7 @@ impl Action {
 
     fn icon(&self) -> Option<&'static str> {
         match self {
+            Self::Space(_) => Some("icons/plus.svg"),
             Self::NewBrowserTab => Some("icons/globe.svg"),
             Self::Review => Some("icons/diff-unified.svg"),
             Self::Orchestrator => Some("icons/issue.svg"),
@@ -107,6 +118,7 @@ impl Action {
     /// Stable for tests: `Port5173` rather than the port's whole value.
     fn selector(&self) -> String {
         match self {
+            Self::Space(backend) => format!("new-space-{}", backend.name()),
             Self::Port { number, .. } => format!("group-menu-Port{number}"), // i18n: data
             Self::Chat(agent) => format!("group-menu-Chat-{agent}"),         // i18n: data
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -119,6 +131,7 @@ impl Action {
     fn section(&self) -> u8 {
         match self {
             Self::NewBrowserTab | Self::Review | Self::Orchestrator | Self::VsCode | Self::Px0 => 0,
+            Self::Space(_) => 6,
             Self::Chat(_) => 1,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Machine(_) | Self::NewMachine => 5,
@@ -131,6 +144,7 @@ impl Action {
     /// The heading over the rows of this one's section, if it has one.
     fn heading(&self) -> Option<String> {
         match self {
+            Self::Space(_) => Some(fl!("sidebar-new-workspace")),
             Self::Chat(_) => Some(fl!("group-menu-new-chat")),
             Self::Port { .. } => Some(fl!("group-menu-listening")),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -140,8 +154,14 @@ impl Action {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Target {
+    Tabs(GroupId),
+    NewSpace,
+}
+
 pub(crate) struct GroupMenu {
-    group: GroupId,
+    target: Target,
     selected: Option<usize>,
     /// The panel's own scroll, so a row the keyboard selects past a long
     /// list of ports scrolls into view.
@@ -234,19 +254,24 @@ impl SheprdWindow {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         crate::machine::known::refresh(cx);
         self.menu.group = Some(GroupMenu {
-            group,
+            target: Target::Tabs(group),
             selected: None,
             scroll: ScrollHandle::new(),
         });
     }
 
     fn activate_group_menu(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(group) = self.menu.group.as_ref().map(|menu| menu.group) else {
+        let Some(target) = self.menu.group.as_ref().map(|menu| menu.target) else {
+            return;
+        };
+        let Target::Tabs(group) = target else {
+            self.activate_space_menu(action, window, cx);
             return;
         };
         self.dismiss_menu(window, cx);
         self.activate_group(group, window, cx);
         match action {
+            Action::Space(_) => {}
             Action::NewBrowserTab => self.open_browser_tab_in(group, window, cx),
             Action::Review => self.open_review(window, cx),
             Action::Orchestrator => self.open_orchestrator(window, cx),
@@ -304,10 +329,10 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(group) = self.menu.group.as_ref().map(|menu| menu.group) else {
+        let Some(target) = self.menu.group.as_ref().map(|menu| menu.target) else {
             return;
         };
-        let actions = self.group_actions(group, cx);
+        let actions = self.menu_actions_for(target, cx);
         let Some(menu) = &mut self.menu.group else {
             return;
         };
@@ -317,7 +342,7 @@ impl SheprdWindow {
         let count = actions.len();
         match key {
             "escape" => self.dismiss_menu(window, cx),
-            "up" | "down" => {
+            "up" | "down" if count > 0 => {
                 let selected = match (menu.selected, key) {
                     (None, "up") => count - 1,
                     (None, _) => 0,
@@ -350,7 +375,11 @@ impl SheprdWindow {
         let theme = &self.theme;
         let mut panel = panel.track_scroll(&menu.scroll).flex().flex_col();
         let mut section = None;
-        for (index, action) in self.group_actions(menu.group, cx).into_iter().enumerate() {
+        for (index, action) in self
+            .menu_actions_for(menu.target, cx)
+            .into_iter()
+            .enumerate()
+        {
             let starts_section = section.is_some_and(|last| last != action.section());
             let heading = action
                 .heading()

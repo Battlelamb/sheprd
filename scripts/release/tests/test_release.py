@@ -335,6 +335,7 @@ class ReleaseTests(unittest.TestCase):
             (folder / "sheprd-automate").write_bytes(b"automation daemon")
             (folder / "sheprd-notify").write_bytes(b"notification daemon")
             (folder / "sheprd-nearby").write_bytes(b"bluetooth helper")
+            (folder / "sheprd-vm").write_bytes(b"virtual machine service")
             (folder / "herdr-core").write_bytes(b"herdr-core daemon")
             (folder / "herdr-core-licenses.txt").write_bytes(b"herdr-core notices")
             binaries.append(folder / "herdr-gpui")
@@ -351,6 +352,8 @@ class ReleaseTests(unittest.TestCase):
             "Contents/MacOS/herdr-core",
             "Contents/MacOS/herdr-acp", "Contents/MacOS/herdr-remote-control",
             "Contents/MacOS/herdr-automate", "Contents/MacOS/herdr-nearby",
+            "Contents/Helpers/SheprdVM.app/Contents/MacOS/sheprd-vm",
+            "Contents/Helpers/SheprdVM.app/Contents/Info.plist",
             "Contents/Info.plist", "Contents/Resources/Sheprd.icns",
             "Contents/Resources/Assets.car",
             "Contents/Resources/LICENSE-APACHE", "Contents/Resources/NOTICE.md",
@@ -378,7 +381,7 @@ class ReleaseTests(unittest.TestCase):
     def test_assembly_requires_each_companion_beside_each_binary(self):
         self.mock_tools()
         for companion in ("sheprd-acp", "sheprd-remote-control", "sheprd-automate", "sheprd-notify", "sheprd-nearby",
-                          "herdr-core"):
+                          "herdr-core", "sheprd-vm"):
             with self.subTest(companion=companion):
                 arm, intel = self.macos_builds()
                 (intel.parent / companion).unlink()
@@ -405,6 +408,7 @@ class ReleaseTests(unittest.TestCase):
         for path in ["scripts/release/common.sh", "scripts/release/package-macos.sh",
                      "scripts/release/package-linux.sh", "scripts/release/build-icon.py",
                      "scripts/release/org.sheprd.Sheprd.desktop", "assets/macos/Info.plist",
+                     "assets/macos/SheprdVM-Info.plist",
                       "LICENSE", "NOTICE", "assets/icons/LICENSE-octicons",
                       "crates/sheprd-gpui/SOUND-NOTICE.md",
                      "crates/sheprd-protocol/LICENSE-APACHE", "crates/sheprd-protocol/NOTICE.md"]:
@@ -440,6 +444,8 @@ class ReleaseTests(unittest.TestCase):
         (app / "Contents/MacOS").mkdir(parents=True)
         (app / "Contents/MacOS/sheprd").write_text("never run")
         (app / "Contents/MacOS/sheprd").chmod(0o755)
+        (app / "Contents/Helpers/SheprdVM.app/Contents/MacOS").mkdir(parents=True)
+        (app / "Contents/Helpers/SheprdVM.app/Contents/MacOS/sheprd-vm").write_text("never run")
         (app / "Contents/MacOS/sheprd-acp").write_text("never run")
         (app / "Contents/MacOS/sheprd-remote-control").write_text("never run")
         (app / "Contents/MacOS/sheprd-automate").write_text("never run")
@@ -514,6 +520,8 @@ class ReleaseTests(unittest.TestCase):
         (app / "Contents/MacOS").mkdir(parents=True)
         (app / "Contents/MacOS/sheprd").write_text("never run")
         (app / "Contents/MacOS/sheprd").chmod(0o755)
+        (app / "Contents/Helpers/SheprdVM.app/Contents/MacOS").mkdir(parents=True)
+        (app / "Contents/Helpers/SheprdVM.app/Contents/MacOS/sheprd-vm").write_text("never run")
         (app / "Contents/MacOS/sheprd-acp").write_text("never run")
         (app / "Contents/MacOS/sheprd-remote-control").write_text("never run")
         (app / "Contents/MacOS/sheprd-automate").write_text("never run")
@@ -640,6 +648,10 @@ class ReleaseTests(unittest.TestCase):
                        "herdr-core"):
             self.assertLess(targets.index(nested), targets.index("Sheprd.app"))
             self.assertFalse(any("--entitlements" in c for c in signs if c[-1].endswith(f"/{nested}")))
+        # The virtual machine service may use Virtualization, and nothing else.
+        self.assertLess(targets.index("SheprdVM.app"), targets.index("Sheprd.app"))
+        vm = next(c for c in signs if c[-1].endswith("/SheprdVM.app"))
+        self.assertTrue(vm[vm.index("--entitlements") + 1].endswith("/SheprdVM.entitlements"))
         self.assertTrue(all("--timestamp" in c for c in signs))
         self.assertTrue(all("runtime" in c for c in signs if not c[-1].endswith(".dmg")))
         del self.env["APPLE_API_PRIVATE_KEY"]

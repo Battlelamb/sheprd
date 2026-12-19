@@ -5,8 +5,9 @@
 //! it as a document rather than the person's words. The agent's own log has
 //! no room for the mark, so a small private JSON file per agent session,
 //! beside the restore records, keeps a checksum of each brief's text and who
-//! wrote it; a continued session marks the replayed prompts that match. A
-//! file that is missing, too large, or no longer decodes marks nothing.
+//! wrote it. The same file keeps the launching chat's opaque identity even
+//! for sessions that never receive a brief. A file that is missing, too
+//! large, or no longer decodes marks nothing.
 
 mod error;
 
@@ -38,7 +39,7 @@ pub(crate) struct Brief {
 }
 
 /// A brief known by its text's checksum.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Known {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Agent>,
@@ -56,9 +57,11 @@ impl Known {
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
-struct File {
+pub(crate) struct File {
     #[serde(default)]
-    briefs: Vec<Known>,
+    pub briefs: Vec<Known>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<String>,
 }
 
 /// The checksum a brief is known by: of its text as a client shows it,
@@ -109,37 +112,49 @@ fn path(dir: &Path, session: &str) -> Option<PathBuf> {
     safe.then(|| dir.join(format!("{session}.json")))
 }
 
-/// The briefs kept for `session`.
-pub(crate) fn load(dir: &Path, session: &str) -> Vec<Known> {
+/// The briefs and creator kept for `session`.
+pub(crate) fn load(dir: &Path, session: &str) -> File {
     let Some(path) = path(dir, session) else {
-        return Vec::new();
+        return File::default();
     };
     let mut bytes = Vec::new();
     let read = fs::File::open(path)
         .and_then(|file| file.take(MAX_FILE + 1).read_to_end(&mut bytes))
         .is_ok();
     if !read || bytes.len() as u64 > MAX_FILE {
-        return Vec::new();
+        return File::default();
     }
-    let mut briefs = serde_json::from_slice::<File>(&bytes)
-        .map(|file| file.briefs)
-        .unwrap_or_default();
-    briefs.truncate(MAX_BRIEFS);
-    briefs
+    let mut file = serde_json::from_slice::<File>(&bytes).unwrap_or_default();
+    file.briefs.truncate(MAX_BRIEFS);
+    file
 }
 
-/// Keeps `brief` among `session`'s, replacing the file whole so a reader
-/// never sees half of it; the oldest go past [`MAX_BRIEFS`].
+/// A chat can open without a brief, or receive its first prompt later.
+pub(crate) fn save_creator(dir: &Path, session: &str, creator: &str) -> Result<(), Error> {
+    let mut file = load(dir, session);
+    if file.creator.as_deref() == Some(creator) {
+        return Ok(());
+    }
+    file.creator = Some(creator.to_owned());
+    write(dir, session, &file)
+}
+
+/// Keeps `brief` among `session`'s; the oldest go past [`MAX_BRIEFS`].
 pub(crate) fn save(dir: &Path, session: &str, brief: Known) -> Result<(), Error> {
+    let mut file = load(dir, session);
+    file.briefs.retain(|known| known.sum != brief.sum);
+    file.briefs.push(brief);
+    let excess = file.briefs.len().saturating_sub(MAX_BRIEFS);
+    file.briefs.drain(..excess);
+    write(dir, session, &file)
+}
+
+/// Replace the file whole so a reader never sees half of it.
+fn write(dir: &Path, session: &str, file: &File) -> Result<(), Error> {
     let Some(target) = path(dir, session) else {
         return Ok(());
     };
-    let mut briefs = load(dir, session);
-    briefs.retain(|known| known.sum != brief.sum);
-    briefs.push(brief);
-    let excess = briefs.len().saturating_sub(MAX_BRIEFS);
-    briefs.drain(..excess);
-    let bytes = serde_json::to_vec(&File { briefs }).map_err(Error::Encode)?;
+    let bytes = serde_json::to_vec(file).map_err(Error::Encode)?;
     let failed = |source| Error::Save {
         path: dir.to_owned(),
         source,

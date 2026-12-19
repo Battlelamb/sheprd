@@ -6,8 +6,6 @@ use std::collections::HashSet;
 
 /// Most FTS5 query tokens kept from a user query, bounding index work.
 const MAX_FTS_TOKENS: usize = 8;
-/// Maximum session metadata rows scanned for Unicode-aware substring matching.
-const MAX_META_SCAN: i64 = 50_000;
 
 /// Parameters for [`Store::search_sessions`].
 #[derive(Clone, Debug)]
@@ -53,16 +51,19 @@ impl Store {
 
         // Phase 1: Unicode case-insensitive session metadata match, agreeing
         // with the sidebar's in-memory `find` matcher (e.g. `Équipe` / `équipe`).
+        // Streams rows one at a time with borrowed `ValueRef` slices (no per-row
+        // heap allocation for misses) and stops as soon as `limit` matches are
+        // collected, so older sessions in large histories remain searchable while
+        // returned memory stays bounded by `limit`.
         let needle: Vec<char> = trimmed.chars().flat_map(char::to_lowercase).collect();
         let mut meta = self.connection.prepare_cached(&format!(
             "SELECT {COLUMNS}
              FROM sessions s
              JOIN hosts h ON h.host_id = s.host_id
              WHERE (?1 IS NULL OR s.host_id IN (SELECT value FROM json_each(?1)))
-             ORDER BY COALESCE(s.updated_at, s.started_at, 0) DESC, s.session_id
-             LIMIT ?2"
+             ORDER BY COALESCE(s.updated_at, s.started_at, 0) DESC, s.session_id"
         ))?;
-        let mut meta_rows = meta.query(params![hosts_json.as_deref(), MAX_META_SCAN])?;
+        let mut meta_rows = meta.query(params![hosts_json.as_deref()])?;
         while let Some(row) = meta_rows.next()? {
             // Column indices in `COLUMNS`:
             // 2 = h.label, 3 = s.agent, 6 = s.title, 7 = s.model, 8 = s.cwd, 9 = s.branch

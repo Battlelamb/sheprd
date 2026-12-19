@@ -4,7 +4,9 @@
 
 // i18n: migrated
 mod install;
+mod items;
 mod keys;
+use items::menu_item_label;
 pub(crate) use keys::explicit_confirmation;
 
 use super::{MENU_MARGIN, Page, WorkspaceAction};
@@ -121,88 +123,6 @@ impl SheprdWindow {
                     error = error.to_string()
                 )
             });
-    }
-
-    pub(super) fn menu_items(&self) -> Vec<&'static str> {
-        let mut items = vec![
-            "settings",
-            "shortcuts",
-            "themes",
-            "increase font size", // i18n: data
-            "decrease font size", // i18n: data
-            "reset font size",    // i18n: data
-            "command palette",    // i18n: data
-            "workspaces",
-            "reload GUI config",  // i18n: data
-            "app updates",        // i18n: data
-            "preview app update", // i18n: data
-            "GitHub sign-in",     // i18n: data
-            "about",
-        ];
-        if self.live.status.is_connected() {
-            items.push("reload daemon config"); // i18n: data
-        }
-        items.extend(self.release_notes_item());
-        items.push(
-            if self.endpoints[self.selected_endpoint]
-                .connection
-                .handle
-                .is_some()
-            {
-                "detach"
-            } else {
-                "reconnect"
-            },
-        );
-        items
-    }
-
-    pub(super) fn activate_menu(
-        &mut self,
-        item: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match item {
-            "GitHub sign-in" => self.menu.page = Some(Page::GitHub), // i18n: data
-            "about" => self.open_about(window, cx),
-            "settings" => self.open_preferences(window, cx),
-            "shortcuts" => self.open_keybinds(window, cx),
-            "themes" => self.open_theme_picker(window, cx),
-            // i18n: data
-            "increase font size" | "decrease font size" | "reset font size" => {
-                use crate::config::FONT_SIZE_STEP;
-                let size = match item {
-                    "increase font size" => self.config.terminal.size + FONT_SIZE_STEP, // i18n: data
-                    "decrease font size" => self.config.terminal.size - FONT_SIZE_STEP, // i18n: data
-                    _ => self.configured_terminal_size,
-                };
-                // `command` refuses to act while a page is open, so apply here.
-                self.set_terminal_font_size(size, cx);
-                self.dismiss_menu(window, cx);
-            }
-            "command palette" => self.open_palette(crate::palette::Filter::All, window, cx), // i18n: data
-            "workspaces" => self.open_palette(crate::palette::Filter::Navigation, window, cx),
-            "update ready" | "what's new" => self.menu.page = Some(Page::Update), // i18n: data
-            "app updates" => self.open_app_update(false, window, cx),             // i18n: data
-            "preview app update" => self.open_app_update(true, window, cx),       // i18n: data
-            "reload GUI config" => self.reload_gui_config(window, cx),            // i18n: data
-            // i18n: data
-            "reload daemon config" => {
-                self.reload_daemon_config();
-                self.dismiss_menu(window, cx);
-            }
-            "detach" => {
-                self.detach_endpoint(cx);
-                self.dismiss_menu(window, cx);
-            }
-            "reconnect" => {
-                self.reconnect(cx);
-                self.dismiss_menu(window, cx);
-            }
-            _ => {}
-        }
-        cx.notify();
     }
 
     pub(crate) fn render_menu(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -512,8 +432,13 @@ impl SheprdWindow {
                     && !pointer_anchored
                     && !matches!(page, Page::Dialog(_)),
                 |panel| {
+                    let available = if page == Page::NewSpace {
+                        viewport.width - self.new_space_canvas_inset(viewport) - px(32.)
+                    } else {
+                        viewport.width - px(32.)
+                    };
                     panel
-                        .w((viewport.width - px(32.)).max(px(0.)).min(px(
+                        .w(available.max(px(0.)).min(px(
                             if page == Page::Palette && self.palette_previews(viewport) {
                                 // Room for Go To's list beside its preview.
                                 1120. * (font.size / 12.)
@@ -772,7 +697,7 @@ impl SheprdWindow {
         } else if page == Page::NavigationHistory {
             panel = self.render_navigation_history_menu(panel, cx);
         } else if page == Page::NewSpace {
-            panel = panel.child(self.render_new_space(cx));
+            panel = panel.child(self.render_new_space(viewport, cx));
         } else if page == Page::MovePane {
             panel = self.render_move_picker(panel, cx);
         } else if matches!(
@@ -892,12 +817,19 @@ impl SheprdWindow {
         } else {
             panel.into_any_element()
         };
+        let canvas_inset = (page == Page::NewSpace).then(|| self.new_space_canvas_inset(viewport));
         if leaving.is_some() {
             return div()
                 .id("menu-leaving")
                 .absolute()
                 .inset_0()
-                .when(dims, |layer| layer.row().items_center().justify_center())
+                .when(dims, |layer| {
+                    layer
+                        .row()
+                        .items_center()
+                        .justify_center()
+                        .when_some(canvas_inset, |layer, inset| layer.ps(inset))
+                })
                 .child(placed);
         }
         div()
@@ -917,6 +849,7 @@ impl SheprdWindow {
                     .row()
                     .items_center()
                     .justify_center()
+                    .when_some(canvas_inset, |overlay, inset| overlay.ps(inset))
                     .bg(super::appear::backdrop(
                         theme.background,
                         self.menu.appear.backdrop(now),
@@ -961,31 +894,5 @@ impl SheprdWindow {
             )
             .on_key_down(cx.listener(Self::menu_key_down))
             .child(placed)
-    }
-}
-
-/// What the menu shows for `item`, one of [`SheprdWindow::menu_items`]'
-/// keys, which stay English as its selectors and dispatch do.
-fn menu_item_label(item: &str) -> String {
-    match item {
-        "settings" => fl!("menu-chrome-settings"),
-        "shortcuts" => fl!("menu-chrome-shortcuts"),
-        "themes" => fl!("menu-chrome-themes"),
-        "increase font size" => fl!("menu-chrome-increase-font-size"), // i18n: data
-        "decrease font size" => fl!("menu-chrome-decrease-font-size"), // i18n: data
-        "reset font size" => fl!("menu-chrome-reset-font-size"),       // i18n: data
-        "command palette" => fl!("menu-chrome-command-palette"),       // i18n: data
-        "workspaces" => fl!("menu-chrome-workspaces"),
-        "reload GUI config" => fl!("menu-chrome-reload-gui-config"), // i18n: data
-        "app updates" => fl!("menu-chrome-app-updates"),             // i18n: data
-        "preview app update" => fl!("menu-chrome-preview-app-update"), // i18n: data
-        "GitHub sign-in" => fl!("menu-chrome-github-sign-in"),       // i18n: data
-        "about" => fl!("menu-chrome-about"),
-        "reload daemon config" => fl!("menu-chrome-reload-daemon-config"), // i18n: data
-        "update ready" => fl!("menu-chrome-update-ready"),                 // i18n: data
-        "what's new" => fl!("menu-chrome-whats-new"),                      // i18n: data
-        "detach" => fl!("menu-chrome-detach"),
-        "reconnect" => fl!("menu-chrome-reconnect"),
-        item => item.to_owned(),
     }
 }

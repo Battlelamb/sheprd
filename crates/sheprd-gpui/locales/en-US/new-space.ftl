@@ -1,6 +1,5 @@
 # The New Space launchpad modal opened from the sidebar's + button or a host header's +.
 
-new-space-title = New space
 # $host is the selected computer's name.
 new-space-search-placeholder = New space on { $host } — filter agents, hosts, or backends…
 new-space-search-label = Filter new space options

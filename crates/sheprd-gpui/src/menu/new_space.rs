@@ -3,18 +3,14 @@
 //! chosen host without covering the sidebar.
 // i18n: migrated
 
-use crate::{
-    SheprdWindow,
-    config::{corners, mix},
-    controls::Command,
-    direction::Logical,
-    i18n::fl,
-    icons::AgentIcon,
-    menu::{Page, online},
-    search_input::SearchInput,
-    window::Flash,
+mod render;
+#[cfg(test)]
+mod tests;
+
+use crate::{SheprdWindow, i18n::fl, menu::Page, search_input::SearchInput, window::Flash};
+use gpui::{
+    App, AppContext as _, Context, Entity, KeyDownEvent, Pixels, Size, Subscription, Window, px,
 };
-use gpui::{prelude::*, *};
 use sheprd_backend::WorktreeBackend as Backend;
 use sheprd_chat_protocol::Agent;
 
@@ -72,14 +68,14 @@ pub(crate) struct NewSpaceState {
 }
 
 /// Effective choices after applying any live filter text typed into the modal.
-struct Resolved {
-    endpoint_index: usize,
-    mode: NewSpaceMode,
-    agents: Vec<Agent>,
-    agent: Option<Agent>,
-    backends: Vec<Backend>,
-    backend: Option<Backend>,
-    matching_hosts: Vec<usize>,
+pub(super) struct Resolved {
+    pub(super) endpoint_index: usize,
+    pub(super) mode: NewSpaceMode,
+    pub(super) agents: Vec<Agent>,
+    pub(super) agent: Option<Agent>,
+    pub(super) backends: Vec<Backend>,
+    pub(super) backend: Option<Backend>,
+    pub(super) matching_hosts: Vec<usize>,
 }
 
 impl SheprdWindow {
@@ -165,6 +161,20 @@ impl SheprdWindow {
         cx.notify();
     }
 
+    /// Start-edge inset that centers `Page::NewSpace` inside the main canvas
+    /// rather than over the expanded sidebar, falling back to full-window
+    /// centering on unusually narrow windows.
+    pub(in crate::menu) fn new_space_canvas_inset(&self, viewport: Size<Pixels>) -> Pixels {
+        let sidebar = self
+            .sidebar_column_width(f32::from(viewport.width))
+            .unwrap_or(0.);
+        if f32::from(viewport.width) - sidebar >= 300. {
+            px(sidebar)
+        } else {
+            px(0.)
+        }
+    }
+
     /// Which host endpoint the open New Space modal is targeting, if open.
     pub(crate) fn new_space_target_host(&self) -> Option<&str> {
         (self.menu.page == Some(Page::NewSpace))
@@ -225,7 +235,7 @@ impl SheprdWindow {
     }
 
     /// Keeps host/mode/agent/backend aligned when the user types a quick filter.
-    fn sync_new_space_filter(&mut self, cx: &App) {
+    fn sync_new_space_filter(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.menu.new_space.as_ref() else {
             return;
         };
@@ -233,10 +243,11 @@ impl SheprdWindow {
         if query.is_empty() {
             return;
         }
+        let current_endpoint_id = state.endpoint_id.clone();
         let endpoint_index = self
             .endpoints
             .iter()
-            .position(|ep| ep.id == state.endpoint_id)
+            .position(|ep| ep.id == current_endpoint_id)
             .unwrap_or(self.selected_endpoint);
         let agents = self.chat_agents_at(endpoint_index);
         let backends = self.space_backends_for(endpoint_index, cx);
@@ -256,22 +267,28 @@ impl SheprdWindow {
             .map(|ep| ep.id.clone());
         let matched_worktree = "worktree".contains(&query);
 
-        if let Some(state) = self.menu.new_space.as_mut() {
-            if let Some(agent) = matched_agent {
+        if let Some(agent) = matched_agent {
+            if let Some(state) = self.menu.new_space.as_mut() {
                 state.mode = NewSpaceMode::Chat;
                 state.agent = Some(agent);
-            } else if matched_worktree {
+            }
+        } else if matched_worktree {
+            if let Some(state) = self.menu.new_space.as_mut() {
                 state.mode = NewSpaceMode::Worktree;
-            } else if let Some(backend) = matched_backend {
+            }
+        } else if let Some(backend) = matched_backend {
+            if let Some(state) = self.menu.new_space.as_mut() {
                 state.mode = NewSpaceMode::Terminal;
                 state.backend = Some(backend);
-            } else if let Some(host_id) = matched_host {
-                state.endpoint_id = host_id;
             }
+        } else if let Some(host_id) = matched_host
+            && host_id != current_endpoint_id
+        {
+            self.new_space_select_host(host_id, cx);
         }
     }
 
-    fn resolve_new_space(&self, state: &NewSpaceState, cx: &App) -> Option<Resolved> {
+    pub(super) fn resolve_new_space(&self, state: &NewSpaceState, cx: &App) -> Option<Resolved> {
         let endpoint_index = self
             .endpoints
             .iter()
@@ -350,6 +367,40 @@ impl SheprdWindow {
         })
     }
 
+    pub(super) fn cycle_new_space_agent(&mut self, left: bool, cx: &mut Context<Self>) -> bool {
+        let Some(state) = self.menu.new_space.as_ref() else {
+            return false;
+        };
+        let (composing, empty_query) = {
+            let input = state.search.read(cx);
+            (input.is_composing(), input.text().is_empty())
+        };
+        if composing || !empty_query {
+            return false;
+        }
+        let Some(resolved) = self.resolve_new_space(state, cx) else {
+            return false;
+        };
+        if resolved.mode != NewSpaceMode::Chat || resolved.agents.is_empty() {
+            return false;
+        }
+        let len = resolved.agents.len();
+        let current = resolved
+            .agent
+            .and_then(|a| resolved.agents.iter().position(|x| *x == a))
+            .unwrap_or(0);
+        let next = if left {
+            (current + len - 1) % len
+        } else {
+            (current + 1) % len
+        };
+        if let Some(state) = self.menu.new_space.as_mut() {
+            state.agent = Some(resolved.agents[next]);
+        }
+        cx.notify();
+        true
+    }
+
     pub(in crate::menu) fn new_space_key(
         &mut self,
         event: &KeyDownEvent,
@@ -359,11 +410,7 @@ impl SheprdWindow {
         let Some(state) = self.menu.new_space.as_ref() else {
             return false;
         };
-        let (composing, empty_query) = {
-            let input = state.search.read(cx);
-            (input.is_composing(), input.text().is_empty())
-        };
-        if composing {
+        if state.search.read(cx).is_composing() {
             return false;
         }
         match event.keystroke.key.as_str() {
@@ -391,29 +438,8 @@ impl SheprdWindow {
                 }
                 true
             }
-            "left" | "right" if empty_query && !event.keystroke.modifiers.modified() => {
-                let resolved = self.resolve_new_space(state, cx);
-                if let Some(resolved) = resolved
-                    && resolved.mode == NewSpaceMode::Chat
-                    && !resolved.agents.is_empty()
-                {
-                    let len = resolved.agents.len();
-                    let current = resolved
-                        .agent
-                        .and_then(|a| resolved.agents.iter().position(|x| *x == a))
-                        .unwrap_or(0);
-                    let next = if event.keystroke.key == "left" {
-                        (current + len - 1) % len
-                    } else {
-                        (current + 1) % len
-                    };
-                    if let Some(state) = self.menu.new_space.as_mut() {
-                        state.agent = Some(resolved.agents[next]);
-                    }
-                    cx.notify();
-                    return true;
-                }
-                false
+            "left" | "right" if !event.keystroke.modifiers.modified() => {
+                self.cycle_new_space_agent(event.keystroke.key == "left", cx)
             }
             _ => false,
         }
@@ -460,530 +486,5 @@ impl SheprdWindow {
                 self.launch_space_backend(backend, window, cx);
             }
         }
-    }
-
-    fn host_cpu_percent(&self, index: usize) -> Option<u32> {
-        let endpoint = self.endpoints.get(index)?;
-        let host = crate::usage::Host::load_of(&endpoint.connection.target)?;
-        let reading = self.system_load.get(&host)?;
-        let cpu = reading.latest()?.cpu?;
-        Some(cpu.round().clamp(0., 100.) as u32)
-    }
-
-    pub(in crate::menu) fn render_new_space(&self, cx: &mut Context<Self>) -> Div {
-        let Some(state) = self.menu.new_space.as_ref() else {
-            return div();
-        };
-        let Some(resolved) = self.resolve_new_space(state, cx) else {
-            return div();
-        };
-        let theme = &self.theme;
-        let font = &self.config.ui;
-        let primary = theme.primary();
-        let active_tint = mix(theme.surface, primary, 14);
-        let footer_bg = mix(theme.surface, theme.background, 45);
-        let shortcut = self
-            .config
-            .keybindings
-            .primary(Command::Workspace)
-            .to_owned();
-        let active_endpoint_id = self
-            .endpoints
-            .get(self.selected_endpoint)
-            .map(|ep| ep.id.as_str())
-            .unwrap_or_default();
-
-        let search_input = state.search.clone();
-        let search_focus = search_input.read(cx).focus.clone();
-        let search_row = div()
-            .id("new-space-search-row")
-            .debug_selector(|| "new-space-search-row".into())
-            .flex_none()
-            .px(px(16.))
-            .py(px(12.))
-            .border_b_1()
-            .border_color(rgb(theme.active))
-            .row()
-            .items_center()
-            .gap(px(10.))
-            .cursor(CursorStyle::IBeam)
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                window.focus(&search_focus, cx);
-            })
-            .child(
-                svg()
-                    .path("icons/search.svg")
-                    .size(px(15.))
-                    .flex_none()
-                    .text_color(rgb(theme.muted)),
-            )
-            .child(div().flex_1().min_w_0().child(search_input))
-            .when(!shortcut.is_empty(), |row| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .px(px(6.))
-                        .py(px(2.))
-                        .rounded(px(corners::SMALL))
-                        .bg(rgb(theme.active))
-                        .text_size(px((font.size - 1.5).max(9.)))
-                        .text_color(rgb(theme.muted))
-                        .child(shortcut),
-                )
-            });
-
-        // Section 1: Agent tiles
-        let agents_section = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(
-                div()
-                    .text_size(px((font.size - 2.).max(9.5)))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme.muted))
-                    .child(fl!("new-space-section-agents").to_uppercase()),
-            )
-            .map(|section| {
-                if resolved.agents.is_empty() {
-                    return section.child(
-                        div()
-                            .py(px(8.))
-                            .text_size(px((font.size - 0.5).max(10.)))
-                            .text_color(rgb(theme.muted))
-                            .child(fl!("new-space-no-agents")),
-                    );
-                }
-                let row = div().flex().flex_wrap().gap(px(8.)).children(
-                    resolved.agents.iter().copied().map(|agent| {
-                        let selected =
-                            resolved.mode == NewSpaceMode::Chat && resolved.agent == Some(agent);
-                        let icon_path = AgentIcon::from_identity(Some(agent.name())).path();
-                        let selector = format!("new-space-agent-{agent}");
-                        div()
-                            .id(SharedString::from(selector.clone()))
-                            .debug_selector(move || selector.clone())
-                            .role(Role::Button)
-                            .aria_label(agent.display_name())
-                            .flex_1()
-                            .min_w(px(86.))
-                            .py(px(10.))
-                            .px(px(6.))
-                            .rounded(px(corners::CONTROL + 2.))
-                            .border_1()
-                            .border_color(rgb(if selected { primary } else { theme.active }))
-                            .bg(rgb(if selected { active_tint } else { theme.surface }))
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(6.))
-                            .cursor_pointer()
-                            .hover(|style| {
-                                style.border_color(rgb(if selected {
-                                    primary
-                                } else {
-                                    theme.muted
-                                }))
-                            })
-                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                                cx.stop_propagation();
-                                if let Some(state) = this.menu.new_space.as_mut() {
-                                    state.mode = NewSpaceMode::Chat;
-                                    state.agent = Some(agent);
-                                    state.backend_menu_open = false;
-                                }
-                                if event.click_count() >= 2 {
-                                    this.submit_new_space(window, cx);
-                                } else {
-                                    cx.notify();
-                                }
-                            }))
-                            .child(
-                                svg()
-                                    .path(icon_path)
-                                    .size(px(20.))
-                                    .flex_none()
-                                    .text_color(rgb(theme.foreground)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px((font.size - 1.).max(10.)))
-                                    .font_weight(if selected {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(rgb(theme.foreground))
-                                    .truncate()
-                                    .child(agent.display_name()),
-                            )
-                    }),
-                );
-                section.child(row)
-            });
-
-        // Section 2: Target host pills
-        let mut shown_hosts = resolved.matching_hosts.clone();
-        let total_hosts = shown_hosts.len();
-        let show_expander = !state.all_hosts_open && total_hosts > VISIBLE_HOSTS;
-        if show_expander {
-            // Always keep the selected target host and the current host visible.
-            let mut keep = Vec::with_capacity(VISIBLE_HOSTS);
-            if shown_hosts.contains(&resolved.endpoint_index) {
-                keep.push(resolved.endpoint_index);
-            }
-            if shown_hosts.contains(&self.selected_endpoint)
-                && !keep.contains(&self.selected_endpoint)
-            {
-                keep.push(self.selected_endpoint);
-            }
-            for idx in &shown_hosts {
-                if keep.len() >= VISIBLE_HOSTS {
-                    break;
-                }
-                if !keep.contains(idx) {
-                    keep.push(*idx);
-                }
-            }
-            shown_hosts = keep;
-        }
-
-        let hosts_section = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(
-                div()
-                    .text_size(px((font.size - 2.).max(9.5)))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme.muted))
-                    .child(fl!("new-space-section-hosts").to_uppercase()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .children(shown_hosts.into_iter().map(|idx| {
-                        let endpoint = &self.endpoints[idx];
-                        let id = endpoint.id.clone();
-                        let click_id = id.clone();
-                        let selected = idx == resolved.endpoint_index;
-                        let is_current = endpoint.id == active_endpoint_id;
-                        let is_online = self.host_online(endpoint);
-                        let cpu = self.host_cpu_percent(idx);
-                        let selector = format!("new-space-host-{id}");
-                        let mut text = endpoint.label.clone();
-                        if let Some(pct) = cpu {
-                            text.push_str(&format!(" · {pct}%"));
-                        }
-                        div()
-                            .id(SharedString::from(selector.clone()))
-                            .debug_selector(move || selector.clone())
-                            .role(Role::Button)
-                            .aria_label(endpoint.label.clone())
-                            .px(px(10.))
-                            .py(px(5.))
-                            .rounded(px(corners::CONTROL))
-                            .border_1()
-                            .border_color(rgb(if selected { primary } else { theme.active }))
-                            .bg(rgb(if selected { active_tint } else { theme.surface }))
-                            .row()
-                            .items_center()
-                            .gap(px(6.))
-                            .cursor_pointer()
-                            .hover(|style| {
-                                style.border_color(rgb(if selected {
-                                    primary
-                                } else {
-                                    theme.muted
-                                }))
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.new_space_select_host(click_id.clone(), cx);
-                            }))
-                            .child(div().size(px(6.)).flex_none().rounded_full().bg(rgb(
-                                if is_online {
-                                    online(theme)
-                                } else {
-                                    theme.muted
-                                },
-                            )))
-                            .child(
-                                div()
-                                    .text_size(px((font.size - 0.5).max(10.)))
-                                    .font_weight(if selected {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(rgb(if selected {
-                                        primary
-                                    } else {
-                                        theme.foreground
-                                    }))
-                                    .child(text),
-                            )
-                            .when(is_current, |pill| {
-                                pill.child(
-                                    div()
-                                        .text_size(px((font.size - 1.5).max(9.5)))
-                                        .text_color(rgb(theme.muted))
-                                        .child(fl!("new-space-host-current")),
-                                )
-                            })
-                    }))
-                    .when(show_expander, |row| {
-                        row.child(
-                            div()
-                                .id("new-space-hosts-all")
-                                .debug_selector(|| "new-space-hosts-all".into())
-                                .role(Role::Button)
-                                .px(px(9.))
-                                .py(px(5.))
-                                .rounded(px(corners::CONTROL))
-                                .border_1()
-                                .border_color(rgb(theme.active))
-                                .bg(rgb(theme.surface))
-                                .row()
-                                .items_center()
-                                .gap(px(4.))
-                                .cursor_pointer()
-                                .hover(|style| style.bg(rgb(theme.active)))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    if let Some(state) = this.menu.new_space.as_mut() {
-                                        state.all_hosts_open = true;
-                                    }
-                                    cx.notify();
-                                }))
-                                .child(
-                                    div()
-                                        .text_size(px((font.size - 0.5).max(10.)))
-                                        .text_color(rgb(theme.muted))
-                                        .child(fl!("new-space-host-all", count = total_hosts)),
-                                )
-                                .child(
-                                    svg()
-                                        .path("icons/chevron-down.svg")
-                                        .size(px(11.))
-                                        .flex_none()
-                                        .text_color(rgb(theme.muted)),
-                                ),
-                        )
-                    }),
-            );
-
-        // Optional inline backend selector row when expanded
-        let backend_picker =
-            (state.backend_menu_open && !resolved.backends.is_empty()).then(|| {
-                div()
-                    .debug_selector(|| "new-space-backend-list".into())
-                    .px(px(16.))
-                    .py(px(8.))
-                    .border_t_1()
-                    .border_color(rgb(theme.active))
-                    .bg(rgb(footer_bg))
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .children(resolved.backends.iter().copied().map(|backend| {
-                        let selected = resolved.backend == Some(backend);
-                        let label = Self::space_backend_label(backend);
-                        let selector = format!("new-space-backend-{}", backend.name());
-                        div()
-                            .id(SharedString::from(selector.clone()))
-                            .debug_selector(move || selector.clone())
-                            .role(Role::Button)
-                            .px(px(9.))
-                            .py(px(4.))
-                            .rounded(px(corners::SMALL))
-                            .border_1()
-                            .border_color(rgb(if selected { primary } else { theme.active }))
-                            .bg(rgb(if selected { active_tint } else { theme.surface }))
-                            .text_size(px((font.size - 0.5).max(10.)))
-                            .text_color(rgb(if selected { primary } else { theme.foreground }))
-                            .cursor_pointer()
-                            .hover(|style| style.border_color(rgb(primary)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                if let Some(state) = this.menu.new_space.as_mut() {
-                                    state.backend = Some(backend);
-                                    state.mode = NewSpaceMode::Terminal;
-                                    state.backend_menu_open = false;
-                                }
-                                cx.notify();
-                            }))
-                            .child(label)
-                    }))
-            });
-
-        // Mode segmented control
-        let modes = div()
-            .flex_none()
-            .p(px(2.))
-            .rounded(px(corners::CONTROL))
-            .bg(rgb(theme.active))
-            .row()
-            .items_center()
-            .gap(px(2.))
-            .children(NewSpaceMode::ALL.into_iter().map(|mode| {
-                let selected = resolved.mode == mode;
-                let selector = mode.selector();
-                div()
-                    .id(selector)
-                    .debug_selector(move || selector.into())
-                    .role(Role::Button)
-                    .px(px(10.))
-                    .py(px(4.))
-                    .rounded(px(corners::SMALL))
-                    .when(selected, |seg| seg.bg(rgb(theme.surface)).shadow_sm())
-                    .text_size(px((font.size - 0.5).max(10.)))
-                    .font_weight(if selected {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(rgb(if selected {
-                        theme.foreground
-                    } else {
-                        theme.muted
-                    }))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        if let Some(state) = this.menu.new_space.as_mut() {
-                            state.mode = mode;
-                            if mode != NewSpaceMode::Terminal {
-                                state.backend_menu_open = false;
-                            }
-                        }
-                        cx.notify();
-                    }))
-                    .child(mode.label())
-            }));
-
-        // Compact backend dropdown trigger + primary Launch button
-        let backend_button = resolved.backend.map(|backend| {
-            let label = Self::space_backend_label(backend);
-            div()
-                .id("new-space-backend")
-                .debug_selector(|| "new-space-backend".into())
-                .role(Role::Button)
-                .px(px(9.))
-                .py(px(5.))
-                .rounded(px(corners::CONTROL))
-                .border_1()
-                .border_color(rgb(if state.backend_menu_open {
-                    primary
-                } else {
-                    theme.active
-                }))
-                .bg(rgb(theme.surface))
-                .row()
-                .items_center()
-                .gap(px(5.))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme.active)))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    if let Some(state) = this.menu.new_space.as_mut() {
-                        state.backend_menu_open = !state.backend_menu_open;
-                    }
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .text_size(px((font.size - 0.5).max(10.)))
-                        .text_color(rgb(theme.foreground))
-                        .child(fl!("new-space-backend", backend = label.as_ref())),
-                )
-                .child(
-                    svg()
-                        .path(if state.backend_menu_open {
-                            "icons/chevron-up.svg"
-                        } else {
-                            "icons/chevron-down.svg"
-                        })
-                        .size(px(11.))
-                        .flex_none()
-                        .text_color(rgb(theme.muted)),
-                )
-        });
-
-        let can_launch = match resolved.mode {
-            NewSpaceMode::Chat => resolved.agent.is_some(),
-            NewSpaceMode::Worktree => true,
-            NewSpaceMode::Terminal => resolved.backend.is_some(),
-        };
-        let launch_button = div()
-            .id("new-space-launch")
-            .debug_selector(|| "new-space-launch".into())
-            .role(Role::Button)
-            .px(px(13.))
-            .py(px(5.))
-            .rounded(px(corners::CONTROL))
-            .bg(rgb(if can_launch {
-                theme.foreground
-            } else {
-                theme.active
-            }))
-            .text_size(px((font.size - 0.5).max(10.)))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(if can_launch {
-                theme.text_on(theme.foreground)
-            } else {
-                theme.muted
-            }))
-            .when(can_launch, |btn| {
-                btn.cursor_pointer()
-                    .hover(|style| style.opacity(0.88))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.submit_new_space(window, cx);
-                    }))
-            })
-            .child(format!("{} ↵", fl!("new-space-launch")));
-
-        let footer = div()
-            .flex_none()
-            .px(px(16.))
-            .py(px(10.))
-            .border_t_1()
-            .border_color(rgb(theme.active))
-            .bg(rgb(footer_bg))
-            .row()
-            .items_center()
-            .justify_between()
-            .gap(px(8.))
-            .child(modes)
-            .child(
-                div()
-                    .row()
-                    .items_center()
-                    .gap(px(8.))
-                    .children(backend_button)
-                    .child(launch_button),
-            );
-
-        div()
-            .debug_selector(|| "new-space-modal".into())
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(search_row)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .px(px(16.))
-                    .py(px(14.))
-                    .child(agents_section)
-                    .child(hosts_section),
-            )
-            .children(backend_picker)
-            .child(footer)
     }
 }

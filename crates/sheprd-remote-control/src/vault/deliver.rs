@@ -307,14 +307,24 @@ mod tests {
         };
         let (receipts, notes) = deliver(&state, &phone, vec![item("env"), item("keychain:test")]);
         assert!(notes.is_empty());
-        assert!(
-            receipts
-                .iter()
-                .all(|one| matches!(one.outcome, Delivered::Written { .. }))
-        );
+        assert_eq!(receipts.len(), 2);
+        assert!(matches!(receipts[0].outcome, Delivered::Written { .. }));
+        // The fixture backs keychain writes with Store::File, which needs
+        // Unix permissions. A refused write must never appear as held.
+        if cfg!(unix) {
+            assert!(matches!(receipts[1].outcome, Delivered::Written { .. }));
+        } else {
+            assert_eq!(
+                receipts[1].outcome,
+                Delivered::Refused {
+                    reason: Refusal::WriteFailed,
+                }
+            );
+        }
         assert!(!serde_json::to_string(&receipts).unwrap().contains(value));
         let entries = held(&state, &phone).unwrap();
-        assert_eq!(entries.len(), 2);
+        assert_eq!(entries.len(), if cfg!(unix) { 2 } else { 1 });
+        assert!(entries.iter().any(|entry| entry.dest == "env"));
         assert!(
             entries
                 .iter()

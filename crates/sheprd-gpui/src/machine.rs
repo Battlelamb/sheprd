@@ -34,7 +34,7 @@ pub(crate) mod stream;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod vm;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub use sheprd_machine_host::Result;
 pub use sheprd_machine_host::{Error, MAX_DISPLAY_SIDE, Name, metadata};
 #[cfg(any(target_os = "macos", target_os = "linux"))]

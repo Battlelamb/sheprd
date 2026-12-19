@@ -2,9 +2,7 @@
 //! The VM backend opens the connection. The shared protocol handles framed
 //! exchanges and reply validation on background threads.
 
-mod error;
-
-pub use error::Error;
+pub use sheprd_machine_host::agent::Error;
 pub(crate) use wire::{Exec, Hello, Refusal, Request};
 
 use crate::machine::{

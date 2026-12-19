@@ -12623,6 +12623,7 @@ dependencies = [
  "sheprd-github",
  "sheprd-i18n",
  "sheprd-library",
+ "sheprd-machine-host",
  "sheprd-machine-protocol",
  "sheprd-mcp",
  "sheprd-memory",
@@ -12723,6 +12724,33 @@ version = "0.1.0"
 dependencies = [
  "mlua",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sheprd-machine-host"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "block2 0.6.2",
+ "flate2",
+ "getrandom 0.4.3",
+ "image",
+ "nix 0.32.0",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-virtualization",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sheprd-client",
+ "sheprd-control-protocol",
+ "sheprd-machine-protocol",
+ "sysinfo 0.39.6",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "ureq",
 ]
 
 [[package]]

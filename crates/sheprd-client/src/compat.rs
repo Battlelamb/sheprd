@@ -4,6 +4,23 @@
 use crate::Error;
 use sheprd_protocol::endpoint::ENDPOINT_PROTOCOL_GENERATION;
 
+/// Releases are calendar versions: an eight-digit `YYYYMMDD` date and a same-day
+/// counter starting at 1. Both components compare numerically, so publication
+/// order is version order.
+pub fn parse_release_version(value: &str) -> Option<(u64, u64)> {
+    let (date, counter) = value.split_once('.')?;
+    if date.len() != 8
+        || date.starts_with('0')
+        || !date.bytes().all(|byte| byte.is_ascii_digit())
+        || counter.is_empty()
+        || counter.starts_with('0')
+        || !counter.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((date.parse().ok()?, counter.parse().ok()?))
+}
+
 /// The first Herdr release with the endpoint protocol this client speaks.
 pub const MIN_HERDR_VERSION: &str = "0.9.0";
 

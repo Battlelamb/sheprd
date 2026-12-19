@@ -78,7 +78,7 @@ pub use catalog::{
     store_saved_host_selection, valid_profile_id,
 };
 pub use clipboard::{ClipboardImageCancellation, ClipboardImageUpload};
-pub use compat::{MIN_HERDR_VERSION, VersionMismatch};
+pub use compat::{MIN_HERDR_VERSION, VersionMismatch, parse_release_version};
 pub use connect::{Transport, connect, connect_with_connector, connect_with_surface_active};
 #[cfg(feature = "cloud")]
 pub use discovery::CloudProvider;

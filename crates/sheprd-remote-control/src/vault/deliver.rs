@@ -118,6 +118,18 @@ fn write(
     };
     writer::ensure_private_dir(&vault.dir).map_err(|error| refusal(&error))?;
     let mut ledger = vault.ledger().map_err(failed)?;
+    let dest = destination.to_string();
+    if let Some(expected) = item.expected_generation {
+        let latest = ledger
+            .entries()
+            .iter()
+            .filter(|entry| entry.at(&item.name, item.target.workspace(), &dest))
+            .map(|entry| entry.generation)
+            .max();
+        if latest != Some(expected) {
+            return Err(Refusal::Superseded);
+        }
+    }
     let generation = ledger.reserve().map_err(failed)?;
     let summary = if destination == Destination::Env {
         env_file::upsert(&vault.dir, &item.name, &secret).map_err(|error| refusal(&error))?;
@@ -142,7 +154,7 @@ fn write(
         name: item.name.clone(),
         workspace: item.target.workspace().map(str::to_owned),
         worktree: worktree.map(str::to_owned),
-        dest: destination.to_string(),
+        dest,
         generation,
         written: now_secs(),
     });
@@ -225,6 +237,58 @@ fn refusal(error: &WriteError) -> Refusal {
 mod tests {
     use super::*;
     use crate::vault::held;
+    use secrecy::ExposeSecret as _;
+
+    #[test]
+    fn conditional_delivery_requires_the_latest_generation_at_the_same_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::web::tests::state(dir.path());
+        let first = DeviceId("first".into());
+        let second = DeviceId("second".into());
+        let write = |phone: &DeviceId, dest: &str, value: &str, expected_generation| {
+            let item = DeliverItem {
+                name: "API_KEY".into(),
+                value: value.into(),
+                target: Target::Computer,
+                dest: dest.into(),
+                expected_generation,
+                request: None,
+                allow_tracked: false,
+            };
+            let (mut receipts, _) = deliver(&state, phone, vec![item]);
+            receipts.remove(0).outcome
+        };
+        let superseded = Delivered::Refused {
+            reason: Refusal::Superseded,
+        };
+        assert_eq!(write(&first, "env", "missing", Some(0)), superseded);
+        let Delivered::Written {
+            generation: old, ..
+        } = write(&first, "env", "first", None)
+        else {
+            panic!("initial delivery refused");
+        };
+        assert_eq!(
+            write(&first, "keychain:test", "other", Some(old)),
+            superseded
+        );
+        let Delivered::Written {
+            generation: new, ..
+        } = write(&second, " env ", "second", Some(old))
+        else {
+            panic!("matching replacement refused");
+        };
+        assert!(new > old);
+        assert_eq!(write(&first, "env", "stale", Some(old)), superseded);
+        assert!(held(&state, &first).unwrap().is_empty());
+        assert_eq!(held(&state, &second).unwrap()[0].generation, new);
+        assert_eq!(
+            env_file::read(&state.vault.dir).unwrap()[0]
+                .1
+                .expose_secret(),
+            "second"
+        );
+    }
 
     #[test]
     fn computer_setup_needs_no_chat_and_records_only_metadata() {
@@ -237,6 +301,7 @@ mod tests {
             value: value.into(),
             target: Target::Computer,
             dest: dest.into(),
+            expected_generation: None,
             request: None,
             allow_tracked: false,
         };

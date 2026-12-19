@@ -80,9 +80,7 @@ fn remove_one(state: &State, device: &DeviceId, item: &RemoveItem) -> Result<Rem
         .find(|entry| {
             entry.generation == item.generation
                 && entry.device == *device
-                && entry.name == item.name
-                && entry.dest == dest
-                && target(entry) == item.target
+                && entry.at(&item.name, item.target.workspace(), &dest)
         })
         .cloned()
     else {
@@ -154,6 +152,7 @@ mod tests {
                     value: value.into(),
                     target: Target::Computer,
                     dest: "env".into(),
+                    expected_generation: None,
                     request: None,
                     allow_tracked: false,
                 }],

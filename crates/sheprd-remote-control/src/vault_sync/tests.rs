@@ -46,6 +46,7 @@ fn outbox() -> (tempfile::TempDir, Outbox) {
 
 #[test]
 fn push_pull_ack_round_trip() {
+    #[cfg_attr(not(unix), allow(unused_variables))]
     let (dir, outbox) = outbox();
     let sent: Vec<_> = (1..=3).map(|seq| envelope(1, 2, seq, 100)).collect();
     let reply = outbox.push(sent.clone(), None, NOW).unwrap();

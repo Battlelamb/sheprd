@@ -65,8 +65,8 @@ pub(crate) trait Refresher: Send + Sync {
     /// Whether this daemon is `refresh_owner` for `entry_id`.
     fn owns(&self, entry_id: &str) -> bool;
 
-    /// Whether `requester` (none outside a fleet) is in the entry's scope.
-    fn may_lend(&self, _entry_id: &str, _requester: Option<&MemberId>) -> bool {
+    /// Whether the authenticated member is in the entry's scope.
+    fn may_lend(&self, _entry_id: &str, _requester: &MemberId) -> bool {
         true
     }
 
@@ -140,9 +140,7 @@ impl LeaseBroker {
             .clone()
     }
 
-    /// A grant for `entry_id` to `requester`. With fleet state (`members`),
-    /// only a live member may borrow. Blocking: a refresh may reach the
-    /// provider.
+    /// Only a live fleet member may borrow. A refresh may block on the provider.
     pub(crate) fn lease(
         &self,
         entry_id: &str,
@@ -151,9 +149,10 @@ impl LeaseBroker {
         members: Option<&Members>,
         now_secs: u64,
     ) -> Result<LeaseGrant, LeaseError> {
-        if let Some(members) = members
-            && !requester.is_some_and(|member| members.live.contains(member))
-        {
+        let (Some(members), Some(requester)) = (members, requester) else {
+            return Err(LeaseError::Forbidden);
+        };
+        if !members.live.contains(requester) {
             return Err(LeaseError::Forbidden);
         }
         let refresher = self.refresher().ok_or(LeaseError::NotOwner)?;

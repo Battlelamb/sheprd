@@ -38,6 +38,11 @@ pub(super) struct Entry {
 }
 
 impl Entry {
+    /// The place on the wire, independent of which phone wrote it.
+    pub(super) fn at(&self, name: &str, workspace: Option<&str>, dest: &str) -> bool {
+        self.name == name && self.workspace.as_deref() == workspace && self.dest == dest
+    }
+
     /// Whether a write to one place changed the other's: the same key at
     /// the same destination, or the same file when either write was the
     /// whole of it, whatever the keys.

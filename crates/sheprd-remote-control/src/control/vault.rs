@@ -131,6 +131,9 @@ pub struct DeliverItem {
     pub value: SecretString,
     pub target: Target,
     pub dest: String,
+    /// Replace only the held copy at this generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_generation: Option<u64>,
     /// The pending request it answers.
     #[serde(default)]
     pub request: Option<String>,
@@ -155,6 +158,7 @@ pub enum Refusal {
     NoWorkspace,
     OutsideRoot,
     RequestMismatch,
+    Superseded,
     TooLarge,
     UnknownRequest,
     WriteFailed,

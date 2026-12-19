@@ -6,6 +6,7 @@
 //! owns (`crate::vault_sync::lease`); the token is never logged.
 
 use super::{ApiError, Device, Shared};
+use crate::control::{DeviceId, fleet::MemberId};
 use crate::{
     control::vault::{
         lease::{LeaseGrant, LeaseRequest},
@@ -48,7 +49,7 @@ pub(super) fn routes() -> Router<Shared> {
 
 async fn push(
     State(state): State<Shared>,
-    _device: Device,
+    device: Device,
     body: Bytes,
 ) -> Result<Json<SyncPushReply>, ApiError> {
     let SyncPush { envelopes } = parse(&body)?;
@@ -57,10 +58,19 @@ async fn push(
         return Err(ApiError::Invalid("send between 1 and 64 envelopes"));
     }
     let reply = blocking(move || {
-        let members = members(&state);
+        // A forged sender could occupy another writer's sequence before
+        // the real update arrives. Check the whole batch before storing it.
+        let sender = caller_member(&state, &device.0).ok_or(crate::auth::Error::UnknownDevice)?;
+        for envelope in &envelopes {
+            if envelope.sender().map_err(crate::vault_sync::Error::from)? != sender {
+                return Err(ApiError::from(crate::auth::Error::UnknownDevice));
+            }
+        }
+        let members = members(&state).ok_or(crate::auth::Error::UnknownDevice)?;
         state
             .vault_sync
-            .push(envelopes, members.as_ref(), now_secs())
+            .push(envelopes, Some(&members), now_secs())
+            .map_err(ApiError::from)
     })
     .await??;
     Ok(Json(reply))
@@ -68,17 +78,18 @@ async fn push(
 
 async fn pull(
     State(state): State<Shared>,
-    _device: Device,
+    device: Device,
     body: Bytes,
 ) -> Result<Json<SyncPullReply>, ApiError> {
     let query: SyncPullQuery = parse(&body)?;
     let recipient = member(&query.recipient).map_err(crate::vault_sync::Error::from)?;
     let after = sender_seqs(&query.after_seq).map_err(crate::vault_sync::Error::from)?;
     let reply = blocking(move || {
-        let members = members(&state);
+        let members = mailbox_members(&state, &device.0, recipient)?;
         state
             .vault_sync
-            .pull(&recipient, &after, members.as_ref(), now_secs())
+            .pull(&recipient, &after, Some(&members), now_secs())
+            .map_err(ApiError::from)
     })
     .await??;
     Ok(Json(reply))
@@ -86,22 +97,24 @@ async fn pull(
 
 async fn ack(
     State(state): State<Shared>,
-    _device: Device,
+    device: Device,
     body: Bytes,
 ) -> Result<Json<SyncAckReply>, ApiError> {
     let query: SyncAck = parse(&body)?;
     let recipient = member(&query.recipient).map_err(crate::vault_sync::Error::from)?;
     let through = sender_seqs(&query.through_seq).map_err(crate::vault_sync::Error::from)?;
     let freed = blocking(move || {
-        let members = members(&state);
-        state.vault_sync.ack(&recipient, &through, members.as_ref())
+        let members = mailbox_members(&state, &device.0, recipient)?;
+        state
+            .vault_sync
+            .ack(&recipient, &through, Some(&members))
+            .map_err(ApiError::from)
     })
     .await??;
     Ok(Json(SyncAckReply { freed }))
 }
 
-/// A lease request, with the asking member's id: required, and checked
-/// against the fleet, when this computer is in one.
+/// The optional member id can only confirm the paired device's identity.
 #[derive(Deserialize)]
 struct LeaseQuery {
     #[serde(flatten)]
@@ -112,26 +125,30 @@ struct LeaseQuery {
 
 async fn lease(
     State(state): State<Shared>,
-    _device: Device,
+    device: Device,
     body: Bytes,
 ) -> Result<Json<LeaseGrant>, Refused> {
     let LeaseQuery {
         request,
-        member: requester,
+        member: claimed,
     } = parse(&body)?;
     if !request.valid() {
         return Err(LeaseError::Invalid.into());
     }
-    let requester = requester
+    let claimed = claimed
         .map(|text| member(&text))
         .transpose()
         .map_err(|_| LeaseError::Invalid)?;
     let grant = blocking(move || {
+        let requester = caller_member(&state, &device.0).ok_or(LeaseError::Forbidden)?;
+        if claimed.is_some_and(|id| id != requester) {
+            return Err(LeaseError::Forbidden);
+        }
         let members = members(&state);
         state.vault_sync.lease().lease(
             &request.entry_id,
             request.rejected_token_id,
-            requester.as_ref(),
+            Some(&requester),
             members.as_ref(),
             now_secs(),
         )
@@ -178,6 +195,36 @@ impl IntoResponse for Refused {
         )
             .into_response()
     }
+}
+
+/// Match both relay keys from the pairing to the same live member.
+fn caller_member(state: &Shared, device: &DeviceId) -> Option<MemberId> {
+    let relay = state.auth().devices().get(device)?.relay.clone()?;
+    let dial = relay.dial_key()?;
+    let tunnel = relay.tunnel_key()?;
+    let inner = state.fleet.as_ref()?.inner();
+    inner
+        .log
+        .as_ref()?
+        .state()
+        .members
+        .iter()
+        .find_map(|(&id, member)| {
+            (member.bundle.dial == dial && member.bundle.tunnel == tunnel).then_some(id)
+        })
+}
+
+fn mailbox_members(
+    state: &Shared,
+    device: &DeviceId,
+    recipient: MemberId,
+) -> Result<Members, ApiError> {
+    if caller_member(state, device) != Some(recipient) {
+        return Err(crate::auth::Error::UnknownDevice.into());
+    }
+    members(state)
+        .filter(|members| members.live.contains(&recipient))
+        .ok_or_else(|| crate::auth::Error::UnknownDevice.into())
 }
 
 /// Who the fleet lists, when this computer is in one.

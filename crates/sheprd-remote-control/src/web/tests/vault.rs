@@ -473,6 +473,43 @@ async fn a_file_git_would_commit_needs_write_anyway() {
 }
 
 #[tokio::test]
+async fn conditional_delivery_cannot_overwrite_another_phones_newer_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let (_, first) = signed_in(&state, 4);
+    let (_, second) = signed_in(&state, 5);
+    let write = async |token: &str, value: &str, expected: Option<u64>| {
+        let mut item = json!({
+            "name": "API_KEY", "value": value, "dest": "env", "target": { "kind": "computer" }
+        });
+        if let Some(generation) = expected {
+            item["expected_generation"] = json!(generation);
+        }
+        let mut request = post("/api/v2/vault/deliver", json!({ "items": [item] }));
+        request.headers_mut().insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+        let (status, _, body) = send(&state, request).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!body.contains(value));
+        serde_json::from_str::<Value>(&body).unwrap()["receipts"][0].clone()
+    };
+    let initial = write(&first, VALUE, None).await;
+    let old = initial["generation"].as_u64().unwrap();
+    let replacement = write(&second, "newer-value", Some(old)).await;
+    assert_eq!(replacement["status"], "written");
+    assert!(replacement["generation"].as_u64().unwrap() > old);
+    let stale = write(&first, "stale-value", Some(old)).await;
+    assert_eq!(stale["status"], "refused");
+    assert_eq!(stale["reason"], "superseded");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("vault/env")).unwrap(),
+        "API_KEY=newer-value\n"
+    );
+}
+
+#[tokio::test]
 async fn only_the_phone_that_wrote_takes_back_its_latest_write() {
     let dest = "env-file:.env.local";
     let computer = Computer::asking(&[("API_KEY", dest)]).await;

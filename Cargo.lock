@@ -12587,6 +12587,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
  "objc2-virtualization",
@@ -12644,6 +12645,7 @@ dependencies = [
  "sheprd-updater",
  "sheprd-usage",
  "sheprd-vcs",
+ "sheprd-vm",
  "skrifa 0.50.0",
  "socket2",
  "syntect",
@@ -13311,6 +13313,27 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "sheprd-vm"
+version = "0.1.0"
+dependencies = [
+ "block2 0.6.2",
+ "dispatch2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-virtualization",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

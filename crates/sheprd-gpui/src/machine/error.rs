@@ -64,6 +64,10 @@ pub enum Error {
     },
     #[error(transparent)]
     Remote(#[from] super::remote::Error),
+    /// The process that runs the machines.
+    #[cfg(target_os = "macos")]
+    #[error(transparent)]
+    Service(#[from] sheprd_vm::Error),
     #[error("{0} is suspended: shut it down or forget its saved state first")]
     Suspended(Name),
     #[error("This Mac cannot run virtual Macs")]

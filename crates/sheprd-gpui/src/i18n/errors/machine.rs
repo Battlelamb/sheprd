@@ -65,6 +65,8 @@ impl Localize for Error {
                 error = source.to_string()
             ),
             Self::Remote(error) => error.localize(),
+            #[cfg(target_os = "macos")]
+            Self::Service(error) => error.localize(),
             Self::Suspended(name) => fl!("error-machine-suspended", name = name.as_str()),
             Self::Unsupported => fl!("error-machine-unsupported"),
             Self::UnsupportedCapability { name, capability } => fl!(
@@ -77,6 +79,29 @@ impl Localize for Error {
                 path = path.display().to_string(),
                 error = source.to_string()
             ),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Localize for sheprd_vm::Error {
+    fn localize(&self) -> String {
+        match self {
+            Self::Command { stderr, .. } => {
+                fl!("error-machine-service-setup", error = stderr.as_str())
+            }
+            Self::Framework(message) | Self::Refused(message) => {
+                fl!("error-machine-framework", message = message.as_str())
+            }
+            Self::Hardware => fl!("error-machine-hardware"),
+            Self::Io { source, .. } => {
+                fl!("error-machine-service-setup", error = source.to_string())
+            }
+            Self::Lost => fl!("error-machine-service-lost"),
+            Self::NoHome => fl!("error-machine-no-state-dir"),
+            Self::NotBundled => fl!("error-machine-service-missing"),
+            Self::Protocol(_) | Self::TimedOut => fl!("error-machine-service-silent"),
+            Self::Unsupported => fl!("error-machine-unsupported"),
         }
     }
 }

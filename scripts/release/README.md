@@ -137,6 +137,8 @@ the pinned upstream `herdr-core`. Packaging takes the helpers from beside each
 architecture's `sheprd`. Saved service paths use relative `herdr-*` symlinks
 to their `sheprd-*` helpers so the DMG and update archive each store the
 universal binaries only once. `sheprd-notify` postdates the rename.
+`Contents/Helpers/SheprdVM.app` holds `sheprd-vm`, the launch agent that owns
+virtual machines; it is signed first, with the virtualization entitlement only.
 The signing script checks the links and signs each helper once without the
 app's entitlements, then `sheprd`, then the bundle, all with hardened runtime and secure
 timestamps. The zipped app must receive JSON status `Accepted`, then the app is

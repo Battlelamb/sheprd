@@ -11,10 +11,11 @@ version_check "$1"
 # sheprd-automate there, posts notifications while it is closed through the
 # sheprd-notify there, starts sheprd-nearby (nearby pairing over Bluetooth)
 # while its pairing dialog is open, and runs Herdr 2 terminals in the
-# herdr-core there; each build leaves all six beside its sheprd
-# (herdr-core fetched pinned).
+# herdr-core there. Virtual machines run in sheprd-vm, which gets a bundle of
+# its own below. Each build leaves all seven beside its sheprd (herdr-core
+# fetched pinned).
 companions=(sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby herdr-core)
-for companion in "${companions[@]}"; do
+for companion in "${companions[@]}" sheprd-vm; do
     [[ -f $(dirname -- "$2")/$companion && -f $(dirname -- "$3")/$companion ]] || fail "A $companion beside each binary required"
 done
 # herdr-core's notices, which fetch-herdr-core.py leaves beside it; both
@@ -30,7 +31,7 @@ catalog=${icons##*$'\n'}
 [[ -f $icns && -f $catalog ]] || fail 'Could not select the macOS icons'
 [[ $(lipo -archs "$2") == arm64 ]] || fail 'First binary must be arm64 only'
 [[ $(lipo -archs "$3") == x86_64 ]] || fail 'Second binary must be x86_64 only'
-for companion in "${companions[@]}"; do
+for companion in "${companions[@]}" sheprd-vm; do
     [[ $(lipo -archs "$(dirname -- "$2")/$companion") == arm64 ]] || fail "First $companion must be arm64 only"
     [[ $(lipo -archs "$(dirname -- "$3")/$companion") == x86_64 ]] || fail "Second $companion must be x86_64 only"
 done
@@ -44,15 +45,24 @@ lipo -create "$2" "$3" -output "$app/Contents/MacOS/sheprd"
 for companion in "${companions[@]}"; do
     lipo -create "$(dirname -- "$2")/$companion" "$(dirname -- "$3")/$companion" -output "$app/Contents/MacOS/$companion"
 done
-for executable in sheprd "${companions[@]}"; do
+# A program directly in Contents/MacOS counts as another copy of the app, so
+# one that draws, as sheprd-vm does, needs its own bundle.
+vm=$app/Contents/Helpers/SheprdVM.app
+mkdir -p "$vm/Contents/MacOS"
+lipo -create "$(dirname -- "$2")/sheprd-vm" "$(dirname -- "$3")/sheprd-vm" -output "$vm/Contents/MacOS/sheprd-vm"
+cp "$release_root/assets/macos/SheprdVM-Info.plist" "$vm/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$1" "$vm/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$1" "$vm/Contents/Info.plist"
+plutil -lint "$vm/Contents/Info.plist"
+for executable in "$app"/Contents/MacOS/* "$vm/Contents/MacOS/sheprd-vm"; do
     for arch in arm64 x86_64; do
-        lipo "$app/Contents/MacOS/$executable" -verify_arch "$arch"
+        lipo "$executable" -verify_arch "$arch"
     done
     # Rust/linker outputs can contain ad-hoc signatures; distribution signing is separate.
-    if codesign -d "$app/Contents/MacOS/$executable" 2>/dev/null; then
-        codesign --remove-signature "$app/Contents/MacOS/$executable"
+    if codesign -d "$executable" 2>/dev/null; then
+        codesign --remove-signature "$executable"
     fi
-    chmod 755 "$app/Contents/MacOS/$executable"
+    chmod 755 "$executable"
 done
 # Saved service definitions still address the legacy helper filenames. Never
 # alias the main executable: the deployed bridge rejects two app executables.

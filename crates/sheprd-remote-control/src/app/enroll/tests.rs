@@ -249,10 +249,12 @@ fn a_stale_answer_restores_the_previous_unit_before_enrollment() {
     };
     fs::write(&host.file, "old").unwrap();
     let mut restarts = Vec::new();
+    let mut stops = Vec::new();
     let result = switch_unit(
         &host,
         "old",
         "new",
+        || stops.push(fs::read_to_string(&host.file).unwrap()),
         |step| {
             if step.args.iter().any(|arg| arg == "restart") {
                 restarts.push(fs::read_to_string(&host.file).unwrap());
@@ -265,6 +267,7 @@ fn a_stale_answer_restores_the_previous_unit_before_enrollment() {
         result,
         Err(crate::app::Error::Enroll(Error::Outdated))
     ));
+    assert_eq!(stops, ["new", "old"]);
     assert_eq!(restarts, ["new", "old"]);
     assert_eq!(fs::read_to_string(&host.file).unwrap(), "old");
 }
@@ -303,7 +306,7 @@ fn an_older_desktop_keeps_only_the_newer_release_selected_by_the_unit() {
 }
 
 #[test]
-fn a_verified_upgrade_restarts_once_and_keeps_the_new_unit() {
+fn a_verified_upgrade_stops_the_manual_daemon_before_loading_the_unit() {
     let dir = tempfile::tempdir().unwrap();
     let host = Host {
         file: dir.path().join(service::UNIT),
@@ -314,11 +317,17 @@ fn a_verified_upgrade_restarts_once_and_keeps_the_new_unit() {
     };
     fs::write(&host.file, "old").unwrap();
     let mut commands = Vec::new();
+    let listening = std::cell::Cell::new(true);
     switch_unit(
         &host,
         "old",
         "new",
+        || {
+            assert_eq!(fs::read_to_string(&host.file).unwrap(), "new");
+            assert!(listening.replace(false));
+        },
         |step| {
+            assert!(!listening.get());
             commands.push(step.args[1].clone());
             Ok(())
         },

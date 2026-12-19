@@ -512,6 +512,15 @@ fn restart_with_wait(
     Ok(Outcome::Started)
 }
 
+/// Release the control endpoint before switching an installed unit, even
+/// when the daemon listening there was started outside the service manager.
+pub(super) fn stop_for_reload(
+    host: &Host,
+    send: &impl Fn(&Request) -> Result<Response, crate::control::Error>,
+) {
+    stop_running(send, &mut || exited(host));
+}
+
 /// Asks whatever daemon answers the control endpoint to exit and, when it
 /// agrees, runs `exited` to wait for it to go, before the service manager
 /// starts the new one. The manager restarts only the daemon it started: one

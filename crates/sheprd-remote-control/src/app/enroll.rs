@@ -253,9 +253,14 @@ fn ensure_running(config: &RemoteConfig, state_dir: &Path, program: PathBuf) -> 
             && let Some(updated) =
                 service::upgrade::replacement(&unit, &home, state_dir, &program, release, &running)
         {
-            switch_unit(&host, &unit, &updated, service::run, || {
-                wait_for_daemon(&address, expected).map(drop)
-            })?;
+            switch_unit(
+                &host,
+                &unit,
+                &updated,
+                || service::stop_for_reload(&host, &send),
+                service::run,
+                || wait_for_daemon(&address, expected).map(drop),
+            )?;
         }
         return Ok(());
     }
@@ -269,11 +274,15 @@ fn switch_unit(
     host: &Host,
     original: &str,
     updated: &str,
+    mut stop: impl FnMut(),
     mut run: impl FnMut(&service::Step) -> super::Result<()>,
     verify: impl FnOnce() -> super::Result<()>,
 ) -> super::Result<()> {
     let mut load = |text: &str| -> super::Result<()> {
         settings_files::replace(&host.file, text).map_err(io_error("write", &host.file))?;
+        // A manually started daemon can still own the port. Stop it only
+        // after the write succeeds, including when restoring the old unit.
+        stop();
         for step in host.manager.load(&host.file) {
             run(&step)?;
         }

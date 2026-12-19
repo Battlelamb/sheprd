@@ -374,12 +374,30 @@
     return token === "markdown" || token === "md";
   }
 
-  function renderCodeBlock(container, lang, codeText, opts = null) {
+  function renderCodeBlock(container, lang, codeText, opts = null, closed = true) {
     const cleanLang = (lang || "").trim().slice(0, 32);
     const langToken = cleanLang.split(/\s+/)[0].toLowerCase();
     const isDiff = langToken === "diff" || langToken === "patch";
     const depth = opts?.depth || 0;
     const isMarkdown = depth === 0 && isMarkdownFence(cleanLang);
+
+    if (
+      depth === 0 &&
+      closed &&
+      langToken === "sheprd-luau" &&
+      opts?.luauHost &&
+      (!opts.luauCounter || opts.luauCounter.count < 4)
+    ) {
+      const blockIndex = opts?.blockCounter ? opts.blockCounter.count++ : 0;
+      const blockKey =
+        opts && opts.entryId !== undefined
+          ? `${opts.epoch ?? ""}:${opts.entryId}:${blockIndex}`
+          : `luau:${blockIndex}`;
+      if (opts.luauHost.mount(container, blockKey, codeText, copyButton)) {
+        if (opts.luauCounter) opts.luauCounter.count += 1;
+        return;
+      }
+    }
 
     const card = document.createElement("div");
     card.className = "my-2.5 rounded-xl bg-code border border-hairline overflow-hidden";
@@ -517,15 +535,18 @@
   }
 
   function matchFenceOpen(line) {
-    const match = line.match(/^(`{3,})([^\n`]*)$/);
-    return match ? { count: match[1].length, lang: match[2] } : null;
+    const backtick = line.match(/^(`{3,})([^\n`]*)$/);
+    if (backtick) return { mark: "`", count: backtick[1].length, lang: backtick[2] };
+    const tilde = line.match(/^(~{3,})([^\n]*)$/);
+    if (tilde) return { mark: "~", count: tilde[1].length, lang: tilde[2] };
+    return null;
   }
 
-  function isFenceClose(line, count) {
+  function isFenceClose(line, count, mark = "`") {
     const trimmed = line.trim();
     if (trimmed.length < count) return false;
     for (let k = 0; k < trimmed.length; k++) {
-      if (trimmed[k] !== "`") return false;
+      if (trimmed[k] !== mark) return false;
     }
     return true;
   }
@@ -567,17 +588,18 @@
     while (i < lines.length) {
       const line = lines[i];
 
-      // Fenced code block (3+ backticks, including still-streaming unclosed fences).
+      // Fenced code block (3+ backticks or tildes, including still-streaming unclosed fences).
       const fence = matchFenceOpen(line);
       if (fence) {
         const codeLines = [];
         i += 1;
-        while (i < lines.length && !isFenceClose(lines[i], fence.count)) {
+        while (i < lines.length && !isFenceClose(lines[i], fence.count, fence.mark)) {
           codeLines.push(lines[i]);
           i += 1;
         }
-        if (i < lines.length) i += 1;
-        renderCodeBlock(container, fence.lang, codeLines.join("\n"), opts);
+        const closed = i < lines.length;
+        if (closed) i += 1;
+        renderCodeBlock(container, fence.lang, codeLines.join("\n"), opts, closed);
         continue;
       }
 
@@ -792,6 +814,7 @@
     const rendered = new Map();
     const expandedTools = new Set();
     const markdownSourceBlocks = new Set();
+    const luauHost = window.SheprdLuauUI?.createHost?.() || null;
 
     // Entries before the live window: ones that slid out of it and older
     // pages, oldest first. IDs only compare within one epoch.
@@ -955,6 +978,7 @@
       rendered.clear();
       expandedTools.clear();
       markdownSourceBlocks.clear();
+      luauHost?.clear();
       byId("working-row").hidden = true;
       byId("history-wrap").hidden = true;
       byId("msg-count").textContent = "0 messages";
@@ -1302,6 +1326,8 @@
           epoch: ctx.epoch,
           entryId: entry.id,
           blockCounter: { count: 0 },
+          luauCounter: { count: 0 },
+          luauHost: kind.type === "agent" ? luauHost : null,
           markdownSourceBlocks,
           depth: 0
         };
@@ -1430,6 +1456,7 @@
         // A new connection or reset numbers entries afresh.
         resetHistory();
         markdownSourceBlocks.clear();
+        luauHost?.clear();
         epochShown = epoch;
       }
       // Entries that slide out of the live window stay shown above it.
@@ -1460,6 +1487,7 @@
               if (key.startsWith(prefix)) markdownSourceBlocks.delete(key);
             }
           }
+          luauHost?.dropEntry(`${epochShown ?? ""}:${id}:`);
         }
       }
 

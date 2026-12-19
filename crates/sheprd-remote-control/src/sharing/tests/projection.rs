@@ -257,6 +257,22 @@ fn encoded_response_and_unicode_text_stay_bounded() {
 }
 
 #[test]
+fn large_luau_component_fences_survive_projection_up_to_component_limit() {
+    let mut f = Fixture::new();
+    let filler = "-- ".to_owned() + &"a".repeat(22 * 1024);
+    let source = format!(
+        "local ui = require(\"@sheprd/ui\")\n{filler}\nreturn sheprd.mod {{ view = function() return ui.text(\"ok\") end }}"
+    );
+    let message = sheprd_chat_protocol::component::message(&source);
+    assert!(message.len() > 16 * 1024 && message.len() < 32 * 1024);
+    f.push(1, agent(&message));
+    let (_, guest) = f.share(History::All, Content::default());
+    let (_, projected) = snapshot(f.read(&guest, None, 0).unwrap());
+    assert_eq!(projected.entries.len(), 1);
+    assert_eq!(projected.entries[0].kind, agent(&message));
+}
+
+#[test]
 fn malformed_attachment_metadata_is_not_projected() {
     let mut f = Fixture::new();
     f.push(

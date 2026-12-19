@@ -23,6 +23,7 @@ mod phone;
 mod rail;
 mod remote;
 mod reviews;
+mod secret;
 mod settings;
 mod share;
 mod spaces;
@@ -168,6 +169,7 @@ pub enum ControlCommand {
     Remote(RemoteCommand),
     /// The fleet: what the daemon keeps, and Settings > Fleet's questions.
     Fleet(FleetCommand),
+    Secret(crate::control::protocol::secret::SecretOp),
     /// The mods the window runs; `check` runs here.
     Mod(ModCommand),
     /// Review services; `check` runs here.
@@ -356,6 +358,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "remote",
         "Remote control from a phone: status, pairing, and paired devices",
+    ),
+    (
+        "secret",
+        "List held secrets, inspect vault metadata and audit history, or open Settings",
     ),
     (
         "fleet",
@@ -582,6 +588,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "automation" => ControlCommand::Automation(hosts::automation(args)?),
         "remote" => ControlCommand::Remote(remote::remote(args)?),
         "fleet" => ControlCommand::Fleet(fleet::fleet(args)?),
+        "secret" => ControlCommand::Secret(secret::parse(args)?),
         "phone" => ControlCommand::Phone(phone::phone(args)?),
         "share" => ControlCommand::Share(share::share(args)?),
         "mod" => ControlCommand::Mod(mods::command(args)?),

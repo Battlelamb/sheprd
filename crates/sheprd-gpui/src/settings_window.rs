@@ -33,6 +33,9 @@ pub(crate) use pages::machines::{
 pub(crate) use pages::remote_control::{offer_linked_relay, open as open_remote};
 pub(crate) use pages::server_deploy::open as open_server_deploy;
 pub(crate) use pages::text_shortcuts::open as open_text_shortcuts;
+// `sheprd secret open [NAME]` calls it through the control handler.
+#[allow(unused_imports)]
+pub(crate) use pages::vault::open as open_vault;
 pub(crate) use pages::voice::open as open_voice;
 #[cfg(all(feature = "integration-test", target_os = "macos"))]
 mod native;
@@ -118,6 +121,7 @@ struct SettingsWindow {
     machines: pages::machines::MachinesPage,
     remote: pages::remote_control::RemoteSettings,
     fleet: pages::fleet::FleetPage,
+    vault: pages::vault::VaultPage,
     voice: pages::voice::VoicePage,
     text_shortcuts: pages::text_shortcuts::TextShortcutsPage,
     #[cfg(feature = "mcp")]
@@ -298,6 +302,7 @@ impl SettingsWindow {
             machines: Default::default(),
             remote: Default::default(),
             fleet: Default::default(),
+            vault: Default::default(),
             voice: pages::voice::VoicePage::new(cx),
             text_shortcuts: Default::default(),
             #[cfg(feature = "mcp")]

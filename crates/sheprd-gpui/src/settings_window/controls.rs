@@ -365,7 +365,9 @@ impl SettingsWindow {
             Section::CloudDevices => div(),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Section::Machines => div(),
-            Section::RemoteControl | Section::ServerDeploy | Section::Fleet => div(),
+            Section::RemoteControl | Section::ServerDeploy | Section::Fleet | Section::Vault => {
+                div()
+            }
         };
         div().flex().flex_col().min_w_0().child(content)
     }

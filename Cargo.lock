@@ -12407,6 +12407,7 @@ dependencies = [
  "sheprd-automation",
  "sheprd-backend",
  "sheprd-client",
+ "sheprd-credentials",
  "sheprd-github",
  "sheprd-machine-protocol",
  "sheprd-remote-control",
@@ -12440,15 +12441,26 @@ dependencies = [
 name = "sheprd-credentials"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm 0.11.1",
+ "base64 0.23.1",
+ "chacha20poly1305",
  "futures-lite",
+ "getrandom 0.4.3",
+ "hkdf 0.13.0",
+ "ml-kem",
  "oo7 0.6.0",
  "rustix",
  "secrecy",
  "security-framework",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "uuid",
  "windows-sys 0.61.2",
+ "x25519-dalek 3.0.0",
  "zeroize",
 ]
 
@@ -12517,10 +12529,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sheprd-announcements",
+ "sheprd-credentials",
  "sheprd-relay-directory",
  "sheprd-remote-control",
  "sheprd-traces",
  "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]

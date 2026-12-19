@@ -1,9 +1,8 @@
-//! Writing what a phone delivered. Every item must answer a request that is
-//! pending here, for the same key, destination, and workspace: a phone
-//! writes only where an agent asked.
+//! A phone can provision this computer directly. Writes into a workspace
+//! always answer a matching request, as does any delivery naming one.
 
 use super::{
-    audit,
+    audit, env_file,
     ledger::Entry,
     now_secs, pending,
     receipts::{CommandNote, Note},
@@ -12,17 +11,14 @@ use super::{
 use crate::{
     control::{
         DeviceId,
-        vault::{DeliverItem, DeliverReceipt, Delivered, Refusal, Source},
+        vault::{DeliverItem, DeliverReceipt, Delivered, Refusal, Source, Target},
     },
     web::State,
 };
 use sheprd_credentials::writer::{
     self, Destination, Error as WriteError, Roots, SecretValue, Tracking,
 };
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 
 /// How long Git may take to say whether a path is ignored.
 const GIT_LIMIT: Duration = Duration::from_secs(5);
@@ -40,17 +36,8 @@ pub(crate) fn deliver(
     let receipts = items
         .into_iter()
         .map(|item| {
-            let outcome = match write(state, device, &item) {
-                Ok((generation, note)) => {
-                    let summary = note.text.clone();
-                    notes.push(note);
-                    Delivered::Written {
-                        generation,
-                        summary,
-                    }
-                }
-                Err(reason) => Delivered::Refused { reason },
-            };
+            let outcome = write(state, device, &item, &mut notes)
+                .unwrap_or_else(|reason| Delivered::Refused { reason });
             let result = match &outcome {
                 Delivered::Written { .. } => None,
                 Delivered::Refused { reason } => Some(*reason),
@@ -91,20 +78,32 @@ fn audited(text: &str) -> &str {
     &text[..end.unwrap_or(0)]
 }
 
-fn write(state: &State, device: &DeviceId, item: &DeliverItem) -> Result<(u64, Note), Refusal> {
+fn write(
+    state: &State,
+    device: &DeviceId,
+    item: &DeliverItem,
+    notes: &mut Vec<Note>,
+) -> Result<Delivered, Refusal> {
     writer::validate_key(&item.name).map_err(|error| refusal(&error))?;
     let destination = writer::parse_destination(&item.dest).map_err(|error| refusal(&error))?;
     let secret = SecretValue::from_secret(item.value.clone()).map_err(|error| refusal(&error))?;
-    let asked = answered_by(pending(state), item, &destination)?;
-    // Nothing gives that file to agents yet, so a value in it would reach
-    // nobody.
-    if destination == Destination::Env {
+    if destination == Destination::Env && item.target != Target::Computer {
         return Err(Refusal::InvalidDestination);
     }
-    let worktree = asked.wire.worktree.as_deref().map(PathBuf::from);
+    let asked = if item.request.is_some() {
+        Some(answered_by(pending(state), item, &destination)?.wire)
+    } else if item.target == Target::Computer && !destination.in_workspace() {
+        None
+    } else {
+        return Err(Refusal::UnknownRequest);
+    };
+    let worktree = asked
+        .as_ref()
+        .and_then(|request| request.worktree.as_deref())
+        .filter(|_| destination.in_workspace());
     if let Some(relative) = destination.relative() {
         let root = worktree
-            .as_deref()
+            .map(Path::new)
             .filter(|root| root.is_dir())
             .ok_or(Refusal::NoWorkspace)?;
         if !item.allow_tracked && committable(root, relative) {
@@ -120,28 +119,29 @@ fn write(state: &State, device: &DeviceId, item: &DeliverItem) -> Result<(u64, N
     writer::ensure_private_dir(&vault.dir).map_err(|error| refusal(&error))?;
     let mut ledger = vault.ledger().map_err(failed)?;
     let generation = ledger.reserve().map_err(failed)?;
-    let credentials = vault.credentials();
-    let roots = Roots {
-        workspace: worktree.as_deref(),
-        credentials: &credentials,
-        store: vault.store,
-        env: None,
+    let summary = if destination == Destination::Env {
+        env_file::upsert(&vault.dir, &item.name, &secret).map_err(|error| refusal(&error))?;
+        format!(
+            "Saved {} ({} bytes) for agents started on this computer",
+            item.name,
+            secret.byte_len()
+        )
+    } else {
+        let roots = Roots {
+            workspace: worktree.map(Path::new),
+            credentials: &vault.credentials(),
+            store: vault.store,
+            env: None,
+        };
+        writer::write(&roots, &item.name, &destination, &secret)
+            .map_err(|error| refusal(&error))?
+            .summary
     };
-    let receipt = writer::write(&roots, &item.name, &destination, &secret)
-        .map_err(|error| refusal(&error))?;
-    vault.mark_answered(&asked.wire.id);
-    let command = (asked.wire.source == Source::Command)
-        .then(|| {
-            vault.commands.answer(&asked.wire.id, &receipt.summary);
-            CommandNote::new(state, &asked.wire.pane, &receipt.summary)
-        })
-        .flatten();
     let recorded = ledger.record(Entry {
         device: device.clone(),
         name: item.name.clone(),
-        workspace: asked.wire.workspace,
-        // A keychain entry belongs to no worktree.
-        worktree: asked.wire.worktree.filter(|_| destination.in_workspace()),
+        workspace: item.target.workspace().map(str::to_owned),
+        worktree: worktree.map(str::to_owned),
         dest: destination.to_string(),
         generation,
         written: now_secs(),
@@ -150,15 +150,25 @@ fn write(state: &State, device: &DeviceId, item: &DeliverItem) -> Result<(u64, N
     if let Err(error) = recorded {
         failed(error);
     }
-    Ok((
-        generation,
-        Note {
+    if let Some(request) = asked {
+        vault.mark_answered(&request.id);
+        let command = if request.source == Source::Command {
+            vault.commands.answer(&request.id, &summary);
+            CommandNote::new(state, &request.pane, &summary)
+        } else {
+            None
+        };
+        notes.push(Note {
             command,
-            request: asked.wire.id,
-            pane: asked.wire.pane,
-            text: receipt.summary,
-        },
-    ))
+            request: request.id,
+            pane: request.pane,
+            text: summary.clone(),
+        });
+    }
+    Ok(Delivered::Written {
+        generation,
+        summary,
+    })
 }
 
 /// The pending request `item` answers.
@@ -207,5 +217,50 @@ fn refusal(error: &WriteError) -> Refusal {
             tracing::warn!(%error, "could not write a delivered secret");
             Refusal::WriteFailed
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::vault::held;
+
+    #[test]
+    fn computer_setup_needs_no_chat_and_records_only_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::web::tests::state(dir.path());
+        let phone = DeviceId("phone".into());
+        let value = "private-test-value";
+        let item = |dest: &str| DeliverItem {
+            name: "API_KEY".into(),
+            value: value.into(),
+            target: Target::Computer,
+            dest: dest.into(),
+            request: None,
+            allow_tracked: false,
+        };
+        let (receipts, notes) = deliver(&state, &phone, vec![item("env"), item("keychain:test")]);
+        assert!(notes.is_empty());
+        assert!(
+            receipts
+                .iter()
+                .all(|one| matches!(one.outcome, Delivered::Written { .. }))
+        );
+        assert!(!serde_json::to_string(&receipts).unwrap().contains(value));
+        let entries = held(&state, &phone).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(
+            entries
+                .iter()
+                .all(|one| one.target == Target::Computer && one.worktree.is_none())
+        );
+        for file in ["audit.jsonl", "held.json"] {
+            let metadata = std::fs::read_to_string(state.vault.dir.join(file)).unwrap();
+            assert!(metadata.contains("API_KEY"));
+            assert!(!metadata.contains(value));
+        }
+        let (receipts, _) = deliver(&state, &phone, vec![item("file:somewhere")]);
+        assert!(matches!(receipts[0].outcome, Delivered::Refused { .. }));
     }
 }

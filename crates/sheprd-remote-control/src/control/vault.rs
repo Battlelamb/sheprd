@@ -8,6 +8,9 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::EndpointId;
 
+pub mod lease;
+pub mod sync;
+
 /// The most items one delivery or removal takes.
 pub const MAX_ITEMS: usize = 16;
 /// The largest delivery or removal body.

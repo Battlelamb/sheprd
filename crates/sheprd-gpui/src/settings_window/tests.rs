@@ -69,6 +69,7 @@ mod theme_mode;
 #[cfg(unix)]
 mod theme_recovery;
 mod theme_sources;
+mod vault;
 mod window_commands;
 mod window_lifecycle;
 

@@ -46,6 +46,9 @@ fn body_name(body: &Body) -> &'static str {
         Body::HostRemove(_) => "host_remove",
         Body::Link(_) => "link",
         Body::Checkpoint(_) => "checkpoint",
+        // Not in the vectors yet: the Swift copy reads it from
+        // `VAULT_KEY_LEVEL` on.
+        Body::VaultKey(_) => "vault_key",
     }
 }
 

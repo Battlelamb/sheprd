@@ -1,7 +1,7 @@
 //! Taking back what a phone delivered, and telling it what is still here.
 //! A phone sees and removes only its own writes.
 
-use super::{Error, audit, ledger::Entry, now_secs};
+use super::{Error, audit, env_file, ledger::Entry, now_secs};
 use crate::{
     control::{
         DeviceId,
@@ -9,7 +9,7 @@ use crate::{
     },
     web::State,
 };
-use sheprd_credentials::writer::{self, Roots};
+use sheprd_credentials::writer::{self, Destination, Roots};
 use std::path::Path;
 
 /// What this computer holds from `device`. Blocking.
@@ -98,17 +98,21 @@ fn remove_one(state: &State, device: &DeviceId, item: &RemoveItem) -> Result<Rem
     let root = entry.worktree.as_deref().map(Path::new);
     // A deleted worktree took the file with it.
     let gone = root.is_some_and(|root| !root.exists());
-    let removed = !gone
-        && writer::remove(
-            &Roots {
-                workspace: root,
-                credentials: &vault.credentials(),
-                store: vault.store,
-                env: None,
-            },
-            &item.name,
-            &destination,
-        )?;
+    let removed = if destination == Destination::Env {
+        env_file::remove(&vault.dir, &item.name)?
+    } else {
+        !gone
+            && writer::remove(
+                &Roots {
+                    workspace: root,
+                    credentials: &vault.credentials(),
+                    store: vault.store,
+                    env: None,
+                },
+                &item.name,
+                &destination,
+            )?
+    };
     ledger.forget(entry.generation)?;
     Ok(if removed {
         Removed::Removed
@@ -117,11 +121,79 @@ fn remove_one(state: &State, device: &DeviceId, item: &RemoveItem) -> Result<Rem
     })
 }
 
-fn target(entry: &Entry) -> Target {
+pub(super) fn target(entry: &Entry) -> Target {
     match &entry.workspace {
         Some(workspace) => Target::Workspace {
             workspace: workspace.clone(),
         },
         None => Target::Computer,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::{
+        control::vault::{DeliverItem, Delivered},
+        vault::deliver,
+    };
+    use secrecy::ExposeSecret as _;
+
+    #[test]
+    fn stale_or_foreign_removals_leave_the_latest_environment_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::web::tests::state(dir.path());
+        let phone = DeviceId("phone".into());
+        let write = |value: &str| {
+            let (receipts, _) = deliver(
+                &state,
+                &phone,
+                vec![DeliverItem {
+                    name: "KEY".into(),
+                    value: value.into(),
+                    target: Target::Computer,
+                    dest: "env".into(),
+                    request: None,
+                    allow_tracked: false,
+                }],
+            );
+            let Delivered::Written { generation, .. } = receipts[0].outcome else {
+                panic!("computer delivery refused")
+            };
+            generation
+        };
+        let take = |device: &DeviceId, generation| {
+            remove(
+                &state,
+                device,
+                vec![RemoveItem {
+                    name: "KEY".into(),
+                    target: Target::Computer,
+                    dest: "env".into(),
+                    generation,
+                }],
+            )
+            .unwrap()[0]
+                .status
+        };
+        let old = write("first-secret");
+        let new = write("second-secret");
+        assert!(new > old);
+        assert_eq!(take(&phone, old), Removed::Superseded);
+        assert_eq!(take(&DeviceId("other".into()), new), Removed::Absent);
+        assert_eq!(
+            env_file::read(&state.vault.dir).unwrap()[0]
+                .1
+                .expose_secret(),
+            "second-secret"
+        );
+        assert_eq!(take(&phone, new), Removed::Removed);
+        assert_eq!(take(&phone, new), Removed::Absent);
+        assert!(held(&state, &phone).unwrap().is_empty());
+        assert!(env_file::read(&state.vault.dir).unwrap().is_empty());
+        let log = std::fs::read_to_string(state.vault.dir.join("audit.jsonl")).unwrap();
+        assert_eq!(log.lines().count(), 3);
+        assert!(log.contains("removed") && !log.contains("-secret"));
     }
 }

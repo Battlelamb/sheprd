@@ -62,6 +62,24 @@ Exit status: 0 done, 1 refused, 2 invalid arguments, 3 Sheprd not running,
 
 fn family(name: &str) -> &'static str {
     match name {
+        "secret" => {
+            "sheprd secret list [--worktree]
+    Show copies held on this computer. --worktree limits the list to the
+    caller's local checkout.
+sheprd secret vault
+    Show desktop vault names, labels, scopes, sync modes, origins, delivery
+    counts and the number of pending entries.
+sheprd secret open [NAME]
+    Open Settings for the Vault. Select the entry there.
+sheprd secret log [--from PHONE] [--since TIME]
+    Show the current audit log. PHONE is a device ID or paired phone name.
+    TIME is an inclusive lower bound in Unix seconds.
+sheprd secret remove NAME [--worktree]
+    Report copies requiring confirmation. Nothing is deleted.
+
+These commands never print secret values. List, vault and log exit 4
+when no entries match."
+        }
         "status" => {
             "sheprd status\n    Whether Sheprd runs, its version, protocol, windows, and hosts.\n    Exits 3 when it does not run."
         }

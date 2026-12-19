@@ -8,6 +8,9 @@ import UIKit
 struct VaultView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
+    @AppStorage("vault.sync.enabled") private var syncEnabled = false
+    @State private var syncing = false
+    @State private var syncStatus: String?
     @State private var adding = false
     @State private var deleting: VaultEntry?
     @State private var resetting = false
@@ -33,6 +36,19 @@ struct VaultView: View {
                 InvalidatedSection(names: names) { resetButton }
             case .ready:
                 if store.biometry != .available { BiometrySection(biometry: store.biometry) }
+                Section("Vault Sync") {
+                    Toggle("Sync with fleet", isOn: $syncEnabled)
+                        .disabled(syncing)
+                    Button(syncing ? "Checking fleet…" : "Sync now") { Task { await sync() } }
+                        .disabled(!syncEnabled || syncing)
+                    if syncEnabled {
+                        Text("Badges show the sharing policy. This phone checks for updates but cannot apply them until its vault key is registered.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Text(syncStatus ?? "Check for sealed updates when you open the vault.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .task(id: syncEnabled) { if syncEnabled { await sync() } }
                 entriesSection
             }
         }
@@ -69,6 +85,29 @@ struct VaultView: View {
         .vaultShielded()
     }
 
+    private func sync() async {
+        guard syncEnabled, !syncing else { return }
+        guard let record = model.fleetMembership.record, record.admitted, !model.fleetMembership.notMember else {
+            syncStatus = "Join a fleet first."
+            return
+        }
+        syncing = true
+        syncStatus = "Checking for sealed updates…"
+        defer { syncing = false }
+        do {
+            let query = SyncPullQuery(recipient: record.member)
+            let reply = try await model.fleet.call(record.through) { client, token in
+                try await client.vaultSyncPull(query, bearer: token)
+            }
+            // Only acknowledge after authenticating, merging and committing.
+            if reply.resyncRequired { syncStatus = "A new snapshot is required." }
+            else if reply.envelopes.isEmpty { syncStatus = "No sealed updates waiting." }
+            else { syncStatus = "Sealed updates waiting for vault key setup. No changes applied." }
+        } catch {
+            syncStatus = "Couldn’t check for updates. Connect to your fleet and retry."
+        }
+    }
+
     private var canAdd: Bool {
         store.phase == .ready && store.biometry == .available && store.vault.entries.count < VaultRules.maxEntries
     }
@@ -92,7 +131,7 @@ struct VaultView: View {
                     NavigationLink {
                         VaultEntryView(store: store, id: entry.id).makesRoomForConnectionToast()
                     } label: {
-                        VaultRow(entry: entry, scope: VaultScopeText.summary(entry.scope, computers: model.computers))
+                        VaultRow(entry: entry, syncEnabled: syncEnabled, scope: VaultScopeText.summary(entry.scope, computers: model.computers))
                     }
                     .swipeActions {
                         Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
@@ -125,11 +164,13 @@ struct VaultView: View {
 
 private struct VaultRow: View {
     let entry: VaultEntry
+    let syncEnabled: Bool
     let scope: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: entry.name).font(.body.monospaced()).lineLimit(1)
+            Pill(text: entry.syncLabel(enabled: syncEnabled), look: .neutral)
             if !entry.label.isEmpty {
                 Text(verbatim: entry.label).font(.subheadline).lineLimit(1)
             }
@@ -210,5 +251,15 @@ enum VaultScopeText {
                 : String(localized: "\(scope.repositories.count) repositories"))
         }
         return parts.isEmpty ? String(localized: "Ask every time") : parts.joined(separator: " · ")
+    }
+}
+
+extension VaultEntry {
+    func syncLabel(enabled: Bool) -> String {
+        switch sync {
+        case .replicate: enabled ? "Synced" : "Local"
+        case let .brokeredLease(owner): "Leased from \(owner)"
+        case .localOnly: "Local"
+        }
     }
 }

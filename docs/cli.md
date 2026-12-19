@@ -1261,6 +1261,65 @@ such as a YubiKey touch is never missed. Pass `--spaces all` (or the
 `spaces: all` header in a chat directive) to show anything on every Space,
 or `--spaces current` to keep a blocker on its Space.
 
+### Desktop secrets
+
+These commands talk to the running desktop app. Each accepts `--json` and
+`--window ID`. They never accept or print secret values.
+
+```sh
+sheprd secret list [--worktree]
+sheprd secret vault
+sheprd secret open [NAME]
+sheprd secret log [--from PHONE] [--since TIME]
+sheprd secret remove NAME [--worktree]
+```
+
+- `list` shows the copies this computer holds, including the name, target,
+  destination, sending device ID, write time and generation. `--worktree`
+  limits the result to copies written into the caller's local checkout.
+- `vault` lists names, labels, scopes, sync modes, origins, update times and
+  delivery counts from the desktop vault. It also reports how many entries
+  are pending. Listing leaves the vault locked if it was locked.
+- `open` opens Settings. Select **Vault** there. If you pass a name, the
+  command tells you which entry to select.
+- `log` shows the current local audit log. Use `--from` with a device ID
+  or a unique paired phone name. A device ID still works after unpairing.
+  `--since` includes events at or after the given Unix time in seconds.
+- `remove` reports which copies require confirmation. It uses the same
+  `--worktree` filter as `list`. It returns `confirmation_required` with
+  the matching copies in JSON, or exits 5 if none match. It never deletes
+  a copy or changes the vault.
+
+`list`, `vault` and `log` exit 4 when there are no matching entries.
+Their JSON objects contain `held`, `entries` and `events` respectively.
+For example, `sheprd secret log --from "My phone" --since 1767225600 --json`
+lists that phone's events since the start of 2026 UTC.
+
+### Computer secrets on a headless host
+
+These commands use the local remote-control daemon's state directory. Pass
+`--state-dir DIR` after the subcommand to select another one.
+
+```sh
+sheprd-remote-control secret list [--json]
+sheprd-remote-control secret log [--from PHONE] [--since TIME] [--json]
+sheprd-remote-control secret exec -- COMMAND [ARGS...]
+```
+
+`list` shows the latest deliveries still held on this computer, including
+the name, target, destination, device ID, Unix time and generation. `log`
+reads the current audit log. Filter by the sending phone's device ID and
+by time in Unix seconds, inclusive. Both commands show only metadata,
+return a JSON array with `--json`, and exit 4 when there are no matches.
+
+`exec` adds the computer's vault environment to the command and replaces
+itself on Unix. An explicitly empty variable stays empty. If the file is
+missing, unreadable, or accessible to other users on Unix, the command
+still runs without those entries. For a new shell, use
+`sheprd-remote-control secret exec -- "$SHELL"`. New chat agents also
+receive these variables at launch. Running processes keep their environment.
+Only run commands you trust with those secrets.
+
 ## Updating Sheprd on other machines
 
 When a machine you reach over SSH (or a cloud device) runs its own Sheprd app,

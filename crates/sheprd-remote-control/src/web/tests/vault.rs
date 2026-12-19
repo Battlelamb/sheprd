@@ -421,7 +421,7 @@ async fn a_delivery_must_match_what_was_asked() {
 }
 
 #[tokio::test]
-async fn links_and_places_no_agent_reads_are_refused() {
+async fn links_and_workspace_env_are_refused() {
     let computer = Computer::asking(&[("API_KEY", "file:linked/key"), ("API_KEY", "env")]).await;
     let outside = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(outside.path(), computer.file("linked")).unwrap();
@@ -431,6 +431,26 @@ async fn links_and_places_no_agent_reads_are_refused() {
     assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none());
     let env = computer.deliver(&requests[1], |_| {}).await;
     assert_eq!(env["reason"], "invalid_destination");
+    // The phone derives the target from the absence of a workspace.
+    assert!(requests[1].get("workspace").is_none());
+    let written = computer
+        .deliver(&requests[1], |item| {
+            item["target"] = json!({ "kind": "computer" });
+        })
+        .await;
+    assert_eq!(written["status"], "written");
+    assert!(sheprd_credentials::writer::is_receipt_for(
+        written["summary"].as_str().unwrap(),
+        "API_KEY",
+        &sheprd_credentials::writer::Destination::Env
+    ));
+    assert_eq!(computer.requests().await.len(), 1);
+    let again = computer
+        .deliver(&requests[1], |item| {
+            item["target"] = json!({ "kind": "computer" });
+        })
+        .await;
+    assert_eq!(again["reason"], "unknown_request");
 }
 
 #[tokio::test]

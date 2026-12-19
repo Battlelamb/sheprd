@@ -631,6 +631,11 @@ impl SettingsWindow {
         } else {
             self.close_fleet();
         }
+        if section == Section::Vault {
+            self.open_vault_page(cx);
+        } else {
+            self.close_vault_page();
+        }
         self.body_scroll.set_offset(Point::default());
         window.focus(&self.focus, cx);
         if section == Section::Integrations {

@@ -35,6 +35,7 @@ impl Render for SettingsWindow {
                 Section::RemoteControl => self.render_remote_control(cx),
                 Section::ServerDeploy => self.render_server_deploy(cx),
                 Section::Fleet => self.render_fleet(cx),
+                Section::Vault => self.render_vault(cx),
                 #[cfg(feature = "cloud")]
                 Section::CloudDevices => self.render_cloud_devices(cx),
                 _ => self.render_controls(window, cx),

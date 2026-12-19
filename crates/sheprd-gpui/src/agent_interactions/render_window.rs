@@ -1,9 +1,7 @@
 //! In-window persistent modals, runbooks, mini-diffs, secret-safe vault cards,
 //! spotlights, drop-zones, and inline chat interaction status chips.
 
-use super::{
-    ActiveInteraction, InteractionStore, ParsedInteraction, Payload, offered::SecretAnswer,
-};
+use super::{ActiveInteraction, InteractionStore, ParsedInteraction, Payload};
 use crate::SheprdWindow;
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::EntryId;
@@ -624,74 +622,7 @@ impl SheprdWindow {
                         .into_any_element(),
                 )
             }
-            Payload::Secret { key, dest, .. } => {
-                let key_owned = key.clone();
-                let dest_owned = dest.clone();
-                let item_id = item.id.clone();
-                let pane = item.source.pane_id.clone();
-                let item_workspace_root = item.workspace_root.clone();
-                let store_paste = store.clone();
-                let takes = item.takes_secret();
-                Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .px(px(9.))
-                                .py(px(6.))
-                                .rounded(px(6.))
-                                .bg(rgb(theme.active))
-                                .text_size(px(11.5))
-                                .child(format!(
-                                    "🔒 {key} → {dest} (never enters chat history or LLM context)"
-                                )),
-                        )
-                        .child(
-                            div()
-                                .id("secret-paste-inject")
-                                    .map(card_button)
-                                .self_start()
-                                .px(px(11.))
-                                .py(px(6.))
-                                .rounded(px(7.))
-                                .bg(rgb(0x8b6cf6))
-                                .text_color(rgb(0xffffff))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .when(takes, |button| button.cursor_pointer())
-                                .when(!takes, |button| button.opacity(0.5))
-                                .child("Inject from clipboard securely")
-                                .when(takes, |button| button.on_click(cx.listener(move |this, _, _, cx| {
-                                    let Some(raw) = cx.read_from_clipboard().and_then(|c| c.text())
-                                    else {
-                                        store_paste.update(cx, |s, cx| {
-                                            s.set_feedback(
-                                                &item_id,
-                                                "Clipboard is empty — copy the secret first".into(),
-                                            );
-                                            cx.notify();
-                                        });
-                                        return;
-                                    };
-                                    this.answer_secret(
-                                        store_paste.clone(),
-                                        SecretAnswer {
-                                            item_id: item_id.clone(),
-                                            key: key_owned.clone(),
-                                            dest: dest_owned.clone(),
-                                            pane: pane.clone(),
-                                            workspace_root: item_workspace_root.clone(),
-                                        },
-                                        raw,
-                                        cx,
-                                    );
-                                }))),
-                        )
-                        .into_any_element(),
-                )
-            }
+            Payload::Secret { .. } => self.render_secret_body(store, item, cx),
             Payload::Runbook { steps } => {
                 let item_id = item.id.clone();
                 let pane = item.source.pane_id.clone();

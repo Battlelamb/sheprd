@@ -57,3 +57,23 @@ fn an_answer_must_leave_room_for_its_newline() {
     assert!(fits(&text(MAX_MESSAGE - overhead - 1)));
     assert!(!fits(&text(MAX_MESSAGE - overhead)));
 }
+
+#[test]
+fn oversized_secret_inventory_is_refused_as_a_whole() {
+    use crate::protocol::secret::{Reply, VaultEntry};
+    let entry = VaultEntry {
+        name: "KEY".into(),
+        label: "x".repeat(200),
+        scope: Default::default(),
+        sync: Default::default(),
+        origin: Default::default(),
+        updated: 42,
+        delivery_count: 1,
+    };
+    assert!(!fits(&Response::Secret {
+        reply: Reply::Vault {
+            entries: vec![entry; sheprd_credentials::vault::MAX_ENTRIES],
+            pending_count: 0,
+        },
+    }));
+}

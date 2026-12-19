@@ -1,0 +1,487 @@
+//! Applying sync updates: each entry's version tree, who may write what,
+//! which computers receive which entries, the delivery record set, and the
+//! gap and expiry rules (`docs/mobile-secret-vault-plan.md`, Applying).
+//! Every member that received the same updates holds the same trees and
+//! picks the same heads, whatever order they arrived in.
+
+use super::{
+    model::{DeliveryRecord, DeliveryState, DeliveryTarget, Scope, SyncMode},
+    sync::{EntryUpdate, OUTBOX_TTL_SECS, Revocation, TOMBSTONE_TTL_SECS, UpdateBody, Version},
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The most updates one entry waits on a missing parent for.
+const MAX_WAITING: usize = 256;
+
+/// What kind of member wrote or receives an update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Holds the whole vault behind the biometric; writes any entry.
+    Phone,
+    /// Writes only entries scoped to itself alone, as proposals to phones.
+    Desktop,
+    /// A cloud VM or other computer with no person at it; writes nothing.
+    Headless,
+}
+
+/// A fleet member, by device id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub id: String,
+    pub role: Role,
+}
+
+/// Why an update was refused. Refusals are final: the update is dropped.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Rejection {
+    // keep-sorted start
+    #[error("a version's author must be the member that sent it")]
+    AuthorMismatch,
+    #[error("a version's counter must be exactly one more than its parent's")]
+    CounterSkip,
+    #[error("a desktop may only change entries scoped to itself alone")]
+    DesktopScope,
+    #[error("one version was sent with two different contents")]
+    Equivocation,
+    #[error("a headless computer cannot write vault entries")]
+    HeadlessWriter,
+    #[error("the delivery record's receipt does not verify")]
+    InvalidReceipt,
+    #[error("this computer is not in the entry's scope")]
+    NotEntitled,
+    #[error("too many updates are waiting on a missing parent")]
+    TooManyWaiting,
+    // keep-sorted end
+}
+
+/// Why a phone holds an update for the person's tap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProposalReason {
+    /// A desktop's change, shown with the desktop's name.
+    FromDesktop,
+    /// A new entry whose name another entry already has.
+    NameConflict,
+}
+
+/// An update a phone shows and applies only after a tap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingProposal {
+    pub from: String,
+    pub update: EntryUpdate,
+    pub reason: ProposalReason,
+}
+
+/// What became of an update that was not refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Applied {
+    /// Added to its tree.
+    Applied,
+    /// Already held.
+    Duplicate,
+    /// Its parent has not arrived yet; it waits.
+    Waiting,
+    /// Held for a tap on this phone.
+    Staged,
+    /// The entry was revoked here at or after this version.
+    Revoked,
+}
+
+/// One entry's versions: winners, losers, and those waiting on a parent.
+#[derive(Clone, Debug, Default)]
+pub struct VersionTree {
+    nodes: BTreeMap<Version, EntryUpdate>,
+    waiting: BTreeMap<Version, Vec<EntryUpdate>>,
+}
+
+impl VersionTree {
+    /// Adds `update`, then any update that was waiting on it.
+    pub fn insert(&mut self, update: EntryUpdate) -> Result<Applied, Rejection> {
+        let expected = update
+            .parent
+            .as_ref()
+            .map_or(1, |parent| parent.counter + 1);
+        if update.version.counter != expected {
+            return Err(Rejection::CounterSkip);
+        }
+        if let Some(held) = self.nodes.get(&update.version) {
+            return if *held == update {
+                Ok(Applied::Duplicate)
+            } else {
+                Err(Rejection::Equivocation)
+            };
+        }
+        if let Some(parent) = &update.parent
+            && !self.nodes.contains_key(parent)
+        {
+            let total: usize = self.waiting.values().map(Vec::len).sum();
+            let queue = self.waiting.entry(parent.clone()).or_default();
+            if queue.contains(&update) {
+                return Ok(Applied::Duplicate);
+            }
+            if total >= MAX_WAITING {
+                return Err(Rejection::TooManyWaiting);
+            }
+            queue.push(update);
+            return Ok(Applied::Waiting);
+        }
+        let mut ready = vec![update];
+        while let Some(next) = ready.pop() {
+            if let Some(children) = self.waiting.remove(&next.version) {
+                ready.extend(children);
+            }
+            // A waiting child that equivocates with a held version drops.
+            if !self.nodes.contains_key(&next.version) {
+                self.nodes.insert(next.version.clone(), next);
+            }
+        }
+        Ok(Applied::Applied)
+    }
+
+    /// Versions no other version names as parent, highest last.
+    #[must_use]
+    pub fn heads(&self) -> Vec<&Version> {
+        let parents: BTreeSet<&Version> = self
+            .nodes
+            .values()
+            .filter_map(|u| u.parent.as_ref())
+            .collect();
+        self.nodes.keys().filter(|v| !parents.contains(v)).collect()
+    }
+
+    /// The current value: the head with the highest `(counter, member)`.
+    #[must_use]
+    pub fn winner(&self) -> Option<&EntryUpdate> {
+        self.heads()
+            .last()
+            .and_then(|version| self.nodes.get(*version))
+    }
+
+    /// Heads that lost, which a phone shows for the person to pick.
+    #[must_use]
+    pub fn losing_heads(&self) -> Vec<&EntryUpdate> {
+        let mut heads = self.heads();
+        heads.pop();
+        heads
+            .into_iter()
+            .filter_map(|v| self.nodes.get(v))
+            .collect()
+    }
+
+    #[must_use]
+    pub fn get(&self, version: &Version) -> Option<&EntryUpdate> {
+        self.nodes.get(version)
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+}
+
+/// Checks a delivery record's receipt against the named computer's device
+/// key, which the fleet knows.
+pub trait ReceiptVerifier {
+    fn verify(&self, computer: &str, payload: &[u8], receipt: &str) -> bool;
+}
+
+/// Delivery records keyed by location, merged as a set: concurrent
+/// deliveries to different places all stay; at one place the highest
+/// generation wins, and a removal beats the write of its own generation.
+#[derive(Clone, Debug, Default)]
+pub struct DeliverySet {
+    records: BTreeMap<(String, String, DeliveryTarget, String), DeliveryRecord>,
+}
+
+impl DeliverySet {
+    /// Merges `record` once its receipt verifies: true when it changed
+    /// what this set holds.
+    pub fn merge(
+        &mut self,
+        record: DeliveryRecord,
+        verifier: &dyn ReceiptVerifier,
+    ) -> Result<bool, Rejection> {
+        let receipt = record.receipt.as_deref().ok_or(Rejection::InvalidReceipt)?;
+        if !verifier.verify(&record.computer, &record.signed_payload(), receipt) {
+            return Err(Rejection::InvalidReceipt);
+        }
+        let key = (
+            record.entry_id.clone(),
+            record.computer.clone(),
+            record.target.clone(),
+            record.dest.clone(),
+        );
+        let newer = self.records.get(&key).is_none_or(|held| {
+            record.generation > held.generation
+                || (record.generation == held.generation
+                    && held.state == DeliveryState::Written
+                    && record.state == DeliveryState::Removed)
+        });
+        if newer {
+            self.records.insert(key, record);
+        }
+        Ok(newer)
+    }
+
+    /// Every location, written or removed.
+    pub fn records(&self) -> impl Iterator<Item = &DeliveryRecord> {
+        self.records.values()
+    }
+
+    /// Places that still hold `entry_id`, for "update everywhere".
+    pub fn live(&self, entry_id: &str) -> impl Iterator<Item = &DeliveryRecord> {
+        self.records
+            .values()
+            .filter(move |r| r.entry_id == entry_id && r.state == DeliveryState::Written)
+    }
+}
+
+/// Where an update goes for one recipient.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Route {
+    Send,
+    /// The entry's scope left this computer: send a revocation instead.
+    Revoke,
+    Skip,
+}
+
+/// Whether `update` goes to `recipient`, given the scope the entry had
+/// before it (`previous`). Phones receive every entry; a computer only
+/// entries whose scope covers it, and a revocation when the scope drops it.
+#[must_use]
+pub fn route_update(update: &EntryUpdate, previous: Option<&Scope>, recipient: &Member) -> Route {
+    if let UpdateBody::Upsert { sync, .. } = &update.body {
+        match sync {
+            SyncMode::LocalOnly => return Route::Skip,
+            // Only the broker reference follows normal scope and revocation.
+            SyncMode::BrokeredLease { .. } if !update.body.valid_lease() => return Route::Skip,
+            SyncMode::Replicate | SyncMode::BrokeredLease { .. } => {}
+        }
+    }
+    if recipient.role == Role::Phone {
+        return Route::Send;
+    }
+    let covered_before = previous.is_some_and(|scope| scope.covers(&recipient.id));
+    match update.body.scope() {
+        Some(scope) if scope.covers(&recipient.id) => Route::Send,
+        Some(_) if covered_before => Route::Revoke,
+        Some(_) => Route::Skip,
+        None if covered_before => Route::Send,
+        None => Route::Skip,
+    }
+}
+
+/// What a writer's next sequence number says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeqOutcome {
+    InOrder,
+    Duplicate,
+    /// Updates are missing: ask for a resync.
+    Gap {
+        expected: u64,
+    },
+}
+
+/// Each writer's last sequence number seen.
+#[derive(Clone, Debug, Default)]
+pub struct SequenceTracker {
+    last: BTreeMap<String, u64>,
+}
+
+impl SequenceTracker {
+    pub fn observe(&mut self, writer: &str, sequence: u64) -> SeqOutcome {
+        let expected = self.last.get(writer).map_or(1, |last| last + 1);
+        if sequence < expected {
+            return SeqOutcome::Duplicate;
+        }
+        if sequence > expected {
+            return SeqOutcome::Gap { expected };
+        }
+        self.last.insert(writer.to_owned(), sequence);
+        SeqOutcome::InOrder
+    }
+
+    /// Accepts `sequence` as the writer's latest, after a resync.
+    pub fn reset(&mut self, writer: &str, sequence: u64) {
+        self.last.insert(writer.to_owned(), sequence);
+    }
+}
+
+/// What a member returning after `away_secs` must do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resync {
+    None,
+    /// Outboxes may have dropped updates: ask for a full snapshot.
+    Snapshot,
+    /// Tombstones may be gone too: discard the vault, then resync.
+    Discard,
+}
+
+#[must_use]
+pub fn resync_needed(away_secs: u64) -> Resync {
+    if away_secs > TOMBSTONE_TTL_SECS {
+        Resync::Discard
+    } else if away_secs > OUTBOX_TTL_SECS {
+        Resync::Snapshot
+    } else {
+        Resync::None
+    }
+}
+
+/// One member's view of the synced vault.
+#[derive(Debug)]
+pub struct Replica {
+    me: Member,
+    trees: BTreeMap<String, VersionTree>,
+    revoked: BTreeMap<String, Revocation>,
+    proposals: Vec<PendingProposal>,
+    pub deliveries: DeliverySet,
+}
+
+impl Replica {
+    #[must_use]
+    pub fn new(me: Member) -> Self {
+        Self {
+            me,
+            trees: BTreeMap::new(),
+            revoked: BTreeMap::new(),
+            proposals: Vec::new(),
+            deliveries: DeliverySet::default(),
+        }
+    }
+
+    /// Applies `update` from the member `from`, under the role rules.
+    pub fn apply(&mut self, from: &Member, update: EntryUpdate) -> Result<Applied, Rejection> {
+        if update.version.member != from.id {
+            return Err(Rejection::AuthorMismatch);
+        }
+        match from.role {
+            Role::Headless => return Err(Rejection::HeadlessWriter),
+            Role::Desktop => self.check_desktop(from, &update)?,
+            Role::Phone => {}
+        }
+        if let Some(revoked) = self.revoked.get(&update.entry_id)
+            && update.version <= revoked.version
+        {
+            return Ok(Applied::Revoked);
+        }
+        if self.me.role != Role::Phone
+            && let Some(scope) = update.body.scope()
+            && !scope.covers(&self.me.id)
+        {
+            return Err(Rejection::NotEntitled);
+        }
+        if self.me.role == Role::Phone {
+            let reason = if from.role == Role::Desktop {
+                Some(ProposalReason::FromDesktop)
+            } else if self.name_taken(&update) {
+                Some(ProposalReason::NameConflict)
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                let proposal = PendingProposal {
+                    from: from.id.clone(),
+                    update,
+                    reason,
+                };
+                if !self.proposals.contains(&proposal) {
+                    self.proposals.push(proposal);
+                }
+                return Ok(Applied::Staged);
+            }
+        }
+        self.trees
+            .entry(update.entry_id.clone())
+            .or_default()
+            .insert(update)
+    }
+
+    /// Applies the proposal at `index` after the person's tap.
+    pub fn accept_proposal(&mut self, index: usize) -> Option<Result<Applied, Rejection>> {
+        (index < self.proposals.len()).then(|| {
+            let proposal = self.proposals.remove(index);
+            self.trees
+                .entry(proposal.update.entry_id.clone())
+                .or_default()
+                .insert(proposal.update)
+        })
+    }
+
+    /// Drops the proposal at `index`; the phone keeps what it had.
+    pub fn reject_proposal(&mut self, index: usize) -> Option<PendingProposal> {
+        (index < self.proposals.len()).then(|| self.proposals.remove(index))
+    }
+
+    #[must_use]
+    pub fn proposals(&self) -> &[PendingProposal] {
+        &self.proposals
+    }
+
+    /// Deletes the entry here because its scope no longer covers this
+    /// computer, and remembers the version so it cannot come back.
+    pub fn revoke(&mut self, from: &Member, revocation: Revocation) -> Result<(), Rejection> {
+        if from.role == Role::Headless {
+            return Err(Rejection::HeadlessWriter);
+        }
+        self.trees.remove(&revocation.entry_id);
+        self.revoked.insert(revocation.entry_id.clone(), revocation);
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn tree(&self, entry_id: &str) -> Option<&VersionTree> {
+        self.trees.get(entry_id)
+    }
+
+    /// Each entry's winning update.
+    pub fn winners(&self) -> impl Iterator<Item = &EntryUpdate> {
+        self.trees.values().filter_map(VersionTree::winner)
+    }
+
+    /// Forgets deletions and revocations older than a year.
+    pub fn prune(&mut self, now: u64) {
+        let expired = |at: u64| now.saturating_sub(at) > TOMBSTONE_TTL_SECS;
+        self.trees.retain(|_, tree| {
+            !matches!(tree.winner().map(|u| &u.body), Some(UpdateBody::Tombstone { at }) if expired(*at))
+        });
+        self.revoked.retain(|_, revocation| !expired(revocation.at));
+    }
+
+    /// A desktop may change only entries scoped to itself alone, before
+    /// and after the change.
+    fn check_desktop(&self, from: &Member, update: &EntryUpdate) -> Result<(), Rejection> {
+        if update
+            .body
+            .scope()
+            .is_some_and(|scope| !scope.is_only(&from.id))
+        {
+            return Err(Rejection::DesktopScope);
+        }
+        let parent_scope = update
+            .parent
+            .as_ref()
+            .and_then(|parent| self.trees.get(&update.entry_id)?.get(parent))
+            .and_then(|parent| parent.body.scope());
+        if parent_scope.is_some_and(|scope| !scope.is_only(&from.id)) {
+            return Err(Rejection::DesktopScope);
+        }
+        Ok(())
+    }
+
+    /// Whether `update` creates an entry whose name another entry has.
+    fn name_taken(&self, update: &EntryUpdate) -> bool {
+        let UpdateBody::Upsert { name, .. } = &update.body else {
+            return false;
+        };
+        update.parent.is_none()
+            && self.trees.iter().any(|(id, tree)| {
+                *id != update.entry_id
+                    && matches!(tree.winner().map(|u| &u.body), Some(UpdateBody::Upsert { name: held, .. }) if held == name)
+            })
+    }
+}

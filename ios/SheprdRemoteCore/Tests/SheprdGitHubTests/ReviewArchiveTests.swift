@@ -6,6 +6,16 @@ import SheprdRemoteCore
 struct ReviewArchiveTests {
     private let target = PullRequestTarget(host: GitHubFixtures.host, owner: "lumen", repo: "hourglass", number: 84)
 
+    private func archive(in directory: URL) -> ReviewArchive {
+        #if os(macOS)
+        // macOS can reject iOS file protection on temporary files with EPERM.
+        // Keep atomic writes for these synthetic drafts and snapshots.
+        ReviewArchive(directory: directory, protection: [])
+        #else
+        ReviewArchive(directory: directory)
+        #endif
+    }
+
     private func sample(_ old: String = "", _ new: String = "") throws -> HostedReview {
         let json = try GitHubFixtures.data("hosted_review")
         let text = String(decoding: json, as: UTF8.self)
@@ -37,7 +47,7 @@ struct ReviewArchiveTests {
     @Test func unreadableDraftIsNotAnEmptyReview() async throws {
         let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let disk = ReviewArchive(directory: dir)
+        let disk = archive(in: dir)
         let pr = try sample()
         var draft = ReviewDraft()
         draft.summary = "Local only"
@@ -53,7 +63,7 @@ struct ReviewArchiveTests {
     @Test func firstPhoneReadRestoresAfterLeaseWithoutPatch() async throws {
         let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let disk = ReviewArchive(directory: dir)
+        let disk = archive(in: dir)
         let pr = try sample()
         var saved = ReviewDraft()
         saved.revision = pr.revision
@@ -110,7 +120,7 @@ struct ReviewArchiveTests {
     @Test func patchEvictionKeepsDrafts() async throws {
         let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let disk = ReviewArchive(directory: dir)
+        let disk = archive(in: dir)
         let original = try sample()
         var draft = ReviewDraft()
         draft.summary = "Unpublished"
@@ -131,7 +141,7 @@ struct ReviewArchiveTests {
     @Test func archiveSurvivesReopenAndFencesSignOut() async throws {
         let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let disk = ReviewArchive(directory: dir)
+        let disk = archive(in: dir)
         let pr = try sample()
         let patch = PullRequestFiles.Entry(filename: "clock.ts", patch: "@@ -1 +1 @@\n-old\n+new")
         var budget = 4096
@@ -144,7 +154,7 @@ struct ReviewArchiveTests {
         draft.revision = pr.revision
         draft.uncertain = true
         try await disk.save(draft, for: pr, epoch: 0)
-        let reopened = ReviewArchive(directory: dir)
+        let reopened = archive(in: dir)
         let cached = try await reopened.snapshot(target, login: "nia", epoch: 0)
         #expect(cached?.files == files)
         #expect(try await reopened.snapshot(target, login: "other", epoch: 0) == nil)

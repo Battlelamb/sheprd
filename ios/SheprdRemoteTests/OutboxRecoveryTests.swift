@@ -43,23 +43,32 @@ final class OutboxRecoveryTests: XCTestCase {
         await box.load()
         let pending = try prompt()
         let pane = pending.key
-        let store = ChatStore(key: pane, sample: Transcript(agent: "Agent"))
+        let original = Cursor(epoch: UUID(), seq: 3)
+        let store = ChatStore(key: pane, cached: .init(cursor: original, transcript: Transcript(agent: "Agent")))
         let observer = ChatScreenObserver(key: pane, fallbackTitle: "Chat")
         @MainActor func review() -> ReviewSession {
             ReviewSession(store: store, draft: TurnReviewDraft(), observer: observer, workspace: "w", selected: 1)
         }
         XCTAssertThrowsError(try review().dispatchEpoch(outbox: box, pin: pending.fingerprint))
-        let original = Cursor(epoch: UUID(), seq: 3)
         store.apply(.chatResumed(pane: pane.pane, cursor: original, connected: true))
         let session = review()
         XCTAssertEqual(try session.dispatchEpoch(outbox: box, pin: pending.fingerprint),
                        original.epoch.uuidString.lowercased())
         store.markStale()
         XCTAssertThrowsError(try session.dispatchEpoch(outbox: box, pin: pending.fingerprint))
-        store.apply(.chatResumed(pane: pane.pane, cursor: Cursor(epoch: UUID(), seq: 1), connected: true))
+        // A resume only confirms a cached cursor. A replacement chat needs its own snapshot.
+        let replacement = Cursor(epoch: UUID(), seq: 1)
+        store.apply(.chatResumed(pane: pane.pane, cursor: replacement, connected: true))
+        XCTAssertThrowsError(try review().dispatchEpoch(outbox: box, pin: pending.fingerprint))
+        let json = """
+        {"pane":"\(pane.pane)","connected":true,"transcript":{"agent":"Agent"},
+         "cursor":{"epoch":"\(replacement.epoch)","seq":\(replacement.seq)}}
+        """
+        store.apply(.chatSnapshot(try JSONDecoder().decode(ChatSnapshot.self, from: Data(json.utf8))))
         XCTAssertThrowsError(try session.dispatchEpoch(outbox: box, pin: pending.fingerprint))
         let next = review()
-        XCTAssertNoThrow(try next.dispatchEpoch(outbox: box, pin: pending.fingerprint))
+        XCTAssertEqual(try next.dispatchEpoch(outbox: box, pin: pending.fingerprint),
+                       replacement.epoch.uuidString.lowercased())
         let saved = await box.enqueue(pending)
         XCTAssertTrue(saved)
         XCTAssertThrowsError(try next.dispatchEpoch(outbox: box, pin: pending.fingerprint))

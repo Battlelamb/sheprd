@@ -122,14 +122,17 @@ pub(crate) fn request_quit(cx: &mut App) {
 fn install_linux(cx: &mut App) {
     cx.on_app_quit(|cx| {
         let running = vm::running();
+        // Here rather than in the future, which cannot borrow the app.
+        if !running.is_empty() {
+            vm::close();
+            for name in &running {
+                let _ = vm::shut_down(name, cx);
+            }
+        }
         let app = cx.to_async();
         async move {
             if running.is_empty() {
                 return;
-            }
-            vm::close();
-            for name in &running {
-                let _ = vm::shut_down(name, cx);
             }
             let start = Instant::now();
             while start.elapsed() < LINUX_FALLBACK_GRACE && !vm::running().is_empty() {

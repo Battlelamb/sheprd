@@ -273,10 +273,20 @@ pub(crate) fn request_with_prompt(
         TranscriptionProvider::Deepgram => {
             let mut url = url::Url::parse("https://api.deepgram.com/v1/listen")
                 .map_err(|_| Error::TranscriptionInvalid)?;
-            url.query_pairs_mut()
-                .append_pair("model", model)
-                .append_pair("smart_format", "true")
-                .extend_pairs(language.map(|language| ("language", language)));
+            {
+                let mut pairs = url.query_pairs_mut();
+                pairs
+                    .append_pair("model", model)
+                    .append_pair("smart_format", "true");
+                match language.map(str::trim).filter(|code| !code.is_empty()) {
+                    Some(language) => {
+                        pairs.append_pair("language", language);
+                    }
+                    None => {
+                        pairs.append_pair("detect_language", "true");
+                    }
+                }
+            }
             Request {
                 url: url.into(),
                 headers: vec![

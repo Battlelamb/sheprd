@@ -21,6 +21,9 @@ pub(crate) struct SpeechChunks {
     /// Whether the text taken so far ended inside a code block, which a
     /// piece cut at a blank line in it leaves open for the next.
     in_code: bool,
+    /// Whether the text taken so far ended inside a Markdown pipe table, so
+    /// remaining rows of a long table stay unread across piece boundaries.
+    in_table: bool,
 }
 
 impl SpeechChunks {
@@ -51,7 +54,7 @@ impl SpeechChunks {
 
     fn push(&mut self, text: &[char], pieces: &mut Vec<String>) {
         let text: String = text.iter().collect();
-        let spoken = speakable_in(&text, &mut self.in_code);
+        let spoken = speakable_in(&text, &mut self.in_code, &mut self.in_table);
         if !spoken.is_empty() {
             pieces.push(spoken);
             self.given += 1;
@@ -63,13 +66,43 @@ impl SpeechChunks {
         let want = if self.given == 0 { 1 } else { GATHER };
         let mut last_sentence = None;
         let mut index = start;
+        let mut table_start: Option<usize> = None;
+        let mut table_rows = 0usize;
         while index < text.len() {
+            let at_line_start = index == 0 || text[index - 1] == '\n';
             // A directive line, such as `::button[Yes! Open it](url)`, is
             // read whole or not at all: no sentence ends inside it.
-            if (index == 0 || text[index - 1] == '\n') && opens_directive(&text[index..]) {
+            if at_line_start && opens_directive(&text[index..]) {
                 let offset = text[index..].iter().position(|c| *c == '\n')?;
                 index += offset;
                 last_sentence = Some(index);
+                table_start = None;
+                table_rows = 0;
+            } else if at_line_start && slice_is_table_line(&text[index..]) {
+                // Keep table rows whole so sentence punctuation inside cells
+                // cannot split a table across pieces and leak pipe rows.
+                let offset = text[index..].iter().position(|c| *c == '\n')?;
+                let block_start = *table_start.get_or_insert(index);
+                let row_end = index + offset + 1;
+                table_rows += 1;
+                if row_end - start >= LONGEST {
+                    // Flush earlier prose before a long table so its header
+                    // and separator stay together in the next piece.
+                    if block_start > start {
+                        return Some(block_start);
+                    }
+                    if self.in_table || table_rows >= 2 {
+                        return Some(row_end);
+                    }
+                }
+                if text.get(row_end) == Some(&'\n') {
+                    return Some(row_end + 1);
+                }
+                index = row_end;
+                continue;
+            } else if at_line_start {
+                table_start = None;
+                table_rows = 0;
             }
             let character = text[index];
             // A blank line ends a paragraph: always a place to stop.
@@ -112,11 +145,23 @@ fn opens_directive(line: &[char]) -> bool {
     indent <= 3 && line[indent..].starts_with(&[':', ':'])
 }
 
+/// Whether the line starting at `rest` is a bounded Markdown pipe-table row.
+/// A single line without a newline past `LONGEST` is treated as normal text so
+/// it cannot stall streaming or grow past provider limits.
+fn slice_is_table_line(rest: &[char]) -> bool {
+    let end = rest.iter().position(|c| *c == '\n').unwrap_or(rest.len());
+    if end == 0 || end >= LONGEST {
+        return false;
+    }
+    let line: String = rest[..end].iter().collect();
+    is_table_line(&line)
+}
+
 /// `text` as a voice should read it: Markdown marks, code, links, and
 /// Sheprd's chat markup dropped or replaced by their words.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn speakable(text: &str) -> String {
-    speakable_in(text, &mut false)
+    speakable_in(text, &mut false, &mut false)
 }
 
 static LINK: LazyLock<Option<Regex>> =
@@ -172,10 +217,12 @@ fn is_table_separator(line: &str) -> bool {
         })
 }
 
-/// `speakable` for a piece of a longer text: `in_code` says whether the
-/// text before it left a code block open, and is left as this one does.
-fn speakable_in(text: &str, in_code: &mut bool) -> String {
-    let raw_lines: Vec<&str> = text.split('\n').collect();
+/// `speakable` for a piece of a longer text: `in_code` and `in_table` say
+/// whether the text before it left a code block or Markdown pipe table open,
+/// and are left as this one does.
+fn speakable_in(text: &str, in_code: &mut bool, in_table: &mut bool) -> String {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let raw_lines: Vec<&str> = body.split('\n').collect();
     let mut lines = Vec::new();
     let mut i = 0;
     while i < raw_lines.len() {
@@ -183,12 +230,20 @@ fn speakable_in(text: &str, in_code: &mut bool) -> String {
         let mut line = raw.trim();
         if line.starts_with("```") {
             *in_code = !*in_code;
+            *in_table = false;
             i += 1;
             continue;
         }
         if *in_code {
             i += 1;
             continue;
+        }
+        if *in_table {
+            if is_table_line(raw) {
+                i += 1;
+                continue;
+            }
+            *in_table = false;
         }
         // Skip Markdown pipe tables (consecutive pipe rows containing a
         // separator row) so TTS never reads pipes and alignment dashes aloud.
@@ -199,6 +254,9 @@ fn speakable_in(text: &str, in_code: &mut bool) -> String {
             }
             let block = &raw_lines[start..i];
             if block.len() >= 2 && block.iter().any(|row| is_table_separator(row)) {
+                if i == raw_lines.len() {
+                    *in_table = true;
+                }
                 continue;
             }
             i = start;
@@ -380,5 +438,54 @@ mod tests {
         assert!(spoken.contains("Read it in the chat."));
         assert!(spoken.contains("It passes the tests."));
         assert!(spoken.ends_with("Done."));
+    }
+
+    #[test]
+    fn long_and_streamed_tables_stay_unread_across_chunks() {
+        let mut answer = String::from("Intro sentence.\n| Item | Notes |\n| --- | --- |\n");
+        for row in 1..=25 {
+            answer.push_str(&format!(
+                "| Row {row} | First sentence. Second sentence! Still in cell {row}? |\n"
+            ));
+        }
+        answer.push_str("All green.");
+        assert!(answer.chars().count() > LONGEST * 2);
+
+        // Streamed whole through SpeechChunks.
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = chunks.next(&answer);
+        pieces.extend(chunks.finish(&answer));
+        assert_eq!(pieces, ["Intro sentence.", "All green."]);
+
+        // Streamed incrementally a character at a time.
+        let mut streamed = SpeechChunks::default();
+        let mut streamed_pieces = Vec::new();
+        let mut so_far = String::new();
+        for ch in answer.chars() {
+            so_far.push(ch);
+            streamed_pieces.extend(streamed.next(&so_far));
+        }
+        streamed_pieces.extend(streamed.finish(&so_far));
+        assert_eq!(streamed_pieces, ["Intro sentence.", "All green."]);
+    }
+
+    #[test]
+    fn piped_prose_and_run_on_piped_lines_still_stream() {
+        let mut chunks = SpeechChunks::default();
+        assert_eq!(chunks.next("Use a | b. Next sentence. "), ["Use a | b."]);
+        assert_eq!(
+            chunks.finish("Use a | b. Next sentence. "),
+            ["Next sentence."]
+        );
+
+        let mut chunks = SpeechChunks::default();
+        let long_piped = format!("| {}", "word ".repeat(200));
+        let pieces = chunks.next(&long_piped);
+        assert!(!pieces.is_empty());
+        assert!(
+            pieces
+                .iter()
+                .all(|piece| piece.chars().count() <= LONGEST + 1)
+        );
     }
 }

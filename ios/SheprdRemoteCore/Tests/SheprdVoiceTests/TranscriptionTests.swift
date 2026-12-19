@@ -35,8 +35,16 @@ struct TranscriptionTests {
 
         let deepgram = try TranscriptionAccount(provider: .deepgram, key: "k").request(audio: audio, language: "en")
         #expect(deepgram.value(forHTTPHeaderField: "Authorization") == "Token k")
-        #expect(deepgram.url?.query()?.contains("model=nova-3") == true)
+        let deepgramItems = URLComponents(url: deepgram.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(deepgramItems.contains(URLQueryItem(name: "model", value: "nova-3")))
+        #expect(deepgramItems.contains(URLQueryItem(name: "language", value: "en")))
+        #expect(!deepgramItems.contains(where: { $0.name == "detect_language" }))
         #expect(deepgram.httpBody == audio.data)
+
+        let deepgramAuto = try TranscriptionAccount(provider: .deepgram, key: "k").request(audio: audio, language: nil)
+        let deepgramAutoItems = URLComponents(url: deepgramAuto.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(deepgramAutoItems.contains(URLQueryItem(name: "detect_language", value: "true")))
+        #expect(!deepgramAutoItems.contains(where: { $0.name == "language" }))
 
         let google = try TranscriptionAccount(provider: .google, key: "k").request(audio: audio, language: nil)
         #expect(google.value(forHTTPHeaderField: "X-Goog-Api-Key") == "k")

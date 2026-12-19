@@ -139,8 +139,13 @@ public struct TranscriptionAccount: Codable, Equatable, Sendable {
             return form.post(request)
         case .deepgram:
             var parts = URLComponents(string: "https://api.deepgram.com/v1/listen")!
-            parts.queryItems = [URLQueryItem(name: "model", value: model), URLQueryItem(name: "smart_format", value: "true")]
-                + (language.map { [URLQueryItem(name: "language", value: $0)] } ?? [])
+            let languageItem = language.map { URLQueryItem(name: "language", value: $0) }
+                ?? URLQueryItem(name: "detect_language", value: "true")
+            parts.queryItems = [
+                URLQueryItem(name: "model", value: model),
+                URLQueryItem(name: "smart_format", value: "true"),
+                languageItem,
+            ]
             var request = URLRequest(url: parts.url!)
             request.httpMethod = "POST"
             request.setValue("Token \(key)", forHTTPHeaderField: "Authorization")

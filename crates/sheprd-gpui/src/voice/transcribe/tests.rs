@@ -118,6 +118,18 @@ fn each_provider_authenticates_its_own_way() {
     assert_eq!(header(&deepgram, "Content-Type"), Some("audio/wav"));
     assert_eq!(deepgram.body, audio().to_bytes());
 
+    let deepgram_auto = request(
+        &account(TranscriptionProvider::Deepgram, "k"),
+        &audio(),
+        None,
+        "b",
+    )
+    .unwrap();
+    assert_eq!(
+        deepgram_auto.url,
+        "https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&detect_language=true"
+    );
+
     let google = request(
         &account(TranscriptionProvider::Google, "k"),
         &audio(),

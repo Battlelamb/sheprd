@@ -123,7 +123,7 @@ struct VaultEntryView: View {
         results = [:]
         let jobs = copies.map { copy in
             let pin = copy.fingerprint ?? model.computers.first { $0.device == copy.computer }?.fingerprint.hex ?? ""
-            return VaultDestination(id: id, device: copy.computer, pin: pin, previous: copy, remove: remove)
+            return VaultDeliveryJob(id: id, device: copy.computer, pin: pin, previous: copy, remove: remove)
         }
         Task {
             defer { rotating = false }

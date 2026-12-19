@@ -5,7 +5,7 @@ import UIKit
 
 /// Batches carry identifiers only. Read the value under the store's change
 /// lock after authorizing the whole batch, one request at a time.
-struct VaultDestination: Sendable {
+struct VaultDeliveryJob: Sendable {
     let id: String
     let device: String
     let pin: String
@@ -31,7 +31,7 @@ enum VaultResult: Equatable {
 }
 
 extension VaultStore {
-    func deliver(_ job: VaultDestination, via fleet: Fleet, key: SymmetricKey) async throws -> VaultResult {
+    func deliver(_ job: VaultDeliveryJob, via fleet: Fleet, key: SymmetricKey) async throws -> VaultResult {
         guard let entry = vault.entry(job.id),
               let machine = fleet.machines.first(where: { $0.id == job.device }),
               machine.computer.fingerprint.hex == job.pin,
@@ -64,7 +64,8 @@ extension VaultStore {
 
         guard !job.remove, entry.allowsComputer(job.device), job.previous != nil || entry.deployable else { return .skipped }
         if let previous = job.previous {
-            // Deliver has no conditional write field. Check the live generation first.
+            // Avoid sending a known stale update, even to older daemons.
+            // The write itself checks expected_generation to catch races.
             let held = try await fleet.call(job.device) { client, token in
                 try await Self.requireForeground(client, pin: job.pin)
                 return try await client.vaultHeld(bearer: token)
@@ -74,29 +75,48 @@ extension VaultStore {
             }) else { return .superseded }
         }
         guard UIApplication.shared.applicationState == .active else { return .waiting }
-        let item = VaultDeliverItem(name: name, value: try vault.value(job.id, key: key), target: .computer, dest: dest)
-        let receipts = try await fleet.call(job.device) { client, token in
-            try await Self.requireForeground(client, pin: job.pin)
-            return try await client.vaultDeliver(VaultDeliverRequest(items: [item]), bearer: token)
+        return try await job.write(
+            name: name, dest: dest, value: vault.value(job.id, key: key), save: recordDelivery
+        ) { request in
+            try await fleet.call(job.device) { client, token in
+                try await Self.requireForeground(client, pin: job.pin)
+                return try await client.vaultDeliver(request, bearer: token)
+            }
         }
-        guard receipts.count == 1, let receipt = receipts.first, receipt.name == name else { return .failed }
-        if receipt.status == .refused { return .refused }
-        guard receipt.status == .written, let generation = receipt.generation,
-              generation > (job.previous?.generation ?? 0) else { return .failed }
-        var next = job.previous ?? VaultDelivery(entryID: job.id, computer: job.device, generation: generation,
-                                                name: name, fingerprint: job.pin)
-        next.generation = generation
-        next.at = UInt64(Date().timeIntervalSince1970)
-        next.receipt = nil
-        next.fingerprint = job.pin
-        next.name = name
-        try await recordDelivery(next)
-        return .written
     }
 
     private static func requireForeground(_ client: RemoteClient, pin: String) throws {
         guard UIApplication.shared.applicationState == .active, client.fingerprint.hex == pin else {
             throw CancellationError()
         }
+    }
+}
+
+extension VaultDeliveryJob {
+    @MainActor
+    func write(
+        name: String, dest: String, value: VaultSecret,
+        save: @MainActor (VaultDelivery) async throws -> Void,
+        deliver: @MainActor (VaultDeliverRequest) async throws -> [VaultDeliverReceipt]
+    ) async throws -> VaultResult {
+        let item = VaultDeliverItem(
+            name: name, value: value, target: .computer, dest: dest, expectedGeneration: previous?.generation
+        )
+        let receipts = try await deliver(VaultDeliverRequest(items: [item]))
+        guard receipts.count == 1, let receipt = receipts.first, receipt.name == name else { return .failed }
+        if receipt.status == .refused {
+            return receipt.reason == .superseded ? .superseded : .refused
+        }
+        guard receipt.status == .written, let generation = receipt.generation,
+              generation > (previous?.generation ?? 0) else { return .failed }
+        var next = previous ?? VaultDelivery(entryID: id, computer: device, generation: generation,
+                                            name: name, fingerprint: pin)
+        next.generation = generation
+        next.at = UInt64(Date().timeIntervalSince1970)
+        next.receipt = nil
+        next.fingerprint = pin
+        next.name = name
+        try await save(next)
+        return .written
     }
 }

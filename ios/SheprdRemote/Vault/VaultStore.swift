@@ -116,7 +116,7 @@ final class VaultStore {
         return try vault.value(id, key: key)
     }
 
-    func runBatch(_ jobs: [VaultDestination], via fleet: Fleet, reason: String,
+    func runBatch(_ jobs: [VaultDeliveryJob], via fleet: Fleet, reason: String,
                   report: @escaping @MainActor (Int, VaultResult) -> Void) async throws {
         try await serialized { [self] in
             guard phase == .ready, !jobs.isEmpty, UIApplication.shared.applicationState == .active else {

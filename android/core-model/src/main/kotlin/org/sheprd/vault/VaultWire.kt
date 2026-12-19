@@ -67,6 +67,7 @@ data class VaultDeliverItem(
     val dest: String,
     val request: String? = null,
     @SerialName("allow_tracked") val allowTracked: Boolean = false,
+    @SerialName("expected_generation") val expectedGeneration: Long? = null,
 ) {
     override fun toString(): String =
         "VaultDeliverItem(name=$name, value=redacted, target=$target, dest=$dest, request=$request, allowTracked=$allowTracked)"
@@ -95,6 +96,7 @@ enum class VaultRefusal {
     @SerialName("no_workspace") NO_WORKSPACE,
     @SerialName("outside_root") OUTSIDE_ROOT,
     @SerialName("not_ignored") NOT_IGNORED,
+    @SerialName("superseded") SUPERSEDED,
     @SerialName("write_failed") WRITE_FAILED,
     UNKNOWN,
 }

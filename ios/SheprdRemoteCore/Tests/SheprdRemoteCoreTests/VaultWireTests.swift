@@ -72,6 +72,31 @@ struct VaultWireTests {
         #expect(item == fixture.items[0])
     }
 
+    @Test func onlyUpdatesSendThePreviousGeneration() throws {
+        let value = VaultSecret("example")
+        let first = VaultDeliverItem(name: "K", value: value, target: .computer, dest: "env")
+        let update = VaultDeliverItem(name: "K", value: value, target: .computer, dest: "env",
+                                      expectedGeneration: 4_294_967_297)
+        let request = VaultDeliverRequest(items: [first, update])
+        let data = try JSONEncoder().encode(request)
+        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: [[String: Any]]])
+        let items = try #require(json["items"])
+        #expect(items[0]["expected_generation"] == nil)
+        #expect(items[1]["expected_generation"] as? Int64 == update.expectedGeneration)
+        #expect(try JSONDecoder().decode(VaultDeliverRequest.self, from: data) == request)
+    }
+
+    @Test func supersededDeliveryIsRefused() throws {
+        let data = Data(#"{"name":"K","status":"refused","reason":"superseded"}"#.utf8)
+        let receipt = try JSONDecoder().decode(VaultDeliverReceipt.self, from: data)
+        #expect(receipt.reason == .superseded)
+        #expect(receipt.reason?.rawValue == "superseded")
+        var answer = VaultAnswer()
+        answer.finish(receipt, dest: "env")
+        #expect(answer.step == .refused(.superseded, dest: "env"))
+        #expect(VaultRefusal.superseded.words(dest: "file:.env").contains(".env"))
+    }
+
     @Test func decodesDeliverReceipts() throws {
         let receipts = try Self.decode(VaultDeliverResponse.self, "deliver_response").receipts
         #expect(receipts.map(\.status) == [.written, .refused, .written])

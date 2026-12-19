@@ -56,7 +56,7 @@ final class DeploySecrets {
         guard !busy, hasPending else { return }
         automatic = false
         busy = true
-        let jobs = remaining.map { VaultDestination(id: $0, device: device, pin: pin) }
+        let jobs = remaining.map { VaultDeliveryJob(id: $0, device: device, pin: pin) }
         let name = app.computers.displayName(forDevice: device) ?? device
         Task {
             defer { busy = false }

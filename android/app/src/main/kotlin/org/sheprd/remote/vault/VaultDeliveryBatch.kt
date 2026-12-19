@@ -4,13 +4,16 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.vault.SecretValue
 import org.sheprd.vault.VaultDeliverItem
 import org.sheprd.vault.VaultDeliverRequest
+import org.sheprd.vault.VaultDeliverResponse
 import org.sheprd.vault.VaultDeliverStatus
 import org.sheprd.vault.VaultDelivery
 import org.sheprd.vault.VaultEdits
 import org.sheprd.vault.VaultFile
 import org.sheprd.vault.VaultKey
+import org.sheprd.vault.VaultRefusal
 import org.sheprd.vault.VaultRemoveItem
 import org.sheprd.vault.VaultRemoveRequest
 import org.sheprd.vault.VaultRemoveStatus
@@ -65,17 +68,31 @@ internal data class VaultDestination(
         }
         if (!entry.allowsComputer(device) || (previous == null && !entry.deployable)) return VaultResult.SKIPPED
         if (previous != null) {
-            // Deliver has no conditional write field. Check the live generation first.
+            // Avoid sending a known stale update, even to older daemons.
+            // The write itself checks expected_generation to catch races.
             val held = client.vaultHeld(bearer).held
             if (held.none { it.name == name && it.target == target && it.dest == dest && it.generation == previous.generation }) {
                 return VaultResult.SUPERSEDED
             }
         }
         currentCoroutineContext().ensureActive()
-        val item = VaultDeliverItem(name, VaultEdits.open(file, id, key).text, target, dest)
-        val receipt = client.vaultDeliver(VaultDeliverRequest(listOf(item)), bearer).receipts.single()
+        return write(name, dest, VaultEdits.open(file, id, key), now, save) { client.vaultDeliver(it, bearer) }
+    }
+
+    internal suspend fun write(
+        name: String,
+        dest: String,
+        value: SecretValue,
+        now: ULong,
+        save: suspend (VaultDelivery) -> Unit,
+        deliver: suspend (VaultDeliverRequest) -> VaultDeliverResponse,
+    ): VaultResult {
+        val item = VaultDeliverItem(name, value.text, VaultTarget.computer(), dest, expectedGeneration = previous?.generation)
+        val receipt = deliver(VaultDeliverRequest(listOf(item))).receipts.single()
         if (receipt.name != name) return VaultResult.FAILED
-        if (receipt.status == VaultDeliverStatus.REFUSED) return VaultResult.REFUSED
+        if (receipt.status == VaultDeliverStatus.REFUSED) {
+            return if (receipt.reason == VaultRefusal.SUPERSEDED) VaultResult.SUPERSEDED else VaultResult.REFUSED
+        }
         val generation = receipt.generation ?: return VaultResult.FAILED
         if (receipt.status != VaultDeliverStatus.WRITTEN || generation <= (previous?.generation ?: 0L)) return VaultResult.FAILED
         save(

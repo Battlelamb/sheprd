@@ -90,3 +90,25 @@ settings-voice-transcription-test-recording = Speak now, then click Stop.
 # $text is what the provider wrote down, in its own words.
 settings-voice-transcription-test-heard = Transcribed: "{ $text }"
 settings-voice-transcription-test-silent = Heard nothing. Check the microphone, then speak a little longer.
+settings-voice-speaking = Speaking
+# $provider is the speaking voice's provider and $voice is the chosen voice's name.
+settings-voice-speaking-summary = { $provider } · voice { $voice }
+# $provider is the custom speech provider, $model is the chosen model, and $voice is the voice name.
+settings-voice-speaking-summary-custom = { $provider } · { $model } · voice { $voice }
+settings-voice-speaking-empty = Choose a cloud or local OpenAI-compatible provider to read replies aloud.
+settings-voice-status-connected = Connected
+settings-voice-status-not-set = Not set
+settings-voice-status-ready = Ready
+settings-voice-status-derived = Inherited
+settings-voice-status-none = None
+settings-voice-setup = Set up…
+settings-voice-handoff = Phone handoff
+settings-voice-handoff-auto-description = Pairing a phone without a voice account copies your active speech voice and key automatically.
+settings-voice-handoff-auto = Automatic
+settings-voice-handoff-local-description = Custom speech servers stay on this computer and are not copied to paired phones.
+settings-voice-handoff-local = This computer only
+# $provider is the transcription provider and $model is the chosen model.
+settings-voice-transcription-summary-auto = { $provider } · { $model } · auto-detect language
+# $provider is the transcription provider, $model is the chosen model, and $language is the ISO language code.
+settings-voice-transcription-summary-lang = { $provider } · { $model } · { $language }
+settings-voice-transcription-test-mic = Test mic

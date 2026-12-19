@@ -207,6 +207,9 @@ impl SettingsWindow {
         self.voice.verifier = None;
         self.voice.key.update(cx, |field, cx| field.clear(cx));
         self.voice.transcription.clear(cx);
+        if self.voice.previewing {
+            voice::Session::stop_preview();
+        }
         self.dropdown = None;
         cx.notify();
     }
@@ -238,6 +241,48 @@ impl SettingsWindow {
                     }
                     Err(e) => this.voice.transcription.notice = e.to_string(),
                 }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Previews the saved speaking voice directly from the Voice page without
+    /// opening the provider sheet.
+    pub(super) fn preview_saved_voice(&mut self, cx: &mut Context<Self>) {
+        if self.voice.busy {
+            return;
+        }
+        let Some(account) = self.voice.saved.clone() else {
+            return;
+        };
+        if !account.valid() {
+            self.voice.notice = voice::Error::Invalid.to_string();
+            cx.notify();
+            return;
+        }
+        self.voice.busy = true;
+        self.voice.previewing = true;
+        self.voice.notice.clear();
+        cx.notify();
+        let session = voice::Session::begin(voice::Kind::Preview);
+        let job = cx.background_executor().spawn(async move {
+            let session = session.as_ref().ok_or(voice::Error::Invalid)?;
+            let result = voice::speak(&account, voice::SAMPLE, session);
+            if session.cancelled() {
+                return Err(voice::Error::Stopped);
+            }
+            result
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.voice.busy = false;
+                this.voice.previewing = false;
+                this.voice.notice = match result {
+                    Ok(()) => fl!("settings-voice-previewed"),
+                    Err(error) => error.to_string(),
+                };
                 cx.notify();
             });
         })

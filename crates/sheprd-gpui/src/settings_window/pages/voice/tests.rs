@@ -566,3 +566,58 @@ fn the_page_names_the_saved_provider_and_model(cx: &mut TestAppContext) {
         let _ = view.render_transcription(cx);
     });
 }
+
+#[gpui::test]
+fn voice_page_shows_quick_actions_and_handoff_only_when_configured(cx: &mut TestAppContext) {
+    use crate::settings_window::Section;
+    use gpui::{px, size};
+
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    cx.simulate_resize(size(px(960.), px(900.)));
+    view.update(cx, |view, cx| {
+        view.section = Section::Voice;
+        cx.notify();
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("voice-change").is_some());
+    assert!(cx.debug_bounds("voice-transcription-change").is_some());
+    assert!(cx.debug_bounds("voice-quick-preview").is_none());
+    assert!(cx.debug_bounds("voice-handoff").is_none());
+    assert!(cx.debug_bounds("voice-quick-transcription-test").is_none());
+
+    // Saving an OpenAI speaking voice enables quick preview, phone handoff, and
+    // derived transcription testing.
+    view.update(cx, |view, cx| {
+        view.voice.saved = Some(Account {
+            provider: Provider::OpenAI,
+            voice: "marin".to_owned(),
+            key: secrecy::SecretString::from("sk-test").into(),
+            address: None,
+            model: None,
+        });
+        cx.notify();
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("voice-quick-preview").is_some());
+    assert!(cx.debug_bounds("voice-handoff").is_some());
+    assert!(cx.debug_bounds("voice-quick-transcription-test").is_some());
+    // The sheet's own Preview button stays absent until the sheet is opened.
+    assert!(cx.debug_bounds("voice-preview").is_none());
+
+    // A Custom speaking voice has no derived transcription provider, so quick
+    // mic test stays hidden unless a transcription provider is saved.
+    view.update(cx, |view, cx| {
+        view.voice.saved = Some(Account {
+            provider: Provider::Custom,
+            voice: "alloy".to_owned(),
+            key: secrecy::SecretString::from("").into(),
+            address: Some("http://127.0.0.1:8000/v1".to_owned()),
+            model: Some("tts-1".to_owned()),
+        });
+        cx.notify();
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("voice-quick-preview").is_some());
+    assert!(cx.debug_bounds("voice-handoff").is_some());
+    assert!(cx.debug_bounds("voice-quick-transcription-test").is_none());
+}

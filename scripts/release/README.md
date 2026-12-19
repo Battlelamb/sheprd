@@ -584,7 +584,7 @@ conservative superset of any one release binary, not its exact linked inventory.
 The accepted-license list covers the current graph's reviewed choices; Apache is
 preferred for dual licenses. `CDLA-Permissive-2.0` covers `webpki-roots` trust data
 and requires its agreement text with redistribution. MPL is accepted only for
-`cbindgen 0.28.0` (build tool), `option-ext 0.2.0`, `nucleo-matcher 0.3.1`,
+`cbindgen 0.28.0` / `0.29.4` (build tool), `option-ext 0.2.0`, `nucleo-matcher 0.3.1`,
 `cssparser 0.38.0` and `dtoa-short 0.3.5` (via `ammonia`), the
 `symphonia` MP3 crates, and
 `dwrote 0.11.5` (Windows only). The wrapper rejects version

@@ -126,6 +126,12 @@ class NoticeTests(unittest.TestCase):
         self.package["version"] = "0.3.0"
         with self.assertRaisesRegex(ValueError, "MPL exception needs version review"):
             notices.render(self.evidence, b"lock")
+        for version in ("0.28.0", "0.29.4"):
+            self.package.update(name="cbindgen", version=version)
+            self.assertIn(f"cbindgen/{version}/download", notices.render(self.evidence, b"lock"))
+        self.package.update(name="cbindgen", version="0.29.5")
+        with self.assertRaisesRegex(ValueError, "MPL exception needs version review"):
+            notices.render(self.evidence, b"lock")
 
     def cargo(self, command, **kwargs):
         if command == ["cargo", "about", "--version"]:

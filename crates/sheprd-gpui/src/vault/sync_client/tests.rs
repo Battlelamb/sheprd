@@ -575,3 +575,145 @@ fn compacting_saved_history_preserves_heads_and_continues_version_counters() {
         6
     );
 }
+
+#[test]
+fn compacting_saved_history_preserves_waiting_updates_and_desktop_owner_checks() {
+    use secrecy::zeroize::Zeroizing;
+    use sheprd_credentials::vault::{CredentialOrigin, SyncMode, SyncValue};
+
+    let daemon = Daemon::default();
+    let (phone, rogue, victim) = (
+        Device::new('1', Role::Phone),
+        Device::new('b', Role::Desktop),
+        Device::new('a', Role::Desktop),
+    );
+    let peers = vec![phone.peer(), rogue.peer(), victim.peer()];
+
+    // Construct v1 and v2 for an entry and deliver v2 before v1 so v2 waits
+    // on its missing parent.
+    let v1 = EntryUpdate {
+        entry_id: "out-of-order".to_owned(),
+        version: Version {
+            counter: 1,
+            member: phone.member.id.clone(),
+        },
+        parent: None,
+        body: UpdateBody::Upsert {
+            name: "OUT_OF_ORDER".to_owned(),
+            label: String::new(),
+            note: String::new(),
+            scope: computers(&[&victim]),
+            default_destination: None,
+            origin: CredentialOrigin::default(),
+            sync: SyncMode::default(),
+            value: SyncValue::new(Zeroizing::new("v1".to_owned())),
+        },
+    };
+    let v2 = EntryUpdate {
+        entry_id: "out-of-order".to_owned(),
+        version: Version {
+            counter: 2,
+            member: phone.member.id.clone(),
+        },
+        parent: Some(v1.version.clone()),
+        body: UpdateBody::Upsert {
+            name: "OUT_OF_ORDER".to_owned(),
+            label: String::new(),
+            note: String::new(),
+            scope: computers(&[&victim]),
+            default_destination: None,
+            origin: CredentialOrigin::default(),
+            sync: SyncMode::default(),
+            value: SyncValue::new(Zeroizing::new("v2".to_owned())),
+        },
+    };
+    send(
+        &daemon,
+        &phone,
+        &victim,
+        1,
+        &SyncPayload {
+            entries: vec![v2],
+            ..SyncPayload::default()
+        },
+    );
+
+    // Deliver an out-of-order rogue desktop tombstone for a shared entry whose
+    // phone parent has not arrived yet.
+    let shared_parent = EntryUpdate {
+        entry_id: "shared-after-compact".to_owned(),
+        version: Version {
+            counter: 1,
+            member: phone.member.id.clone(),
+        },
+        parent: None,
+        body: UpdateBody::Upsert {
+            name: "SHARED_AFTER_COMPACT".to_owned(),
+            label: "Shared".to_owned(),
+            note: String::new(),
+            scope: Scope {
+                any_computer: true,
+                ..Scope::default()
+            },
+            default_destination: None,
+            origin: CredentialOrigin::default(),
+            sync: SyncMode::default(),
+            value: SyncValue::new(Zeroizing::new("keep-me".to_owned())),
+        },
+    };
+    let rogue_tombstone = EntryUpdate {
+        entry_id: "shared-after-compact".to_owned(),
+        version: Version {
+            counter: 2,
+            member: rogue.member.id.clone(),
+        },
+        parent: Some(shared_parent.version.clone()),
+        body: UpdateBody::Tombstone { at: 25 },
+    };
+    send(
+        &daemon,
+        &rogue,
+        &victim,
+        1,
+        &SyncPayload {
+            entries: vec![rogue_tombstone],
+            ..SyncPayload::default()
+        },
+    );
+
+    // Victim pulls both out-of-order updates, compacts below current log size,
+    // saves, and reopens.
+    let mut on_victim = victim.client();
+    let report = on_victim.pull(&daemon, &peers, 30).unwrap();
+    assert_eq!((report.opened, report.applied, report.rejected), (2, 2, 0));
+    assert_eq!(on_victim.replica().waiting_updates().len(), 2);
+    on_victim.compact_for_test(0).unwrap();
+    on_victim.save().unwrap();
+
+    // Reopen and verify both waiting updates survived compaction.
+    let mut reopened = victim.client();
+    assert_eq!(reopened.replica().waiting_updates().len(), 2);
+
+    // Deliver both missing parents after reopening the victim client.
+    send(
+        &daemon,
+        &phone,
+        &victim,
+        2,
+        &SyncPayload {
+            entries: vec![v1, shared_parent],
+            ..SyncPayload::default()
+        },
+    );
+
+    reopened.pull(&daemon, &peers, 40).unwrap();
+
+    // The legitimate waiting update v2 attached as soon as v1 arrived after reopen.
+    assert_eq!(victim.value("OUT_OF_ORDER").as_deref(), Some("v2"));
+    // The rogue desktop tombstone kept its desktop role across compaction and
+    // was dropped when the shared parent arrived.
+    assert_eq!(
+        victim.value("SHARED_AFTER_COMPACT").as_deref(),
+        Some("keep-me")
+    );
+}

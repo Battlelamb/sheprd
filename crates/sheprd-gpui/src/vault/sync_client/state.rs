@@ -13,7 +13,8 @@ use secrecy::{ExposeSecret as _, SecretString, zeroize::Zeroizing};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sheprd_credentials::vault::{
-    EntryUpdate, MetadataKey, Replica, Revocation, Role, VaultKey, open_value, seal_value,
+    EntryUpdate, MetadataKey, ProposalReason, Replica, Revocation, Role, VaultKey, open_value,
+    seal_value,
 };
 use sheprd_remote_control::control::vault::sync::SyncEnvelope;
 use std::{collections::BTreeMap, path::Path};
@@ -73,6 +74,14 @@ pub(crate) enum Logged {
     /// A compacted head saved when the log reached [`MAX_LOG`]; restored
     /// directly into the version tree without requiring pruned ancestors.
     Checkpoint { update: Value },
+    /// An update that was waiting on a missing parent when the log compacted,
+    /// kept with its sender and role so desktop scope checks still run once
+    /// the parent arrives.
+    Waiting {
+        from: String,
+        role: RoleTag,
+        update: Value,
+    },
     Revocation {
         from: String,
         role: RoleTag,
@@ -110,6 +119,21 @@ impl Logged {
     /// Saves a compacted tree head, sealing its value under `key`.
     pub(crate) fn checkpoint(update: &EntryUpdate, key: &VaultKey) -> Result<Self> {
         Ok(Self::Checkpoint {
+            update: seal_logged(update, key)?,
+        })
+    }
+
+    /// Saves a waiting out-of-order update across compaction, sealing its value
+    /// under `key`.
+    pub(crate) fn waiting(
+        from: &str,
+        role: Role,
+        update: &EntryUpdate,
+        key: &VaultKey,
+    ) -> Result<Self> {
+        Ok(Self::Waiting {
+            from: from.to_owned(),
+            role: role.into(),
             update: seal_logged(update, key)?,
         })
     }
@@ -198,9 +222,9 @@ impl SyncState {
     }
 
     /// Keeps the log and the outbox within their bounds. When the log passes
-    /// `max_log`, compacts `replica`'s current heads and revocations into
-    /// recoverable checkpoints instead of dropping ancestors out from under
-    /// surviving descendants.
+    /// `max_log`, compacts `replica`'s current heads, waiting updates, staged
+    /// proposals, and revocations into recoverable records instead of dropping
+    /// ancestors or pending out-of-order updates.
     pub(crate) fn compact(
         &mut self,
         replica: &Replica,
@@ -211,6 +235,21 @@ impl SyncState {
             let mut compacted = Vec::new();
             for head in replica.all_heads() {
                 compacted.push(Logged::checkpoint(head, key)?);
+            }
+            for (waiting, role) in replica.waiting_updates() {
+                compacted.push(Logged::waiting(
+                    &waiting.version.member,
+                    role,
+                    waiting,
+                    key,
+                )?);
+            }
+            for proposal in replica.proposals() {
+                let role = match proposal.reason {
+                    ProposalReason::FromDesktop => Role::Desktop,
+                    ProposalReason::NameConflict => Role::Phone,
+                };
+                compacted.push(Logged::update(&proposal.from, role, &proposal.update, key)?);
             }
             for revocation in replica.revocations() {
                 compacted.push(Logged::Revocation {

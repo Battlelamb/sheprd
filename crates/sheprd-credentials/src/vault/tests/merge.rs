@@ -495,3 +495,53 @@ fn out_of_order_desktop_tombstone_still_applies_to_its_own_entry() {
     assert_eq!(winner.version, v(2, "desk"));
     assert!(matches!(winner.body, UpdateBody::Tombstone { .. }));
 }
+
+#[test]
+fn accepted_desktop_proposal_still_enforces_parent_scope_checks() {
+    let phone = member("phone", Role::Phone);
+    let rogue = member("desk-rogue", Role::Desktop);
+    let victim = member("desk-victim", Role::Desktop);
+
+    // Case 1: proposal is accepted BEFORE the referenced parent arrives.
+    let mut on_phone = Replica::new(phone.clone());
+    let rogue_tombstone = EntryUpdate {
+        entry_id: "victim-entry".to_owned(),
+        version: v(2, "desk-rogue"),
+        parent: Some(v(1, "desk-victim")),
+        body: UpdateBody::Tombstone { at: 5 },
+    };
+    assert_eq!(
+        on_phone.apply(&rogue, rogue_tombstone.clone()),
+        Ok(Applied::Staged)
+    );
+    assert_eq!(on_phone.accept_proposal(0), Some(Ok(Applied::Waiting)));
+
+    let mut victim_root = upsert("victim-entry", 1, "desk-victim", None, "victim-secret");
+    if let UpdateBody::Upsert { scope, .. } = &mut victim_root.body {
+        *scope = Scope::only("desk-victim");
+    }
+    assert_eq!(
+        on_phone.apply(&victim, victim_root.clone()),
+        Ok(Applied::Staged)
+    );
+    assert_eq!(on_phone.accept_proposal(0), Some(Ok(Applied::Applied)));
+    let winner = on_phone.tree("victim-entry").unwrap().winner().unwrap();
+    assert_eq!(winner.version, v(1, "desk-victim"));
+    assert!(matches!(winner.body, UpdateBody::Upsert { .. }));
+
+    // Case 2: referenced parent arrives BEFORE the rogue proposal is accepted.
+    let mut on_phone2 = Replica::new(phone);
+    assert_eq!(
+        on_phone2.apply(&rogue, rogue_tombstone),
+        Ok(Applied::Staged)
+    );
+    assert_eq!(on_phone2.apply(&victim, victim_root), Ok(Applied::Staged));
+    // Accept the victim's own root (index 1) first, then try accepting the rogue tombstone (index 0).
+    assert_eq!(on_phone2.accept_proposal(1), Some(Ok(Applied::Applied)));
+    assert_eq!(
+        on_phone2.accept_proposal(0),
+        Some(Err(Rejection::DesktopScope))
+    );
+    let winner2 = on_phone2.tree("victim-entry").unwrap().winner().unwrap();
+    assert_eq!(winner2.version, v(1, "desk-victim"));
+}

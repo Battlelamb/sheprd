@@ -172,6 +172,25 @@ impl VersionTree {
         self.nodes.entry(update.version.clone()).or_insert(update);
     }
 
+    /// Every update currently waiting on a missing parent, along with the
+    /// sender role needed to re-enforce desktop scope checks when the parent
+    /// arrives.
+    #[must_use]
+    pub fn waiting_updates(&self) -> Vec<(&EntryUpdate, Role)> {
+        self.waiting
+            .values()
+            .flatten()
+            .map(|waiting| {
+                let role = if waiting.desktop_owner.is_some() {
+                    Role::Desktop
+                } else {
+                    Role::Phone
+                };
+                (&waiting.update, role)
+            })
+            .collect()
+    }
+
     /// Versions no other version names as parent, highest last.
     #[must_use]
     pub fn heads(&self) -> Vec<&Version> {
@@ -456,10 +475,19 @@ impl Replica {
     pub fn accept_proposal(&mut self, index: usize) -> Option<Result<Applied, Rejection>> {
         (index < self.proposals.len()).then(|| {
             let proposal = self.proposals.remove(index);
+            let desktop_owner =
+                (proposal.reason == ProposalReason::FromDesktop).then_some(proposal.from.as_str());
+            if let Some(owner) = desktop_owner {
+                let from = Member {
+                    id: owner.to_owned(),
+                    role: Role::Desktop,
+                };
+                self.check_desktop(&from, &proposal.update)?;
+            }
             self.trees
                 .entry(proposal.update.entry_id.clone())
                 .or_default()
-                .insert(proposal.update)
+                .insert_with_owner(proposal.update, desktop_owner)
         })
     }
 
@@ -537,6 +565,21 @@ impl Replica {
             .restore_checkpoint(update);
     }
 
+    /// Restores an update that was waiting on a missing parent when history
+    /// was compacted, keeping desktop ownership intact without re-staging
+    /// already-accepted proposals.
+    pub fn restore_waiting(&mut self, from: &Member, update: EntryUpdate) {
+        if update.version.member != from.id || from.role == Role::Headless {
+            return;
+        }
+        let desktop_owner = (from.role == Role::Desktop).then_some(from.id.as_str());
+        let _ = self
+            .trees
+            .entry(update.entry_id.clone())
+            .or_default()
+            .insert_with_owner(update, desktop_owner);
+    }
+
     /// Restores a compacted revocation written by a previous session.
     pub fn restore_revocation(&mut self, revocation: Revocation) {
         if self.me.role == Role::Phone {
@@ -556,6 +599,15 @@ impl Replica {
                     .into_iter()
                     .filter_map(|version| tree.get(version))
             })
+            .collect()
+    }
+
+    /// Every update currently waiting on a missing parent across all trees.
+    #[must_use]
+    pub fn waiting_updates(&self) -> Vec<(&EntryUpdate, Role)> {
+        self.trees
+            .values()
+            .flat_map(VersionTree::waiting_updates)
             .collect()
     }
 

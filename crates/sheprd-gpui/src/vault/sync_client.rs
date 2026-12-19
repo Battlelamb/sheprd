@@ -147,6 +147,14 @@ impl SyncClient {
                     let update = state::open_logged(update, &self.key)?;
                     self.replica.restore_checkpoint(update);
                 }
+                Logged::Waiting { from, role, update } => {
+                    let update = state::open_logged(update, &self.key)?;
+                    let from = Member {
+                        id: from.clone(),
+                        role: (*role).into(),
+                    };
+                    self.replica.restore_waiting(&from, update);
+                }
                 Logged::Revocation { revocation, .. } => {
                     self.replica.restore_revocation(revocation.clone());
                 }

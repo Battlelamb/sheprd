@@ -507,14 +507,13 @@ fn a_pull_whose_writes_fail_is_never_acknowledged() {
     assert_eq!(*transport.acks.lock().unwrap(), 0);
     assert_eq!(daemon.boxes.lock().unwrap()[&a.member.id].len(), 1);
     // Neither memory nor disk moved past the batch.
-    assert!(client.state().applied_seq.get(&phone.member.id).is_none());
+    assert!(!client.state().applied_seq.contains_key(&phone.member.id));
     assert!(client.replica().tree(&entry.id).is_none());
     assert!(
-        a.client()
+        !a.client()
             .state()
             .applied_seq
-            .get(&phone.member.id)
-            .is_none()
+            .contains_key(&phone.member.id)
     );
     assert_eq!(a.value("SHARED_TOKEN"), None);
 

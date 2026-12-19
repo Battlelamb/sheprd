@@ -212,13 +212,13 @@ opened a network socket.
 | `code open FILE[:LINE]` | A read-only code tab at a line |
 | `code edit FILE[:LINE]` | Your terminal editor, in a new pane beside yours |
 | `devices` | The Devices overview |
-| `machine [open [NAME]]` | The virtual machine called NAME (default `default`) in a background tab, started or resumed if it is not running. Closing the tab leaves it running; quitting Sheprd saves or gracefully shuts it down (Apple silicon Macs and Linux KVM hosts) |
+| `machine [open [NAME]]` | The virtual machine called NAME (default `default`) in a background tab, started or resumed if it is not running. Closing the tab leaves it running. On Apple silicon Macs it also keeps running while Sheprd quits, restarts, or updates; on Linux KVM hosts quitting saves or gracefully shuts it down |
 | `machine start NAME` | Start it without a tab, resuming it if it was saved; `machine agent` tells when it is ready |
 | `machine claim NAME [--wait S]` | Atomically reserve for the calling pane/terminal for 15 idle minutes; repeat to renew. Busy exits 6. `--wait` (1–600 seconds) retries with progress on stderr every five seconds, preserving JSON stdout |
 | `machine release NAME` | Release your own reservation when finished; another owner gets exit 6 |
 | `machine list` | Sheprd VM slots in use, total limit, and slots available (2 on macOS; RAM-bounded on Linux KVM), followed by each machine's reservation owner and idle seconds remaining (or unreserved), state, CPUs, memory, display, and disk use. Exits 4 when there are none |
 | `machine set NAME [--cpus N] [--memory GB] [--display fit\|WxH]` | What it boots with next, after it next shuts down |
-| `machine suspend NAME` | Save it and stop it; it resumes where it was when next shown (when supported by the guest/backend) |
+| `machine suspend NAME` | Save it and stop it; it resumes where it was when next shown (when supported by the guest/backend). A Mac resumes one only while its own screen is unlocked; until then the machine stays suspended |
 | `machine delete NAME` | Add a notice to review deletion in Settings and free its disk; the user confirms there |
 | `machine new\|create NAME --from IMAGE` | Make a machine from an image: a sparse/reflink clone with its own identity so several can run at once |
 | `machine new\|create NAME --os linux\|windows\|custom [--iso PATH]` | On Linux KVM: provision a pinned Ubuntu Wayland VM (`--os linux`), a Windows 11 Secure Boot + TPM 2.0 VM (`--os windows --iso PATH`), or a Bring-Your-Own Custom QEMU VM (`--os custom`, writes editable `qemu.json`) |

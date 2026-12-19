@@ -8,7 +8,10 @@ background checks highlight **Update available** in the status bar and wait
 for approval in the App Updates window. Enabling **Settings > General >
 Automatically install updates** lets Sheprd download, install, and restart
 automatically with the same signature and digest checks. Updating the GUI
-must not stop or upgrade the daemon or its terminals.
+must not stop or upgrade the daemon or its terminals. Virtual machines on a Mac
+also keep running: `sheprd-vm`, a launch agent, owns them. An updated
+`sheprd-vm` takes over once its last machine has stopped, or, when the new app
+cannot talk to the old one, after it has saved or shut down its machines.
 
 The protected release pipeline builds macOS on Apple Silicon and Intel, combining
 both executables into a universal app, and Linux on native Ubuntu 24.04 x86_64 and

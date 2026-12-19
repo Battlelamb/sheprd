@@ -1,0 +1,32 @@
+# The service that owns the virtual machines of a Mac, so they keep running
+# while Sheprd quits, restarts, or updates, and the client Sheprd reaches it
+# with.
+[package]
+edition.workspace      = true
+license.workspace      = true
+name                   = "sheprd-vm"
+publish.workspace      = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace      = true
+serde_json.workspace = true
+thiserror.workspace  = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace                = true
+dispatch2.workspace             = true
+objc2.workspace                 = true
+objc2-app-kit                   = { features = ["NSCursor", "objc2-core-graphics"], workspace = true }
+objc2-core-foundation           = { features = ["CFData"], workspace = true }
+objc2-core-graphics             = { features = ["CGSession"], workspace = true }
+objc2-foundation                = { features = ["NSDictionary", "NSKeyValueObserving", "NSObject", "NSRunLoop", "NSString", "NSValue"], workspace = true }
+objc2-virtualization            = { features = ["VZGraphicsDevice", "VZGraphicsDisplay"], workspace = true }
+rustix.workspace                = true
+sha2.workspace                  = true
+tracing.workspace               = true
+tracing-subscriber              = { features = ["fmt"], workspace = true }

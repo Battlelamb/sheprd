@@ -28,14 +28,13 @@
 //! equivalents.
 #![allow(unsafe_code)]
 
-use crate::{controls::Command, keymap::Keymap};
+use crate::{controls::Command, keymap::Keymap, machine::MachineView};
 use block2::RcBlock;
 use gpui::{KeybindingKeystroke, Keystroke, Modifiers};
 use objc2::{
     ClassType, MainThreadMarker, rc::Retained, runtime::AnyObject, runtime::NSObjectProtocol, sel,
 };
 use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType};
-use objc2_virtualization::VZVirtualMachineView;
 use objc2_web_kit::WKWebView;
 use std::{
     cell::{OnceCell, RefCell},
@@ -232,12 +231,12 @@ fn deliver(event: &NSEvent) -> bool {
         .and_then(|window| window.firstResponder())
         .filter(|responder| {
             responder.isKindOfClass(WKWebView::class())
-                || responder.isKindOfClass(VZVirtualMachineView::class())
+                || responder.isKindOfClass(MachineView::class())
         })
     else {
         return false;
     };
-    let machine = page.isKindOfClass(VZVirtualMachineView::class());
+    let machine = page.isKindOfClass(MachineView::class());
     match event.r#type() {
         NSEventType::KeyDown => {
             let flags = event.modifierFlags();

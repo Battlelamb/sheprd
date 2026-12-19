@@ -1,8 +1,9 @@
-//! Saving or gracefully shutting down machines as the app quits.
+//! What the app's quit does about its machines.
 //!
-//! On macOS, GPUI gives its quit handlers 200 ms, so this adds
-//! `applicationShouldTerminate:` to AppKit's delegate to hold quit until
-//! machines finish saving or shutting down.
+//! On macOS, nothing: the machine service runs them, and they go on. A quit
+//! only waits for unsaved drafts. GPUI gives its quit handlers 200 ms, so
+//! this adds `applicationShouldTerminate:` to AppKit's delegate to hold a
+//! quit that comes from the Dock or the system.
 //!
 //! On Linux, [`request_quit`] intercepts normal app quit before `cx.quit()` so
 //! running KVM guests receive a full graceful ACPI shutdown window
@@ -12,11 +13,12 @@
 //! app exits.
 #![cfg_attr(target_os = "macos", allow(unsafe_code))]
 
-use super::{
-    metadata::MachineCapabilities,
-    vm::{self, Status},
-};
-use gpui::{App, AsyncApp};
+use super::vm;
+#[cfg(any(target_os = "linux", test))]
+use super::{metadata::MachineCapabilities, vm::Status};
+use gpui::App;
+#[cfg(target_os = "linux")]
+use gpui::AsyncApp;
 #[cfg(target_os = "macos")]
 use objc2::{
     MainThreadMarker, ffi,
@@ -25,20 +27,22 @@ use objc2::{
 };
 #[cfg(target_os = "macos")]
 use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
-#[cfg(target_os = "macos")]
-use objc2_foundation::NSAppleEventManager;
+use std::{cell::Cell, time::Duration};
+#[cfg(target_os = "linux")]
 use std::{
-    cell::Cell,
     collections::{HashMap, HashSet},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
-/// How often the quit looks at the saves/shutdowns, and how long it waits for
-/// them. A save stuck past this loses that machine's state, not the user's quit.
+/// How often a machine on its way down is looked at.
 pub(super) const POLL: Duration = Duration::from_millis(100);
+/// How long a quit waits for saves and shutdowns. A save stuck past this loses
+/// that machine's state, not the user's quit.
+#[cfg(target_os = "linux")]
 const LIMIT: Duration = Duration::from_secs(120);
 /// Maximum time a guest without save/restore gets to complete graceful ACPI
 /// shutdown before it is force-stopped so app quit never hangs indefinitely.
+#[cfg(any(target_os = "linux", test))]
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(15);
 /// Bounded fallback wait in GPUI's ~200 ms `on_app_quit` hook if `cx.quit()`
 /// was called directly without going through [`request_quit`].
@@ -51,10 +55,12 @@ thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
     /// Set while saves/shutdowns hold the quit back, so a second quit does not
     /// start a second wait.
+    #[cfg(target_os = "linux")]
     static WAITING: Cell<bool> = const { Cell::new(false) };
     /// Set once the quit wait is over, so the quit goes through whatever became
     /// of them: a machine whose save or shutdown failed must not hold the app
     /// forever.
+    #[cfg(target_os = "linux")]
     static LEAVING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -62,6 +68,7 @@ thread_local! {
 /// final quit, allow machines to start and be saved on a later attempt.
 fn hold_for_editors(cx: &mut App) -> bool {
     let hold = crate::window::hold_editor_quit(cx);
+    #[cfg(target_os = "linux")]
     if hold && LEAVING.replace(false) {
         vm::reopen();
     }
@@ -122,7 +129,7 @@ fn install_linux(cx: &mut App) {
             }
             vm::close();
             for name in &running {
-                let _ = vm::shut_down(name);
+                let _ = vm::shut_down(name, cx);
             }
             let start = Instant::now();
             while start.elapsed() < LINUX_FALLBACK_GRACE && !vm::running().is_empty() {
@@ -170,46 +177,18 @@ extern "C-unwind" fn should_terminate(
     _: Sel,
     _: &AnyObject,
 ) -> NSApplicationTerminateReply {
-    let running = vm::running();
-    let Some(app) = vm::app() else {
-        return NSApplicationTerminateReply::TerminateNow;
-    };
     // Dock and system termination requests bypass the app's Quit action.
-    if app.update(hold_for_editors) {
-        return NSApplicationTerminateReply::TerminateCancel;
-    }
-    if running.is_empty() || LEAVING.get() {
-        return NSApplicationTerminateReply::TerminateNow;
-    }
-    let event = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent();
-    let way = if event.is_some() {
-        Way::Reply
+    if vm::app().is_some_and(|app| app.update(hold_for_editors)) {
+        NSApplicationTerminateReply::TerminateCancel
     } else {
-        Way::Again
-    };
-    if !WAITING.replace(true) {
-        vm::close();
-        wait_macos(app, running, way);
+        NSApplicationTerminateReply::TerminateNow
     }
-    match way {
-        Way::Reply => NSApplicationTerminateReply::TerminateLater,
-        Way::Again => NSApplicationTerminateReply::TerminateCancel,
-    }
-}
-
-/// How a quit held back for saves or shutdowns goes on on macOS.
-#[cfg(target_os = "macos")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Way {
-    /// AppKit is waiting for the answer.
-    Reply,
-    /// The quit was cancelled, so the app quits again.
-    Again,
 }
 
 /// What the quit does about a machine it holds for, given its capabilities,
 /// whether it was already asked to save/stop, and how long a graceful shutdown
 /// has been running.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Done,
@@ -219,6 +198,7 @@ enum Step {
     Wait,
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn step(
     status: &Status,
     capabilities: MachineCapabilities,
@@ -254,6 +234,7 @@ fn step(
     }
 }
 
+#[cfg(target_os = "linux")]
 async fn drain_running(waiter: AsyncApp, names: Vec<super::Name>) {
     let start = Instant::now();
     let mut asked = HashSet::new();
@@ -283,7 +264,7 @@ async fn drain_running(waiter: AsyncApp, names: Vec<super::Name>) {
                 }
                 Step::ShutDown => {
                     shutting_down.insert(name.clone(), Instant::now());
-                    if let Err(error) = vm::shut_down(name) {
+                    if let Err(error) = waiter.update(|cx| vm::shut_down(name, cx)) {
                         tracing::warn!(%name, %error, "Graceful shutdown failed on quit; force stopping");
                         forced.insert(name.clone());
                         waiter.update(|cx| vm::force_stop_running(name, cx));
@@ -303,31 +284,6 @@ async fn drain_running(waiter: AsyncApp, names: Vec<super::Name>) {
         }
         waiter.background_executor().timer(POLL).await;
     }
-}
-
-/// Saves or gracefully shuts down each machine of `names`, which [`vm::close`]
-/// keeps from growing, and lets the app go once none is left. One whose save
-/// or shutdown failed or outlasted its budget never holds the user's quit.
-#[cfg(target_os = "macos")]
-fn wait_macos(app: AsyncApp, names: Vec<super::Name>, way: Way) {
-    let waiter = app.clone();
-    app.spawn(async move |_: &mut AsyncApp| {
-        drain_running(waiter.clone(), names).await;
-        WAITING.set(false);
-        LEAVING.set(true);
-        match way {
-            Way::Again => {
-                waiter.update(|cx| cx.quit());
-            }
-            Way::Reply => {
-                if let Some(mtm) = MainThreadMarker::new() {
-                    let hold = waiter.update(hold_for_editors);
-                    NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(!hold);
-                }
-            }
-        }
-    })
-    .detach();
 }
 
 #[cfg(test)]

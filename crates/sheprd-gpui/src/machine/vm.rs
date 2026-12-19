@@ -1,27 +1,33 @@
 //! Live virtual machine lifecycle state on the main thread.
 //!
-//! A machine belongs to the app, not to a window or a tab: its tab can close
-//! or move to another window while it runs. All Apple Virtualization.framework
-//! types and unsafe calls stay behind [`super::backend::apple`]; this module
-//! owns lifecycle transitions, view attachment policy, capacity admission, and
-//! capability checks.
+//! A machine belongs to no window or tab: its tab can close or move to
+//! another window while it runs. On macOS it does not belong to the app
+//! either: the machine service runs it ([`super::backend::apple`]), and this
+//! module follows what the service says of it. On Linux the app runs it. This
+//! module owns view attachment policy, capacity admission, and capability
+//! checks, and on Linux the lifecycle transitions.
 
 #[cfg(target_os = "macos")]
 use super::backend::apple::{self, AppleVm as HostVm, View};
 #[cfg(target_os = "linux")]
-use super::backend::kvm::{KvmVm as HostVm, RfbSession};
+use super::backend::{
+    StopReason,
+    kvm::{KvmVm as HostVm, RfbSession},
+};
 use super::{
-    Display, Error, Name, Result, agent, backend::StopReason, configuration::Bundle,
-    metadata::MachineCapabilities, quit, store,
+    Display, Error, Name, Result, agent, configuration::Bundle, metadata::MachineCapabilities,
+    quit, store,
 };
 use gpui::{App, AsyncApp, Task};
+#[cfg(target_os = "macos")]
+use sheprd_vm::protocol;
+#[cfg(target_os = "macos")]
+use std::os::fd::OwnedFd;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     rc::Rc,
 };
-#[cfg(target_os = "macos")]
-use std::{os::fd::OwnedFd, path::PathBuf};
 
 /// A machine that exists, its backend handle, and its active capabilities.
 #[derive(Clone)]
@@ -95,12 +101,17 @@ impl Default for Entry {
 
 thread_local! {
     static MACHINES: RefCell<HashMap<Name, Entry>> = RefCell::default();
+    /// Set once the app asked the service which machines it has.
+    #[cfg(target_os = "macos")]
+    static ADOPTING: Cell<bool> = const { Cell::new(false) };
     /// For the backend's callbacks, which arrive with no `App` at hand.
     static APP: OnceCell<AsyncApp> = const { OnceCell::new() };
     /// Set as the app quits, so no machine starts that the quit does not know.
+    #[cfg(target_os = "linux")]
     static CLOSED: Cell<bool> = const { Cell::new(false) };
 }
 
+#[cfg(target_os = "linux")]
 /// Called by the host backend when a live VM stops on its own or fails.
 pub(super) fn on_backend_stopped(name: Name, reason: StopReason) {
     let phase = match reason {
@@ -113,17 +124,23 @@ pub(super) fn on_backend_stopped(name: Name, reason: StopReason) {
 }
 
 /// Starts no machine from now on: the app is quitting.
+#[cfg(target_os = "linux")]
 pub(super) fn close() {
     CLOSED.set(true);
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn reopen() {
     CLOSED.set(false);
 }
 
 /// Whether machine `name` may start.
 fn startable(name: &Name) -> bool {
-    !CLOSED.get() && !with(name, |machine| machine.held)
+    #[cfg(target_os = "linux")]
+    if CLOSED.get() {
+        return false;
+    }
+    !with(name, |machine| machine.held)
 }
 
 pub(super) fn app() -> Option<AsyncApp> {
@@ -148,6 +165,7 @@ pub(crate) fn status(name: &Name) -> Status {
 }
 
 /// Capabilities reported by a currently live machine, or `None` when stopped.
+#[cfg(target_os = "linux")]
 pub(super) fn live_capabilities(name: &Name) -> Option<MachineCapabilities> {
     MACHINES.with(|machines| {
         machines
@@ -180,7 +198,7 @@ pub(super) fn connect_agent(name: &Name, port: u32, cx: &mut App) -> Task<agent:
         },
     );
     match vm {
-        Some(vm) => vm.connect_vsock(name, port, cx),
+        Some(vm) => vm.connect_vsock(port, cx),
         None => Task::ready(Err(agent::Error::NotRunning(name.clone()))),
     }
 }
@@ -204,7 +222,7 @@ pub(super) fn exchange_agent(
     match vm {
         #[cfg(target_os = "macos")]
         Some(vm) => {
-            let task = vm.connect_vsock(name, port, cx);
+            let task = vm.connect_vsock(port, cx);
             let background = cx.background_executor().clone();
             cx.spawn(async move |_: &mut AsyncApp| {
                 let fd = task.await?;
@@ -323,10 +341,10 @@ fn check_capacity_for(
 /// A new view on machine `name`, started if it is not running.
 #[cfg(target_os = "macos")]
 pub(crate) fn view(name: &Name, cx: &mut App) -> Result<View> {
-    let view = apple::create_view()?;
+    let view = apple::MachineView::new(name.clone())?;
     with(name, |machine| {
         if let Some(live) = machine.phase.live() {
-            apple::attach_view(&view, &live.vm, live.auto_resize());
+            view.attach(live.auto_resize());
         }
         machine.views.push(view.clone());
     });
@@ -334,15 +352,132 @@ pub(crate) fn view(name: &Name, cx: &mut App) -> Result<View> {
     Ok(view)
 }
 
-/// Forgets `view`, whose tab closed. The machine goes on running.
+/// Forgets `view`, whose tab closed. The machine goes on running, and draws
+/// no frames once no view shows it.
 #[cfg(target_os = "macos")]
 pub(crate) fn release(view: &View) {
     MACHINES.with(|machines| {
-        for machine in machines.borrow_mut().values_mut() {
+        for (name, machine) in machines.borrow_mut().iter_mut() {
+            let before = machine.views.len();
             machine.views.retain(|held| !std::ptr::eq(&**held, &**view));
+            if machine.views.len() < before
+                && machine.views.is_empty()
+                && machine.phase.live().is_some()
+            {
+                apple::send(&protocol::Request::Unwatch {
+                    name: name.as_str().to_owned(),
+                });
+            }
         }
     });
-    apple::detach_view(view);
+    view.detach();
+}
+
+/// The views on the machine the service calls `name`. Taken out first: a view
+/// that draws or takes the pointer may call back in here.
+#[cfg(target_os = "macos")]
+fn views(name: &str) -> Vec<View> {
+    let Ok(name) = Name::try_from(name.to_owned()) else {
+        return Vec::new();
+    };
+    MACHINES.with(|machines| {
+        machines
+            .borrow()
+            .get(&name)
+            .filter(|machine| machine.phase.live().is_some())
+            .map(|machine| machine.views.clone())
+            .unwrap_or_default()
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn show_frame(name: &str, surface: &objc2::runtime::AnyObject) {
+    for view in views(name) {
+        view.show(surface);
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn show_cursor(event: &protocol::Event, picture: Option<&[u8]>) {
+    if let protocol::Event::Cursor { name, .. } = event {
+        for view in views(name) {
+            view.take_cursor(event, picture);
+        }
+    }
+}
+
+/// Follows what the service says of a machine, which may be one that ran
+/// since before the app started.
+#[cfg(target_os = "macos")]
+pub(super) fn heard(machine: &protocol::Machine, cx: &mut App) {
+    use super::metadata::GuestOs;
+    use protocol::{Guest, State};
+    let Ok(name) = Name::try_from(machine.name.clone()) else {
+        return;
+    };
+    let known = with(&name, |entry| entry.phase.live().cloned());
+    let phase = match &machine.state {
+        State::Stopped if known.is_some() => Phase::Stopped,
+        State::Failed { message } if known.is_some() => {
+            return fail(&name, &Error::Framework(message.clone()), cx);
+        }
+        State::Stopped | State::Failed { .. } => return,
+        State::Starting | State::Running | State::Saving => {
+            let adopted = known.is_none();
+            let live = known.unwrap_or_else(|| {
+                let (os, capabilities) = match machine.guest {
+                    Guest::Macos => (GuestOs::Macos, MachineCapabilities::macos()),
+                    Guest::Linux => (GuestOs::Linux, MachineCapabilities::linux_apple()),
+                };
+                Live {
+                    vm: HostVm::new(name.clone()),
+                    os,
+                    capabilities,
+                    memory_gib: 0,
+                    fit: machine.fit,
+                }
+            });
+            if adopted {
+                tracing::info!(%name, "Machine was already running");
+                adopt(&name, &live, cx);
+            }
+            match machine.state {
+                State::Running => Phase::Running(live),
+                State::Saving => Phase::Saving(live),
+                _ => Phase::Starting(Some(live)),
+            }
+        }
+    };
+    set_phase(&name, phase, cx);
+}
+
+/// Takes up a machine that ran before the app knew of it.
+#[cfg(target_os = "macos")]
+fn adopt(name: &Name, live: &Live, cx: &mut App) {
+    agent::reset_frame_capability(name);
+    super::stream::reset_capability(name.as_str(), cx);
+    for view in with(name, |machine| machine.views.clone()) {
+        view.attach(live.auto_resize());
+    }
+    if live.os == super::metadata::GuestOs::Linux {
+        super::readiness::begin(name, cx);
+    }
+}
+
+/// The service ended, and with it every machine it had.
+#[cfg(target_os = "macos")]
+pub(super) fn service_lost(cx: &mut App) {
+    let live: Vec<Name> = MACHINES.with(|machines| {
+        machines
+            .borrow()
+            .iter()
+            .filter(|(_, machine)| machine.phase.live().is_some())
+            .map(|(name, _)| name.clone())
+            .collect()
+    });
+    for name in live {
+        fail(&name, &Error::Service(sheprd_vm::Error::Lost), cx);
+    }
 }
 
 /// Records what machine `name` does now, and redraws what shows it. A machine
@@ -352,7 +487,7 @@ fn set_phase(name: &Name, phase: Phase, cx: &mut App) {
         #[cfg(target_os = "macos")]
         if machine.phase.live().is_some() && phase.live().is_none() {
             for view in &machine.views {
-                apple::detach_view(view);
+                view.detach();
             }
         }
         machine.phase = phase;
@@ -371,6 +506,16 @@ pub(crate) fn install_quit(cx: &mut App) {
         app.get_or_init(|| cx.to_async());
     });
     quit::install(cx);
+    // A machine may run since before the app started.
+    #[cfg(target_os = "macos")]
+    if !ADOPTING.replace(true) {
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            if let Err(error) = apple::adopt(false, cx).await {
+                tracing::warn!(%error, "Cannot ask the machine service for its machines");
+            }
+        })
+        .detach();
+    }
 }
 
 /// Starts machine `name` unless it is already on its way, resuming it if it
@@ -388,12 +533,26 @@ pub(crate) fn start(name: &Name, cx: &mut App) {
     install_quit(cx);
     set_phase(name, Phase::Starting(None), cx);
     let name = name.clone();
-    let read = cx.background_executor().spawn({
-        let name = name.clone();
-        async move { Bundle::read(&name) }
-    });
     cx.spawn(async move |cx: &mut AsyncApp| {
-        let bundle = read.await;
+        // Reading a machine's files prepares them for a boot, so one that
+        // runs already must be known by then.
+        #[cfg(target_os = "macos")]
+        {
+            let adopted = apple::adopt(true, cx).await;
+            let live = with(&name, |machine| machine.phase.live().is_some());
+            match adopted {
+                _ if live => return,
+                Ok(()) => {}
+                Err(error) => return cx.update(|cx| fail(&name, &error, cx)),
+            }
+        }
+        let bundle = cx
+            .background_executor()
+            .spawn({
+                let name = name.clone();
+                async move { Bundle::read(&name) }
+            })
+            .await;
         cx.update(|cx| {
             // A quit or a delete came while the files were read. Nothing runs
             // yet, so the start just ends here.
@@ -443,7 +602,10 @@ fn build(name: &Name, bundle: &Bundle, cx: &mut App) -> Result<()> {
         allocated_memory_gib(name),
         bundle.settings.memory_gib,
     )?;
+    #[cfg(target_os = "linux")]
     let vm = HostVm::create(name.clone(), bundle)?;
+    #[cfg(target_os = "macos")]
+    let (vm, spec) = (HostVm::new(name.clone()), apple::spec(name, bundle)?);
     let live = Live {
         vm,
         os: bundle.guest.os,
@@ -451,92 +613,41 @@ fn build(name: &Name, bundle: &Bundle, cx: &mut App) -> Result<()> {
         memory_gib: bundle.settings.memory_gib,
         fit: bundle.settings.display == Display::Fit,
     };
-    #[cfg(target_os = "macos")]
-    with(name, |machine| {
-        for view in &machine.views {
-            apple::attach_view(view, &live.vm, live.auto_resize());
-        }
-    });
     set_phase(name, Phase::Starting(Some(live.clone())), cx);
     #[cfg(target_os = "macos")]
-    match &bundle.saved {
-        Some(state) if live.capabilities.save_restore => restore(name, live, state.clone(), cx),
-        _ => boot(name, live, cx),
+    {
+        // What became of it otherwise arrives through `heard`.
+        let failed = name.clone();
+        live.vm.start(spec, cx.to_async(), move |error, cx| {
+            if let Some(message) = error
+                && with(&failed, |machine| machine.phase.live().is_some())
+            {
+                fail(&failed, &Error::Framework(message), cx);
+            }
+        });
+        // After the start: the service has the machine by then.
+        for view in with(name, |machine| machine.views.clone()) {
+            view.attach(live.auto_resize());
+        }
     }
     #[cfg(target_os = "linux")]
     boot(name, live, cx);
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn boot(name: &Name, live: Live, cx: &mut App) {
     let vm = live.vm.clone();
     vm.start(cx.to_async(), started(name.clone(), live));
 }
 
-/// What ends a start or a resume.
+/// What ends a start.
+#[cfg(target_os = "linux")]
 fn started(name: Name, live: Live) -> impl FnOnce(Option<String>, &mut App) + 'static {
     move |error, cx| match error {
         None => set_phase(&name, Phase::Running(live), cx),
         Some(message) => fail(&name, &Error::Framework(message), cx),
     }
-}
-
-/// Removes machine `name`'s saved state off the main thread, then calls `then`.
-#[cfg(target_os = "macos")]
-fn discard(name: Name, cx: &mut App, then: impl FnOnce(Name, Result<()>, &mut App) + 'static) {
-    let removal = cx.background_executor().spawn({
-        let name = name.clone();
-        async move { store::discard_state(&name) }
-    });
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        let removed = removal.await;
-        cx.update(|cx| then(name, removed, cx));
-    })
-    .detach();
-}
-
-/// Gives up on a machine whose saved state cannot be removed. Its guest must
-/// not run while that state remains: the next launch would resume it over a
-/// disk that moved on. Stopped here the two still match.
-#[cfg(target_os = "macos")]
-fn abandon(name: Name, live: &Live, error: Error, cx: &mut App) {
-    halt(live, cx, move |refusal, cx| {
-        if let Some(message) = refusal {
-            tracing::warn!(%name, %message, "Cannot stop a machine");
-        }
-        fail(&name, &error, cx);
-    });
-}
-
-/// Resumes from `state`. The state goes before the guest runs: resumed twice,
-/// it would no longer match the disk. One that cannot be read boots afresh,
-/// as after a power cut.
-#[cfg(target_os = "macos")]
-fn restore(name: &Name, live: Live, state: PathBuf, cx: &mut App) {
-    let vm = live.vm.clone();
-    let name = name.clone();
-    vm.restore(&state, cx.to_async(), move |error, cx| {
-        // A quit or a delete came during the restore. The guest has not run,
-        // so the state still matches the disk: it stays for the next launch.
-        if !startable(&name) {
-            return force_stop(&name, &live, cx);
-        }
-        discard(name, cx, move |name, removed, cx| {
-            if let Err(removal) = removed {
-                return abandon(name, &live, removal, cx);
-            }
-            match error {
-                None => {
-                    let vm = live.vm.clone();
-                    vm.resume(cx.to_async(), started(name, live));
-                }
-                Some(message) => {
-                    tracing::warn!(%name, %message, "Cannot resume a machine; booting it");
-                    boot(&name, live, cx);
-                }
-            }
-        });
-    });
 }
 
 /// Saves machine `name` and stops it, so it next resumes where it was. One
@@ -558,13 +669,12 @@ pub(crate) fn suspend(name: &Name, cx: &mut App) -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     {
-        let state = store::state_file(name)?;
-        set_phase(name, Phase::Saving(live.clone()), cx);
+        // What becomes of it arrives through `heard`.
         let name = name.clone();
-        let vm = live.vm.clone();
-        vm.pause(cx.to_async(), move |error, cx| match error {
-            Some(message) => refused(&name, &live, &message, cx),
-            None => save(name, live, &state, cx),
+        live.vm.suspend(cx.to_async(), move |error, _| {
+            if let Some(message) = error {
+                tracing::warn!(%name, %message, "Cannot save a machine");
+            }
         });
         Ok(())
     }
@@ -578,39 +688,13 @@ pub(crate) fn suspend(name: &Name, cx: &mut App) -> Result<()> {
     }
 }
 
-/// Writes the paused machine to `state`, then stops it.
-#[cfg(target_os = "macos")]
-fn save(name: Name, live: Live, state: &std::path::Path, cx: &mut App) {
-    let vm = live.vm.clone();
-    vm.save_state(state, cx.to_async(), move |error, cx| {
-        let Some(message) = error else {
-            return force_stop(&name, &live, cx);
-        };
-        // Half a state must not be resumed.
-        discard(name, cx, move |name, removed, cx| {
-            if let Err(removal) = removed {
-                return abandon(name, &live, removal, cx);
-            }
-            let vm = live.vm.clone();
-            vm.resume(cx.to_async(), move |_, cx| {
-                refused(&name, &live, &message, cx);
-            });
-        });
-    });
-}
-
-#[cfg(target_os = "macos")]
-fn refused(name: &Name, live: &Live, message: &str, cx: &mut App) {
-    tracing::warn!(%name, %message, "Cannot save a machine");
-    set_phase(name, Phase::Running(live.clone()), cx);
-}
-
 /// Stops the machine at once, as a power cut would. `then` hears any refusal.
 fn halt(live: &Live, cx: &mut App, then: impl FnOnce(Option<String>, &mut App) + 'static) {
     live.vm.stop(cx.to_async(), then);
 }
 
-/// Stops a machine whose state is saved, or whose graceful shutdown timed out.
+/// Stops a machine whose graceful shutdown timed out.
+#[cfg(target_os = "linux")]
 fn force_stop(name: &Name, live: &Live, cx: &mut App) {
     let name = name.clone();
     halt(live, cx, move |error, cx| {
@@ -623,6 +707,7 @@ fn force_stop(name: &Name, live: &Live, cx: &mut App) {
 
 /// Force-stops a running machine on app quit when save/restore is unavailable
 /// and graceful shutdown did not complete in time.
+#[cfg(target_os = "linux")]
 pub(super) fn force_stop_running(name: &Name, cx: &mut App) {
     let live = with(name, |machine| match &machine.phase {
         Phase::Running(live) => Some(live.clone()),
@@ -658,12 +743,21 @@ pub(super) fn force_stop_all_sync() {
 
 /// Asks the guest to shut down, as its power button would. It may ask its
 /// user first; the machine stops when it has, which the backend delegate hears.
-pub(crate) fn shut_down(name: &Name) -> Result<()> {
+pub(crate) fn shut_down(name: &Name, cx: &mut App) -> Result<()> {
     let live = with(name, |machine| machine.phase.live().cloned());
     let Some(live) = live else {
         return Ok(());
     };
-    live.vm.request_stop()
+    #[cfg(target_os = "macos")]
+    {
+        live.vm.request_stop(cx.to_async());
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = cx;
+        live.vm.request_stop()
+    }
 }
 
 /// Stops machine `name` if it runs, then deletes everything it holds. Nothing
@@ -725,10 +819,14 @@ pub(crate) fn save_image(
     let name = name.clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
         let source = name.clone();
-        let saved = cx
-            .background_executor()
-            .spawn(async move { super::image::save(&source, &image) })
-            .await;
+        let saved = match still_stopped(&name, cx).await {
+            Ok(()) => {
+                cx.background_executor()
+                    .spawn(async move { super::image::save(&source, &image) })
+                    .await
+            }
+            Err(error) => Err(error),
+        };
         cx.update(|cx| {
             with(&name, |machine| machine.held = false);
             done(saved, cx);
@@ -737,10 +835,25 @@ pub(crate) fn save_image(
     .detach();
 }
 
+/// Fails if machine `name` turns out to run, since before the app knew.
+async fn still_stopped(name: &Name, cx: &mut AsyncApp) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    apple::adopt(false, cx).await?;
+    #[cfg(target_os = "linux")]
+    let _ = cx;
+    if status(name) == Status::Stopped {
+        Ok(())
+    } else {
+        Err(Error::Busy(name.clone()))
+    }
+}
+
 /// Sees machine `name` stopped, as its disk stays open until then. A start or
 /// a save in progress is waited out: the framework refuses to stop a machine
 /// midway through one, and their completions would write over the phase.
 async fn stop_for_delete(name: &Name, cx: &mut AsyncApp) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    apple::adopt(false, cx).await?;
     let refusal = Rc::new(Cell::new(None));
     loop {
         if let Some(message) = refusal.take() {

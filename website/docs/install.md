@@ -119,7 +119,7 @@ nix run github:sheprd-labs/sheprd
 # then environment.systemPackages = [ inputs.sheprd.packages.${system}.default ];
 ```
 
-A Nix install never updates itself. Update it through Nix.
+The flake includes the pinned `herdr-core` executable for local terminals. A Nix install never updates itself. Update it through Nix.
 
 ## From source
 

@@ -75,7 +75,8 @@ class CiChanges(GitFixture):
                      "scripts/release/tests/test_release.py", "scripts/check-sorted.py",
                      "scripts/screencast/screencast.py", ".github/workflows/android.yml",
                      ".github/workflows/release.yml", ".github/actions/sign-artifacts/action.yml",
-                     ".claude/skills/gpui-mockup/scripts/wait.py"):
+                     ".claude/skills/gpui-mockup/scripts/wait.py",
+                     "design/components/kit.luau", "design/components/fixtures/kit.json"):
             self.base = self.git("rev-parse", "HEAD").strip()
             self.commit_path(path)
             outputs = self.outputs()

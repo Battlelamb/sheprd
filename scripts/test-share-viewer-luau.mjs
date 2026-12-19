@@ -119,7 +119,20 @@ class Element {
     return this.children.some((child) => child.nodeType === 1 && child.contains(other));
   }
 
-  closest() {
+  closest(selector) {
+    let cur = this;
+    const parts = String(selector || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    while (cur && cur.nodeType === 1) {
+      for (const part of parts) {
+        const roleMatch = part.match(/^\[role=['"]([^'"]+)['"]\]$/);
+        if (roleMatch && cur.getAttribute("role") === roleMatch[1]) return cur;
+        if (cur.tagName.toLowerCase() === part.toLowerCase()) return cur;
+      }
+      cur = cur.parentNode;
+    }
     return null;
   }
 }
@@ -133,7 +146,25 @@ function walk(node, predicate, out = []) {
 
 function createDomHarness(wasm) {
   const copied = [];
-  const win = {};
+  const winListeners = new Map();
+  const win = {
+    addEventListener(event, handler) {
+      const list = winListeners.get(event) || [];
+      list.push(handler);
+      winListeners.set(event, list);
+    },
+    removeEventListener(event, handler) {
+      const list = winListeners.get(event) || [];
+      winListeners.set(
+        event,
+        list.filter((fn) => fn !== handler),
+      );
+    },
+    dispatchWindowEvent(event) {
+      const list = Array.from(winListeners.get(event) || []);
+      for (const handler of list) handler({});
+    },
+  };
   const context = vm.createContext({
     window: win,
     document: {
@@ -187,6 +218,7 @@ function createDomHarness(wasm) {
 
   return {
     copied,
+    window: win,
     SheprdLuauUI: win.SheprdLuauUI,
     createHost: () => win.SheprdLuauUI.createHost(createMockWorker),
     Element,
@@ -296,19 +328,23 @@ test("sandbox stops infinite loops, blocks unsafe globals, evicts oldest slots, 
     rt.clear();
   }
 
-  // 4. Timers fire within budget, and `sheprd.send` from a timer is dropped.
+  // 4. Timers allow waits longer than 5s, drop `sheprd.send` from timers, and
+  //    cap cumulative callback execution time at 5s between user clicks.
   {
     const events = [];
     let pendingTimer = null;
+    let pendingDelay = null;
     let clock = 1000;
     const rt = createRuntime(wasm, (e) => events.push(e), {
       now: () => clock,
-      setTimeout: (fn) => {
+      setTimeout: (fn, delay) => {
         pendingTimer = fn;
+        pendingDelay = delay;
         return 7;
       },
       clearTimeout: () => {
         pendingTimer = null;
+        pendingDelay = null;
       },
     });
     rt.load(
@@ -318,24 +354,167 @@ test("sandbox stops infinite loops, blocks unsafe globals, evicts oldest slots, 
        return sheprd.mod {
          init = function() return { count = 0 } end,
          update = function(s, msg)
-           if msg == "go" then return s, { sheprd.timer(1, "tick") } end
+           if msg == "go" then return s, { sheprd.timer(10, "tick") } end
            s.count += 1
-           return s, { sheprd.send("from timer") }
+           return s, { sheprd.send("from timer"), sheprd.timer(10, "tick") }
          end,
          view = function(s) return ui.text("count:" .. s.count) end,
        }`,
     );
     events.length = 0;
     rt.send("timer", 1, "go");
-    assert.ok(pendingTimer, "expected timer to be scheduled");
+    assert.ok(pendingTimer, "expected 10s timer to be scheduled");
+    assert.equal(pendingDelay, 10_000);
+    // Waiting 10s wall time does not exhaust the 5s execution budget.
     events.length = 0;
-    clock += 1000;
-    pendingTimer();
+    clock += 10_000;
+    const firstFire = pendingTimer;
+    pendingTimer = null;
+    firstFire();
     const drawn = events.find((e) => e.type === "drawn");
     assert.equal(drawn.tree.text, "count:1");
     assert.equal(events.find((e) => e.type === "sent"), undefined);
+    assert.ok(pendingTimer, "expected chained 10s timer to stay scheduled");
+
+    // Exhausting 5s of callback execution time stops further timers until a click.
+    let callCount = 0;
+    const slowRt = createRuntime(wasm, (e) => events.push(e), {
+      now: () => {
+        // Each timer callback sees 3000ms elapsed between start and finish.
+        callCount += 1;
+        return callCount * 3000;
+      },
+      setTimeout: (fn) => {
+        pendingTimer = fn;
+        return 8;
+      },
+      clearTimeout: () => {
+        pendingTimer = null;
+      },
+    });
+    slowRt.load(
+      "slow",
+      1,
+      `local ui = require("@sheprd/ui")
+       return sheprd.mod {
+         init = function() return { n = 0 } end,
+         update = function(s, msg)
+           if msg == "go" then return s, { sheprd.timer(10, "tick") } end
+           s.n += 1
+           return s, { sheprd.timer(10, "tick") }
+         end,
+         view = function(s) return ui.text("n:" .. s.n) end,
+       }`,
+    );
+    pendingTimer = null;
+    slowRt.send("slow", 1, "go");
+    assert.ok(pendingTimer);
+    // First timer runs 3000ms (< 5000ms), so it can schedule once more.
+    const t1 = pendingTimer;
+    pendingTimer = null;
+    t1();
+    assert.ok(pendingTimer);
+    // Second timer adds another 3000ms (6000ms >= 5000ms), so chaining stops.
+    const t2 = pendingTimer;
+    pendingTimer = null;
+    t2();
+    assert.equal(pendingTimer, null);
+
     rt.clear();
+    slowRt.clear();
   }
+});
+
+test("slider drag keeps range input mounted, long input clamps to 2048 UTF-8 bytes, and nested keys are not swallowed", async () => {
+  const wasm = await wasmPromise;
+  const { createHost, window: win, Element: El } = createDomHarness(wasm);
+  const host = createHost();
+
+  const src = `local ui = require("@sheprd/ui")
+return sheprd.mod {
+  init = function() return { n = 2, text = "", clicks = 0 } end,
+  update = function(s, msg)
+    if msg == "row" then s.clicks += 1
+    elseif type(msg) == "table" then s[msg.id] = msg.value end
+    return s
+  end,
+  view = function(s)
+    return ui.card { title = "Controls",
+      ui.text("clicks:" .. s.clicks .. " n:" .. s.n),
+      ui.slider { id = "n", label = "Count", value = s.n, min = 1, max = 10 },
+      ui.row { msg = "row",
+        ui.input { id = "text", value = s.text, placeholder = "Type" },
+        ui.button { label = "Inner", msg = "noop" },
+      },
+      ui.table {
+        columns = { "Field" },
+        rows = {
+          { ui.input { id = "text", value = s.text, placeholder = "Cell" }, msg = "row" },
+        },
+      },
+    }
+  end,
+}`;
+
+  const root = new El("div");
+  host.mount(root, "e2:1:0", src, () => new El("button"));
+
+  // 1. Slider drag keeps the exact <input type="range"> mounted across input replies.
+  const sliderBefore = walk(root, (n) => n.classList.contains("luau-slider"))[0];
+  sliderBefore.dispatch("pointerdown");
+  sliderBefore.value = "7";
+  sliderBefore.dispatch("input");
+  const sliderDuring = walk(root, (n) => n.classList.contains("luau-slider"))[0];
+  assert.equal(sliderDuring, sliderBefore, "slider element must stay mounted during drag");
+  // Once the drag ends, the deferred tree (with n:7) is flushed.
+  win.dispatchWindowEvent("pointerup");
+  assert.match(root.textContent, /n:7/);
+
+  // 2. Pasting >2048 UTF-8 bytes (including multi-byte emoji) clamps safely without failing.
+  const inputEl = walk(root, (n) => n.classList.contains("luau-input"))[0];
+  inputEl.value = "a".repeat(2047) + "🍐" + "z".repeat(50);
+  inputEl.dispatch("input");
+  assert.equal(new TextEncoder().encode(inputEl.value).byteLength, 2047);
+  assert.equal(walk(root, (n) => n.dataset.kind === "error").length, 0);
+
+  // 3. Space/Enter on a nested input or button does not call preventDefault or trigger parent.
+  const clickableRow = walk(root, (n) => n.classList.contains("luau-clickable"))[0];
+  const nestedInput = walk(clickableRow, (n) => n.classList.contains("luau-input"))[0];
+  let prevented = false;
+  clickableRow.dispatch("keydown", {
+    key: " ",
+    target: nestedInput,
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, false, "parent row must not preventDefault for nested input Space");
+  assert.match(root.textContent, /clicks:0/);
+
+  const clickableTr = walk(root, (n) => n.classList.contains("luau-tr-clickable"))[0];
+  const cellInput = walk(clickableTr, (n) => n.classList.contains("luau-input"))[0];
+  clickableTr.dispatch("keydown", {
+    key: " ",
+    target: cellInput,
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, false, "clickable table row must not preventDefault for nested input Space");
+  assert.match(root.textContent, /clicks:0/);
+
+  // Pressing Space directly on the clickable row still prevents default and activates it.
+  clickableRow.dispatch("keydown", {
+    key: " ",
+    target: clickableRow,
+    preventDefault() {
+      prevented = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.match(root.textContent, /clicks:1/);
+
+  host.clear();
 });
 
 test("HTML renderer draws all 24 elements safely (no <a>/<img>), handles interactions, and shows view-only send banner", async () => {

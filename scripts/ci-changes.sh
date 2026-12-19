@@ -129,7 +129,7 @@ relay_agent=$(changed \
   ':(exclude,glob)crates/**/*_tests.rs' ':(exclude,glob)crates/**/*_tests/**')
 # Every script, workflow and skill helper the source-checks job tests or
 # lints; zizmor audits the workflows on every run regardless.
-scripts=$(changed scripts .github .claude/skills assets/icons/test_artwork.py ':(exclude)**/*.md')
+scripts=$(changed scripts .github .claude/skills assets/icons/test_artwork.py design/components ':(exclude)**/*.md')
 [[ "$code" == true ]] && scripts=true
 # The docs link into READMEs, docs/ and the example config, so any Markdown or
 # build input can break a page; the check takes seconds.

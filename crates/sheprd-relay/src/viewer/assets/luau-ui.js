@@ -8,6 +8,10 @@
 (() => {
   const SVG_NS = "http://www.w3.org/2000/svg";
   const MAX_CHART_LABELS = 8;
+  // Matches `design/components/kit.luau` (`input.value` limit).
+  const MAX_INPUT_BYTES = 2048;
+  const NESTED_INTERACTIVE_SELECTOR =
+    "button, input, select, textarea, [role='button'], [role='tab'], [role='switch'], [role='checkbox']";
 
   const ICONS = {
     "arrow-left": "M12.5 8h-9M7 4.5 3.5 8 7 11.5",
@@ -159,6 +163,27 @@
     return wrap;
   }
 
+  function truncateUtf8Bytes(text, maxBytes) {
+    const str = String(text ?? "");
+    let bytes = 0;
+    let end = 0;
+    for (const ch of str) {
+      const cp = ch.codePointAt(0);
+      const size = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+      if (bytes + size > maxBytes) return str.slice(0, end);
+      bytes += size;
+      end += ch.length;
+    }
+    return str;
+  }
+
+  function isNestedInteractive(event, container) {
+    const target = event?.target;
+    if (!target || target === container) return false;
+    const interactive = target.closest?.(NESTED_INTERACTIVE_SELECTOR);
+    return Boolean(interactive && interactive !== container);
+  }
+
   function attachClickable(nodeEl, spec, ctx) {
     if (spec.disabled) {
       nodeEl.setAttribute("aria-disabled", "true");
@@ -171,19 +196,16 @@
       if (spec.label) nodeEl.setAttribute("aria-label", spec.label);
       if (spec.expanded !== undefined) nodeEl.setAttribute("aria-expanded", String(Boolean(spec.expanded)));
       const trigger = event => {
-        if (event.target && event.target !== nodeEl) {
-          const interactive = event.target.closest?.("button, input, select, textarea, [role='button'], [role='tab'], [role='switch']");
-          if (interactive && interactive !== nodeEl) return;
-        }
+        if (isNestedInteractive(event, nodeEl)) return;
         event.stopPropagation();
         ctx.send(spec.msg);
       };
       nodeEl.addEventListener("click", trigger);
       nodeEl.addEventListener("keydown", event => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          trigger(event);
-        }
+        if (event.key !== "Enter" && event.key !== " ") return;
+        if (isNestedInteractive(event, nodeEl)) return;
+        event.preventDefault();
+        trigger(event);
       });
     } else if (spec.url) {
       nodeEl.classList.add("luau-clickable");
@@ -191,6 +213,7 @@
       nodeEl.tabIndex = 0;
       nodeEl.title = `${spec.url}\nShared pages don't open links. Click to copy it.`;
       nodeEl.addEventListener("click", event => {
+        if (isNestedInteractive(event, nodeEl)) return;
         event.stopPropagation();
         copyUrl(spec.url, nodeEl, null);
       });
@@ -434,18 +457,15 @@
           tr.setAttribute("aria-checked", String(rowSpec.selected));
         }
         const activate = event => {
-          if (event.target && event.target.closest) {
-            const nested = event.target.closest("button, input, select, textarea, [role='tab'], [role='switch']");
-            if (nested && nested !== tr) return;
-          }
+          if (isNestedInteractive(event, tr)) return;
           ctx.send(rowSpec.msg);
         };
         tr.addEventListener("click", activate);
         tr.addEventListener("keydown", event => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            activate(event);
-          }
+          if (event.key !== "Enter" && event.key !== " ") return;
+          if (isNestedInteractive(event, tr)) return;
+          event.preventDefault();
+          activate(event);
         });
       }
       if (hasChecks) {
@@ -747,8 +767,12 @@
     }
 
     input.addEventListener("input", () => {
-      ctx.drafts?.set(spec.id, input.value);
-      ctx.send({ id: spec.id, value: input.value });
+      const bounded = truncateUtf8Bytes(input.value, MAX_INPUT_BYTES);
+      if (bounded !== input.value) {
+        input.value = bounded;
+      }
+      ctx.drafts?.set(spec.id, bounded);
+      ctx.send({ id: spec.id, value: bounded });
     });
     return makeLabelled(spec.label, input);
   }
@@ -805,10 +829,25 @@
     range.value = String(spec.value ?? spec.min ?? 0);
     if (spec.label) range.setAttribute("aria-label", spec.label);
     const readout = el("span", "luau-slider-val", formatNumber(Number(range.value)));
+    const startDrag = () => ctx.beginDrag?.();
+    range.addEventListener("pointerdown", startDrag);
+    range.addEventListener("mousedown", startDrag);
+    range.addEventListener("touchstart", startDrag);
+    let lastSent = Number(range.value);
     range.addEventListener("input", () => {
       const num = Number(range.value);
       readout.textContent = formatNumber(num);
+      lastSent = num;
       ctx.send({ id: spec.id, value: num });
+    });
+    range.addEventListener("change", () => {
+      const num = Number(range.value);
+      readout.textContent = formatNumber(num);
+      if (num !== lastSent) {
+        lastSent = num;
+        ctx.send({ id: spec.id, value: num });
+      }
+      ctx.endDrag?.();
     });
     row.appendChild(range);
     row.appendChild(readout);
@@ -865,7 +904,9 @@
       look: "card",
       send: options?.send || (() => {}),
       drafts: options?.drafts || null,
-      answered: options?.answered !== false
+      answered: options?.answered !== false,
+      beginDrag: options?.beginDrag || null,
+      endDrag: options?.endDrag || null
     };
     const root = el("div", "luau-root");
     if (tree) {
@@ -983,7 +1024,37 @@
       worker.postMessage({ type: "send", key: slot.key, run: slot.run, msg });
     }
 
+    function cleanupDrag(slot) {
+      if (slot.endDragCleanup) {
+        slot.endDragCleanup();
+        slot.endDragCleanup = null;
+      }
+      slot.dragging = false;
+      slot.pendingPaint = false;
+    }
+
+    function beginDrag(slot) {
+      if (slot.dragging) return;
+      slot.dragging = true;
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        const done = () => endDrag(slot);
+        const events = ["pointerup", "pointercancel", "mouseup", "touchend"];
+        for (const name of events) window.addEventListener(name, done, { once: true });
+        slot.endDragCleanup = () => {
+          for (const name of events) window.removeEventListener?.(name, done);
+        };
+      }
+    }
+
+    function endDrag(slot) {
+      if (!slot.dragging) return;
+      const shouldPaint = slot.pendingPaint;
+      cleanupDrag(slot);
+      if (shouldPaint) paint(slot);
+    }
+
     function reload(slot) {
+      cleanupDrag(slot);
       slot.run = ++nextRun;
       slot.status = "starting";
       slot.tree = null;
@@ -1033,10 +1104,17 @@
       if (slot.showCode) return;
 
       if (slot.status === "drawn") {
+        // Keep an active range slider mounted until the drag gesture finishes.
+        if (slot.dragging && slot.stageEl.children && slot.stageEl.children.length > 0) {
+          slot.pendingPaint = true;
+          return;
+        }
         render(slot.stageEl, slot.tree, {
           send: msg => send(slot, msg),
           drafts: slot.drafts,
-          answered: slot.heard >= slot.sent
+          answered: slot.heard >= slot.sent,
+          beginDrag: () => beginDrag(slot),
+          endDrag: () => endDrag(slot)
         });
         return;
       }
@@ -1081,6 +1159,9 @@
           drafts: new Map(),
           notice: null,
           showCode: false,
+          dragging: false,
+          pendingPaint: false,
+          endDragCleanup: null,
           stageEl: null,
           noticeEl: null,
           toolbarEl: null,
@@ -1135,6 +1216,7 @@
       }
 
       showCodeBtn.addEventListener("click", () => {
+        cleanupDrag(slot);
         slot.showCode = true;
         host.dataset.view = "source";
         ensureCodeBuilt();
@@ -1150,6 +1232,7 @@
 
       if (slot.showCode) ensureCodeBuilt();
 
+      cleanupDrag(slot);
       slot.stageEl = stageEl;
       slot.noticeEl = noticeEl;
       slot.toolbarEl = toolbarEl;
@@ -1170,8 +1253,9 @@
     }
 
     function dropEntry(prefix) {
-      for (const key of Array.from(slots.keys())) {
+      for (const [key, slot] of Array.from(slots.entries())) {
         if (key.startsWith(prefix)) {
+          cleanupDrag(slot);
           slots.delete(key);
           worker?.postMessage({ type: "drop", key });
         }
@@ -1179,6 +1263,7 @@
     }
 
     function clear() {
+      for (const slot of slots.values()) cleanupDrag(slot);
       slots.clear();
       if (worker) {
         worker.terminate();

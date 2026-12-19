@@ -310,7 +310,7 @@ export function createRuntime(wasm, emit, options = null) {
       handle,
       heard: 0,
       timerId: null,
-      timerDeadline: now() + MAX_TIMER_RUN_MS
+      untouchedMs: 0
     };
     slots.set(key, slot);
 
@@ -327,10 +327,15 @@ export function createRuntime(wasm, emit, options = null) {
   function deliver(key, run, msg, fromTimer) {
     const slot = slots.get(key);
     if (!slot || slot.run !== run) return;
-    if (!fromTimer) {
+    if (fromTimer) {
+      // Timers may keep a component running for at most 5s of callback execution
+      // time between user clicks; longer waits (up to 86400s) are still allowed.
+      if (slot.untouchedMs >= MAX_TIMER_RUN_MS) return;
+    } else {
       slot.heard += 1;
-      slot.timerDeadline = now() + MAX_TIMER_RUN_MS;
+      slot.untouchedMs = 0;
     }
+    const started = fromTimer ? now() : 0;
     let encoded;
     try {
       encoded = encodeWire(msg);
@@ -371,9 +376,14 @@ export function createRuntime(wasm, emit, options = null) {
       }
     }
 
-    if (!renderSlot(slot)) return;
+    const drew = renderSlot(slot);
+    if (fromTimer) {
+      slot.untouchedMs += Math.max(0, now() - started);
+    }
+    if (!drew) return;
 
     let sent = false;
+    let timerScheduled = false;
     for (let i = 0; i < effects.length; i++) {
       const effect = effects[i];
       if (!effect || typeof effect !== "object") continue;
@@ -386,16 +396,20 @@ export function createRuntime(wasm, emit, options = null) {
           summary: typeof effect.summary === "string" ? effect.summary : "",
           data: effect.data === undefined ? null : effect.data
         });
-      } else if (effect.effect === "timer" && typeof effect.after === "number") {
+      } else if (
+        effect.effect === "timer" &&
+        !timerScheduled &&
+        typeof effect.after === "number" &&
+        slot.untouchedMs < MAX_TIMER_RUN_MS
+      ) {
+        timerScheduled = true;
         const delayMs = Math.max(1000, Math.min(86400 * 1000, Math.round(effect.after * 1000)));
         cancelTimer(slot);
-        if (now() + delayMs <= slot.timerDeadline) {
-          const timerMsg = effect.msg;
-          slot.timerId = schedule(() => {
-            slot.timerId = null;
-            deliver(key, run, timerMsg, true);
-          }, delayMs);
-        }
+        const timerMsg = effect.msg;
+        slot.timerId = schedule(() => {
+          slot.timerId = null;
+          deliver(key, run, timerMsg, true);
+        }, delayMs);
       }
     }
   }

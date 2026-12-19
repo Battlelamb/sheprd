@@ -15,16 +15,21 @@ use crate::{
     text_shortcuts::{self, Store},
 };
 use gpui::{prelude::*, *};
+use sheprd_client::prompts::{self, PromptFile};
 use sheprd_remote_control::control::shortcuts::{
-    MAX_SHORTCUTS, MAX_TEXT_CHARS, ShortcutSort, TextShortcut,
+    MAX_SHORTCUTS, MAX_TEXT_CHARS, ShortcutSort, TextShortcut, missing_defaults,
 };
+use std::path::PathBuf;
 
-/// The page's state: the shortcut being written, if any.
+/// The page's state: the shortcut being written, if any, and the discovered
+/// Markdown prompt files under `~/.config/sheprd/prompts/`.
 #[derive(Default)]
 pub(in crate::settings_window) struct TextShortcutsPage {
     editing: Option<Editing>,
     /// Redraws the page when the list changes, here or on another device.
     watch: Option<Subscription>,
+    prompts_dir: Option<PathBuf>,
+    prompts: Vec<PromptFile>,
 }
 
 impl TextShortcutsPage {
@@ -32,6 +37,14 @@ impl TextShortcutsPage {
     #[cfg(test)]
     pub(in crate::settings_window) fn editing(&self) -> Option<&Entity<MultilineInput>> {
         self.editing.as_ref().map(|editing| &editing.text)
+    }
+
+    /// Populates discovered prompt files directly in tests without touching
+    /// the real user's `~/.config/sheprd/prompts/`.
+    #[cfg(test)]
+    pub(in crate::settings_window) fn set_prompts(&mut self, dir: PathBuf, files: Vec<PromptFile>) {
+        self.prompts_dir = Some(dir);
+        self.prompts = files;
     }
 }
 
@@ -59,6 +72,60 @@ impl SettingsWindow {
         if self.text_shortcuts.watch.is_none() {
             self.text_shortcuts.watch = Some(cx.observe_global::<Store>(|_, cx| cx.notify()));
         }
+        if Store::is_sharing(cx) {
+            self.refresh_prompt_files(cx);
+        }
+    }
+
+    /// Seeds missing built-in Markdown prompts and refreshes the listed files
+    /// off the UI thread.
+    fn refresh_prompt_files(&mut self, cx: &mut Context<Self>) {
+        let override_dir = self.text_shortcuts.prompts_dir.clone();
+        let task = cx.background_executor().spawn(async move {
+            let dir = override_dir.or_else(|| prompts::dir().ok())?;
+            if let Err(error) = prompts::ensure_builtins(&dir) {
+                tracing::debug!(%error, "Could not seed default prompt files");
+            }
+            let files = prompts::list(&dir);
+            Some((dir, files))
+        });
+        cx.spawn(async move |this, cx| {
+            let Some((dir, files)) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                view.text_shortcuts.prompts_dir = Some(dir);
+                view.text_shortcuts.prompts = files;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Ensures the prompts folder exists and opens it in the file manager,
+    /// then refreshes the listed files.
+    fn open_prompts_folder(&mut self, cx: &mut Context<Self>) {
+        let override_dir = self.text_shortcuts.prompts_dir.clone();
+        let task = cx.background_executor().spawn(async move {
+            let dir = override_dir.or_else(|| prompts::dir().ok())?;
+            if let Err(error) = prompts::ensure_builtins(&dir) {
+                tracing::warn!(%error, "Could not create prompt files directory");
+            }
+            let files = prompts::list(&dir);
+            Some((dir, files))
+        });
+        cx.spawn(async move |this, cx| {
+            let Some((dir, files)) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                view.text_shortcuts.prompts_dir = Some(dir.clone());
+                view.text_shortcuts.prompts = files;
+                open_prompt_path(dir, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Starts writing `shortcut`, or a new one.
@@ -174,6 +241,32 @@ impl SettingsWindow {
                 }))
             }),
         );
+        let missing = missing_defaults(&list.shortcuts);
+        let defaults = (!missing.is_empty()).then(|| {
+            let can_add = !full && editing.is_none();
+            ui::row(
+                theme,
+                "text-shortcuts-defaults",
+                fl!("settings-text-shortcuts-defaults"),
+            )
+            .description(fl!(
+                "settings-text-shortcuts-defaults-description",
+                count = missing.len()
+            ))
+            .control(
+                ui::button(
+                    theme,
+                    "text-shortcuts-defaults-button",
+                    fl!("settings-text-shortcuts-defaults-button"),
+                    can_add,
+                )
+                .when(can_add, |button| {
+                    button.on_click(cx.listener(|_, _, _, cx| {
+                        Store::add_defaults(cx);
+                    }))
+                }),
+            )
+        });
         let sort = ui::row(
             theme,
             "text-shortcuts-sort",
@@ -223,11 +316,55 @@ impl SettingsWindow {
                 },
             )
             .collect();
+        let prompts_folder = ui::row(
+            theme,
+            "text-shortcuts-prompts-folder",
+            fl!("settings-text-shortcuts-prompts-folder"),
+        )
+        .description(fl!("settings-text-shortcuts-prompts-folder-description"))
+        .control(
+            div()
+                .flex()
+                .gap(px(6.))
+                .child(
+                    ui::button(
+                        theme,
+                        "text-shortcuts-prompts-refresh",
+                        fl!("settings-text-shortcuts-prompts-refresh"),
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.refresh_prompt_files(cx);
+                    })),
+                )
+                .child(
+                    ui::button(
+                        theme,
+                        "text-shortcuts-prompts-open-folder",
+                        fl!("settings-text-shortcuts-prompts-open-folder"),
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_prompts_folder(cx);
+                    })),
+                ),
+        );
+        let prompt_rows: Vec<AnyElement> = self
+            .text_shortcuts
+            .prompts
+            .iter()
+            .enumerate()
+            .map(|(index, prompt)| {
+                self.prompt_file_row(index, prompt, !full && editing.is_none(), cx)
+                    .into_any_element()
+            })
+            .collect();
         div()
             .flex()
             .flex_col()
             .min_w_0()
             .child(add)
+            .children(defaults)
             .child(sort)
             .children(form)
             .child(ui::section(
@@ -244,6 +381,97 @@ impl SettingsWindow {
                 )
             })
             .children(rows)
+            .child(ui::section(
+                theme,
+                &fl!("settings-text-shortcuts-prompts"),
+                None,
+            ))
+            .child(prompts_folder)
+            .children(prompt_rows)
+    }
+
+    /// One Markdown prompt file from `~/.config/sheprd/prompts/`, with buttons
+    /// to open it in an editor or draft a new text shortcut pointing to it.
+    fn prompt_file_row(
+        &self,
+        index: usize,
+        prompt: &PromptFile,
+        can_add_shortcut: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = &self.theme;
+        let path = prompt.path.clone();
+        let display = prompts::display_path(&prompt.file_name);
+        let title = prompt.title.clone();
+        let file_name = prompt.file_name.clone();
+        let open = ui::button(
+            theme,
+            format!("text-shortcut-prompt-open-{index}"),
+            fl!("settings-text-shortcuts-prompts-open"),
+            true,
+        )
+        .on_click(cx.listener(move |_, _, _, cx| {
+            open_prompt_path(path.clone(), cx);
+        }));
+        let add_shortcut = ui::button(
+            theme,
+            format!("text-shortcut-prompt-add-{index}"),
+            fl!("settings-text-shortcuts-prompts-add-shortcut"),
+            can_add_shortcut,
+        )
+        .when(can_add_shortcut, |button| {
+            button.on_click(cx.listener(move |this, _, window, cx| {
+                this.edit_text_shortcut(
+                    Some(TextShortcut {
+                        id: text_shortcuts::new_id(),
+                        title: title.clone(),
+                        text: prompts::shortcut_text_for(&file_name),
+                        uses: 0,
+                        pinned: false,
+                    }),
+                    window,
+                    cx,
+                );
+            }))
+        });
+        div()
+            .debug_selector(move || format!("text-shortcut-prompt-{index}"))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .py(px(8.))
+            .border_b_1()
+            .border_color(rgb(theme.active))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(safe_text(&prompt.title, 80)),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(rgb(theme.subtext()))
+                            .child(safe_text(&display, 120)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .gap(px(6.))
+                    .child(open)
+                    .child(add_shortcut),
+            )
     }
 
     /// One shortcut: its label (with a Pinned badge when pinned), the start of
@@ -503,4 +731,14 @@ impl SettingsWindow {
 /// edited in its place and always fits.
 fn no_room_for(list: &[TextShortcut], id: &str) -> bool {
     list.len() >= MAX_SHORTCUTS && list.iter().all(|own| own.id != id)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn open_prompt_path(path: PathBuf, cx: &mut App) {
+    super::open_path(false, path, cx);
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn open_prompt_path(path: PathBuf, cx: &mut App) {
+    cx.reveal_path(&path);
 }

@@ -303,6 +303,48 @@ internal fun ChatsSettingsPage(
             }
         }
 
+        val missingDefaults = settings.shortcuts.missingDefaults()
+        if (missingDefaults.isNotEmpty()) {
+            item(key = "starter_shortcuts") {
+                SettingsSectionHeader(title = "Starter Shortcuts")
+                SettingsCardItem(position = SettingsItemPosition.SINGLE) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Built-in Sheprd prompts",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "Add ${missingDefaults.size} built-in prompts without changing your existing shortcuts.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FilledTonalButton(
+                            enabled = settings.shortcuts.shortcuts.size < TextShortcuts.MAX_COUNT,
+                            onClick = {
+                                onUpdate { s ->
+                                    s.copy(shortcuts = s.shortcuts.addingDefaults(System.currentTimeMillis()))
+                                }
+                            },
+                        ) {
+                            Text("Add Defaults")
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "saved_shortcuts_hdr") {
             val count = settings.shortcuts.visible().size
             SettingsSectionHeader(

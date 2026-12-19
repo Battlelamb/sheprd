@@ -154,6 +154,63 @@ data class TextShortcut(
         const val MAX_TEXT = 4_000
         const val MAX_ID = 64
         private const val LABEL_LENGTH = 40
+
+        /**
+         * Built-in starter shortcuts seeded on a fresh install and offered by "Add Defaults" in
+         * Settings. IDs match desktop, daemon, and iOS so adding defaults never duplicates entries.
+         */
+        val DEFAULTS: List<TextShortcut> = listOf(
+            TextShortcut(
+                id = "sheprd-default-review-agent",
+                trigger = "Review agent",
+                expansion = "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow ~/.config/sheprd/prompts/review.md to review the code produced so far in this worktree.",
+            ),
+            TextShortcut(
+                id = "sheprd-default-security-review",
+                trigger = "Security review",
+                expansion = "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow ~/.config/sheprd/prompts/security-review.md to review the code produced so far in this worktree.",
+            ),
+            TextShortcut(
+                id = "6F1C2B0E-3A4D-4E5F-8A9B-0C1D2E3F4A5B",
+                trigger = "Proceed",
+                expansion = "Proceed with anything that is left to do.",
+            ),
+            TextShortcut(
+                id = "sheprd-default-interactive-explainer",
+                trigger = "Interactive explainer",
+                expansion = "Build a small interactive HTML explainer in a Sheprd browser tab so I can step through how this works, toggle cases, and annotate anything I want changed.",
+            ),
+            TextShortcut(
+                id = "sheprd-default-track-in-sidebar",
+                trigger = "Track in sidebar",
+                expansion = "Add a live checklist panel in the Sheprd right sidebar to track progress, key findings, and one-click next-step buttons as we work.",
+            ),
+            TextShortcut(
+                id = "sheprd-default-new-worktree-agent",
+                trigger = "New worktree agent",
+                expansion = "Create a new Git worktree in Sheprd and start a steerable ACP agent there to work on this in parallel without touching my current checkout.",
+            ),
+            TextShortcut(
+                id = "sheprd-default-save-to-memory",
+                trigger = "Save to memory",
+                expansion = "Save the key decisions, gotchas, and useful commands from this session to Sheprd's shared repository memory so future agents across worktrees can reuse them.",
+            ),
+            TextShortcut(
+                id = "sheprd-default-create-automation",
+                trigger = "Create automation",
+                expansion = "Write a Sheprd Luau automation script for this workflow, validate its plan with sheprd-automate check, and open it in Sheprd for my approval.",
+            ),
+            TextShortcut(
+                id = "sheprd-default-pr-and-ci",
+                trigger = "PR & CI status",
+                expansion = "Check my branch's pull request, CI checks, and review comments via Sheprd, summarize what needs attention, and put action buttons in the right sidebar.",
+            ),
+            TextShortcut(
+                id = "sheprd-default-test-in-vm",
+                trigger = "Test in VM",
+                expansion = "Reserve an available Sheprd virtual machine, run our build and tests inside it, and release the VM when finished.",
+            ),
+        )
     }
 }
 
@@ -296,9 +353,30 @@ data class TextShortcuts(
         return copy(shortcuts = next + shortcuts.filter { it.isReserved }, updatedMs = nextStamp(nowMs))
     }
 
+    /** Built-in starter shortcuts whose id is not already in this list. */
+    fun missingDefaults(): List<TextShortcut> {
+        val existing = shortcuts.mapTo(HashSet()) { it.id }
+        return TextShortcut.DEFAULTS.filterNot { it.id in existing }
+    }
+
+    /**
+     * Appends any missing built-in starter shortcuts without changing existing entries,
+     * stopping at [MAX_COUNT]. Unchanged when none are missing or the list is already full.
+     */
+    fun addingDefaults(nowMs: Long): TextShortcuts {
+        val missing = missingDefaults()
+        if (missing.isEmpty() || shortcuts.size >= MAX_COUNT) return this
+        val room = MAX_COUNT - shortcuts.size
+        val next = shortcuts + missing.take(room)
+        return copy(shortcuts = sortList(next, sort), updatedMs = nextStamp(nowMs))
+    }
+
     companion object {
         /** The most shortcuts a computer keeps. */
         const val MAX_COUNT = 64
+
+        /** What a fresh install starts with: unedited (`updatedMs == 0`), so any edited list wins. */
+        val DEFAULTS = TextShortcuts(shortcuts = TextShortcut.DEFAULTS, updatedMs = 0L)
 
         /**
          * Whether [remote] holds [local]'s shortcuts, or the same entries in order with

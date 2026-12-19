@@ -253,3 +253,58 @@ fn the_issue_prompt_is_hidden_and_kept_through_edits(cx: &mut TestAppContext) {
     // Only the hidden prompt is left: the page reads as empty.
     assert!(cx.debug_bounds("text-shortcuts-empty").is_some());
 }
+
+#[gpui::test]
+fn add_defaults_merges_missing_starter_shortcuts_and_hides_when_complete(cx: &mut TestAppContext) {
+    let (_view, cx) = page(cx);
+    // Missing defaults show the Starter shortcuts row.
+    assert!(cx.debug_bounds("text-shortcuts-defaults").is_some());
+    click(cx, "text-shortcuts-defaults-button");
+    let list = cx.update(|_, cx| Store::current(cx));
+    let expected = 2 + sheprd_remote_control::control::shortcuts::default_shortcuts().len();
+    assert_eq!(list.shortcuts.len(), expected);
+    // Existing shortcuts stay intact with their uses preserved.
+    assert!(
+        list.shortcuts
+            .iter()
+            .any(|s| s.id == "a" && s.title == "Carry on" && s.uses == 3)
+    );
+    assert!(list.shortcuts.iter().any(|s| s.id == "b"));
+    assert!(
+        list.shortcuts
+            .iter()
+            .any(|s| s.id == "sheprd-default-review-agent" && s.title == "Review agent")
+    );
+    // Once all defaults are present, the row hides.
+    assert!(cx.debug_bounds("text-shortcuts-defaults").is_none());
+}
+
+#[gpui::test]
+fn prompt_files_list_and_prefill_a_new_shortcut(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let prompts_dir = dir.path().join("prompts");
+    sheprd_client::prompts::ensure_builtins(&prompts_dir).unwrap();
+    std::fs::write(prompts_dir.join("perf-audit.md"), "# Performance audit\n").unwrap();
+    let files = sheprd_client::prompts::list(&prompts_dir);
+
+    let (view, cx) = page(cx);
+    view.update_in(cx, |view, _, cx| {
+        view.text_shortcuts.set_prompts(prompts_dir.clone(), files);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("text-shortcuts-prompts-folder").is_some());
+    assert!(cx.debug_bounds("text-shortcut-prompt-0").is_some());
+    assert!(cx.debug_bounds("text-shortcut-prompt-2").is_some());
+
+    // Clicking "Add shortcut" on the custom perf-audit.md pre-fills the form.
+    click(cx, "text-shortcut-prompt-add-2");
+    assert!(cx.debug_bounds("text-shortcut-form").is_some());
+    click(cx, "text-shortcut-save");
+    assert!(cx.debug_bounds("text-shortcut-form").is_none());
+    let list = cx.update(|_, cx| Store::current(cx));
+    assert!(list.shortcuts.iter().any(|shortcut| {
+        shortcut.title == "Perf audit"
+            && shortcut.text == "Read and follow ~/.config/sheprd/prompts/perf-audit.md."
+    }));
+}

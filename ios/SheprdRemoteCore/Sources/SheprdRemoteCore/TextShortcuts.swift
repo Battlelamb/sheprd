@@ -147,6 +147,24 @@ public struct TextShortcuts: Codable, Hashable, Sendable {
     /// anywhere replaces it.
     public static let defaults = TextShortcuts(bounding: TextShortcut.defaults, updatedMs: 0)
 
+    /// Built-in starter shortcuts whose id is not already in `shortcuts`.
+    public static func missingDefaults(in shortcuts: [TextShortcut]) -> [TextShortcut] {
+        let existing = Set(shortcuts.map(\.id))
+        return TextShortcut.defaults.filter { !existing.contains($0.id) }
+    }
+
+    /// `shortcuts` with any missing built-in starter shortcuts appended, keeping
+    /// existing entries (including uses, pins, and reserved entries) intact and
+    /// stopping at `maxCount`.
+    public static func addingDefaults(to shortcuts: [TextShortcut]) -> [TextShortcut] {
+        var next = shortcuts
+        for item in missingDefaults(in: shortcuts) {
+            guard next.count < Self.maxCount else { break }
+            next.append(item)
+        }
+        return next
+    }
+
     /// The saved list. `legacy` is a list saved before shortcuts synced,
     /// with no edit time: a non-empty one counts as edited at `now`, so it
     /// outlasts a computer that never had shortcuts but not a later edit

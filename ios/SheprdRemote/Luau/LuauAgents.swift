@@ -87,12 +87,12 @@ final class LuauAgents {
         if !row.pull { face.pill = nil }
         if !row.labels { face.tags = [] }
         if !row.workspace { face.place = nil }
-        if !row.agent { face.agentName = nil }
+        if !row.host { face.hostname = nil }
         rowsDrawn += 1
     }
 
     fileprivate nonisolated struct Layout: MoonLayout {
-        static let schema = "org.sheprd.agents.v2"
+        static let schema = "org.sheprd.agents.v3"
         let title, count: MoonText
         let chat, chatUnread, terminal, terminalUnread: Row
 
@@ -123,13 +123,13 @@ final class LuauAgents {
     fileprivate nonisolated struct Row: Codable, Sendable {
         let title, detail: MoonText
         let icon: String?
-        let bold, primary, workspace, agent, pull, labels: Bool
+        let bold, primary, workspace, host, pull, labels: Bool
 
         /// The identity case of bind(_:terminal:) for every possible agent.
         func preservesNativeOutput(unread: Bool, terminal: Bool) -> Bool {
             title.isIdentity && detail.isIdentity && bold == unread && primary == unread
                 && (icon == "{symbol}" || (terminal && icon == HomeRowContent.terminalSymbol))
-                && workspace && agent && pull && labels
+                && workspace && host && pull && labels
         }
 
         init?(_ section: Node, key: String) {
@@ -146,7 +146,7 @@ final class LuauAgents {
             icon = preview.children.first { $0.kind == .icon }?.text
             let slots = Set(footer.children.compactMap(\.text))
             workspace = slots.contains("{workspace}")
-            agent = slots.contains("{agent}")
+            host = slots.contains("{host}")
             pull = slots.contains("{pull}")
             labels = slots.contains("{label}")
         }

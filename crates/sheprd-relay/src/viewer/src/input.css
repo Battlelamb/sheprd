@@ -1,8 +1,10 @@
 @import "tailwindcss";
 @import "./rich.css";
+@import "./luau.css";
 @source "../assets/index.html";
 @source "../assets/viewer.js";
 @source "../assets/rich.js";
+@source "../assets/luau-ui.js";
 
 :root {
   color-scheme: light;

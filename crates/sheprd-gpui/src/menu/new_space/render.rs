@@ -388,10 +388,12 @@ impl SheprdWindow {
         // Mode segmented control
         let modes = div()
             .flex_none()
+            .max_w_full()
             .p(px(2.))
             .rounded(px(corners::CONTROL))
             .bg(rgb(theme.active))
             .row()
+            .flex_wrap()
             .items_center()
             .gap(px(2.))
             .children(NewSpaceMode::ALL.into_iter().map(|mode| {
@@ -512,6 +514,11 @@ impl SheprdWindow {
             })
             .child(format!("{} ↵", fl!("new-space-launch")));
 
+        let panel_width = (viewport.width - self.new_space_canvas_inset(viewport) - px(32.))
+            .max(px(0.))
+            .min(px(super::PANEL_WIDTH));
+        let narrow_footer = panel_width < px(440.);
+
         let footer = div()
             .flex_none()
             .px(px(16.))
@@ -520,25 +527,28 @@ impl SheprdWindow {
             .border_color(rgb(theme.active))
             .bg(rgb(footer_bg))
             .row()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(8.))
             .child(modes)
             .child(
                 div()
+                    .max_w_full()
                     .row()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.))
                     .children(backend_button)
                     .child(launch_button),
             );
 
-        // Reserve room for the outer modal margin, search row, footer, and
-        // optional backend picker so the middle body scrolls instead of
-        // clipping the launch controls in short windows or large fonts.
+        // Reserve room for the outer modal margin, search row, footer (two rows
+        // when the panel narrows), and optional backend picker so the middle
+        // body scrolls instead of clipping the launch controls.
         let chrome_height = 48.
             + (font.line_height() + 32.)
-            + (font.line_height() + 36.)
+            + (font.line_height() + 36.) * if narrow_footer { 2. } else { 1. }
             + if backend_picker.is_some() {
                 font.line_height() + 30.
             } else {

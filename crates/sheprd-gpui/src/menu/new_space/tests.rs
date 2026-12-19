@@ -4,12 +4,26 @@ use crate::{
     config::DeviceFooter,
     sidebar::layout_tests::{fixture_window, full_draw},
 };
-use gpui::{Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size};
 use sheprd_client::ConnectTarget;
 
 fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
+}
+
+fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+    let Some(bounds) = cx.debug_bounds(selector) else {
+        panic!("missing debug bounds for {selector}");
+    };
+    bounds
+}
+
+fn selected_agent(view: &SheprdWindow) -> Option<Agent> {
+    let Some(state) = view.menu.new_space.as_ref() else {
+        panic!("new_space modal is not open");
+    };
+    state.agent
 }
 
 #[gpui::test]
@@ -27,15 +41,52 @@ fn new_space_modal_centers_in_canvas_without_covering_sidebar(cx: &mut TestAppCo
     });
     cx.simulate_resize(size(px(800.), px(600.)));
     draw(cx);
-    let sidebar = cx.debug_bounds("sidebar").unwrap();
-    let top_plus = cx.debug_bounds("sidebar-new-space").unwrap();
+    let sidebar = bounds(cx, "sidebar");
+    let top_plus = bounds(cx, "sidebar-new-space");
     cx.simulate_click(top_plus.center(), Modifiers::none());
     draw(cx);
-    let panel = cx.debug_bounds("menu-panel").unwrap();
+    let panel = bounds(cx, "menu-panel");
     assert!(
         panel.left() >= sidebar.right(),
         "modal {panel:?} must not overlap expanded sidebar {sidebar:?}"
     );
+}
+
+#[gpui::test]
+fn narrow_window_wraps_footer_so_all_launch_controls_stay_inside_panel(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.config.sidebar_style.activity_bar = true;
+        view.config.features.acp_chats = true;
+        view.endpoints[0].connection.target = ConnectTarget::Local;
+        view.chats.program = Program::Found("/opt/sheprd-acp".into());
+        view.chats.agents.record(
+            &view.endpoints[0].id.clone(),
+            vec![Agent::Claude, Agent::Codex],
+        );
+        view
+    });
+    cx.simulate_resize(size(px(640.), px(480.)));
+    draw(cx);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.open_new_space_modal(None, window, cx)));
+    draw(cx);
+
+    let panel = bounds(cx, "menu-panel");
+    for selector in [
+        "new-space-mode-chat",
+        "new-space-mode-worktree",
+        "new-space-mode-terminal",
+        "new-space-backend",
+        "new-space-launch",
+    ] {
+        let control = bounds(cx, selector);
+        assert!(
+            control.left() >= panel.left()
+                && control.right() <= panel.right()
+                && control.bottom() <= panel.bottom(),
+            "{selector} {control:?} overflowed narrow panel {panel:?}"
+        );
+    }
 }
 
 #[gpui::test]
@@ -65,15 +116,15 @@ fn new_space_footer_stays_visible_in_short_window_with_many_hosts(cx: &mut TestA
     draw(cx);
     cx.update(|window, cx| view.update(cx, |view, cx| view.open_new_space_modal(None, window, cx)));
     draw(cx);
-    let expander = cx.debug_bounds("new-space-hosts-all").unwrap();
+    let expander = bounds(cx, "new-space-hosts-all");
     cx.simulate_click(expander.center(), Modifiers::none());
     draw(cx);
     cx.simulate_resize(size(px(900.), px(340.)));
     draw(cx);
 
-    let panel = cx.debug_bounds("menu-panel").unwrap();
-    let body = cx.debug_bounds("new-space-body").unwrap();
-    let launch = cx.debug_bounds("new-space-launch").unwrap();
+    let panel = bounds(cx, "menu-panel");
+    let body = bounds(cx, "new-space-body");
+    let launch = bounds(cx, "new-space-launch");
     assert!(body.size.height > px(0.), "body collapsed: {body:?}");
     assert!(
         launch.bottom() <= panel.bottom(),
@@ -103,26 +154,17 @@ fn arrow_keys_cycle_agents_while_empty_search_has_focus(cx: &mut TestAppContext)
     cx.update(|window, cx| view.update(cx, |view, cx| view.open_new_space_modal(None, window, cx)));
     draw(cx);
     view.read_with(cx, |view, _| {
-        assert_eq!(
-            view.menu.new_space.as_ref().unwrap().agent,
-            Some(Agent::Claude)
-        );
+        assert_eq!(selected_agent(view), Some(Agent::Claude));
     });
     cx.simulate_keystrokes("right");
     draw(cx);
     view.read_with(cx, |view, _| {
-        assert_eq!(
-            view.menu.new_space.as_ref().unwrap().agent,
-            Some(Agent::Codex)
-        );
+        assert_eq!(selected_agent(view), Some(Agent::Codex));
     });
     cx.simulate_keystrokes("left");
     draw(cx);
     view.read_with(cx, |view, _| {
-        assert_eq!(
-            view.menu.new_space.as_ref().unwrap().agent,
-            Some(Agent::Claude)
-        );
+        assert_eq!(selected_agent(view), Some(Agent::Claude));
     });
 }
 
@@ -156,7 +198,9 @@ fn searching_for_a_host_probes_and_refreshes_its_agents(cx: &mut TestAppContext)
     cx.simulate_input("studio");
     draw(cx);
     view.read_with(cx, |view, _| {
-        let state = view.menu.new_space.as_ref().unwrap();
+        let Some(state) = view.menu.new_space.as_ref() else {
+            panic!("new_space modal is not open");
+        };
         assert_eq!(state.endpoint_id, "ssh:studio");
         assert_eq!(state.agent, Some(Agent::Codex));
     });
@@ -173,9 +217,7 @@ fn hidden_device_footer_keeps_the_app_menu_button_accessible(cx: &mut TestAppCon
         cx.simulate_resize(size(px(900.), px(600.)));
         draw(cx);
         assert!(cx.debug_bounds("device-footer").is_none());
-        let menu = cx
-            .debug_bounds("sidebar-menu")
-            .unwrap_or_else(|| panic!("sidebar-menu missing when device_footer={footer:?}"));
+        let menu = bounds(cx, "sidebar-menu");
         cx.simulate_click(menu.center(), Modifiers::none());
         draw(cx);
         view.read_with(cx, |view, _| assert_eq!(view.menu.page, Some(Page::Menu)));

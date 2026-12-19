@@ -74,7 +74,7 @@ class NixWorkflowTests(unittest.TestCase):
             self.assertNotIn(forbidden, JOBS["build"])
 
     def test_flake_fileset_includes_embedded_linux_guest_agent_files(self):
-        seed = (ROOT / "crates/sheprd-gpui/src/machine/install/seed.rs").read_text()
+        seed = (ROOT / "crates/sheprd-machine-host/src/install/seed.rs").read_text()
         flake = (ROOT / "flake.nix").read_text()
         embedded = re.findall(r'include_(?:bytes|str)!\("[^"]*(linux/sheprd-machine-agent/[^"]+)"\)', seed)
         self.assertTrue(embedded)

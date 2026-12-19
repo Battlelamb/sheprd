@@ -36,7 +36,7 @@ struct Live {
     os: super::metadata::GuestOs,
     capabilities: MachineCapabilities,
     /// Guest RAM allocation in GiB, used to enforce host memory headroom.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg(target_os = "linux")]
     memory_gib: u16,
     /// Whether the user asked for the display to follow the tab.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -84,6 +84,9 @@ struct Entry {
     /// Every tab's native view on it (macOS), each shown once it runs.
     #[cfg(target_os = "macos")]
     views: Vec<View>,
+    /// The last change the service told of.
+    #[cfg(target_os = "macos")]
+    revision: u64,
     /// Its files are going, so nothing may start it.
     held: bool,
 }
@@ -94,6 +97,8 @@ impl Default for Entry {
             phase: Phase::Stopped,
             #[cfg(target_os = "macos")]
             views: Vec::new(),
+            #[cfg(target_os = "macos")]
+            revision: 0,
             held: false,
         }
     }
@@ -415,7 +420,14 @@ pub(super) fn heard(machine: &protocol::Machine, cx: &mut App) {
     let Ok(name) = Name::try_from(machine.name.clone()) else {
         return;
     };
-    let known = with(&name, |entry| entry.phase.live().cloned());
+    let (older, known) = with(&name, |entry| {
+        let older = machine.revision < entry.revision;
+        entry.revision = entry.revision.max(machine.revision);
+        (older, entry.phase.live().cloned())
+    });
+    if older {
+        return;
+    }
     let phase = match &machine.state {
         State::Stopped if known.is_some() => Phase::Stopped,
         State::Failed { message } if known.is_some() => {
@@ -433,7 +445,6 @@ pub(super) fn heard(machine: &protocol::Machine, cx: &mut App) {
                     vm: HostVm::new(name.clone()),
                     os,
                     capabilities,
-                    memory_gib: 0,
                     fit: machine.fit,
                 }
             });
@@ -468,8 +479,12 @@ fn adopt(name: &Name, live: &Live, cx: &mut App) {
 #[cfg(target_os = "macos")]
 pub(super) fn service_lost(cx: &mut App) {
     let live: Vec<Name> = MACHINES.with(|machines| {
+        let mut machines = machines.borrow_mut();
+        // Its next run counts from the start.
+        for machine in machines.values_mut() {
+            machine.revision = 0;
+        }
         machines
-            .borrow()
             .iter()
             .filter(|(_, machine)| machine.phase.live().is_some())
             .map(|(name, _)| name.clone())
@@ -610,6 +625,7 @@ fn build(name: &Name, bundle: &Bundle, cx: &mut App) -> Result<()> {
         vm,
         os: bundle.guest.os,
         capabilities: bundle.capabilities(),
+        #[cfg(target_os = "linux")]
         memory_gib: bundle.settings.memory_gib,
         fit: bundle.settings.display == Display::Fit,
     };

@@ -47,6 +47,7 @@ fn messages_survive_the_trip() {
             name: "default".to_owned(),
             guest: Guest::Linux,
             fit: false,
+            revision: 7,
             state: State::Failed {
                 message: "no".to_owned(),
             },

@@ -96,6 +96,10 @@ pub struct Machine {
     pub name: String,
     pub guest: Guest,
     pub fit: bool,
+    /// Grows with every change to any machine, while the service runs. An
+    /// answer may be read after the events that followed it, so an app
+    /// ignores what is older than what it knows.
+    pub revision: u64,
     #[serde(flatten)]
     pub state: State,
 }

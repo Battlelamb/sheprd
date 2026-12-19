@@ -24,6 +24,8 @@ type Answer = (Reply, Option<OwnedFd>);
 
 thread_local! {
     static CLIENT: RefCell<Option<Client>> = const { RefCell::new(None) };
+    /// How often the service ended while the app was connected.
+    static LOSSES: Cell<u64> = const { Cell::new(0) };
 }
 
 fn service() -> Result<Service> {
@@ -66,6 +68,7 @@ fn heard(news: News) {
             }
         }
         News::Lost { closed } => {
+            LOSSES.set(LOSSES.get() + 1);
             if closed {
                 CLIENT.take();
             }
@@ -143,7 +146,15 @@ pub(in crate::machine) async fn adopt(start: bool, cx: &mut AsyncApp) -> Result<
     let mut replaced = false;
     let mut tries = 0;
     let machines = loop {
-        match ask(&Request::Hello, HELLO, cx).await {
+        let losses = LOSSES.get();
+        let answer = ask(&Request::Hello, HELLO, cx).await;
+        // What a service that ended since said is no longer so.
+        let answer = if LOSSES.get() == losses {
+            answer
+        } else {
+            Err(ServiceError::Lost.into())
+        };
+        match answer {
             Ok((Reply::Hello { protocol, machines }, _)) if protocol == PROTOCOL || replaced => {
                 break machines;
             }

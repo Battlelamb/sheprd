@@ -21,7 +21,7 @@ use std::{
     convert::Infallible,
     os::fd::AsFd as _,
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How long a service without machines stays. Its next start then runs the
@@ -50,6 +50,12 @@ thread_local! {
     static NEXT_APP: Cell<u64> = const { Cell::new(0) };
     /// Set once the service is told to end, so no machine starts.
     static LEAVING: Cell<bool> = const { Cell::new(false) };
+    static REVISION: Cell<u64> = const { Cell::new(0) };
+    /// When an app last asked for something. One that just said hello may be
+    /// about to start a machine.
+    static ASKED: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Whether a look at being idle is on its way.
+    static WATCHED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Serves `service` until it has been idle, or is told to end.
@@ -75,13 +81,40 @@ fn find(name: &str) -> Option<Rc<Machine>> {
     MACHINES.with_borrow(|machines| machines.get(name).cloned())
 }
 
+/// The number of a change that happens now.
+fn next_revision() -> u64 {
+    let revision = REVISION.get() + 1;
+    REVISION.set(revision);
+    revision
+}
+
 fn exit_when_idle() {
-    xpc::after(IDLE, || {
-        if machines().is_empty() && !LEAVING.get() {
-            tracing::info!("No machines left; exiting");
-            std::process::exit(0);
+    if !WATCHED.replace(true) {
+        look_again(IDLE);
+    }
+}
+
+fn look_again(after: Duration) {
+    xpc::after(after, || {
+        // The last one to end looks again.
+        if !machines().is_empty() || LEAVING.get() {
+            return WATCHED.set(false);
+        }
+        match idle_for(ASKED.get().map(|asked| asked.elapsed())) {
+            Some(rest) => look_again(rest),
+            None => {
+                tracing::info!("No machines left; exiting");
+                std::process::exit(0);
+            }
         }
     });
+}
+
+/// How much longer a service without machines waits, last asked for
+/// something `asked` ago.
+fn idle_for(asked: Option<Duration>) -> Option<Duration> {
+    let rest = IDLE.checked_sub(asked?)?;
+    (!rest.is_zero()).then_some(rest)
 }
 
 fn accept(connection: Connection) -> impl Fn(Incoming) + 'static {
@@ -153,6 +186,7 @@ fn settle(message: &Message, result: Result<(), String>) {
 }
 
 fn answer(id: u64, request: Request, message: Message) {
+    ASKED.set(Some(Instant::now()));
     let name = match request {
         Request::Hello => {
             APPS.with_borrow_mut(|apps| {
@@ -363,4 +397,18 @@ fn ended() -> bool {
 
 fn is_running(machine: &Machine) -> bool {
     machine.state() == State::Running
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_idle_service_waits_for_what_follows_a_request() {
+        assert_eq!(idle_for(None), None);
+        assert_eq!(idle_for(Some(Duration::ZERO)), Some(IDLE));
+        assert_eq!(idle_for(Some(IDLE / 2)), Some(IDLE / 2));
+        assert_eq!(idle_for(Some(IDLE)), None);
+        assert_eq!(idle_for(Some(IDLE * 2)), None);
+    }
 }

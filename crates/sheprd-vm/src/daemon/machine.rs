@@ -3,7 +3,7 @@
 //! that asked for it.
 #![allow(unsafe_code)]
 
-use super::{changed, input, screen::Screen, session};
+use super::{changed, input, next_revision, screen::Screen, session};
 use crate::{
     Error, Result,
     configuration::{self, DISPLAY_PPI, description, file_url},
@@ -98,6 +98,8 @@ pub(super) struct Machine {
     /// The machine holds its delegate weakly.
     watcher: RefCell<Option<Retained<Watcher>>>,
     state: RefCell<State>,
+    /// When it took that state, among the changes to all machines.
+    revision: Cell<u64>,
     screen: RefCell<Option<Screen>>,
     /// The size last asked for, until the guest is given it.
     resizing: Cell<Option<Size>>,
@@ -122,6 +124,7 @@ impl Machine {
             vm,
             watcher: RefCell::default(),
             state: RefCell::new(State::Starting),
+            revision: Cell::new(next_revision()),
             screen: RefCell::default(),
             resizing: Cell::default(),
         });
@@ -152,6 +155,7 @@ impl Machine {
             name: self.spec.name.clone(),
             guest: self.spec.guest(),
             fit: self.spec.fit,
+            revision: self.revision.get(),
             state: self.state(),
         }
     }
@@ -165,6 +169,7 @@ impl Machine {
                 return;
             }
             *now = state;
+            self.revision.set(next_revision());
         }
         changed(self);
     }

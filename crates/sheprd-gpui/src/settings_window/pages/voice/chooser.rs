@@ -123,6 +123,8 @@ impl SettingsWindow {
             speech_row = speech_row.stacked();
         }
         if saved.is_some() {
+            let probing = !matches!(self.voice.transcription.probe, transcription::Probe::Idle);
+            let preview_enabled = idle && !probing;
             let preview = if self.voice.previewing {
                 ui::button(
                     theme,
@@ -136,9 +138,9 @@ impl SettingsWindow {
                     theme,
                     "voice-quick-preview",
                     fl!("settings-voice-preview"),
-                    idle,
+                    preview_enabled,
                 )
-                .when(idle, |b| {
+                .when(preview_enabled, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| this.preview_saved_voice(cx)))
                 })
             };

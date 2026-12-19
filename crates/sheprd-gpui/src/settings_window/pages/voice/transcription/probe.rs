@@ -62,7 +62,7 @@ impl SettingsWindow {
     }
 
     fn start_probe_with(&mut self, account: TranscriptionAccount, cx: &mut Context<Self>) {
-        if !matches!(self.voice.transcription.probe, Probe::Idle) {
+        if self.voice.busy || !matches!(self.voice.transcription.probe, Probe::Idle) {
             return;
         }
         let state = &mut self.voice.transcription;

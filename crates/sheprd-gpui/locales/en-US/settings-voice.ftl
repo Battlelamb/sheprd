@@ -6,12 +6,10 @@ settings-voice-api-key = API key
 settings-voice-api-key-optional = API key (optional)
 settings-voice-code = Authorization code from OpenRouter
 settings-voice-sign-in = Sign in with OpenRouter
-settings-voice-active = Using { $provider }
 settings-voice-previewed = Preview finished
 settings-voice-preview = Preview
 settings-voice-save = Use This Voice
 settings-voice-disconnect = Disconnect
-settings-voice-disconnected = No cloud voice connected
 settings-voice-wispr = To dictate with Wispr Flow on Mac or Windows, focus the chat composer and use your Flow shortcut.
 settings-voice-read = Read aloud
 settings-voice-choose = Choose Voice
@@ -30,9 +28,6 @@ settings-voice-transcription-provider = Transcription provider
 settings-voice-transcription-lead = Voice mode sends what you say to a cloud provider, which writes it down as the message.
 # $provider is the speaking voice's provider, whose key also transcribes.
 settings-voice-transcription-derived = Speaking voice's provider ({ $provider })
-# $provider is the saved transcription provider's name and $model the model it uses.
-settings-voice-transcription-active = Using { $provider } · { $model }
-settings-voice-transcription-none = None — choose one to use voice mode
 settings-voice-transcription-providers = Choose a transcription provider
 settings-voice-key-and-address = Address, key optional
 settings-voice-transcription-model = Model

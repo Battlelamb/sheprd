@@ -248,9 +248,11 @@ impl SettingsWindow {
     }
 
     /// Previews the saved speaking voice directly from the Voice page without
-    /// opening the provider sheet.
+    /// opening the provider sheet. Refuses to start while a microphone test is
+    /// active so speaker playback cannot leak into the recording.
     pub(super) fn preview_saved_voice(&mut self, cx: &mut Context<Self>) {
-        if self.voice.busy {
+        if self.voice.busy || !matches!(self.voice.transcription.probe, transcription::Probe::Idle)
+        {
             return;
         }
         let Some(account) = self.voice.saved.clone() else {

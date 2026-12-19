@@ -557,13 +557,33 @@ fn the_page_names_the_saved_provider_and_model(cx: &mut TestAppContext) {
         });
     });
     let expected = fl!(
-        "settings-voice-transcription-active",
+        "settings-voice-transcription-summary-auto",
         provider = "OpenAI",
         model = "gpt-4o-mini-transcribe"
     );
     assert!(expected.contains("gpt-4o-mini-transcribe"));
     view.update(cx, |view, cx| {
         let _ = view.render_transcription(cx);
+    });
+}
+
+#[gpui::test]
+fn quick_preview_does_not_start_during_an_active_mic_probe(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    view.update(cx, |view, cx| {
+        view.voice.saved = Some(Account {
+            provider: Provider::OpenAI,
+            voice: "marin".to_owned(),
+            key: secrecy::SecretString::from("sk-test").into(),
+            address: None,
+            model: None,
+        });
+        view.voice.transcription.probe = Probe::Transcribing;
+        view.preview_saved_voice(cx);
+        assert!(
+            !view.voice.previewing && !view.voice.busy,
+            "preview must not start while a mic probe is active"
+        );
     });
 }
 

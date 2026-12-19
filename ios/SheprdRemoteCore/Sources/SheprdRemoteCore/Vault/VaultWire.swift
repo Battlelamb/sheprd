@@ -176,10 +176,12 @@ public struct VaultDeliverItem: Codable, Equatable, Sendable {
     public var request: String?
     /// Writes even where git would track the file (`not_ignored`).
     public var allowTracked: Bool
+    /// Replace only the copy at this generation, checked at write time.
+    public let expectedGeneration: Int64?
 
     public init(
         name: String, value: VaultSecret, target: VaultTarget, dest: String,
-        request: String? = nil, allowTracked: Bool = false
+        request: String? = nil, allowTracked: Bool = false, expectedGeneration: Int64? = nil
     ) {
         self.name = name
         self.value = value
@@ -187,6 +189,7 @@ public struct VaultDeliverItem: Codable, Equatable, Sendable {
         self.dest = dest
         self.request = request
         self.allowTracked = allowTracked
+        self.expectedGeneration = expectedGeneration
     }
 
     /// The answer to `request`, sent with the daemon's own key, target,
@@ -201,6 +204,7 @@ public struct VaultDeliverItem: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case name, value, target, dest, request
         case allowTracked = "allow_tracked"
+        case expectedGeneration = "expected_generation"
     }
 
     public init(from decoder: Decoder) throws {
@@ -211,6 +215,7 @@ public struct VaultDeliverItem: Codable, Equatable, Sendable {
         dest = try c.decode(String.self, forKey: .dest)
         request = try c.decodeIfPresent(String.self, forKey: .request)
         allowTracked = try c.decodeIfPresent(Bool.self, forKey: .allowTracked) ?? false
+        expectedGeneration = try c.decodeIfPresent(Int64.self, forKey: .expectedGeneration)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -221,6 +226,7 @@ public struct VaultDeliverItem: Codable, Equatable, Sendable {
         try c.encode(dest, forKey: .dest)
         try c.encodeIfPresent(request, forKey: .request)
         if allowTracked { try c.encode(true, forKey: .allowTracked) }
+        try c.encodeIfPresent(expectedGeneration, forKey: .expectedGeneration)
     }
 }
 
@@ -268,6 +274,7 @@ public enum VaultRefusal: VaultWord {
     case outsideRoot
     /// Git would track the file; resending with `allowTracked` writes it.
     case notIgnored
+    case superseded
     case writeFailed
     case other(String)
 
@@ -284,6 +291,7 @@ public enum VaultRefusal: VaultWord {
         case "no_workspace": self = .noWorkspace
         case "outside_root": self = .outsideRoot
         case "not_ignored": self = .notIgnored
+        case "superseded": self = .superseded
         case "write_failed": self = .writeFailed
         default: self = .other(rawValue)
         }
@@ -299,6 +307,7 @@ public enum VaultRefusal: VaultWord {
         case .noWorkspace: "no_workspace"
         case .outsideRoot: "outside_root"
         case .notIgnored: "not_ignored"
+        case .superseded: "superseded"
         case .writeFailed: "write_failed"
         case let .other(word): word
         }

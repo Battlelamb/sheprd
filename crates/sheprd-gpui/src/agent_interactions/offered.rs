@@ -13,6 +13,7 @@ use sheprd_chat_protocol::EndpointId;
 use sheprd_remote_control::control::vault::CommandRequest;
 
 /// What a click on the card's button answers.
+#[derive(Clone)]
 pub(super) struct SecretAnswer {
     pub(super) item_id: String,
     pub(super) key: String,

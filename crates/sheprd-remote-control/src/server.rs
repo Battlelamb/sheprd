@@ -311,6 +311,7 @@ pub async fn run(options: Options) -> Result<()> {
             &options.state_dir,
             sheprd_credentials::Store::for_policy(false),
         ),
+        vault_sync: crate::vault_sync::Outbox::new(&options.state_dir),
         agents: Default::default(),
     });
     remember_origins(&state);

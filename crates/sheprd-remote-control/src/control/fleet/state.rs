@@ -3,7 +3,7 @@
 
 use super::{
     Bundle, DOMAIN, Error, HostId, HostIntro, Kind, MAX_COMPUTERS, MAX_HOSTS, MAX_PHONES,
-    MAX_STATE, MAX_TOMBSTONES, MemberId, Result, SelfRecord,
+    MAX_STATE, MAX_TOMBSTONES, MemberId, Result, SelfRecord, VaultKey,
     body::RawSignature,
     sha256,
     wire::{Reader, Writer},
@@ -17,6 +17,8 @@ const MAX_ALL_HOSTS: usize = MAX_HOSTS + MAX_COMPUTERS;
 const MAX_DEVICE_KEY: usize = 65;
 /// As `body.rs` bounds a record's route.
 const MAX_ROUTE: usize = 2048;
+/// The tag of the vault keys section, written only when it is not empty.
+const VAULT_KEYS: u8 = 1;
 
 /// A live member.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -79,6 +81,11 @@ pub struct State {
     /// Each relay route a live host names, and the host that owns it: the
     /// first to claim it (`routes`).
     pub routes: BTreeMap<String, HostId>,
+    /// Each live member's vault recipient key, for those that published
+    /// one. Written after everything else only when there is one, so a
+    /// state without any keeps the bytes builds before
+    /// [`super::VAULT_KEY_LEVEL`] read.
+    pub vault_keys: BTreeMap<MemberId, VaultKey>,
 }
 
 impl State {
@@ -174,6 +181,14 @@ impl State {
             writer.text(route)?;
             writer.raw(&owner.0);
         }
+        if !self.vault_keys.is_empty() {
+            writer.u8(VAULT_KEYS);
+            writer.count(self.vault_keys.len())?;
+            for (member, vault) in &self.vault_keys {
+                writer.raw(&member.0);
+                vault.write(&mut writer)?;
+            }
+        }
         let bytes = writer.into_bytes();
         if bytes.len() > MAX_STATE {
             return Err(Error::Bounds);
@@ -248,6 +263,26 @@ impl State {
         for _ in 0..reader.count(MAX_ALL_HOSTS * 2)? {
             let route = reader.text(MAX_ROUTE)?;
             state.routes.insert(route, HostId(reader.array()?));
+        }
+        if reader.remaining() > 0 {
+            if reader.u8()? != VAULT_KEYS {
+                return Err(Error::Encoding);
+            }
+            for _ in 0..reader.count(MAX_LIVE)? {
+                let member = MemberId(reader.array()?);
+                state
+                    .vault_keys
+                    .insert(member, VaultKey::read(&mut reader)?);
+            }
+            // A key of a member the state does not hold is refused, as
+            // the fold never keeps one.
+            if state
+                .vault_keys
+                .keys()
+                .any(|member| !state.members.contains_key(member))
+            {
+                return Err(Error::Invalid);
+            }
         }
         reader.finish()?;
         // Maps drop duplicates and sort; the bytes must already have been

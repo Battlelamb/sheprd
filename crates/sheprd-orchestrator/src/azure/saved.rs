@@ -242,3 +242,6 @@ pub fn save_in(
     }
     sheprd_credentials::save_entry(store, &ENTRY, directory, record.as_ref())
 }
+
+#[cfg(all(test, unix))]
+mod vault_capture;

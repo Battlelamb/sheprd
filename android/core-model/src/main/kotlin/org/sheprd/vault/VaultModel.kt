@@ -1,5 +1,7 @@
 package org.sheprd.vault
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -26,6 +28,7 @@ data class VaultScope(
 }
 
 /** One vault record. Its value is only ever present as [sealed]. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class VaultEntry(
     val id: String,
@@ -37,7 +40,28 @@ data class VaultEntry(
     val created: Long,
     val updated: Long,
     val sealed: String,
-)
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val sync: SyncMode = SyncMode.Replicate,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val origin: CredentialOrigin = CredentialOrigin.User,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val deliveries: List<VaultDelivery> = emptyList(),
+) {
+    /** A delayed receipt cannot replace a newer write or resurrect a removed copy. */
+    fun record(delivery: VaultDelivery): VaultEntry {
+        require(delivery.entryId == id && delivery.generation > 0)
+        val index = deliveries.indexOfFirst {
+            it.computer == delivery.computer && it.target == delivery.target && it.dest == delivery.dest
+        }
+        if (index < 0) return copy(deliveries = deliveries + delivery)
+        val old = deliveries[index]
+        require(delivery.generation > old.generation ||
+            (delivery.generation == old.generation && delivery.state == VaultDelivery.State.REMOVED))
+        return copy(deliveries = deliveries.toMutableList().apply { set(index, delivery) })
+    }
+
+    val canSend: Boolean get() = sync == SyncMode.Replicate && origin == CredentialOrigin.User
+    val deployable: Boolean get() = canSend && scope.anyComputer && scope.repositories.isEmpty()
+    fun allowsComputer(device: String) = canSend && scope.repositories.isEmpty() &&
+        (scope.anyComputer || device in scope.computers)
+}
 
 /** The vault file: metadata and sealed values, encrypted at rest by the platform. */
 @Serializable

@@ -38,6 +38,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.sheprd.remote.ui.design.Pill
+import org.sheprd.remote.ui.design.PillStyle
 import org.sheprd.remote.ui.design.SettingsBannerCard
 import org.sheprd.remote.ui.design.SettingsCardItem
 import org.sheprd.remote.ui.design.SettingsExpressiveGroup
@@ -66,6 +68,8 @@ internal fun VaultListContent(
     onEnroll: () -> Unit,
     onReset: () -> Unit,
     onDismissFailure: () -> Unit,
+    syncEnabled: Boolean = false,
+    syncSection: @Composable () -> Unit = {},
 ) {
     var confirmReset by remember { mutableStateOf(false) }
     val names = remember(computers) { computers.associate { it.device to it.name } }
@@ -133,6 +137,7 @@ internal fun VaultListContent(
             }
 
             VaultPhase.Ready -> {
+                item(key = "vault-sync") { syncSection() }
                 item(key = "header") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) { SettingsSectionHeader(title = "Secrets") }
@@ -153,6 +158,7 @@ internal fun VaultListContent(
                     SettingsExpressiveGroup {
                         VaultRow(
                             entry = entry,
+                            syncEnabled = syncEnabled,
                             scope = VaultFormatting.scopeSummary(entry.scope, names),
                             updated = VaultFormatting.updated(entry.updated, nowSeconds),
                             index = index,
@@ -165,7 +171,7 @@ internal fun VaultListContent(
                     Spacer(Modifier.height(8.dp))
                     SettingsFootnote(
                         "Values are sealed with a key only your fingerprint or face unlocks. Names, labels, and scopes " +
-                            "stay readable without it. Nothing leaves this phone yet.",
+                            "stay readable without it.",
                     )
                 }
             }
@@ -191,7 +197,7 @@ internal fun VaultListContent(
 }
 
 @Composable
-private fun VaultRow(entry: VaultEntry, scope: String, updated: String, index: Int, count: Int, onClick: () -> Unit) {
+private fun VaultRow(entry: VaultEntry, syncEnabled: Boolean, scope: String, updated: String, index: Int, count: Int, onClick: () -> Unit) {
     SettingsCardItem(position = settingsPositionFor(index, count), onClick = onClick) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -208,6 +214,7 @@ private fun VaultRow(entry: VaultEntry, scope: String, updated: String, index: I
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Pill(entry.syncLabel(syncEnabled), style = PillStyle.NEUTRAL)
                 if (entry.label.isNotBlank()) {
                     Text(entry.label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

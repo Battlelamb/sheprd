@@ -52,7 +52,50 @@ pub(super) fn fold(folder: &Folder<'_, '_>, set: &Bits, base: &State) -> State {
         folder, &positions, &anchors, &effective, &held, base, &mut state,
     );
     links(folder, &anchors, &effective, base, &mut state);
+    vault_keys(folder, &effective, base, &mut state);
     state
+}
+
+/// Sets each live member's vault key: the highest `rev` it signed, and of
+/// two with one `rev`, the later, then the higher sequence number. A
+/// removed member's key goes with it.
+fn vault_keys(
+    folder: &Folder<'_, '_>,
+    effective: &[(usize, &Op)],
+    base: &State,
+    state: &mut State,
+) {
+    let graph = folder.graph();
+    let mut keys: BTreeMap<MemberId, super::VaultKey> = base
+        .vault_keys
+        .iter()
+        .filter(|(member, _)| state.members.contains_key(member))
+        .map(|(member, vault)| (*member, vault.clone()))
+        .collect();
+    let mut latest: BTreeMap<MemberId, usize> = BTreeMap::new();
+    for &(position, op) in effective {
+        let Body::VaultKey(vault) = op.body() else {
+            continue;
+        };
+        let signer = op.signer();
+        if !state.members.contains_key(&signer) {
+            continue;
+        }
+        let newer = match keys.get(&signer) {
+            None => true,
+            Some(kept) if vault.rev != kept.rev => vault.rev > kept.rev,
+            Some(current) => latest.get(&signer).is_some_and(|&kept| {
+                let ours = (op.unsigned().seq, &vault.key);
+                let theirs = (graph.order[kept].unsigned().seq, &current.key);
+                graph.sees(position, kept) || (!graph.sees(kept, position) && ours > theirs)
+            }),
+        };
+        if newer {
+            latest.insert(signer, position);
+            keys.insert(signer, vault.clone());
+        }
+    }
+    state.vault_keys = keys;
 }
 
 /// The operations of members found `equivocating`, whose `HostAdd` and

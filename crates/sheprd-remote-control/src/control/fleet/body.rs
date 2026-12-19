@@ -497,6 +497,9 @@ pub enum Body {
     /// The hash of the state its history computes; the state itself
     /// travels beside it (`State::encode`).
     Checkpoint([u8; 32]),
+    /// The signer's vault recipient key; read from
+    /// [`super::VAULT_KEY_LEVEL`] on.
+    VaultKey(super::VaultKey),
 }
 
 impl Body {
@@ -521,6 +524,7 @@ impl Body {
             Self::HostRemove(_) => 8,
             Self::Link(_) => 9,
             Self::Checkpoint(_) => 10,
+            Self::VaultKey(_) => 11,
         }
     }
 
@@ -582,6 +586,7 @@ impl Body {
                 writer.raw(hash);
                 Ok(())
             }
+            Self::VaultKey(vault) => vault.write(writer),
         }
     }
 
@@ -630,6 +635,7 @@ impl Body {
                 Self::Link(Link { host, device_key })
             }
             10 => Self::Checkpoint(reader.array()?),
+            11 => Self::VaultKey(super::VaultKey::read(reader)?),
             _ => return Err(Error::Encoding),
         })
     }

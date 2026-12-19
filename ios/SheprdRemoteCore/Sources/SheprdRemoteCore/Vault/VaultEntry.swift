@@ -88,10 +88,14 @@ public struct VaultEntry: Codable, Equatable, Identifiable, Sendable {
     public var updated: Int64
     /// `VaultSeal`: standard base64 of nonce, ciphertext, and tag.
     public var sealed: String
+    public var sync: SyncMode
+    public var origin: CredentialOrigin
+    public var deliveries: [VaultDelivery]
 
     public init(
         id: String, name: String, label: String = "", note: String = "", scope: VaultScope = VaultScope(),
-        defaultDestination: String? = nil, created: Int64, updated: Int64, sealed: String
+        defaultDestination: String? = nil, created: Int64, updated: Int64, sealed: String,
+        sync: SyncMode = .replicate, origin: CredentialOrigin = .user, deliveries: [VaultDelivery] = []
     ) {
         self.id = id
         self.name = name
@@ -102,10 +106,13 @@ public struct VaultEntry: Codable, Equatable, Identifiable, Sendable {
         self.created = created
         self.updated = updated
         self.sealed = sealed
+        self.sync = sync
+        self.origin = origin
+        self.deliveries = deliveries
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, label, note, scope, created, updated, sealed
+        case id, name, label, note, scope, created, updated, sealed, sync, origin, deliveries
         case defaultDestination = "default_destination"
     }
 
@@ -120,6 +127,26 @@ public struct VaultEntry: Codable, Equatable, Identifiable, Sendable {
         created = try c.decode(Int64.self, forKey: .created)
         updated = try c.decode(Int64.self, forKey: .updated)
         sealed = try c.decode(String.self, forKey: .sealed)
+        sync = c.contains(.sync) ? try c.decode(SyncMode.self, forKey: .sync) : .replicate
+        origin = c.contains(.origin) ? try c.decode(CredentialOrigin.self, forKey: .origin) : .user
+        deliveries = try c.decodeIfPresent([VaultDelivery].self, forKey: .deliveries) ?? []
+    }
+
+    /// Keep the original v1 record shape until non-default metadata exists.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(label, forKey: .label)
+        try c.encode(note, forKey: .note)
+        try c.encode(scope, forKey: .scope)
+        try c.encode(defaultDestination, forKey: .defaultDestination)
+        try c.encode(created, forKey: .created)
+        try c.encode(updated, forKey: .updated)
+        try c.encode(sealed, forKey: .sealed)
+        if sync != .replicate { try c.encode(sync, forKey: .sync) }
+        if origin != .user { try c.encode(origin, forKey: .origin) }
+        if !deliveries.isEmpty { try c.encode(deliveries, forKey: .deliveries) }
     }
 
     public var draft: VaultDraft { VaultDraft(name: name, label: label, note: note, scope: scope) }

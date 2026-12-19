@@ -89,6 +89,27 @@ class VaultWireTests {
     }
 
     @Test
+    fun onlyUpdatesSendThePreviousGeneration() {
+        val first = VaultDeliverItem("K", "example", VaultTarget.computer(), "env")
+        val update = first.copy(expectedGeneration = 4_294_967_297L)
+        val request = VaultDeliverRequest(listOf(first, update))
+        val encoded = VaultWire.encodeDeliver(request)
+        val items = Json.parseToJsonElement(encoded).jsonObject.getValue("items").jsonArray
+        assertFalse("expected_generation" in items[0].jsonObject)
+        assertEquals(JsonPrimitive(update.expectedGeneration), items[1].jsonObject["expected_generation"])
+        assertEquals(request, VaultWire.json.decodeFromString(VaultDeliverRequest.serializer(), encoded))
+    }
+
+    @Test
+    fun supersededDeliveryIsRefused() {
+        val receipt = VaultWire.decodeDeliver(
+            """{"receipts":[{"name":"K","status":"refused","reason":"superseded"}]}""",
+        ).receipts.single()
+        assertEquals(VaultDeliverStatus.REFUSED, receipt.status)
+        assertEquals(VaultRefusal.SUPERSEDED, receipt.reason)
+    }
+
+    @Test
     fun deliverResponseDecodes() {
         val receipts = VaultWire.decodeDeliver(text("deliver_response")).receipts
         assertEquals(listOf(VaultDeliverStatus.WRITTEN, VaultDeliverStatus.REFUSED, VaultDeliverStatus.WRITTEN), receipts.map { it.status })
@@ -131,8 +152,9 @@ class VaultWireTests {
         for (word in words("source")) assertNotEquals(word, VaultRequestSource.UNKNOWN, decode(VaultRequestSource.serializer(), word))
         assertEquals(VaultDeliverStatus.entries.size - 1, words("deliver_status").size)
         for (word in words("deliver_status")) assertNotEquals(word, VaultDeliverStatus.UNKNOWN, decode(VaultDeliverStatus.serializer(), word))
-        assertEquals(VaultRefusal.entries.size - 1, words("refusal").size)
-        for (word in words("refusal")) assertNotEquals(word, VaultRefusal.UNKNOWN, decode(VaultRefusal.serializer(), word))
+        // Conditional updates extend the original v1 refusal vocabulary.
+        val refusals = words("refusal").toSet() + "superseded"
+        assertEquals(VaultRefusal.entries.toSet() - VaultRefusal.UNKNOWN, refusals.map { decode(VaultRefusal.serializer(), it) }.toSet())
         assertEquals(VaultRemoveStatus.entries.size - 1, words("remove_status").size)
         for (word in words("remove_status")) assertNotEquals(word, VaultRemoveStatus.UNKNOWN, decode(VaultRemoveStatus.serializer(), word))
         // Every destination prefix has its own wording.

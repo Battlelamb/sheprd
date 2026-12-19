@@ -31,6 +31,8 @@ pub enum Error {
     Request(#[from] serde_json::Error),
     #[error("no operation given founds the fleet this phone joined")]
     Unfounded,
+    #[error(transparent)]
+    Vault(#[from] sheprd_credentials::vault::Error),
     // keep-sorted end
 }
 
@@ -52,6 +54,7 @@ impl Error {
             Self::RelayDirectory(_) => "relay_directory",
             Self::Request(_) => "request",
             Self::Unfounded => "unfounded",
+            Self::Vault(_) => "vault",
         }
     }
 

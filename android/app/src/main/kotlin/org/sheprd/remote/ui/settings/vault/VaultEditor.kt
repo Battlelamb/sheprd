@@ -58,6 +58,7 @@ internal fun VaultEditor(
     onReveal: (String, (SecretValue) -> Unit) -> Unit,
     onEnroll: () -> Unit,
     onClose: () -> Unit,
+    locations: @Composable (VaultEntry, Boolean) -> Unit = { _, _ -> },
 ) {
     var name by remember(entry?.id) { mutableStateOf(entry?.name.orEmpty()) }
     var label by remember(entry?.id) { mutableStateOf(entry?.label.orEmpty()) }
@@ -139,6 +140,7 @@ internal fun VaultEditor(
             )
         }
 
+        if (entry != null) locations(entry, draft.normalized() == VaultDraft(entry.name, entry.label, entry.note, entry.scope))
         SettingsSectionHeader(title = "Details")
         OutlinedTextField(
             value = label,

@@ -98,6 +98,23 @@ internal fun SshInstallStatus(
             ui.isInstalling && ui.snapshot != null -> {
                 SshProgressCard(ui.snapshot, ui.elapsedSeconds, onOpenLog = onOpenLog, onCancel = onCancel)
             }
+            ui.startingInstall -> {
+                SettingsCardItem(SettingsItemPosition.SINGLE) {
+                    Column(
+                        modifier = Modifier.padding(Tokens.Space.xl),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
+                        ) {
+                            WorkingOrbit(size = Tokens.Icon.sm)
+                            Text("Preparing SSH installation…", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        SheprdButton("Cancel", onClick = onCancel, modifier = Modifier.align(Alignment.End), role = ButtonRole.QUIET)
+                    }
+                }
+            }
         }
     }
 }

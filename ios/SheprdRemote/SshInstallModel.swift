@@ -93,6 +93,7 @@ final class SshInstallModel {
     private(set) var recentHosts: [String] = []
 
     private(set) var probingHostKey = false
+    private(set) var startingInstall = false
     private(set) var pendingTrust: PendingHostKeyTrust?
     private(set) var hostKeyMismatch: HostKeyMismatchAlert?
 
@@ -112,7 +113,7 @@ final class SshInstallModel {
     @ObservationIgnored private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     var isInstalling: Bool {
-        if probingHostKey { return true }
+        if probingHostKey || startingInstall { return true }
         guard let phase = snapshot?.phase else { return false }
         switch phase {
         case .connecting, .preflight, .installing, .enrolling, .awaitingRelaySignature:
@@ -137,13 +138,13 @@ final class SshInstallModel {
     }
 
     var workspaceEntry: WorkspaceSshEntry? {
-        if let snap = snapshot, isInstalling, let target = installingTarget {
+        if isInstalling, let target = installingTarget {
             return .installing(PendingSshInstall(
                 id: "ssh/\(generation)",
                 target: target,
-                title: snap.message,
+                title: snapshot?.message ?? "Starting SSH install…",
                 subtitle: "SSH install · Tap for live progress",
-                progress: snap.progress,
+                progress: snapshot?.progress ?? 0.05,
                 elapsedSeconds: elapsedSeconds
             ))
         }
@@ -333,6 +334,7 @@ final class SshInstallModel {
         }
         password = ""
         probingHostKey = false
+        startingInstall = false
         pendingTrust = nil
         hostKeyMismatch = nil
         snapshot = nil
@@ -354,6 +356,7 @@ final class SshInstallModel {
     }
 
     private func startVerifiedInstall(target: SshTarget, hostKey: SshHostKeyInfo, into appModel: AppModel) {
+        guard !isInstalling else { return }
         let auth: SshAuthMethod
         switch authChoice {
         case .privateKey:
@@ -385,6 +388,8 @@ final class SshInstallModel {
 
         generation &+= 1
         let gen = generation
+        startingInstall = true
+        snapshot = nil
         errorMessage = nil
         failedInstall = nil
         completedComputerName = nil
@@ -399,9 +404,7 @@ final class SshInstallModel {
             .map(\.rawValue)
         let wantRelays = enableRelays
         let deviceName = UIDevice.current.name
-        let savedRelayEntries = appModel.savedRelays.relays.map {
-            SshRelayConfigEntry(endpoint: $0.description)
-        }
+        let savedRelays = appModel.savedRelays.relays
 
         activeTask = Task { [weak self] in
             guard let self else { return }
@@ -410,11 +413,31 @@ final class SshInstallModel {
                 let publicKeyB64 = DeviceKeyEncoding.publicKey(deviceKey.publicKey)
                 let relayKeys = RelayKeyPair()
 
-                var relayConfigs = savedRelayEntries
-                if wantRelays, relayConfigs.isEmpty {
-                    if let pub = try? await PublicRelayDownload.fetch(kept: nil) {
-                        relayConfigs = pub.relays.prefix(4).map {
-                            SshRelayConfigEntry(endpoint: $0.endpoint.description, name: $0.name)
+                var relayConfigs: [SshRelayConfigEntry] = []
+                if wantRelays {
+                    let directory = try? await PublicRelayDownload.fetch(kept: nil)
+                    let pinsByEndpoint: [String: (name: String?, pin: String?)] = Dictionary(
+                        uniqueKeysWithValues: (directory?.relays ?? []).map {
+                            ($0.endpoint.description, ($0.name, $0.quicPin))
+                        }
+                    )
+                    if savedRelays.isEmpty {
+                        relayConfigs = (directory?.relays.prefix(4) ?? []).map {
+                            SshRelayConfigEntry(
+                                endpoint: $0.endpoint.description,
+                                name: $0.name,
+                                pin: $0.quicPin
+                            )
+                        }
+                    } else {
+                        relayConfigs = savedRelays.map { relay in
+                            let key = relay.description
+                            let meta = pinsByEndpoint[key]
+                            return SshRelayConfigEntry(
+                                endpoint: key,
+                                name: meta?.name,
+                                pin: meta?.pin
+                            )
                         }
                     }
                 }
@@ -444,6 +467,7 @@ final class SshInstallModel {
                         try SshInstallerFFI.pollInstall(jobID: jobID)
                     }.value
                     guard self.generation == gen else { return }
+                    self.startingInstall = false
                     self.snapshot = snap
 
                     if snap.phase == .awaitingRelaySignature, !submittedRelay, let enrolled = snap.enrolled {
@@ -586,6 +610,7 @@ final class SshInstallModel {
         activeTask = nil
         activeJobID = nil
         probingHostKey = false
+        startingInstall = false
         stopTimer()
         endBackgroundTask()
     }

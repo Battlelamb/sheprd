@@ -283,6 +283,7 @@ where
     let mut stderr_buf = Vec::new();
     let mut line_acc = String::new();
     let mut exit_code: Option<u32> = None;
+    let mut exit_signal: Option<String> = None;
 
     loop {
         let msg = tokio::select! {
@@ -310,6 +311,9 @@ where
             ChannelMsg::ExitStatus { exit_status } => {
                 exit_code = Some(exit_status);
             }
+            ChannelMsg::ExitSignal { signal_name, .. } => {
+                exit_signal = Some(format!("{signal_name:?}"));
+            }
             ChannelMsg::Eof | ChannelMsg::Close => {}
             _ => {}
         }
@@ -318,8 +322,19 @@ where
         on_line(line_acc.trim());
     }
 
+    if let Some(signal) = exit_signal {
+        return Err(Error::RemoteFailed(format!(
+            "remote command terminated by signal {signal}"
+        )));
+    }
+    let Some(exit_code) = exit_code else {
+        return Err(Error::RemoteFailed(
+            "remote command closed without reporting an exit status".into(),
+        ));
+    };
+
     Ok(ExecOutput {
-        exit_code: exit_code.unwrap_or(0),
+        exit_code,
         stdout: String::from_utf8_lossy(&stdout_buf).into_owned(),
         stderr: String::from_utf8_lossy(&stderr_buf).into_owned(),
     })

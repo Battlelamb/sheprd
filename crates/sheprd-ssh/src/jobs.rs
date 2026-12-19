@@ -451,7 +451,7 @@ async fn run_steps_on_session(
     run_checked(handle, &core_script, None, entry, logs, cancel_rx).await?;
     set_step(entry, "core", StepState::Done);
 
-    // 4. Install sheprd-remote-control + sheprd-acp.
+    // 4. Install sheprd-remote-control + sheprd-acp using Ed25519-signed release manifests.
     set_phase(
         entry,
         InstallPhase::Installing,
@@ -459,11 +459,10 @@ async fn run_steps_on_session(
         if preflight.has_app {
             "Linking existing Sheprd.app…"
         } else {
-            "Downloading & verifying Sheprd binaries…"
+            "Verifying signed Sheprd release manifest…"
         },
     );
-    let sheprd_script = scripts::install_sheprd_script(preflight.os, preflight.arch);
-    run_checked(handle, &sheprd_script, None, entry, logs, cancel_rx).await?;
+    install_verified_sheprd(handle, &preflight, entry, logs, cancel_rx).await?;
     set_step(entry, "sheprd", StepState::Done);
 
     // 5. Optional coding agents.
@@ -535,35 +534,61 @@ async fn run_steps_on_session(
             snap.message = "Enabling encrypted relay route…".into();
         }
         let mut cancel_watch = cancel_rx.clone();
-        let signed_opt = tokio::select! {
+        enum RelayWait {
+            Signed(String),
+            Skipped,
+            TimedOut,
+            Closed,
+        }
+        let waited = tokio::select! {
             changed = cancel_watch.changed() => {
                 if changed.is_ok() && *cancel_watch.borrow() {
                     return Err(Error::Cancelled);
                 }
-                None
+                RelayWait::Closed
             }
-            res = tokio::time::timeout(RELAY_SIG_TIMEOUT, relay_rx) => {
-                res.ok().and_then(std::result::Result::ok).flatten()
-            }
+            res = tokio::time::timeout(RELAY_SIG_TIMEOUT, relay_rx) => match res {
+                Ok(Ok(Some(json))) => RelayWait::Signed(json),
+                Ok(Ok(None)) => RelayWait::Skipped,
+                Ok(Err(_)) => RelayWait::Closed,
+                Err(_) => RelayWait::TimedOut,
+            },
         };
-        if let Some(signed_json) = signed_opt {
-            if let Ok(mut snap) = entry.snapshot.lock() {
-                snap.phase = InstallPhase::Enrolling;
-                snap.message = "Registering relay keys on host…".into();
+        match waited {
+            RelayWait::Skipped => {}
+            RelayWait::TimedOut => {
+                return Err(Error::RemoteFailed(
+                    "Timed out waiting for relay key signature. Retry, or turn off Reach Over Relays for direct-only pairing.".into(),
+                ));
             }
-            if let Ok(relay_out) = run_checked(
-                handle,
-                &scripts::relay_enroll_script(preflight.os),
-                Some(signed_json.as_bytes()),
-                entry,
-                logs,
-                cancel_rx,
-            )
-            .await
-                && let Some(parsed) = parse_relay_enroll_outcome(&relay_out.stdout)
-                && let Ok(mut snap) = entry.snapshot.lock()
-            {
-                snap.relay_info = Some(parsed);
+            RelayWait::Closed => {
+                return Err(Error::RemoteFailed(
+                    "Relay signing was interrupted before completing. Retry, or turn off Reach Over Relays for direct-only pairing.".into(),
+                ));
+            }
+            RelayWait::Signed(signed_json) => {
+                if let Ok(mut snap) = entry.snapshot.lock() {
+                    snap.phase = InstallPhase::Enrolling;
+                    snap.message = "Registering relay keys on host…".into();
+                }
+                let relay_out = run_checked(
+                    handle,
+                    &scripts::relay_enroll_script(preflight.os),
+                    Some(signed_json.as_bytes()),
+                    entry,
+                    logs,
+                    cancel_rx,
+                )
+                .await
+                .map_err(|e| {
+                    Error::RemoteFailed(format!(
+                        "Could not enable relays: {e}. Retry, or turn off Reach Over Relays for direct-only pairing."
+                    ))
+                })?;
+                let parsed = parse_relay_enroll_outcome(&relay_out.stdout)?;
+                if let Ok(mut snap) = entry.snapshot.lock() {
+                    snap.relay_info = Some(parsed);
+                }
             }
         }
     }
@@ -622,7 +647,127 @@ fn parse_last_json<T: serde::de::DeserializeOwned>(stdout: &str) -> Result<T> {
         .map_err(|e| Error::RemoteFailed(format!("unexpected enroll response: {e}")))
 }
 
-fn parse_relay_enroll_outcome(stdout: &str) -> Option<RelayEnrollResult> {
+async fn install_verified_sheprd(
+    handle: &russh::client::Handle<PinnedHandler>,
+    preflight: &PreflightInfo,
+    entry: &Arc<JobEntry>,
+    logs: &mut VecDeque<String>,
+    cancel_rx: &watch::Receiver<bool>,
+) -> Result<()> {
+    let key_hex = crate::manifest::release_public_key_hex();
+    match preflight.os {
+        scripts::RemoteOs::Macos => {
+            if preflight.has_app {
+                let script = scripts::link_existing_macos_app_script();
+                run_checked(handle, &script, None, entry, logs, cancel_rx).await?;
+                return Ok(());
+            }
+            let fetch = scripts::fetch_release_manifest_script(
+                "update-manifest.json",
+                "update-manifest.sig",
+            );
+            let out = run_checked_quiet(handle, &fetch, cancel_rx).await?;
+            let asset = crate::manifest::verify_fetched_manifest_asset(
+                &out.stdout,
+                crate::manifest::SCHEMA_UPDATE,
+                "universal-apple-darwin",
+                None,
+                key_hex,
+            )?;
+            push_log(
+                entry,
+                logs,
+                &format!(
+                    "Verified Ed25519 release signature for Sheprd {} (macOS)",
+                    asset.version
+                ),
+            );
+            set_phase(
+                entry,
+                InstallPhase::Installing,
+                "sheprd",
+                &format!("Downloading verified Sheprd {}…", asset.version),
+            );
+            let install = scripts::install_verified_sheprd_macos_script(&asset);
+            run_checked(handle, &install, None, entry, logs, cancel_rx).await?;
+            Ok(())
+        }
+        scripts::RemoteOs::Linux => {
+            let target = preflight.arch.linux_musl_target();
+            let fetch =
+                scripts::fetch_release_manifest_script("host-manifest.json", "host-manifest.sig");
+            let out = run_checked_quiet(handle, &fetch, cancel_rx).await?;
+            let daemon_asset = crate::manifest::verify_fetched_manifest_asset(
+                &out.stdout,
+                crate::manifest::SCHEMA_HOST_DAEMON,
+                target,
+                None,
+                key_hex,
+            )?;
+            push_log(
+                entry,
+                logs,
+                &format!(
+                    "Verified Ed25519 release signature for Sheprd {} ({target})",
+                    daemon_asset.version
+                ),
+            );
+            set_phase(
+                entry,
+                InstallPhase::Installing,
+                "sheprd",
+                &format!("Downloading verified Sheprd {}…", daemon_asset.version),
+            );
+            let daemon_script = scripts::install_verified_sheprd_linux_daemon_script(&daemon_asset);
+            run_checked(handle, &daemon_script, None, entry, logs, cancel_rx).await?;
+
+            let chat_fetch = scripts::fetch_linux_chat_manifest_script(&daemon_asset.version);
+            let chat_out = run_checked_quiet(handle, &chat_fetch, cancel_rx).await?;
+            let chat_asset = crate::manifest::verify_fetched_manifest_asset(
+                &chat_out.stdout,
+                crate::manifest::SCHEMA_HOST_CHAT,
+                target,
+                Some(&daemon_asset.version),
+                key_hex,
+            )?;
+            push_log(
+                entry,
+                logs,
+                &format!(
+                    "Verified Ed25519 signature for sheprd-acp {} ({target})",
+                    chat_asset.version
+                ),
+            );
+            let acp_script = scripts::install_verified_sheprd_linux_acp_script(&chat_asset, target);
+            run_checked(handle, &acp_script, None, entry, logs, cancel_rx).await?;
+            Ok(())
+        }
+    }
+}
+
+async fn run_checked_quiet(
+    handle: &russh::client::Handle<PinnedHandler>,
+    script: &str,
+    cancel_rx: &watch::Receiver<bool>,
+) -> Result<client::ExecOutput> {
+    let out = client::exec_script(handle, script, None, |_| {}, cancel_rx.clone()).await?;
+    if out.exit_code != 0 {
+        let detail = out
+            .stderr
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("remote command exited with an error")
+            .trim();
+        return Err(Error::RemoteFailed(format!(
+            "{detail} (exit {})",
+            out.exit_code
+        )));
+    }
+    Ok(out)
+}
+
+fn parse_relay_enroll_outcome(stdout: &str) -> Result<RelayEnrollResult> {
     #[derive(Deserialize)]
     #[serde(rename_all = "snake_case", tag = "outcome")]
     enum Outcome {
@@ -633,23 +778,35 @@ fn parse_relay_enroll_outcome(stdout: &str) -> Option<RelayEnrollResult> {
             #[serde(default)]
             pins: HashMap<String, String>,
         },
+        Failed {
+            reason: String,
+        },
         #[serde(other)]
         Other,
     }
-    let parsed = parse_last_json::<Outcome>(stdout).ok()?;
+    let parsed = parse_last_json::<Outcome>(stdout).map_err(|e| {
+        Error::RemoteFailed(format!(
+            "Unexpected relay enrollment response: {e}. Retry, or turn off Reach Over Relays for direct-only pairing."
+        ))
+    })?;
     match parsed {
         Outcome::Relayed {
             identity,
             route,
             relays,
             pins,
-        } => Some(RelayEnrollResult {
+        } => Ok(RelayEnrollResult {
             identity,
             route,
             relays,
             pins,
         }),
-        Outcome::Other => None,
+        Outcome::Failed { reason } => Err(Error::RemoteFailed(format!(
+            "Could not enable relays: {reason}. Retry, or turn off Reach Over Relays for direct-only pairing."
+        ))),
+        Outcome::Other => Err(Error::RemoteFailed(
+            "Host did not complete relay enrollment. Retry, or turn off Reach Over Relays for direct-only pairing.".into(),
+        )),
     }
 }
 

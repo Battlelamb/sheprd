@@ -311,80 +311,30 @@ echo "Installed herdr-core to $HOME/.local/bin/herdr-core"
     ))
 }
 
-/// Installs and verifies `sheprd-remote-control` and `sheprd-acp` (no root required).
+pub use crate::agents::install_agents_script;
+use crate::manifest::VerifiedAsset;
+
+/// Fetches a release manifest and its detached 64-byte Ed25519 signature over HTTPS
+/// and prints `MANIFEST_B64=...` and `SIG_B64=...` for cryptographic verification on the phone.
 #[must_use]
-pub fn install_sheprd_script(os: RemoteOs, arch: RemoteArch) -> String {
-    match os {
-        RemoteOs::Linux => {
-            let target = arch.linux_musl_target();
-            format!(
-                r#"set -eu
-export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
-if command -v sha256sum >/dev/null 2>&1; then check_file() {{ sha256sum "$1" | cut -d' ' -f1; }}
-elif command -v shasum >/dev/null 2>&1; then check_file() {{ shasum -a 256 "$1" | cut -d' ' -f1; }}
-else echo "sha256sum or shasum is required" >&2; exit 6; fi
-
-latest_url=$(curl -fsSLI -o /dev/null -w '%{{url_effective}}' https://github.com/sheprd-labs/sheprd/releases/latest)
-tag="${{latest_url##*/}}"
-ver="${{tag#v}}"
-if [ -z "$ver" ] || [ "$ver" = "latest" ]; then
-  echo "Could not resolve latest Sheprd release" >&2
-  exit 1
-fi
-dir="$HOME/.local/share/herdr-remote-control/bin/$ver"
-if [ -x "$dir/herdr-remote-control" ] && [ -x "$dir/sheprd-acp" ]; then
-  mkdir -p "$HOME/.local/bin"
-  ln -sfn "$dir/herdr-remote-control" "$HOME/.local/bin/herdr-remote-control"
-  ln -sfn "$dir/herdr-remote-control" "$HOME/.local/bin/sheprd-remote-control"
-  ln -sfn "$dir/sheprd-acp" "$HOME/.local/bin/sheprd-acp"
-  echo "Sheprd $ver already installed"
-  exit 0
-fi
-
-base="https://github.com/sheprd-labs/sheprd/releases/download/$tag"
-rc_bin="sheprd-remote-control-${{ver}}-{target}"
-acp_tgz="sheprd-acp-${{ver}}-linux-musl.tar.gz"
-
+pub fn fetch_release_manifest_script(manifest_name: &str, sig_name: &str) -> String {
+    format!(
+        r#"set -eu
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-echo "Downloading Sheprd $ver for {target}..."
-curl -fsSL --connect-timeout 30 --max-time 300 "$base/SHA256SUMS" -o "$work/SHA256SUMS"
-curl -fsSL --connect-timeout 30 --max-time 300 "$base/$rc_bin" -o "$work/$rc_bin"
-curl -fsSL --connect-timeout 30 --max-time 300 "$base/$acp_tgz" -o "$work/$acp_tgz"
-
-expected_rc=$(awk -v f="$rc_bin" '$2 == f || $2 == ("*" f) {{print $1; exit}}' "$work/SHA256SUMS")
-expected_acp=$(awk -v f="$acp_tgz" '$2 == f || $2 == ("*" f) {{print $1; exit}}' "$work/SHA256SUMS")
-if [ -z "$expected_rc" ] || [ "$(check_file "$work/$rc_bin")" != "$expected_rc" ]; then
-  echo "Checksum mismatch for $rc_bin" >&2
-  exit 7
-fi
-if [ -z "$expected_acp" ] || [ "$(check_file "$work/$acp_tgz")" != "$expected_acp" ]; then
-  echo "Checksum mismatch for $acp_tgz" >&2
-  exit 7
-fi
-
-mkdir -p "$dir" "$HOME/.local/bin" "$work/acp"
-chmod 755 "$work/$rc_bin"
-mv -f "$work/$rc_bin" "$dir/.herdr-remote-control.part.$$"
-mv -f "$dir/.herdr-remote-control.part.$$" "$dir/herdr-remote-control"
-
-tar -xzf "$work/$acp_tgz" -C "$work/acp"
-acp_found=$(find "$work/acp" -type f \( -name "sheprd-acp*{target}*" -o -name "sheprd-acp" \) | head -n 1)
-if [ -n "$acp_found" ]; then
-  chmod 755 "$acp_found"
-  mv -f "$acp_found" "$dir/.sheprd-acp.part.$$"
-  mv -f "$dir/.sheprd-acp.part.$$" "$dir/sheprd-acp"
-  ln -sfn "$dir/sheprd-acp" "$HOME/.local/bin/sheprd-acp"
-fi
-ln -sfn "$dir/herdr-remote-control" "$HOME/.local/bin/herdr-remote-control"
-ln -sfn "$dir/herdr-remote-control" "$HOME/.local/bin/sheprd-remote-control"
-echo "Installed Sheprd $ver"
+base="https://github.com/sheprd-labs/sheprd/releases/latest/download"
+curl -fsSL --connect-timeout 30 --max-time 60 "$base/{manifest_name}" -o "$work/m.json"
+curl -fsSL --connect-timeout 30 --max-time 60 "$base/{sig_name}" -o "$work/m.sig"
+printf 'MANIFEST_B64=%s\n' "$(base64 < "$work/m.json" | tr -d '\r\n')"
+printf 'SIG_B64=%s\n' "$(base64 < "$work/m.sig" | tr -d '\r\n')"
 "#
-            )
-        }
-        RemoteOs::Macos => {
-            r#"set -eu
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+    )
+}
+
+/// Links an already-installed `Sheprd.app` on macOS into `~/.local/bin`.
+#[must_use]
+pub fn link_existing_macos_app_script() -> String {
+    r#"set -eu
 for app in /Applications/Sheprd.app "$HOME/Applications/Sheprd.app"; do
   if [ -x "$app/Contents/MacOS/sheprd-remote-control" ]; then
     mkdir -p "$HOME/.local/bin"
@@ -397,29 +347,44 @@ for app in /Applications/Sheprd.app "$HOME/Applications/Sheprd.app"; do
     exit 0
   fi
 done
+echo "Sheprd.app not found" >&2
+exit 1
+"#
+    .to_owned()
+}
 
-latest_url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/sheprd-labs/sheprd/releases/latest)
-tag="${latest_url##*/}"
-ver="${tag#v}"
-if [ -z "$ver" ] || [ "$ver" = "latest" ]; then
-  echo "Could not resolve latest Sheprd release" >&2
-  exit 1
-fi
-base="https://github.com/sheprd-labs/sheprd/releases/download/$tag"
-app_tgz="sheprd-${ver}-macos-universal.app.tar.gz"
+/// Downloads and installs the Ed25519-manifest-verified macOS `Sheprd.app` archive.
+#[must_use]
+pub fn install_verified_sheprd_macos_script(asset: &VerifiedAsset) -> String {
+    let ver = &asset.version;
+    let name = &asset.name;
+    let sha = &asset.sha256;
+    format!(
+        r#"set -eu
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+for app in /Applications/Sheprd.app "$HOME/Applications/Sheprd.app"; do
+  if [ -x "$app/Contents/MacOS/sheprd-remote-control" ]; then
+    mkdir -p "$HOME/.local/bin"
+    ln -sfn "$app/Contents/MacOS/sheprd-remote-control" "$HOME/.local/bin/sheprd-remote-control"
+    ln -sfn "$app/Contents/MacOS/sheprd-remote-control" "$HOME/.local/bin/herdr-remote-control"
+    [ -x "$app/Contents/MacOS/sheprd-acp" ] && ln -sfn "$app/Contents/MacOS/sheprd-acp" "$HOME/.local/bin/sheprd-acp"
+    echo "Using existing $app"
+    exit 0
+  fi
+done
+
+base="https://github.com/sheprd-labs/sheprd/releases/download/v{ver}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-echo "Downloading Sheprd $ver for macOS..."
-curl -fsSL --connect-timeout 30 --max-time 600 "$base/SHA256SUMS" -o "$work/SHA256SUMS"
-curl -fsSL --connect-timeout 30 --max-time 600 "$base/$app_tgz" -o "$work/$app_tgz"
-expected=$(awk -v f="$app_tgz" '$2 == f || $2 == ("*" f) {print $1; exit}' "$work/SHA256SUMS")
-got=$(shasum -a 256 "$work/$app_tgz" | cut -d' ' -f1)
-if [ -z "$expected" ] || [ "$got" != "$expected" ]; then
-  echo "Checksum mismatch for $app_tgz" >&2
+echo "Downloading verified Sheprd {ver} for macOS..."
+curl -fsSL --connect-timeout 30 --max-time 600 "$base/{name}" -o "$work/{name}"
+got=$(shasum -a 256 "$work/{name}" | cut -d' ' -f1)
+if [ "$got" != "{sha}" ]; then
+  echo "Verified SHA-256 mismatch for {name}" >&2
   exit 7
 fi
 mkdir -p "$work/unpack" "$HOME/Applications" "$HOME/.local/bin"
-tar -xzf "$work/$app_tgz" -C "$work/unpack"
+tar -xzf "$work/{name}" -C "$work/unpack"
 app_src=$(find "$work/unpack" -maxdepth 2 -name "Sheprd.app" -type d | head -n 1)
 if [ -z "$app_src" ]; then
   echo "Sheprd.app not found in archive" >&2
@@ -434,152 +399,106 @@ app="$HOME/Applications/Sheprd.app"
 ln -sfn "$app/Contents/MacOS/sheprd-remote-control" "$HOME/.local/bin/sheprd-remote-control"
 ln -sfn "$app/Contents/MacOS/sheprd-remote-control" "$HOME/.local/bin/herdr-remote-control"
 [ -x "$app/Contents/MacOS/sheprd-acp" ] && ln -sfn "$app/Contents/MacOS/sheprd-acp" "$HOME/.local/bin/sheprd-acp"
-echo "Installed Sheprd $ver to $app"
+echo "Installed verified Sheprd {ver} to $app"
 "#
-            .to_owned()
-        }
-    }
+    )
 }
 
-/// Optional coding-agent installer (only installs missing selected agents).
+/// Downloads and installs the Ed25519-manifest-verified Linux `sheprd-remote-control` binary.
 #[must_use]
-pub fn install_agents_script(os: RemoteOs, arch: RemoteArch, agents: &[CodingAgent]) -> String {
-    if agents.is_empty() {
-        return "echo 'No coding agents selected'\n".to_owned();
-    }
-    let node_arch = arch.node_arch();
-    let mut script = String::from(
-        "set -u\n\
-         export PATH=\"$HOME/.local/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH\"\n\
-         mkdir -p \"$HOME/.local/bin\"\n",
-    );
-    let mut npm_pkgs: Vec<&'static str> = Vec::new();
-    for agent in agents {
-        match agent {
-            CodingAgent::Claude => {
-                npm_pkgs.push("@agentclientprotocol/claude-agent-acp@0.115.0");
-            }
-            CodingAgent::Codex => {
-                npm_pkgs.push("@openai/codex@0.174.0");
-                npm_pkgs.push("@agentclientprotocol/codex-acp@2.13.0");
-            }
-            CodingAgent::Copilot => npm_pkgs.push("@github/copilot@1.0.121"),
-            CodingAgent::Gemini => npm_pkgs.push("@google/gemini-cli@0.72.0"),
-            CodingAgent::Pi => {
-                npm_pkgs.push("@mariozechner/pi-coding-agent@0.73.1");
-                npm_pkgs.push("pi-acp@0.0.35");
-            }
-            CodingAgent::Opencode | CodingAgent::Kimi => {}
-        }
-    }
-    if !npm_pkgs.is_empty() && os == RemoteOs::Linux {
-        let node_sha = match arch {
-            RemoteArch::X86_64 => {
-                "c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1"
-            }
-            RemoteArch::Aarch64 => {
-                "8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3"
-            }
-        };
-        script.push_str(&format!(
-            "if ! command -v npm >/dev/null 2>&1; then\n\
-               echo 'Installing Node.js 22 for coding agents...'\n\
-               tmp=$(mktemp)\n\
-               if curl -fsSL 'https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-{node_arch}.tar.gz' -o \"$tmp\" && [ \"$(sha256sum \"$tmp\" | cut -d' ' -f1)\" = '{node_sha}' ]; then\n\
-                 tar -xzf \"$tmp\" -C \"$HOME/.local\" --strip-components=1\n\
-               fi\n\
-               rm -f \"$tmp\"\n\
-             fi\n"
-        ));
-    }
-    if !npm_pkgs.is_empty() {
-        script.push_str(&format!(
-            "if command -v npm >/dev/null 2>&1; then\n\
-               echo 'Installing agent npm packages...'\n\
-               npm install --ignore-scripts -g --prefix \"$HOME/.local\" {} || true\n\
-             else\n\
-               echo 'npm not found; skipping npm-based coding agents'\n\
-             fi\n",
-            npm_pkgs.join(" ")
-        ));
-    }
-    if os == RemoteOs::Linux {
-        for agent in agents {
-            match agent {
-                CodingAgent::Claude => {
-                    let sha = match arch {
-                        RemoteArch::X86_64 => {
-                            "a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026"
-                        }
-                        RemoteArch::Aarch64 => {
-                            "50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0"
-                        }
-                    };
-                    script.push_str(&format!(
-                        "if ! command -v claude >/dev/null 2>&1; then\n\
-                           echo 'Installing Claude Code...'\n\
-                           tmp=$(mktemp)\n\
-                           if curl -fsSL 'https://downloads.claude.ai/claude-code-releases/2.1.332/linux-{node_arch}/claude' -o \"$tmp\" && [ \"$(sha256sum \"$tmp\" | cut -d' ' -f1)\" = '{sha}' ]; then\n\
-                             chmod 755 \"$tmp\" && mv -f \"$tmp\" \"$HOME/.local/bin/claude\"\n\
-                           else rm -f \"$tmp\"; fi\n\
-                         fi\n"
-                    ));
-                }
-                CodingAgent::Opencode => {
-                    let sha = match arch {
-                        RemoteArch::X86_64 => {
-                            "51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff"
-                        }
-                        RemoteArch::Aarch64 => {
-                            "d9728b00903624972871c9c19d5c66a1851f8499d532c93666acf5a465454a5e"
-                        }
-                    };
-                    script.push_str(&format!(
-                        "if ! command -v opencode >/dev/null 2>&1; then\n\
-                           echo 'Installing OpenCode...'\n\
-                           tmp=$(mktemp)\n\
-                           if curl -fsSL 'https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-{node_arch}.tar.gz' -o \"$tmp\" && [ \"$(sha256sum \"$tmp\" | cut -d' ' -f1)\" = '{sha}' ]; then\n\
-                             tar -xzf \"$tmp\" -C \"$HOME/.local/bin\" opencode || true\n\
-                           fi\n\
-                           rm -f \"$tmp\"\n\
-                         fi\n"
-                    ));
-                }
-                CodingAgent::Kimi => {
-                    let uv_triple = match arch {
-                        RemoteArch::X86_64 => "x86_64-unknown-linux-gnu",
-                        RemoteArch::Aarch64 => "aarch64-unknown-linux-gnu",
-                    };
-                    let uv_sha = match arch {
-                        RemoteArch::X86_64 => {
-                            "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
-                        }
-                        RemoteArch::Aarch64 => {
-                            "0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e"
-                        }
-                    };
-                    script.push_str(&format!(
-                        "if ! command -v kimi >/dev/null 2>&1; then\n\
-                           if ! command -v uv >/dev/null 2>&1; then\n\
-                             tmp=$(mktemp)\n\
-                             if curl -fsSL 'https://github.com/astral-sh/uv/releases/download/0.13.13/uv-{uv_triple}.tar.gz' -o \"$tmp\" && [ \"$(sha256sum \"$tmp\" | cut -d' ' -f1)\" = '{uv_sha}' ]; then\n\
-                               tar -xzf \"$tmp\" -C \"$HOME/.local/bin\" --strip-components=1 || true\n\
-                             fi\n\
-                             rm -f \"$tmp\"\n\
-                           fi\n\
-                           command -v uv >/dev/null 2>&1 && uv tool install --python 3.12 'kimi-cli==1.52.0' || true\n\
-                         fi\n"
-                    ));
-                }
-                CodingAgent::Codex
-                | CodingAgent::Copilot
-                | CodingAgent::Gemini
-                | CodingAgent::Pi => {}
-            }
-        }
-    }
-    script.push_str("echo 'Coding agents step complete'\n");
-    script
+pub fn install_verified_sheprd_linux_daemon_script(asset: &VerifiedAsset) -> String {
+    let ver = &asset.version;
+    let name = &asset.name;
+    let sha = &asset.sha256;
+    format!(
+        r#"set -eu
+export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+if command -v sha256sum >/dev/null 2>&1; then check_file() {{ sha256sum "$1" | cut -d' ' -f1; }}
+elif command -v shasum >/dev/null 2>&1; then check_file() {{ shasum -a 256 "$1" | cut -d' ' -f1; }}
+else echo "sha256sum or shasum is required" >&2; exit 6; fi
+
+dir="$HOME/.local/share/herdr-remote-control/bin/{ver}"
+if [ -x "$dir/herdr-remote-control" ] && [ "$(check_file "$dir/herdr-remote-control")" = "{sha}" ]; then
+  mkdir -p "$HOME/.local/bin"
+  ln -sfn "$dir/herdr-remote-control" "$HOME/.local/bin/herdr-remote-control"
+  ln -sfn "$dir/herdr-remote-control" "$HOME/.local/bin/sheprd-remote-control"
+  echo "Sheprd daemon {ver} already verified"
+  exit 0
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+echo "Downloading verified sheprd-remote-control {ver}..."
+curl -fsSL --connect-timeout 30 --max-time 300 \
+  "https://github.com/sheprd-labs/sheprd/releases/download/v{ver}/{name}" -o "$work/{name}"
+if [ "$(check_file "$work/{name}")" != "{sha}" ]; then
+  echo "Verified SHA-256 mismatch for {name}" >&2
+  exit 7
+fi
+mkdir -p "$dir" "$HOME/.local/bin"
+chmod 755 "$work/{name}"
+mv -f "$work/{name}" "$dir/.herdr-remote-control.part.$$"
+mv -f "$dir/.herdr-remote-control.part.$$" "$dir/herdr-remote-control"
+ln -sfn "$dir/herdr-remote-control" "$HOME/.local/bin/herdr-remote-control"
+ln -sfn "$dir/herdr-remote-control" "$HOME/.local/bin/sheprd-remote-control"
+echo "Installed verified sheprd-remote-control {ver}"
+"#
+    )
+}
+
+/// Stages `sheprd-acp-<ver>-linux-musl.tar.gz` and emits its embedded signed
+/// `host-chat-manifest.json` and `host-chat-manifest.sig` for Ed25519 verification on the phone.
+#[must_use]
+pub fn fetch_linux_chat_manifest_script(version: &str) -> String {
+    format!(
+        r#"set -eu
+stage_dir="$HOME/.local/share/herdr-remote-control/tmp"
+mkdir -p "$stage_dir"
+chmod 700 "$stage_dir"
+tgz="$stage_dir/sheprd-acp-{version}-linux-musl.tar.gz"
+curl -fsSL --connect-timeout 30 --max-time 300 \
+  "https://github.com/sheprd-labs/sheprd/releases/download/v{version}/sheprd-acp-{version}-linux-musl.tar.gz" \
+  -o "$tgz"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+tar -xzf "$tgz" -C "$work" host-chat-manifest.json host-chat-manifest.sig
+printf 'MANIFEST_B64=%s\n' "$(base64 < "$work/host-chat-manifest.json" | tr -d '\r\n')"
+printf 'SIG_B64=%s\n' "$(base64 < "$work/host-chat-manifest.sig" | tr -d '\r\n')"
+"#
+    )
+}
+
+/// Extracts `<target>/sheprd-acp` from the staged archive, verifies its SHA-256 against the
+/// Ed25519-authenticated `host-chat-manifest.json`, and installs it atomically.
+#[must_use]
+pub fn install_verified_sheprd_linux_acp_script(asset: &VerifiedAsset, target: &str) -> String {
+    let ver = &asset.version;
+    let sha = &asset.sha256;
+    format!(
+        r#"set -eu
+if command -v sha256sum >/dev/null 2>&1; then check_file() {{ sha256sum "$1" | cut -d' ' -f1; }}
+elif command -v shasum >/dev/null 2>&1; then check_file() {{ shasum -a 256 "$1" | cut -d' ' -f1; }}
+else echo "sha256sum or shasum is required" >&2; exit 6; fi
+
+stage_dir="$HOME/.local/share/herdr-remote-control/tmp"
+tgz="$stage_dir/sheprd-acp-{ver}-linux-musl.tar.gz"
+work=$(mktemp -d)
+trap 'rm -rf "$work" "$tgz"' EXIT
+tar -xzf "$tgz" -C "$work" "{target}/sheprd-acp"
+bin="$work/{target}/sheprd-acp"
+if [ ! -f "$bin" ] || [ "$(check_file "$bin")" != "{sha}" ]; then
+  echo "Verified SHA-256 mismatch for sheprd-acp" >&2
+  exit 7
+fi
+dir="$HOME/.local/share/herdr-remote-control/bin/{ver}"
+mkdir -p "$dir" "$HOME/.local/bin"
+chmod 755 "$bin"
+mv -f "$bin" "$dir/.sheprd-acp.part.$$"
+mv -f "$dir/.sheprd-acp.part.$$" "$dir/sheprd-acp"
+ln -sfn "$dir/sheprd-acp" "$HOME/.local/bin/sheprd-acp"
+echo "Installed verified sheprd-acp {ver}"
+"#
+    )
 }
 
 /// Validates and renders `[remote]` relay config + starts `herdr-core` user service.

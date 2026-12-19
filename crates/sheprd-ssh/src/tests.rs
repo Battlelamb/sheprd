@@ -140,8 +140,101 @@ fn renders_core_and_service_scripts_safely() {
         RemoteArch::X86_64,
         &[CodingAgent::Claude, CodingAgent::Codex],
     );
-    assert!(agents.contains("claude-agent-acp"));
+    assert!(agents.contains("if ! command -v claude-agent-acp"));
+    assert!(agents.contains("if ! command -v codex"));
     assert!(agents.contains("@openai/codex"));
+    assert!(agents.contains("Failed to install requested coding agents"));
+
+    let mac_agents = scripts::install_agents_script(
+        RemoteOs::Macos,
+        RemoteArch::Aarch64,
+        &[
+            CodingAgent::Opencode,
+            CodingAgent::Kimi,
+            CodingAgent::Claude,
+        ],
+    );
+    assert!(mac_agents.contains("opencode-darwin-arm64.zip"));
+    assert!(mac_agents.contains("uv-aarch64-apple-darwin.tar.gz"));
+    assert!(mac_agents.contains("kimi-cli==1.52.0"));
+    assert!(mac_agents.contains("darwin-arm64/claude"));
+}
+
+#[test]
+fn verifies_ed25519_signed_release_manifests_and_rejects_tampering() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use ed25519_dalek::{Signer, SigningKey};
+
+    let signing_key = SigningKey::from_bytes(&[9u8; 32]);
+    let pub_hex: String = signing_key
+        .verifying_key()
+        .as_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+
+    let manifest_json = br#"{"schema":4,"version":"20261211.129","assets":[{"target":"x86_64-unknown-linux-musl","name":"sheprd-remote-control-20261211.129-x86_64-unknown-linux-musl","size":1024,"sha256":"e607e4bcce87ff6b16cf2768fef558a85d54c53670547e2c290b7834f4acdb83"}]}"#;
+    let sig = signing_key.sign(manifest_json);
+    let stdout = format!(
+        "MANIFEST_B64={}\nSIG_B64={}\n",
+        STANDARD.encode(manifest_json),
+        STANDARD.encode(sig.to_bytes())
+    );
+
+    let asset = crate::manifest::verify_fetched_manifest_asset(
+        &stdout,
+        crate::manifest::SCHEMA_HOST_DAEMON,
+        "x86_64-unknown-linux-musl",
+        None,
+        &pub_hex,
+    )
+    .unwrap();
+    assert_eq!(asset.version, "20261211.129");
+    assert_eq!(
+        asset.sha256,
+        "e607e4bcce87ff6b16cf2768fef558a85d54c53670547e2c290b7834f4acdb83"
+    );
+
+    // Tampering with the manifest invalidates the Ed25519 signature.
+    let mut tampered_str = String::from_utf8(manifest_json.to_vec()).unwrap();
+    tampered_str = tampered_str.replace("1024", "2048");
+    let tampered_stdout = format!(
+        "MANIFEST_B64={}\nSIG_B64={}\n",
+        STANDARD.encode(tampered_str.as_bytes()),
+        STANDARD.encode(sig.to_bytes())
+    );
+    assert!(
+        crate::manifest::verify_fetched_manifest_asset(
+            &tampered_stdout,
+            crate::manifest::SCHEMA_HOST_DAEMON,
+            "x86_64-unknown-linux-musl",
+            None,
+            &pub_hex,
+        )
+        .is_err()
+    );
+
+    // Wrong schema or wrong expected version is rejected.
+    assert!(
+        crate::manifest::verify_fetched_manifest_asset(
+            &stdout,
+            crate::manifest::SCHEMA_UPDATE,
+            "x86_64-unknown-linux-musl",
+            None,
+            &pub_hex,
+        )
+        .is_err()
+    );
+    assert!(
+        crate::manifest::verify_fetched_manifest_asset(
+            &stdout,
+            crate::manifest::SCHEMA_HOST_DAEMON,
+            "x86_64-unknown-linux-musl",
+            Some("20261212.1"),
+            &pub_hex,
+        )
+        .is_err()
+    );
 }
 
 #[derive(Clone)]
@@ -225,6 +318,18 @@ impl server::Handler for MockHandler {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         let cmd = String::from_utf8_lossy(data);
+        if cmd.contains("NO_EXIT_STATUS") {
+            session.data(channel, "partial\n")?;
+            session.eof(channel)?;
+            session.close(channel)?;
+            return Ok(());
+        }
+        if cmd.contains("EXIT_SIGNAL") {
+            session.exit_signal_request(channel, russh::Sig::KILL, false, "killed", "en")?;
+            session.eof(channel)?;
+            session.close(channel)?;
+            return Ok(());
+        }
         let reply = format!("ok:{cmd}\n");
         session.data(channel, reply)?;
         session.exit_status_request(channel, 0)?;
@@ -311,6 +416,16 @@ async fn probe_pin_mismatch_auth_and_exec_against_mock_ssh_server() {
     assert_eq!(out.exit_code, 0);
     assert!(out.stdout.contains("echo hello"));
     assert!(!lines.is_empty());
+
+    // 3b. Missing exit status and ExitSignal must both be treated as failures.
+    let (_tx2, rx2) = watch::channel(false);
+    let missing_status = client::exec_script(&handle, "NO_EXIT_STATUS", None, |_| {}, rx2).await;
+    assert!(matches!(missing_status, Err(Error::RemoteFailed(_))));
+
+    let (_tx3, rx3) = watch::channel(false);
+    let signaled = client::exec_script(&handle, "EXIT_SIGNAL", None, |_| {}, rx3).await;
+    assert!(matches!(signaled, Err(Error::RemoteFailed(_))));
+
     client::disconnect(&handle).await;
 
     // 4. Private key auth works too.

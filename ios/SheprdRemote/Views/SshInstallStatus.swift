@@ -47,6 +47,15 @@ struct SshInstallStatus: View {
             }
         } else if let snap = installer.snapshot, installer.isInstalling {
             progressSection(snap)
+        } else if installer.startingInstall {
+            Section("Starting") {
+                HStack(spacing: Tokens.Space.m) {
+                    WorkingOrbit().frame(width: mark, height: mark)
+                    Text("Preparing SSH installation…")
+                        .font(.subheadline)
+                }
+                Button("Cancel", role: .destructive) { installer.cancelInstall() }
+            }
         }
     }
 

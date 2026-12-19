@@ -171,7 +171,9 @@ pub enum Call {
         request: Box<sheprd_ssh::InstallRequest>,
     },
     /// Polls progress, log tail, preflight info, and enrollment result of an SSH install job.
-    SshPollInstall { job_id: String },
+    SshPollInstall {
+        job_id: String,
+    },
     /// Supplies the phone-signed `HostRelayRequest` JSON (or `null` to skip) to complete relay enrollment.
     SshSubmitRelayEnroll {
         job_id: String,
@@ -179,7 +181,9 @@ pub enum Call {
         signed_request: Option<String>,
     },
     /// Cancels a running SSH installation job and drops its SSH session.
-    SshCancelInstall { job_id: String },
+    SshCancelInstall {
+        job_id: String,
+    },
 }
 
 const fn default_ssh_port() -> u16 {
@@ -436,7 +440,8 @@ fn handle(call: Call) -> Result<Vec<u8>> {
                 now,
                 kept,
             )?;
-            // The phone dials WebSockets over HTTPS, not QUIC.
+            // Include `quic_pin` so SSH installs can pin relay certificates on newly
+            // configured hosts, matching desktop Settings.
             let relays: Vec<_> = list
                 .directory
                 .relays
@@ -445,6 +450,7 @@ fn handle(call: Call) -> Result<Vec<u8>> {
                     json!({
                         "endpoint": relay.endpoint.to_string(),
                         "name": relay.name.or(relay.region),
+                        "quic_pin": relay.quic_pin,
                     })
                 })
                 .collect();

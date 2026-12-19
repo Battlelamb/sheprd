@@ -63,6 +63,7 @@ data class SshInstallUiState(
     val knownHosts: Map<String, SshHostKeyInfo> = emptyMap(),
     val recentHosts: List<String> = emptyList(),
     val probingHostKey: Boolean = false,
+    val startingInstall: Boolean = false,
     val pendingTrust: PendingHostKeyTrust? = null,
     val hostKeyMismatch: HostKeyMismatchAlert? = null,
     val snapshot: SshInstallSnapshot? = null,
@@ -75,7 +76,7 @@ data class SshInstallUiState(
 ) {
     val isInstalling: Boolean
         get() {
-            if (probingHostKey) return true
+            if (probingHostKey || startingInstall) return true
             val phase = snapshot?.phase ?: return false
             return phase in setOf(
                 SshInstallPhase.CONNECTING,
@@ -321,6 +322,7 @@ class SshInstallController(
                 password = "",
                 keyPassphrase = "",
                 probingHostKey = false,
+                startingInstall = false,
                 pendingTrust = null,
                 hostKeyMismatch = null,
                 snapshot = null,
@@ -349,6 +351,7 @@ class SshInstallController(
 
     private fun startVerifiedInstall(target: SshTarget, hostKey: SshHostKeyInfo) {
         val snap = _ui.value
+        if (snap.isInstalling) return
         val auth: SshAuthMethod = when (snap.authChoice) {
             SshAuthChoice.PRIVATE_KEY -> {
                 val pem = snap.pastedPrivateKey.trim().ifEmpty { store.loadPrivateKey().orEmpty() }
@@ -368,13 +371,15 @@ class SshInstallController(
         }
 
         val gen = ++generation
-        // Clear in-memory secrets right away.
+        // Mark installing synchronously before launching async work so duplicate taps cannot overlap.
         val recent = (listOf(target.displaySpec) + snap.recentHosts.filterNot { it == target.displaySpec }).take(6)
         store.saveRecentHosts(recent)
         _ui.update {
             it.copy(
                 password = "",
                 keyPassphrase = "",
+                startingInstall = true,
+                snapshot = null,
                 installingTarget = target.displaySpec,
                 recentHosts = recent,
                 elapsedSeconds = 0,
@@ -387,9 +392,19 @@ class SshInstallController(
 
         val agents = CodingAgentChoice.entries.filter { it in snap.selectedAgents }.map { it.key }
         val wantRelays = snap.enableRelays
-        val savedRelays = fleet.settings.value.relays.map {
-            SshRelayConfigEntry(endpoint = it.endpoint, name = it.name)
+        val defaultPins = org.sheprd.remote.data.UserSettings.defaultRelays.associate {
+            it.endpoint.trimEnd('/') to it.quicPin
         }
+        val savedRelays = fleet.settings.value.relays
+            .filter { it.enabled }
+            .map { relay ->
+                val pin = relay.quicPin ?: defaultPins[relay.endpoint.trimEnd('/')]
+                SshRelayConfigEntry(
+                    endpoint = relay.endpoint,
+                    name = relay.name.ifBlank { null },
+                    pin = pin,
+                )
+            }
 
         activeJob = scope.launch {
             try {
@@ -422,7 +437,7 @@ class SshInstallController(
                     ensureActive()
                     val current = withContext(Dispatchers.IO) { bridge.pollInstall(jobId) }
                     if (generation != gen) return@launch
-                    _ui.update { it.copy(snapshot = current) }
+                    _ui.update { it.copy(startingInstall = false, snapshot = current) }
 
                     val enrolledForRelay = current.enrolled
                     if (current.phase == SshInstallPhase.AWAITING_RELAY_SIGNATURE &&
@@ -541,6 +556,7 @@ class SshInstallController(
         if (generation != gen) return
         activeJob = null
         activeJobId = null
+        _ui.update { it.copy(probingHostKey = false, startingInstall = false) }
         stopTimer()
     }
 

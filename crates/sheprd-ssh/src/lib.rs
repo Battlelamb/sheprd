@@ -9,10 +9,12 @@
 //!   `sheprd-remote-control`, `sheprd-acp`, optional coding agents)
 //! - Two-phase zero-touch phone enrollment (`enroll` + phone-signed `relay-enroll`)
 
+pub mod agents;
 pub mod client;
 pub mod error;
 pub mod jobs;
 pub mod keys;
+pub mod manifest;
 pub mod scripts;
 pub mod target;
 

@@ -87,8 +87,18 @@ data class UserSettings(
 ) {
     companion object {
         val defaultRelays = listOf(
-            SavedRelay("https://sfo3.relay.sheprd.org", name = "San Francisco", region = "sfo3"),
-            SavedRelay("https://ams3.relay.sheprd.org", name = "Amsterdam", region = "ams3"),
+            SavedRelay(
+                "https://sfo3.relay.sheprd.org",
+                name = "San Francisco",
+                region = "sfo3",
+                quicPin = "CwavFJ088phCb422oqSczCoLrBYTe4rOm1L5pvaSmj4",
+            ),
+            SavedRelay(
+                "https://ams3.relay.sheprd.org",
+                name = "Amsterdam",
+                region = "ams3",
+                quicPin = "EPheL3TQ_cfMtzIEHjaV1lPx2Ynm-ygKbPRJcyfoj5U",
+            ),
         )
     }
 }

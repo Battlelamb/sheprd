@@ -11,13 +11,15 @@ version.workspace      = true
 workspace = true
 
 [dependencies]
-getrandom.workspace  = true
-russh.workspace      = true
-serde.workspace      = true
-serde_json.workspace = true
-thiserror.workspace  = true
-tokio                = { default-features = false, features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"], version = "1" }
-zeroize.workspace    = true
+base64.workspace        = true
+ed25519-dalek.workspace = true
+getrandom.workspace     = true
+russh.workspace         = true
+serde.workspace         = true
+serde_json.workspace    = true
+thiserror.workspace     = true
+tokio                   = { default-features = false, features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"], version = "1" }
+zeroize.workspace       = true
 
 [dev-dependencies]
 tokio = { default-features = false, features = ["macros", "net", "rt-multi-thread", "sync", "time"], version = "1" }

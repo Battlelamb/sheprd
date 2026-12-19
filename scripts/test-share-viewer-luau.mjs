@@ -514,6 +514,41 @@ return sheprd.mod {
   assert.equal(prevented, true);
   assert.match(root.textContent, /clicks:1/);
 
+  // 4. Clicking a table row without `selected` inside a clickable container runs the row's msg,
+  //    not the outer container's action.
+  const nestedTableSrc = `local ui = require("@sheprd/ui")
+return sheprd.mod {
+  init = function() return { log = "" } end,
+  update = function(s, msg)
+    s.log = s.log .. msg .. ";"
+    return s
+  end,
+  view = function(s)
+    return ui.column { msg = "outer",
+      ui.text("log:" .. s.log),
+      ui.table {
+        columns = { "Item" },
+        rows = {
+          { ui.text("Row A"), msg = "row-a" },
+        },
+      },
+    }
+  end,
+}`;
+  const nestedRoot = new El("div");
+  host.mount(nestedRoot, "e2:2:0", nestedTableSrc, () => new El("button"));
+  const innerTr = walk(nestedRoot, (n) => n.classList.contains("luau-tr-clickable"))[0];
+  const innerText = walk(innerTr, (n) => n.classList.contains("luau-text"))[0];
+  let stopped = false;
+  innerTr.dispatch("click", {
+    target: innerText,
+    stopPropagation() {
+      stopped = true;
+    },
+  });
+  assert.equal(stopped, true, "clickable table row must stop propagation to outer container");
+  assert.match(nestedRoot.textContent, /log:row-a;/);
+
   host.clear();
 });
 

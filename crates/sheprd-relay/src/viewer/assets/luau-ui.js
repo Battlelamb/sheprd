@@ -181,7 +181,7 @@
     const target = event?.target;
     if (!target || target === container) return false;
     const interactive = target.closest?.(NESTED_INTERACTIVE_SELECTOR);
-    return Boolean(interactive && interactive !== container);
+    return Boolean(interactive && interactive !== container && container.contains(interactive));
   }
 
   function attachClickable(nodeEl, spec, ctx) {
@@ -458,6 +458,7 @@
         }
         const activate = event => {
           if (isNestedInteractive(event, tr)) return;
+          event.stopPropagation();
           ctx.send(rowSpec.msg);
         };
         tr.addEventListener("click", activate);

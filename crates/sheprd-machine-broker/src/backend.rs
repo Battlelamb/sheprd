@@ -9,7 +9,9 @@ mod macos;
 pub use host::HostBackend;
 
 use crate::Result;
-use sheprd_machine_broker_client::protocol::{CapacityInfo, GuestOs, ImageInfo, MachineState};
+use sheprd_machine_broker_client::protocol::{
+    CapacityInfo, GuestOs, ImageInfo, MachineState, NetworkPolicy,
+};
 use sheprd_machine_host::Name;
 use sheprd_machine_protocol::Request as AgentRequest;
 
@@ -30,6 +32,13 @@ pub struct BackendMachine {
 /// lease semantics, preemption, priority queues, and disposable cleanup are
 /// verified without starting real virtual machines.
 pub trait Backend: Send + Sync {
+    /// Whether this backend actively enforces `policy`. Claims requesting an
+    /// unsupported network restriction are refused instead of silently falling
+    /// back to unrestricted host NAT.
+    fn supports_network_policy(&self, policy: &NetworkPolicy) -> bool {
+        matches!(policy, NetworkPolicy::HostNat)
+    }
+
     fn list_machines(&self) -> Result<Vec<BackendMachine>>;
     fn list_images(&self) -> Result<Vec<ImageInfo>>;
     fn capacity(&self) -> Result<CapacityInfo>;

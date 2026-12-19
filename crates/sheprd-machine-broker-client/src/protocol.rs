@@ -146,9 +146,9 @@ pub enum LeaseRole {
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum NetworkPolicy {
     /// Guest reaches the internet without reaching host loopback or LAN.
-    #[default]
     Isolated,
     /// Standard host NAT networking.
+    #[default]
     HostNat,
     /// Filtered outbound access restricted to the listed domains.
     Allowlist { domains: Vec<String> },
@@ -182,7 +182,7 @@ impl Default for LeasePolicy {
             ttl_seconds: DEFAULT_LEASE_TTL_SECONDS,
             wait_seconds: 0,
             disposable: false,
-            network: NetworkPolicy::Isolated,
+            network: NetworkPolicy::HostNat,
         }
     }
 }
@@ -194,7 +194,7 @@ impl LeasePolicy {
             ttl_seconds,
             wait_seconds: 0,
             disposable: true,
-            network: NetworkPolicy::Isolated,
+            network: NetworkPolicy::HostNat,
         }
     }
 

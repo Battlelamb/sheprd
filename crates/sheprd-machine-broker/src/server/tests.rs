@@ -277,4 +277,28 @@ mod suite {
         server.shutdown();
         assert!(!socket_path.exists());
     }
+
+    #[test]
+    fn custom_socket_in_existing_directory_preserves_parent_permissions() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))
+            .expect("set 0755");
+        let socket_path = dir.path().join("custom.sock");
+        let engine = Arc::new(BrokerEngine::new(TestBackend::default()));
+        let server = serve_on(&socket_path, engine).expect("serve in existing 0755 dir");
+
+        let parent_mode = std::fs::metadata(dir.path())
+            .expect("parent meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        let sock_mode = std::fs::metadata(&socket_path)
+            .expect("sock meta")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(parent_mode, 0o755);
+        assert_eq!(sock_mode, 0o600);
+        server.shutdown();
+    }
 }

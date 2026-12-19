@@ -1,10 +1,13 @@
+mod concurrency;
+
 #[allow(clippy::expect_used)]
 mod suite {
     use super::super::*;
     use crate::backend::{Backend, BackendMachine};
     use serde_json::json;
     use sheprd_machine_broker_client::protocol::{
-        CapacityInfo, ErrorCode, GuestOs, ImageInfo, LeasePolicy, MachineState, Owner, OwnerKind,
+        CapacityInfo, ClaimTarget, ErrorCode, GuestOs, ImageInfo, LeasePolicy, MachineState, Owner,
+        OwnerKind,
     };
     use sheprd_machine_protocol::Request as AgentRequest;
     use std::{

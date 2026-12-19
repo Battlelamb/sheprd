@@ -176,9 +176,30 @@ pub fn serve_on<B: Backend + 'static>(
 
 #[cfg(unix)]
 fn bind_private_socket(path: &Path) -> Result<UnixListener> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        if parent.exists() {
+            let meta = std::fs::metadata(parent)?;
+            if !meta.is_dir() {
+                return Err(Error::InvalidRequest(format!(
+                    "socket parent {} is not a directory",
+                    parent.display()
+                )));
+            }
+            let mode = meta.permissions().mode();
+            // Refuse world-writable parents without the sticky bit (unlike /tmp),
+            // without mutating permissions of existing shared directories.
+            if (mode & 0o002) != 0 && (mode & 0o1000) == 0 {
+                return Err(Error::InvalidRequest(format!(
+                    "socket parent {} is world-writable without sticky bit",
+                    parent.display()
+                )));
+            }
+        } else {
+            std::fs::create_dir_all(parent)?;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+        }
     }
     let listener = match UnixListener::bind(path) {
         Ok(listener) => listener,

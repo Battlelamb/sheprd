@@ -1,11 +1,14 @@
 //! Blocking client for `sheprd-machine-broker` over its local Unix socket.
 
+#[cfg(unix)]
+use crate::protocol::{
+    MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, WireResponse, read_frame, write_frame,
+};
 use crate::{
     Error, Result, paths,
     protocol::{
         AuditEntry, CapacityInfo, ClaimTarget, ImageInfo, LeaseId, LeaseInfo, LeasePolicy,
-        MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MachineInfo, Owner, Reply, Request, WireResponse,
-        read_frame, write_frame,
+        MachineInfo, Owner, Reply, Request,
     },
 };
 use sheprd_machine_protocol::{
@@ -15,18 +18,25 @@ use sheprd_machine_protocol::{
 use std::{path::Path, time::Duration};
 
 #[cfg(unix)]
-use std::os::unix::net::UnixStream;
+use std::{net::Shutdown, os::unix::net::UnixStream};
 
+#[cfg(unix)]
 const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(unix)]
 const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Extra slack added to socket read timeout beyond a request's declared wait.
+#[cfg(unix)]
 const WAIT_SLACK: Duration = Duration::from_secs(20);
 
 /// Blocking connection to a running `sheprd-machine-broker`.
 pub struct Client {
     #[cfg(unix)]
     stream: UnixStream,
+    #[cfg(unix)]
+    broken: bool,
+    #[cfg(unix)]
     write_timeout: Duration,
+    #[cfg(unix)]
     read_timeout: Duration,
 }
 
@@ -47,6 +57,7 @@ impl Client {
         })?;
         let mut client = Self {
             stream,
+            broken: false,
             write_timeout: DEFAULT_WRITE_TIMEOUT,
             read_timeout: DEFAULT_READ_TIMEOUT,
         };
@@ -61,10 +72,17 @@ impl Client {
     }
 
     /// Overrides the default I/O timeouts for subsequent calls.
+    #[cfg(unix)]
     pub fn set_timeouts(&mut self, write: Duration, read: Duration) -> Result<()> {
         self.write_timeout = write;
         self.read_timeout = read;
         self.apply_timeouts(read)
+    }
+
+    /// Overrides the default I/O timeouts (unsupported on non-Unix).
+    #[cfg(not(unix))]
+    pub fn set_timeouts(&mut self, _write: Duration, _read: Duration) -> Result<()> {
+        Err(Error::Unsupported)
     }
 
     #[cfg(unix)]
@@ -74,22 +92,38 @@ impl Client {
         Ok(())
     }
 
-    #[cfg(not(unix))]
-    fn apply_timeouts(&mut self, _read_timeout: Duration) -> Result<()> {
-        Err(Error::Unsupported)
-    }
-
     /// Sends one typed request and returns the broker's typed reply.
+    ///
+    /// If an exchange fails mid-flight (such as on a read timeout or partial
+    /// frame), the connection is closed and marked unusable so a late reply
+    /// from the broker can never be consumed by a subsequent call.
     #[cfg(unix)]
     pub fn call(&mut self, request: &Request) -> Result<Reply> {
+        if self.broken {
+            return Err(Error::Protocol(
+                "connection closed after an earlier incomplete exchange; reconnect",
+            ));
+        }
         let call_read_timeout = self.read_timeout.max(request_timeout(request));
         self.apply_timeouts(call_read_timeout)?;
+        // Mark broken before writing; only a complete response frame restores it.
+        self.broken = true;
         let mut writer = UnixWriter {
             stream: &self.stream,
             timeout: self.write_timeout,
         };
-        write_frame(&mut writer, request, MAX_REQUEST_BYTES)?;
-        let response: WireResponse = read_frame(&self.stream, MAX_RESPONSE_BYTES)?;
+        if let Err(error) = write_frame(&mut writer, request, MAX_REQUEST_BYTES) {
+            let _ = self.stream.shutdown(Shutdown::Both);
+            return Err(error);
+        }
+        let response: WireResponse = match read_frame(&self.stream, MAX_RESPONSE_BYTES) {
+            Ok(response) => response,
+            Err(error) => {
+                let _ = self.stream.shutdown(Shutdown::Both);
+                return Err(error);
+            }
+        };
+        self.broken = false;
         response.into_result()
     }
 
@@ -524,7 +558,9 @@ impl Drop for LeaseGuard<'_> {
 #[cfg(unix)]
 fn request_timeout(request: &Request) -> Duration {
     match request {
-        Request::Claim { policy, .. } => Duration::from_secs(policy.clamped_wait()) + WAIT_SLACK,
+        Request::Claim { policy, .. } if policy.clamped_wait() > 0 => {
+            Duration::from_secs(policy.clamped_wait()) + WAIT_SLACK
+        }
         Request::Agent { request, .. } => {
             let extra = match request {
                 AgentRequest::Exec { timeout_ms, .. } => Duration::from_millis(*timeout_ms),
@@ -537,7 +573,7 @@ fn request_timeout(request: &Request) -> Duration {
         | Request::Stop { .. }
         | Request::Snapshot { .. }
         | Request::Fork { .. } => Duration::from_secs(120),
-        _ => DEFAULT_READ_TIMEOUT,
+        _ => Duration::ZERO,
     }
 }
 
@@ -587,3 +623,6 @@ impl std::io::Write for UnixWriter<'_> {
         self.stream.flush()
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests;

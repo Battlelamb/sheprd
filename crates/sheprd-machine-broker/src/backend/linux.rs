@@ -5,27 +5,42 @@ use sheprd_machine_broker_client::protocol::MachineState;
 use sheprd_machine_host::{
     Name,
     backend::kvm::{
-        HostCapabilities, args,
+        HostCapabilities, args, custom,
         process::{QemuProcess, prepare_runtime},
         qmp::QmpClient,
     },
-    configuration, store,
+    configuration,
+    metadata::AgentTransport,
+    store,
 };
 use sheprd_machine_protocol::{self as wire, Request as AgentRequest};
 use std::{
     collections::HashMap,
+    net::{Ipv4Addr, SocketAddrV4, TcpStream},
     os::unix::net::UnixStream,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 const AGENT_SLACK: Duration = Duration::from_secs(20);
+const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(30);
+const STOP_POLL: Duration = Duration::from_millis(100);
+
+#[derive(Clone)]
+enum ResolvedTransport {
+    None,
+    VirtioSerial(PathBuf),
+    Tcp { host_port: u16, auth_token: String },
+    Vsock,
+}
 
 struct RunningQemu {
     process: QemuProcess,
     qmp: QmpClient,
-    agent_sock: PathBuf,
+    transport: ResolvedTransport,
 }
 
 pub(super) struct LinuxRuntime {
@@ -44,7 +59,7 @@ impl LinuxRuntime {
             .running
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.retain(|_, vm| vm.process.is_running());
+        guard.retain(|_, vm| vm.process.try_exit_status().is_none());
         guard
             .keys()
             .map(|name| (name.clone(), MachineState::Running))
@@ -63,17 +78,38 @@ impl LinuxRuntime {
         let bundle = configuration::Bundle::read(name)?;
         let host = HostCapabilities::probe();
         let runtime = prepare_runtime(name, &folder)?;
-        let custom = sheprd_machine_host::backend::kvm::custom::read_in(&folder).ok();
+        let custom = custom::read_in(&folder).ok();
         let spec = args::build(&folder, &bundle, &host, &runtime, custom.as_ref())?;
         let process = QemuProcess::spawn(&spec, host.swtpm.as_deref(), &runtime)?;
         let running = Arc::clone(&self.running);
         let machine_name = name.as_str().to_owned();
         let qmp = QmpClient::connect(runtime.qmp_sock.clone(), move |_| {
-            running
+            if let Some(vm) = running
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(&machine_name);
+                .remove(&machine_name)
+            {
+                vm.process.wait_stopped();
+            }
         })?;
+        let transport = match spec.agent_transport {
+            AgentTransport::None => ResolvedTransport::None,
+            AgentTransport::VirtioSerial => {
+                ResolvedTransport::VirtioSerial(runtime.agent_sock.clone())
+            }
+            AgentTransport::Tcp {
+                guest_port,
+                auth_token,
+            } => {
+                let target_port = spec.tcp_agent_guest_port.unwrap_or(guest_port);
+                let host_port = qmp.query_hostfwd_port(target_port)?;
+                ResolvedTransport::Tcp {
+                    host_port,
+                    auth_token,
+                }
+            }
+            AgentTransport::Vsock => ResolvedTransport::Vsock,
+        };
         self.running
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -82,7 +118,7 @@ impl LinuxRuntime {
                 RunningQemu {
                     process,
                     qmp,
-                    agent_sock: runtime.agent_sock,
+                    transport,
                 },
             );
         Ok(MachineState::Running)
@@ -106,10 +142,25 @@ impl LinuxRuntime {
         };
         if force {
             let _ = vm.qmp.quit();
-            vm.process.kill();
-        } else if vm.qmp.system_powerdown().is_err() {
-            vm.process.kill();
+            vm.process.force_stop();
+            return Ok(MachineState::Stopped);
         }
+
+        if vm.qmp.system_powerdown().is_err() {
+            vm.process.force_stop();
+            return Ok(MachineState::Stopped);
+        }
+
+        // Keep `RunningQemu` alive until the guest shuts down cleanly instead of
+        // dropping `QemuProcess` immediately (whose Drop calls `force_stop()`).
+        let deadline = Instant::now() + GRACEFUL_STOP_TIMEOUT;
+        while Instant::now() < deadline {
+            if vm.process.try_exit_status().is_some() || vm.qmp.is_closed() {
+                break;
+            }
+            thread::sleep(STOP_POLL);
+        }
+        vm.process.wait_stopped();
         Ok(MachineState::Stopped)
     }
 
@@ -118,27 +169,63 @@ impl LinuxRuntime {
         name: &Name,
         request: &AgentRequest,
     ) -> Result<serde_json::Value> {
-        let agent_sock = self
+        let transport = self
             .running
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(name.as_str())
-            .map(|vm| vm.agent_sock.clone())
+            .map(|vm| vm.transport.clone())
             .ok_or_else(|| Error::MachineNotRunning(name.as_str().to_owned()))?;
-        let stream = UnixStream::connect(&agent_sock).map_err(|error| Error::AgentUnreachable {
-            machine: name.as_str().to_owned(),
-            reason: error.to_string(),
-        })?;
         let extra = match request {
             AgentRequest::Exec { timeout_ms, .. } => Duration::from_millis(*timeout_ms),
             other => other.posting_time(),
         };
-        stream.set_read_timeout(Some(extra + AGENT_SLACK))?;
-        stream.set_write_timeout(Some(AGENT_SLACK))?;
-        let bytes = wire::exchange(&stream, request).map_err(|error| Error::AgentUnreachable {
-            machine: name.as_str().to_owned(),
-            reason: error.to_string(),
-        })?;
+        let bytes = match transport {
+            ResolvedTransport::VirtioSerial(agent_sock) => {
+                let stream =
+                    UnixStream::connect(&agent_sock).map_err(|error| Error::AgentUnreachable {
+                        machine: name.as_str().to_owned(),
+                        reason: error.to_string(),
+                    })?;
+                stream.set_read_timeout(Some(extra + AGENT_SLACK))?;
+                stream.set_write_timeout(Some(AGENT_SLACK))?;
+                wire::exchange(&stream, request).map_err(|error| Error::AgentUnreachable {
+                    machine: name.as_str().to_owned(),
+                    reason: error.to_string(),
+                })?
+            }
+            ResolvedTransport::Tcp {
+                host_port,
+                auth_token,
+            } => {
+                let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, host_port);
+                let stream = TcpStream::connect_timeout(&addr.into(), TCP_CONNECT_TIMEOUT)
+                    .map_err(|error| Error::AgentUnreachable {
+                        machine: name.as_str().to_owned(),
+                        reason: error.to_string(),
+                    })?;
+                stream.set_read_timeout(Some(extra + AGENT_SLACK))?;
+                stream.set_write_timeout(Some(AGENT_SLACK))?;
+                wire::exchange_with_auth(&stream, request, Some(&auth_token)).map_err(|error| {
+                    Error::AgentUnreachable {
+                        machine: name.as_str().to_owned(),
+                        reason: error.to_string(),
+                    }
+                })?
+            }
+            ResolvedTransport::None => {
+                return Err(Error::Unsupported(format!(
+                    "machine {} has no guest agent transport configured",
+                    name.as_str()
+                )));
+            }
+            ResolvedTransport::Vsock => {
+                return Err(Error::Unsupported(format!(
+                    "vsock guest agent transport is not supported by Linux broker backend for {}",
+                    name.as_str()
+                )));
+            }
+        };
         serde_json::from_slice(&bytes).map_err(|error| Error::AgentRefused {
             message: format!("invalid agent JSON reply: {error}"),
         })

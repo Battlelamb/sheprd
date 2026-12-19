@@ -24,6 +24,7 @@ let lease = client.claim(
     owner,
     LeasePolicy::disposable(120),
 )?;
+client.start(&lease.lease_id)?;
 let exec = client.agent_exec(&lease.lease_id, vec!["uname".into(), "-a".into()], None, 30_000)?;
 println!("{}", exec.stdout);
 client.release(&lease.lease_id)?;

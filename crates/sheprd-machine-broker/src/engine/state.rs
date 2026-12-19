@@ -1,9 +1,13 @@
-//! In-memory lease table, preemption tombstones, and priority wait queue.
+//! In-memory lease table, preemption tombstones, in-flight guards, pending
+//! clone/delete reservations, and priority wait queue.
 
 use crate::{Error, Result, audit::AuditLog};
-use sheprd_machine_broker_client::protocol::{LeaseId, LeaseInfo, LeaseRole, LeaseSummary, Owner};
+use sheprd_machine_broker_client::protocol::{
+    LeaseId, LeaseInfo, LeaseRole, LeaseSummary, NetworkPolicy, Owner,
+};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -20,6 +24,7 @@ pub(super) struct ActiveLease {
     pub(super) role: LeaseRole,
     pub(super) disposable: bool,
     pub(super) source_image: Option<String>,
+    pub(super) network: NetworkPolicy,
     pub(super) ttl: Duration,
     pub(super) expires_at: Instant,
     pub(super) paused_for_human: Option<String>,
@@ -79,12 +84,29 @@ pub(super) struct LeaseState {
     pub(super) drivers: BTreeMap<String, ActiveLease>,
     pub(super) watchers: BTreeMap<String, Vec<ActiveLease>>,
     pub(super) by_id: HashMap<LeaseId, LeaseLocator>,
+    /// Number of in-flight backend operations currently executing on each
+    /// lease. Leases with `in_flight > 0` are never expired by pruning.
+    in_flight: HashMap<LeaseId, usize>,
+    /// Per-machine operation locks coordinating lease transitions (`take_over`,
+    /// `handoff`, `release`, `delete`) with backend calls so displaced drivers
+    /// cannot start operations after control changes.
+    machine_gates: HashMap<String, Arc<Mutex<()>>>,
     /// Recently preempted lease IDs with reason, so displaced agents receive a
     /// typed `Preempted` refusal instead of a generic expiry error.
     preempted: VecDeque<(LeaseId, String)>,
-    /// Names currently being cloned from an image so concurrent claims never collide.
+    /// Destination names currently being cloned or forked so no other client
+    /// can claim or overwrite them before the creator's lease is installed.
     pub(super) pending_clones: BTreeSet<String>,
-    /// Disposable machines that should be deleted when their lease ends.
+    /// Machines currently starting so concurrent starts never oversubscribe
+    /// host VM capacity.
+    pub(super) starting_machines: BTreeSet<String>,
+    /// Disposable machines awaiting stop + disk deletion. Kept blocked from
+    /// new claims/take_over/watch until deletion succeeds.
+    pub(super) pending_deletes: BTreeSet<String>,
+    /// Subset of `pending_deletes` currently being deleted by a worker so two
+    /// workers never race to delete the same clone simultaneously.
+    pub(super) in_progress_deletes: BTreeSet<String>,
+    /// Disposable machines that must be deleted when their lease ends.
     pub(super) disposable_machines: HashMap<String, Option<String>>,
     waiters: Vec<Waiter>,
     next_wait_seq: u64,
@@ -92,12 +114,48 @@ pub(super) struct LeaseState {
 }
 
 impl LeaseState {
-    pub(super) fn prune_expired(&mut self, now: Instant) -> Vec<String> {
-        let mut expired_disposable = Vec::new();
+    pub(super) fn machine_gate(&mut self, machine: &str) -> Arc<Mutex<()>> {
+        self.machine_gates
+            .entry(machine.to_owned())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
+    pub(super) fn is_reserved_or_deleting(&self, machine: &str) -> bool {
+        self.pending_clones.contains(machine) || self.pending_deletes.contains(machine)
+    }
+
+    pub(super) fn begin_in_flight(&mut self, lease_id: &LeaseId) {
+        *self.in_flight.entry(lease_id.clone()).or_insert(0) += 1;
+    }
+
+    pub(super) fn end_in_flight(&mut self, lease_id: &LeaseId, now: Instant) {
+        if let Some(count) = self.in_flight.get_mut(lease_id) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.in_flight.remove(lease_id);
+            }
+        }
+        // Extend the lease from operation completion so slow calls never leave
+        // the lease immediately expired.
+        if let Ok(lease) = self.find_lease_mut(lease_id) {
+            lease.expires_at = lease.expires_at.max(now + lease.ttl);
+        }
+    }
+
+    fn is_in_flight(&self, lease_id: &LeaseId) -> bool {
+        self.in_flight.get(lease_id).copied().unwrap_or(0) > 0
+    }
+
+    /// Expires idle leases whose deadlines have passed and enqueues any expired
+    /// disposable clones into `pending_deletes` (never discarding them).
+    /// Returns true if any new pending deletes were queued.
+    pub(super) fn prune_expired(&mut self, now: Instant) -> bool {
+        let mut queued_delete = false;
         let expired_drivers: Vec<String> = self
             .drivers
             .iter()
-            .filter(|(_, lease)| lease.expires_at <= now)
+            .filter(|(_, lease)| lease.expires_at <= now && !self.is_in_flight(&lease.id))
             .map(|(name, _)| name.clone())
             .collect();
         for name in expired_drivers {
@@ -110,8 +168,8 @@ impl LeaseState {
                     "expired",
                 );
                 if lease.disposable {
-                    self.disposable_machines.remove(&name);
-                    expired_disposable.push(name);
+                    self.pending_deletes.insert(name);
+                    queued_delete = true;
                 }
             }
         }
@@ -121,7 +179,8 @@ impl LeaseState {
             if let Some(list) = self.watchers.get_mut(&machine) {
                 let mut kept = Vec::with_capacity(list.len());
                 for lease in list.drain(..) {
-                    if lease.expires_at <= now {
+                    let in_flight = self.in_flight.get(&lease.id).copied().unwrap_or(0) > 0;
+                    if lease.expires_at <= now && !in_flight {
                         self.by_id.remove(&lease.id);
                     } else {
                         kept.push(lease);
@@ -134,7 +193,7 @@ impl LeaseState {
                 }
             }
         }
-        expired_disposable
+        queued_delete
     }
 
     pub(super) fn lookup_preempted(&self, lease_id: &LeaseId) -> Option<&str> {
@@ -150,6 +209,16 @@ impl LeaseState {
             self.preempted.pop_front();
         }
         self.preempted.push_back((lease_id, reason));
+    }
+
+    pub(super) fn lookup_machine(&self, lease_id: &LeaseId) -> Result<String> {
+        if let Some(reason) = self.lookup_preempted(lease_id) {
+            return Err(Error::Preempted(reason.to_owned()));
+        }
+        self.by_id
+            .get(lease_id)
+            .map(|locator| locator.machine.clone())
+            .ok_or(Error::LeaseExpired)
     }
 
     pub(super) fn find_lease_mut(&mut self, lease_id: &LeaseId) -> Result<&mut ActiveLease> {
@@ -201,5 +270,17 @@ impl LeaseState {
             .filter(|waiter| waiter.target == *target)
             .max_by(|a, b| a.priority.cmp(&b.priority).then_with(|| b.seq.cmp(&a.seq)))
             .is_some_and(|best| best.seq == seq)
+    }
+
+    /// True if any waiter with priority `>= priority` is already queued for
+    /// `target`, preventing zero-wait polling callers from jumping the queue.
+    pub(super) fn has_waiter_with_at_least_priority(
+        &self,
+        priority: u8,
+        target: &WaitTarget,
+    ) -> bool {
+        self.waiters
+            .iter()
+            .any(|waiter| waiter.target == *target && waiter.priority >= priority)
     }
 }

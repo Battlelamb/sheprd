@@ -36,6 +36,8 @@ pub enum Error {
     NotFound(String),
     #[error("lease was preempted: {0}")]
     Preempted(String),
+    #[error("OS randomness unavailable: {0}")]
+    Randomness(String),
     #[error("broker socket already in use at {}", path.display())]
     SocketInUse { path: PathBuf },
     #[error("unauthorized: {0}")]
@@ -65,7 +67,7 @@ impl Error {
                 _ => ErrorCode::Internal,
             },
             Self::InvalidRequest(_) => ErrorCode::InvalidRequest,
-            Self::Io(_) | Self::SocketInUse { .. } => ErrorCode::Internal,
+            Self::Io(_) | Self::Randomness(_) | Self::SocketInUse { .. } => ErrorCode::Internal,
             Self::LeaseExpired => ErrorCode::LeaseExpired,
             Self::MachineNotRunning(_) => ErrorCode::MachineNotRunning,
             Self::MachineRunning(_) => ErrorCode::MachineRunning,

@@ -14,7 +14,7 @@ local function agent(kind, unread)
 			key = "footer",
 			-- Empty slots disappear. The label repeats for every tag.
 			ui.text { "{workspace}", key = "workspace" },
-			ui.text { "{agent}", key = "agent" },
+			ui.text { "{host}", key = "host" },
 			ui.badge { "{pull}", key = "pull" },
 			ui.badge { "{label}", key = "label" },
 		},

@@ -33,7 +33,7 @@ final class HomeRowContent {
         var detail: String
         /// The section already names the worktree when grouped.
         var place: Part?
-        var agentName: String?
+        var hostname: String?
         /// The preview is in the text's own color, not dimmed.
         var detailPrimary = false
         var pill: Pill?
@@ -55,7 +55,13 @@ final class HomeRowContent {
     struct Part: Equatable {
         var text: String
         /// A workspace whose pull request merged, in that state's color.
-        var merged = false
+        var merged: Bool
+
+        init?(_ workspace: Home.Workspace) {
+            guard RowText.showsWorktree(workspace) else { return nil }
+            text = workspace.label
+            merged = workspace.merged
+        }
     }
 
     enum Pill: Equatable {
@@ -155,7 +161,7 @@ final class HomeRowContent {
         let title = RowText.title(of: item)
         let (symbol, said) = RowText.detail(of: item)
         let detail = said ?? RowText.emptyLine(item)
-        let place = grouped ? nil : Part(text: item.workspace.label, merged: item.workspace.merged)
+        let place = grouped ? nil : Part(item.workspace)
         let line = item.statusLine
         var trailing = Trailing.none
         if !line.carriesTime, let date = item.lastAnswer {
@@ -166,7 +172,7 @@ final class HomeRowContent {
             title: title, unread: item.unread, rail: (line.rail ?? .idle).unreadRail(unread: item.unread),
             dashedRail: item.unread && line.dashedRail, line: line,
             drafted: item.drafted, trailing: trailing, symbol: symbol, detail: detail, place: place,
-            agentName: RowText.agentName(item.chat.agent), detailPrimary: item.unread, pill: pill, tags: tags, markdown: true
+            hostname: item.computer.name, detailPrimary: item.unread, pill: pill, tags: tags, markdown: true
         )
         luau?.bind(&face, terminal: false)
         face.accessibility = spoken(face, status: line.spoken, lastAnswer: item.lastAnswer)
@@ -179,7 +185,7 @@ final class HomeRowContent {
 
     private static func agent(_ item: TerminalItem, id: String, grouped: Bool, pill: Pill?, row: HomeRow, now: Date, luau: LuauAgents?) -> HomeRowContent {
         let detail = RowText.terminalPreview(of: item, showsWorkspace: !grouped)
-        let place = grouped ? nil : Part(text: item.workspace.label, merged: item.workspace.merged)
+        let place = grouped ? nil : Part(item.workspace)
         let status = item.agent?.status ?? .unknown
         var trailing = Trailing.none
         if item.needsYou || item.working {
@@ -191,7 +197,7 @@ final class HomeRowContent {
         var face = Face(
             title: item.title, unread: item.unread, rail: status.unreadRail(unread: item.unread),
             trailing: trailing, symbol: terminalSymbol, detail: detail, place: place,
-            agentName: RowText.agentName(item.agent?.name), detailPrimary: item.unread, pill: pill, tags: tags
+            hostname: item.computer.name, detailPrimary: item.unread, pill: pill, tags: tags
         )
         luau?.bind(&face, terminal: true)
         face.accessibility = spoken(face, status: status == .idle || status == .unknown ? nil : status.label, lastAnswer: item.changed)
@@ -213,7 +219,7 @@ final class HomeRowContent {
         }
         words.append(face.markdown ? RowMarkdown.plain(face.detail) : String(localized: "Terminal: \(face.detail)"))
         if let place = face.place { words.append(place.text) }
-        if let agent = face.agentName { words.append(agent) }
+        if let hostname = face.hostname { words.append(hostname) }
         switch face.pill {
         case let .pullRequest(number, tone)?: words.append(String(localized: "Pull request \(number), \(tone.label)"))
         case .unopened?: words.append(String(localized: "No pull request"))
@@ -302,7 +308,7 @@ struct HomeRowLayout {
     var status = CGRect.zero
     var detail = CGRect.zero
     var place = CGRect.zero
-    var agentName = CGRect.zero
+    var hostname = CGRect.zero
     var pill = CGRect.zero
     var tags: [CGRect] = []
     /// The button last in the row, empty without one.
@@ -334,7 +340,7 @@ struct HomeRowLayout {
         let titleHeight = TextMeasure.height(text.title, width: titleWidth, lines: style.titleLines)
 
         let detailHeight = TextMeasure.height(text.detail, width: available, lines: style.detailLines)
-        let footer = HomeRowFooter(face, style: style, width: available, terminalWidth: face.line == nil ? timeWidth : 0)
+        let footer = HomeRowFooter(face, workspace: text.place, style: style, width: available, terminalWidth: face.line == nil ? timeWidth : 0)
 
         // Tags wrap under the footer (or preview when no footer shows).
         var tagFrames: [CGRect] = []
@@ -400,7 +406,7 @@ struct HomeRowLayout {
                 rect == .zero ? .zero : rect.offsetBy(dx: textX, dy: y)
             }
             place = position(footer.place)
-            agentName = position(footer.agentName)
+            hostname = position(footer.hostname)
             pill = position(footer.pill)
             glyph = position(footer.glyph)
             if face.line == nil {
@@ -442,45 +448,49 @@ struct HomeRowLayout {
     }
 }
 
-/// The worktree shares its line only with the PR. Below, keep the agent
-/// opposite its status, wrapping the status if the agent would disappear.
+/// The worktree shares its line only with the PR. Below, keep the host
+/// opposite the status, wrapping the status if the host would disappear.
 @MainActor
 private struct HomeRowFooter {
     var height: CGFloat
     var place = CGRect.zero
-    var agentName = CGRect.zero
+    var hostname = CGRect.zero
     var pill = CGRect.zero
     var glyph = CGRect.zero
     var status = CGRect.zero
 
-    init(_ face: HomeRowContent.Face, style: HomeRowStyle, width: CGFloat, terminalWidth: CGFloat) {
+    init(_ face: HomeRowContent.Face, workspace: NSAttributedString, style: HomeRowStyle, width: CGFloat, terminalWidth: CGFloat) {
         let gap = HomeRowStyle.itemGap
         let caption = ceil(style.caption.lineHeight)
         let badge = face.pill.map { HomeRowLayout.pill($0, style).size } ?? .zero
-        height = max(face.place == nil ? 0 : caption, badge.height)
+        let roomForName = badge.width > 0 ? max(0, width - badge.width - gap) : width
+        let stackBadge = face.place != nil && badge.width > 0 && roomForName < 4 * style.caption.pointSize
+        let nameWidth = stackBadge ? width : roomForName
+        let nameHeight = TextMeasure.height(workspace, width: nameWidth, lines: 0)
+        height = stackBadge ? nameHeight + HomeRowStyle.lineGap + badge.height : max(nameHeight, badge.height)
         if badge.width > 0 {
-            pill = CGRect(x: max(0, width - badge.width), y: round((height - badge.height) / 2),
-                          width: min(width, badge.width), height: badge.height)
+            let y = stackBadge ? height - badge.height : round((height - badge.height) / 2)
+            pill = CGRect(x: max(0, width - badge.width), y: y, width: min(width, badge.width), height: badge.height)
         }
-        if face.place != nil {
-            let room = badge.width > 0 ? max(0, pill.minX - gap) : width
-            place = CGRect(x: 0, y: round((height - caption) / 2), width: room, height: caption)
+        if nameHeight > 0 {
+            let y = stackBadge ? 0 : round((height - nameHeight) / 2)
+            place = CGRect(x: 0, y: y, width: nameWidth, height: nameHeight)
         }
 
-        let agentWidth = face.agentName.map { TextMeasure.width($0, font: style.captionSemibold) } ?? 0
+        let hostWidth = face.hostname.map { TextMeasure.width($0, font: style.captionSemibold) } ?? 0
         let lineWidth = face.line.map {
             style.glyphSide + HomeRowStyle.glyphGap + Self.wordsWidth($0, style.status)
         } ?? terminalWidth
-        guard agentWidth > 0 || lineWidth > 0 else { return }
+        guard hostWidth > 0 || lineWidth > 0 else { return }
         if height > 0 { height += HomeRowStyle.lineGap }
         let lineHeight = face.line == nil ? ceil(HomeRowLayout.timeFont(face, style).lineHeight)
             : max(ceil(style.status.lineHeight), style.glyphSide)
         let room = lineWidth > 0 ? max(0, width - lineWidth - gap) : width
-        let wrap = lineWidth > 0 && room < min(agentWidth, 4 * style.caption.pointSize)
+        let wrap = lineWidth > 0 && room < hostWidth
         let rowHeight = wrap || lineWidth == 0 ? caption : max(caption, lineHeight)
-        if agentWidth > 0 {
-            agentName = CGRect(x: 0, y: height + round((rowHeight - caption) / 2),
-                               width: min(agentWidth, wrap ? width : room), height: caption)
+        if hostWidth > 0 {
+            hostname = CGRect(x: 0, y: height + round((rowHeight - caption) / 2),
+                              width: min(hostWidth, wrap ? width : room), height: caption)
         }
         height += rowHeight
         guard lineWidth > 0 else { return }

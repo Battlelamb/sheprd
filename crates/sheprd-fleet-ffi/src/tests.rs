@@ -15,6 +15,7 @@ mod changelog;
 mod diagram;
 mod drafting;
 mod replica;
+mod ssh;
 mod usage_cards;
 mod vectors;
 

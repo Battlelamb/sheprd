@@ -154,6 +154,7 @@ fun HomeScreen(
     onOpenLibrary: (LibraryQuery) -> Unit,
     onOpenPair: () -> Unit,
     onOpenDeployServer: () -> Unit,
+    onOpenSshInstall: () -> Unit = {},
     onOpenVoice: () -> Unit,
     onNewWorkspace: () -> Unit,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
@@ -528,6 +529,7 @@ fun HomeScreen(
                 nearbyCount = nearbyComputers.count { it.pairing },
                 onPair = onOpenPair,
                 onDeployServer = onOpenDeployServer,
+                onSshInstall = onOpenSshInstall,
                 onExploreDemo = { fleet.startDemo() },
             )
             return

@@ -13,6 +13,7 @@ struct ComputersSettingsView: View {
     @State private var editMode = EditMode.inactive
     @State private var loadHistory = FleetLoadHistory()
     @State private var deployingServer = false
+    @State private var installingSsh = false
 
     private var listedComputers: [Computer] {
         model.shownComputers
@@ -63,6 +64,7 @@ struct ComputersSettingsView: View {
                     forgetting = offsets.first.map { model.computers[$0] }
                 })
                 Button("Pair a Computer", systemImage: "plus") { window?.pairing = true }
+                Button("Install on an SSH Host", systemImage: "terminal") { installingSsh = true }
                 Button("Deploy a Sheprd Server", systemImage: "bolt.horizontal.circle") { deployingServer = true }
             } footer: {
                 if !model.computers.isEmpty {
@@ -92,6 +94,7 @@ struct ComputersSettingsView: View {
         .toolbar { if !model.computers.isEmpty { EditButton() } }
         .forgetConfirmation($forgetting)
         .sheet(isPresented: $deployingServer) { ServerDeployView() }
+        .sheet(isPresented: $installingSsh) { SshInstallView() }
         .environment(\.editMode, $editMode)
         #if DEBUG
         .task { if UserDefaults.standard.bool(forKey: "editComputers") { editMode = .active } }

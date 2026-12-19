@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.sheprd.deploy.ServerDeployStep
 import org.sheprd.remote.deploy.ServerDeployUiState
+import org.sheprd.remote.ssh.SshInstallUiState
 
 /** What the Workspaces card says about a DigitalOcean server being deployed. */
 internal data class DeployingServerRow(
@@ -68,6 +69,32 @@ internal data class DeployingServerRow(
                 name = target.name,
                 detail = detail,
                 title = "Server setup failed",
+                subtitle = failure,
+                progress = null,
+                elapsed = null,
+                failed = true,
+            )
+        }
+
+        /** The card for an active or failed SSH installation, or null when none. */
+        fun fromSsh(ui: SshInstallUiState): DeployingServerRow? {
+            val target = ui.installingTarget ?: return null
+            if (ui.isInstalling) {
+                return DeployingServerRow(
+                    name = target,
+                    detail = "SSH host",
+                    title = ui.snapshot?.message ?: "Installing Sheprd over SSH…",
+                    subtitle = "SSH install · Tap for live progress",
+                    progress = ui.snapshot?.progress,
+                    elapsed = "${ui.elapsedSeconds}s",
+                    failed = false,
+                )
+            }
+            val failure = ui.failure ?: return null
+            return DeployingServerRow(
+                name = target,
+                detail = "SSH host",
+                title = "SSH install failed",
                 subtitle = failure,
                 progress = null,
                 elapsed = null,

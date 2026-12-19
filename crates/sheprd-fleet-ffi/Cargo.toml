@@ -29,6 +29,7 @@ sheprd-announcements.workspace  = true
 serde_json.workspace            = true
 sheprd-relay-directory.workspace = true
 sheprd-remote-control.workspace = true
+sheprd-ssh.workspace            = true
 thiserror.workspace             = true
 
 [dev-dependencies]

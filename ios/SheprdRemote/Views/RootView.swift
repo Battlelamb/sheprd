@@ -28,6 +28,9 @@ struct RootView: View {
     @State private var window = WindowState()
     @State private var jumps = ChatJumps()
     @State private var account = AccountState()
+    #if DEBUG
+    @State private var debugSshInstall = false
+    #endif
 
     /// What the avatar follows: the links, and the GitHub accounts the
     /// computers offer, which change apart from them.
@@ -246,6 +249,11 @@ struct RootView: View {
             .sheet(isPresented: Binding(get: { window.pairing && !wide && !window.account }, set: { window.pairing = $0 })) {
                 PairView().environment(model)
             }
+            #if DEBUG
+            .sheet(isPresented: $debugSshInstall) {
+                SshInstallView().environment(model)
+            }
+            #endif
             .alert(model.noticeTitle ?? "Not sent", isPresented: Binding(get: { model.notice != nil && !accountCovers }, set: { if !$0 { model.notice = nil; model.noticeTitle = nil } })) {
             } message: {
                 Text(model.notice ?? "")
@@ -326,7 +334,7 @@ struct RootView: View {
     }
 
     private var showsTabs: Bool {
-        model.hasComputers || model.serverDeploy.hasWorkspaceEntry
+        model.hasComputers || model.serverDeploy.hasWorkspaceEntry || model.sshInstall.hasWorkspaceEntry
     }
 
     /// The selected tab shows its first screen, with the tab bar under it.
@@ -560,6 +568,13 @@ extension RootView {
             if let item = model.fleet.terminalItems.first(where: { $0.terminal.panes.contains { $0.pane == pane } }) {
                 model.pendingRoute = .term(PaneKey(device: item.computer.device, pane: pane), title: item.terminal.label)
             }
+        }
+        if defaults.bool(forKey: "openPair") {
+            window.pairing = true
+        }
+        if let stage = defaults.string(forKey: "sshInstallStage") {
+            model.sshInstall.applyPreviewStage(stage)
+            debugSshInstall = true
         }
         await PullRequestsBench.runIfAsked(model: model)
         await HomeBench.runIfAsked()

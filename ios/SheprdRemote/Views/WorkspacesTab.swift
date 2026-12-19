@@ -107,6 +107,7 @@ struct WorkspacesTab: View {
     }
 
     @State private var deployingServer = false
+    @State private var installingSsh = false
 
     private var list: some View {
         WorkspacesTable(
@@ -121,7 +122,9 @@ struct WorkspacesTab: View {
                 forget: { forgetting = $0 },
                 pairAgain: { window?.pairing = true },
                 openServerDeploy: { deployingServer = true },
-                dismissFailedDeploy: { model.serverDeploy.dismissFailedDeploy() }
+                dismissFailedDeploy: { model.serverDeploy.dismissFailedDeploy() },
+                openSshInstall: { installingSsh = true },
+                dismissFailedSshInstall: { model.sshInstall.dismissFailedInstall() }
             )
         )
         .equatable()
@@ -132,19 +135,30 @@ struct WorkspacesTab: View {
                 ContentUnavailableView {
                     Label("No computers yet", systemImage: "desktopcomputer")
                 } description: {
-                    Text("Deploy a Sheprd server on DigitalOcean right from your phone, or pair an existing computer from Home.")
+                    Text("Deploy a Sheprd server on DigitalOcean, install on an SSH host, or pair an existing computer from Home.")
                 } actions: {
-                    Button {
-                        deployingServer = true
-                    } label: {
-                        Label("Deploy a Sheprd Server", systemImage: "bolt.horizontal.circle.fill")
+                    VStack(spacing: 10) {
+                        Button {
+                            deployingServer = true
+                        } label: {
+                            Label("Deploy a Sheprd Server", systemImage: "bolt.horizontal.circle.fill")
+                        }
+                        .buttonStyle(.glassProminent)
+                        Button {
+                            installingSsh = true
+                        } label: {
+                            Label("Install on an SSH Host", systemImage: "terminal")
+                        }
+                        .buttonStyle(.glass)
                     }
-                    .buttonStyle(.glassProminent)
                 }
             }
         }
         .sheet(isPresented: $deployingServer) {
             ServerDeployView()
+        }
+        .sheet(isPresented: $installingSsh) {
+            SshInstallView()
         }
     }
 }

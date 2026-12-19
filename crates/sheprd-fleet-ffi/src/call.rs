@@ -135,6 +135,43 @@ pub enum Call {
         #[serde(default)]
         dark: bool,
     },
+    /// Generates a fresh Ed25519 SSH keypair for saving in mobile Keychain/Keystore.
+    SshGenerateKey {
+        #[serde(default)]
+        comment: String,
+    },
+    /// Validates an OpenSSH/PEM private key and returns its public key and SHA-256 fingerprint.
+    SshInspectKey {
+        private_key: String,
+        #[serde(default)]
+        passphrase: Option<String>,
+    },
+    /// Probes an SSH server's host key for TOFU verification without authenticating.
+    SshProbeHostKey {
+        host: String,
+        #[serde(default = "default_ssh_port")]
+        port: u16,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    },
+    /// Starts an asynchronous SSH Sheprd installation job on a remote host.
+    SshStartInstall {
+        request: Box<sheprd_ssh::InstallRequest>,
+    },
+    /// Polls progress, log tail, preflight info, and enrollment result of an SSH install job.
+    SshPollInstall { job_id: String },
+    /// Supplies the phone-signed `HostRelayRequest` JSON (or `null` to skip) to complete relay enrollment.
+    SshSubmitRelayEnroll {
+        job_id: String,
+        #[serde(default)]
+        signed_request: Option<String>,
+    },
+    /// Cancels a running SSH installation job and drops its SSH session.
+    SshCancelInstall { job_id: String },
+}
+
+const fn default_ssh_port() -> u16 {
+    sheprd_ssh::DEFAULT_PORT
 }
 
 /// What a phone may ask to sign.
@@ -319,6 +356,41 @@ fn handle(call: Call) -> Result<Value> {
             source,
             dark,
         } => crate::diagram::render(&language, &source, dark)?,
+        Call::SshGenerateKey { comment } => {
+            serde_json::to_value(sheprd_ssh::generate_ed25519(&comment)?)?
+        }
+        Call::SshInspectKey {
+            private_key,
+            passphrase,
+        } => serde_json::to_value(sheprd_ssh::inspect_private_key(
+            &private_key,
+            passphrase.as_deref(),
+        )?)?,
+        Call::SshProbeHostKey {
+            host,
+            port,
+            timeout_ms,
+        } => serde_json::to_value(sheprd_ssh::probe_host_key_blocking(
+            &host, port, timeout_ms,
+        )?)?,
+        Call::SshStartInstall { request } => {
+            let job_id = sheprd_ssh::start_install(*request)?;
+            json!({ "job_id": job_id })
+        }
+        Call::SshPollInstall { job_id } => {
+            serde_json::to_value(sheprd_ssh::poll_install(&job_id)?)?
+        }
+        Call::SshSubmitRelayEnroll {
+            job_id,
+            signed_request,
+        } => {
+            sheprd_ssh::submit_relay_enroll(&job_id, signed_request)?;
+            json!({ "submitted": true })
+        }
+        Call::SshCancelInstall { job_id } => {
+            sheprd_ssh::cancel_install(&job_id)?;
+            json!({ "cancelled": true })
+        }
         Call::VerifyRelayDirectory {
             directory,
             openpgp,

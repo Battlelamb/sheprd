@@ -219,6 +219,7 @@ mod truncate;
 mod update_panel;
 mod upload_chips;
 mod usage;
+mod vault;
 mod voice;
 mod wake;
 mod window;

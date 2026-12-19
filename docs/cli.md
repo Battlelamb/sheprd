@@ -212,13 +212,13 @@ opened a network socket.
 | `code open FILE[:LINE]` | A read-only code tab at a line |
 | `code edit FILE[:LINE]` | Your terminal editor, in a new pane beside yours |
 | `devices` | The Devices overview |
-| `machine [open [NAME]]` | The virtual machine called NAME (default `default`) in a background tab, started or resumed if it is not running. Closing the tab leaves it running; quitting Sheprd saves or gracefully shuts it down (Apple silicon Macs and Linux KVM hosts) |
+| `machine [open [NAME]]` | The virtual machine called NAME (default `default`) in a background tab, started or resumed if it is not running. Closing the tab leaves it running. On Apple silicon Macs it also keeps running while Sheprd quits, restarts, or updates; on Linux KVM hosts quitting saves or gracefully shuts it down |
 | `machine start NAME` | Start it without a tab, resuming it if it was saved; `machine agent` tells when it is ready |
 | `machine claim NAME [--wait S]` | Atomically reserve for the calling pane/terminal for 15 idle minutes; repeat to renew. Busy exits 6. `--wait` (1–600 seconds) retries with progress on stderr every five seconds, preserving JSON stdout |
 | `machine release NAME` | Release your own reservation when finished; another owner gets exit 6 |
 | `machine list` | Sheprd VM slots in use, total limit, and slots available (2 on macOS; RAM-bounded on Linux KVM), followed by each machine's reservation owner and idle seconds remaining (or unreserved), state, CPUs, memory, display, and disk use. Exits 4 when there are none |
 | `machine set NAME [--cpus N] [--memory GB] [--display fit\|WxH]` | What it boots with next, after it next shuts down |
-| `machine suspend NAME` | Save it and stop it; it resumes where it was when next shown (when supported by the guest/backend) |
+| `machine suspend NAME` | Save it and stop it; it resumes where it was when next shown (when supported by the guest/backend). A Mac resumes one only while its own screen is unlocked; until then the machine stays suspended |
 | `machine delete NAME` | Add a notice to review deletion in Settings and free its disk; the user confirms there |
 | `machine new\|create NAME --from IMAGE` | Make a machine from an image: a sparse/reflink clone with its own identity so several can run at once |
 | `machine new\|create NAME --os linux\|windows\|custom [--iso PATH]` | On Linux KVM: provision a pinned Ubuntu Wayland VM (`--os linux`), a Windows 11 Secure Boot + TPM 2.0 VM (`--os windows --iso PATH`), or a Bring-Your-Own Custom QEMU VM (`--os custom`, writes editable `qemu.json`) |
@@ -1261,6 +1261,65 @@ such as a YubiKey touch is never missed. Pass `--spaces all` (or the
 `spaces: all` header in a chat directive) to show anything on every Space,
 or `--spaces current` to keep a blocker on its Space.
 
+### Desktop secrets
+
+These commands talk to the running desktop app. Each accepts `--json` and
+`--window ID`. They never accept or print secret values.
+
+```sh
+sheprd secret list [--worktree]
+sheprd secret vault
+sheprd secret open [NAME]
+sheprd secret log [--from PHONE] [--since TIME]
+sheprd secret remove NAME [--worktree]
+```
+
+- `list` shows the copies this computer holds, including the name, target,
+  destination, sending device ID, write time and generation. `--worktree`
+  limits the result to copies written into the caller's local checkout.
+- `vault` lists names, labels, scopes, sync modes, origins, update times and
+  delivery counts from the desktop vault. It also reports how many entries
+  are pending. Listing leaves the vault locked if it was locked.
+- `open` opens Settings. Select **Vault** there. If you pass a name, the
+  command tells you which entry to select.
+- `log` shows the current local audit log. Use `--from` with a device ID
+  or a unique paired phone name. A device ID still works after unpairing.
+  `--since` includes events at or after the given Unix time in seconds.
+- `remove` reports which copies require confirmation. It uses the same
+  `--worktree` filter as `list`. It returns `confirmation_required` with
+  the matching copies in JSON, or exits 5 if none match. It never deletes
+  a copy or changes the vault.
+
+`list`, `vault` and `log` exit 4 when there are no matching entries.
+Their JSON objects contain `held`, `entries` and `events` respectively.
+For example, `sheprd secret log --from "My phone" --since 1767225600 --json`
+lists that phone's events since the start of 2026 UTC.
+
+### Computer secrets on a headless host
+
+These commands use the local remote-control daemon's state directory. Pass
+`--state-dir DIR` after the subcommand to select another one.
+
+```sh
+sheprd-remote-control secret list [--json]
+sheprd-remote-control secret log [--from PHONE] [--since TIME] [--json]
+sheprd-remote-control secret exec -- COMMAND [ARGS...]
+```
+
+`list` shows the latest deliveries still held on this computer, including
+the name, target, destination, device ID, Unix time and generation. `log`
+reads the current audit log. Filter by the sending phone's device ID and
+by time in Unix seconds, inclusive. Both commands show only metadata,
+return a JSON array with `--json`, and exit 4 when there are no matches.
+
+`exec` adds the computer's vault environment to the command and replaces
+itself on Unix. An explicitly empty variable stays empty. If the file is
+missing, unreadable, or accessible to other users on Unix, the command
+still runs without those entries. For a new shell, use
+`sheprd-remote-control secret exec -- "$SHELL"`. New chat agents also
+receive these variables at launch. Running processes keep their environment.
+Only run commands you trust with those secrets.
+
 ## Updating Sheprd on other machines
 
 When a machine you reach over SSH (or a cloud device) runs its own Sheprd app,
@@ -1623,6 +1682,10 @@ Herdr 2 chats also use saved cloud connectors and, on Windows, the selected
 WSL distribution. ACP installed for phone pairing by this release is reused
 before searching user bins, app bundles and PATH. An empty app-kept workspace
 opens a new core chat tab rather than falling back to Herdr 1.
+
+`chat status` shows `created by PANE` when the chat that launched a worker is
+still available. In JSON, `creator_pane_id` identifies that immediate chat,
+even when another chat coordinated the overall task.
 
 `chat status --json` returns opaque pane keys, the terminal `backend`, and the optional conversation `service` (`t3_code` for T3 Code threads). Local core keys remain
 `core:TERMINAL`; remote core keys include their host scope. Pass the returned

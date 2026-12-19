@@ -123,3 +123,29 @@ fn a_brief_has_a_stable_wire_form() {
     let unknown: Brief = serde_json::from_value(json!({"entry": 7})).unwrap();
     assert_eq!(unknown.from, None);
 }
+
+#[test]
+fn creator_survives_follow_up_and_delta_without_leaking_the_socket_name() {
+    let endpoint = EndpointId::random();
+    let mut chat = Transcript::new("Codex");
+    chat.creator = Some(endpoint.chat_target());
+    chat.delegation = Some(brief::DelegatedTask::new(
+        brief::Delegation {
+            endpoint: EndpointId::random(),
+            started_ms: 1,
+        },
+        "Prompt",
+    ));
+    for id in 1..=2 {
+        chat.apply(&Change::Push {
+            entry: user(id, "Prompt"),
+        })
+        .unwrap();
+    }
+    assert!(chat.delegation.is_none());
+    let mut restored = Transcript::new("Codex");
+    let json = serde_json::to_string(&chat.meta()).unwrap();
+    assert!(!json.contains(endpoint.as_str()));
+    restored.apply_meta(serde_json::from_str(&json).unwrap());
+    assert_eq!(restored.creator, Some(endpoint.chat_target()));
+}

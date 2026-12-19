@@ -19,7 +19,7 @@ use crate::{
     config::{FontConfig, Theme},
 };
 use gpui::{prelude::*, *};
-use gpui_component::{Theme as KitTheme, ThemeColor, ThemeMode};
+use gpui_kit::component::{Theme as KitTheme, ThemeColor, ThemeMode};
 use moonframe_diagram::Layout;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 

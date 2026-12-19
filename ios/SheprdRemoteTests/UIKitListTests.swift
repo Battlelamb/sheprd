@@ -236,12 +236,15 @@ final class UIKitListTests: XCTestCase {
 
         // PromptTextCache reuses cached values and prunes dropped prompts.
         var cache = PromptTextCache()
-        let first = cache.resolve("Fix **bugs**", brief: false)
-        XCTAssertEqual(first.pinned, "Fix bugs")
-        XCTAssertEqual(cache.resolve("Fix **bugs**", brief: false).pinned, first.pinned)
+        // User prompts preserve literal Markdown and consume only size spans.
+        let text = "Fix **bugs** :big[today]"
+        let first = cache.resolve(text, brief: false)
+        XCTAssertEqual(first.pinned, "Fix **bugs** today")
+        XCTAssertEqual(first.full, first.pinned)
+        XCTAssertEqual(cache.resolve(text, brief: false).pinned, first.pinned)
         _ = cache.resolve("Old prompt", brief: false)
         XCTAssertEqual(cache.count, 2)
-        cache.retain([PromptTextCache.Key(text: "Fix **bugs**", isBrief: false)])
+        cache.retain([PromptTextCache.Key(text: text, isBrief: false)])
         XCTAssertEqual(cache.count, 1)
     }
 

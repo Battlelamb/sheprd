@@ -130,6 +130,7 @@ pub enum ParseError {
 #[derive(Debug, Eq, PartialEq)]
 pub enum Invocation {
     Serve(Box<Options>),
+    Secret(crate::vault::cli::Command),
     /// Adds a phone another computer's Sheprd allowed, read as JSON from
     /// standard input (`app::enroll`).
     Enroll {
@@ -297,6 +298,9 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control call NAME < REQUEST.json
        sheprd-remote-control share [--state-dir DIR] < REQUEST.json
        sheprd-remote-control share-open < LINK
+       sheprd-remote-control secret exec [--state-dir DIR] -- COMMAND [ARGS...]
+       sheprd-remote-control secret list [--json] [--state-dir DIR]
+       sheprd-remote-control secret log [--from PHONE] [--since TIME] [--json] [--state-dir DIR]
        sheprd-remote-control presence --device ID --near|--away [--state-dir DIR]
        sheprd-remote-control labels [list|add TAG|rename OLD NEW|remove TAG] [--worktree] [--pane ID | --workspace ID] [--json]
        sheprd-remote-control tags [--offer] [--state-dir DIR] [< TAGS.json]
@@ -399,6 +403,10 @@ call runs one operation for Sheprd on another computer, such as
 checkpoint.list: its request as JSON on standard input, and on standard
 output {\"ok\": ANSWER} or {\"refused\": {\"kind\", \"message\"}}.
 call capabilities lists the operations this build knows.
+secret exec runs COMMAND with this computer's vault environment. list and log
+show metadata only and exit 4 for no matches. PHONE is a device ID and TIME
+is an inclusive lower bound in Unix seconds.
+
 share-open reads a share link on stdin, never from the command line, as
 its #fragment is the secret, and fetches that shared session as its
 browser viewer does, with no daemon running. It prints one JSON object,
@@ -439,6 +447,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
     }
     match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("serve") => {}
+        Some("secret") => return crate::vault::cli::parse(args),
         // `call NAME` and nothing else: the name is checked when it runs.
         Some("call") => {
             let name = args.next().and_then(|name| name.into_string().ok());

@@ -125,6 +125,15 @@ fn valid_model(name: &str) -> bool {
             .all(|b| b.is_ascii_graphic() && !matches!(b, b'&' | b'?'))
 }
 
+/// Whether `code` is a language tag a transcription request can carry
+/// (such as `"fr"`, `"en"`, or `"en-US"`).
+fn valid_language(code: &str) -> bool {
+    (2..=35).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Account {
     pub provider: Provider,
@@ -267,6 +276,32 @@ impl TranscriptionProvider {
         }
     }
 
+    /// Suggested transcription models for this provider, default first.
+    pub fn model_choices(self) -> &'static [&'static str] {
+        match self {
+            Self::OpenAI => &["gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1"],
+            Self::Groq => &["whisper-large-v3-turbo", "whisper-large-v3"],
+            Self::Deepgram => &["nova-3", "nova-2"],
+            Self::ElevenLabs => &["scribe_v2", "scribe_v1"],
+            Self::Mistral => &["voxtral-mini-latest"],
+            Self::Google => &["latest_long", "latest_short"],
+            Self::Compatible => &["whisper-1"],
+        }
+    }
+
+    /// Models from this provider that use a realtime streaming protocol
+    /// rather than record-and-transcribe, shown as a warning in settings.
+    pub fn realtime_models(self) -> &'static [&'static str] {
+        match self {
+            Self::OpenAI => &[
+                "gpt-realtime-2",
+                "gpt-realtime-translate",
+                "gpt-realtime-whisper",
+            ],
+            _ => &[],
+        }
+    }
+
     /// Whether the account names the service's address.
     pub fn needs_address(self) -> bool {
         self == Self::Compatible
@@ -290,24 +325,41 @@ pub struct TranscriptionAccount {
     pub provider: TranscriptionProvider,
     pub model: String,
     pub key: Token,
-    /// The API's base, such as `https://example.com/v1`, for
+    /// The API's base, such as `http://localhost:8000/v1`, for
     /// [`TranscriptionProvider::Compatible`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// Optional language code (such as `"fr"` or `"en-US"`); `None` lets the
+    /// provider auto-detect the spoken language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 impl TranscriptionAccount {
     pub fn valid(&self) -> bool {
-        self.key.valid()
+        (self.provider == TranscriptionProvider::Compatible || self.key.valid())
             && valid_model(&self.model)
+            && self
+                .language
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(|code| code.is_empty() || valid_language(code))
             && (!self.provider.needs_address() || self.base().is_some())
     }
 
-    /// The compatible service's base, only over HTTPS, as the key goes with
-    /// every request.
+    /// The compatible service's base: HTTPS anywhere, or plain HTTP on this
+    /// machine or its own network, matching [`Account::base`].
     pub fn base(&self) -> Option<url::Url> {
         self.address
             .as_deref()
-            .and_then(|address| service_base(address, false))
+            .and_then(|address| service_base(address, true))
+    }
+
+    /// The explicit language hint, if set and non-empty.
+    pub fn language(&self) -> Option<&str> {
+        self.language
+            .as_deref()
+            .map(str::trim)
+            .filter(|code| !code.is_empty())
     }
 }

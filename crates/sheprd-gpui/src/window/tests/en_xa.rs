@@ -78,18 +78,39 @@ pub(super) fn data(view: &SheprdWindow, shown: &[String]) -> Vec<String> {
     names.push(crate::i18n::fl!("devices-all"));
     // The terminal measures its cell width on one shaped "M".
     names.push("M".to_owned());
+    let is_name = |part: &str, truncated: bool| {
+        names.iter().any(|name| {
+            if truncated {
+                name.starts_with(part)
+            } else if part.chars().count() == 1 {
+                name.contains(part)
+            } else {
+                name == part
+            }
+        })
+    };
+    let is_joined_names = |line: &str| {
+        let (body, truncated) = match line.strip_suffix('…') {
+            Some(cut) => (cut, true),
+            None => (line, false),
+        };
+        let parts: Vec<&str> = body.split(" · ").collect();
+        let Some((last, head)) = parts.split_last() else {
+            return false;
+        };
+        head.iter().all(|part| is_name(part, false))
+            && (if truncated && last.is_empty() {
+                !head.is_empty()
+            } else {
+                is_name(last, truncated)
+            })
+    };
     shown
         .iter()
         .map(|line| line.trim())
         .filter(|line| {
             // The search field echoes the query as it is typed.
-            QUERY.starts_with(line)
-                || names.iter().any(|name| match line.strip_suffix('…') {
-                    Some(cut) => name.starts_with(cut),
-                    // Truncation measures a name one character at a time.
-                    None if line.chars().count() == 1 => name.contains(line),
-                    None => name == line,
-                })
+            QUERY.starts_with(line) || is_joined_names(line)
         })
         .map(str::to_owned)
         .collect()

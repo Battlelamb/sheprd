@@ -319,6 +319,26 @@ impl CoreTerminalView {
         }
     }
 
+    /// Cmd-A (Ctrl-Shift-A off macOS) and Edit > Select All: highlights the
+    /// pane's retained history and screen so a following copy reads it all.
+    /// Leaves the clipboard untouched until the user copies.
+    pub(crate) fn select_all(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.copy_mode_active() {
+            return false;
+        }
+        let Some(frame) = self.screen.frame.as_deref() else {
+            return false;
+        };
+        let Some(selection) = Selection::all(frame, self.screen.history.history) else {
+            return false;
+        };
+        self.press = None;
+        self.dragged_to = None;
+        self.selection = Some(selection);
+        cx.notify();
+        true
+    }
+
     /// Copies the selection; false when nothing is selected. The text is
     /// read from the history, shown or not, so wrapped rows are joined the
     /// same way however far the view has scrolled, and copied when it

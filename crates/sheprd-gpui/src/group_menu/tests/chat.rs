@@ -170,3 +170,137 @@ fn each_headed_section_adds_one_child_before_its_rows() {
     assert_eq!(child_index(&actions, 3), 5);
     assert_eq!(child_index(&actions, 4), 6);
 }
+
+#[gpui::test]
+fn sidebar_new_offers_backends_and_starts_only_the_selected_chat(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    local(&view, cx);
+    installed(&view, cx, &[Agent::Codex]);
+    view.update(cx, |view, _| {
+        view.core_terminals.pause_spawns_for_test();
+        view.config.terminal_backend = sheprd_backend::TerminalBackend::Herdr;
+        view.chats.program = Program::Found("/opt/sheprd-acp".into());
+    });
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    draw(cx);
+    let options = cx.debug_bounds("new-workspace-options").unwrap();
+    cx.simulate_click(options.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("new-space-herdr-core").is_some());
+    assert!(cx.debug_bounds("new-space-sheprd").is_some());
+    assert!(cx.debug_bounds("new-space-t3code").is_some());
+    assert_eq!(
+        cx.debug_bounds("new-space-tmux").is_some(),
+        cfg!(feature = "tmux")
+    );
+    // No Herdr 1 connection handle in this fixture.
+    assert!(cx.debug_bounds("new-space-herdr").is_none());
+    let row = cx.debug_bounds("group-menu-Chat-codex").unwrap();
+    cx.simulate_click(row.center(), Modifiers::none());
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            use sheprd_backend::{
+                AgentStatus, Process, RunState, TerminalBackend, TerminalId, TerminalInfo,
+            };
+            assert!(view.menu.page.is_none());
+            let id = view.kept_in_front().unwrap().to_owned();
+            let scope = crate::browser::scope(&view.endpoints[0]);
+            assert_eq!(
+                view.pending_workspace_backend(&scope, &id),
+                Some(TerminalBackend::Core)
+            );
+            assert_eq!(view.config.terminal_backend, TerminalBackend::Herdr);
+            assert!(view.flash.is_some());
+            let (_, spawn) = view.core_terminals.last_wanted_for_test().unwrap();
+            assert_eq!(spawn.argv.last().unwrap(), "codex");
+            let token = spawn.labels[sheprd_chat_protocol::TOKEN].clone();
+            // Complete the queued launch with the same label the helper received.
+            let info = TerminalInfo {
+                agent: AgentStatus::Unknown,
+                cwd: spawn.cwd.clone(),
+                foreground: Some(Process {
+                    name: "sheprd-acp".into(),
+                    pid: 42,
+                    argv: spawn.argv.clone(),
+                }),
+                id: TerminalId::new("t-new-chat").unwrap(),
+                labels: spawn.labels.clone(),
+                name: None,
+                reporter: None,
+                state: RunState::Running,
+                title: None,
+            };
+            view.finish_wanted_for_test(Ok(info), window, cx);
+            assert!(view.pop_wanted_tab_for_test().is_none());
+            assert_eq!(view.kept_in_front(), Some(id.as_str()));
+            let (tab, terminal) = view.shown_core_pane(cx).unwrap();
+            assert_eq!(terminal.as_str(), "t-new-chat");
+            assert_eq!(cx.global::<Store>().get(tab).unwrap().workspace_id, id);
+            let (_, chat) = view
+                .core_terminals
+                .routed_chat_terminals()
+                .find(|(_, info)| info.id == terminal)
+                .unwrap();
+            assert_eq!(
+                sheprd_core_client::convert::chat_endpoint(chat)
+                    .unwrap()
+                    .to_string(),
+                token
+            );
+        });
+    });
+}
+
+#[gpui::test]
+fn a_stale_space_menu_never_launches_on_another_host(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    local(&view, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.core_terminals.pause_spawns_for_test();
+            view.open_space_menu(Point::default(), window, cx);
+            view.selection_epoch += 1;
+            view.activate_group_menu(Action::Space(Backend::CORE), window, cx);
+            assert!(view.flash.is_some());
+            assert!(view.kept_in_front().is_none());
+            assert!(view.pop_wanted_tab_for_test().is_none());
+        })
+    });
+}
+
+#[gpui::test]
+fn a_failed_first_chat_removes_the_empty_space_and_reports_the_error(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    local(&view, cx);
+    installed(&view, cx, &[Agent::Codex]);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.core_terminals.pause_spawns_for_test();
+            view.config.terminal_backend = sheprd_backend::TerminalBackend::Core;
+            view.chats.program = Program::Found("/opt/sheprd-acp".into());
+            view.open_space_menu(Point::default(), window, cx);
+            view.activate_group_menu(Action::Chat(Agent::Codex), window, cx);
+            let id = view.kept_in_front().unwrap().to_owned();
+            assert!(view.flash.as_ref().unwrap().0.text.contains("Codex"));
+            view.finish_wanted_for_test(
+                Err(sheprd_core_client::Error::Refused {
+                    method: sheprd_core_client::Method::TerminalRun,
+                    kind: Some("spawn_failed".into()),
+                    message: "not executable".into(),
+                }),
+                window,
+                cx,
+            );
+            assert!(!view.is_kept_workspace(&id));
+            assert!(view.pop_wanted_tab_for_test().is_none());
+            assert!(
+                view.flash
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .text
+                    .contains("not executable")
+            );
+        })
+    });
+}

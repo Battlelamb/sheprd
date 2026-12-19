@@ -6,7 +6,7 @@ use super::{Result, token::Saved};
 use secrecy::SecretString;
 use std::{ffi::CStr, path::Path};
 
-fn github_record(value: &SecretString) -> Result<()> {
+pub(super) fn github_record(value: &SecretString) -> Result<()> {
     Saved::decode(value).map(drop)
 }
 

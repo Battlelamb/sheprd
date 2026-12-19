@@ -23,6 +23,7 @@ pub(super) enum Pane {
     Machines,
     Remote,
     Fleet,
+    Vault,
     Labs,
     Configuration,
 }
@@ -48,6 +49,7 @@ impl Pane {
         Self::Machines,
         Self::Remote,
         Self::Fleet,
+        Self::Vault,
         Self::Labs,
         Self::Configuration,
     ];
@@ -72,6 +74,7 @@ impl Pane {
             Self::Machines => Section::Machines,
             Self::Remote => Section::RemoteControl,
             Self::Fleet => Section::Fleet,
+            Self::Vault => Section::Vault,
             Self::Labs => Section::Labs,
             Self::Configuration => Section::Configuration,
         }
@@ -94,7 +97,7 @@ impl Pane {
             Self::Cloud => 2,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Machines => 2,
-            Self::Remote | Self::Fleet => 2,
+            Self::Remote | Self::Fleet | Self::Vault => 2,
             Self::Labs | Self::Configuration => 3,
         }
     }
@@ -122,6 +125,7 @@ impl Pane {
             Self::Machines => "settings-section-machines",
             Self::Remote => "settings-section-remote-control",
             Self::Fleet => "settings-fleet-section",
+            Self::Vault => "settings-vault-section",
             Self::Labs => "settings-section-labs",
             Self::Configuration => "settings-section-configuration",
         }
@@ -146,6 +150,7 @@ impl Pane {
             Self::Machines => "icons/computer.svg",
             Self::Remote => "icons/phone.svg",
             Self::Fleet => "icons/link.svg",
+            Self::Vault => "icons/lock.svg",
             Self::Labs => "icons/sparkles.svg",
             Self::Configuration => "icons/file.svg",
         }
@@ -171,6 +176,7 @@ impl Pane {
             Self::Machines => 0x0891b2,
             Self::Remote => 0x16a34a,
             Self::Fleet => 0x7c3aed,
+            Self::Vault => 0x8b6cf6,
             Self::Labs => 0xd97706,
             Self::Configuration => 0x475569,
         }
@@ -233,6 +239,7 @@ pub(super) enum Section {
     RemoteControl,
     ServerDeploy,
     Fleet,
+    Vault,
     Labs,
     Configuration,
 }
@@ -242,6 +249,7 @@ impl Section {
         match self {
             Self::Browser => "browser",
             Self::Fleet => "fleet",
+            Self::Vault => "vault",
             Self::ServerDeploy => "server-deploy",
             Self::Tabs => "tabs",
             Self::TextShortcuts => "text-shortcuts",
@@ -280,6 +288,7 @@ impl Section {
         Self::RemoteControl,
         Self::ServerDeploy,
         Self::Fleet,
+        Self::Vault,
         Self::Labs,
         Self::Configuration,
     ];
@@ -304,6 +313,7 @@ impl Section {
             Self::Machines => Pane::Machines,
             Self::RemoteControl | Self::ServerDeploy => Pane::Remote,
             Self::Fleet => Pane::Fleet,
+            Self::Vault => Pane::Vault,
             Self::Labs => Pane::Labs,
             Self::Configuration => Pane::Configuration,
         }
@@ -347,6 +357,7 @@ impl Section {
             Self::RemoteControl => "settings-section-remote-control",
             Self::ServerDeploy => "server-deploy-section",
             Self::Fleet => "settings-fleet-section",
+            Self::Vault => "settings-vault-section",
             Self::Labs => "settings-section-labs",
             Self::Configuration => "settings-section-configuration",
         }
@@ -377,6 +388,7 @@ impl Section {
             Self::RemoteControl => "settings-lead-remote-control",
             Self::ServerDeploy => "server-deploy-lead",
             Self::Fleet => "settings-fleet-lead",
+            Self::Vault => "settings-vault-lead",
             Self::Labs => "settings-lead-labs",
             Self::Configuration => "settings-lead-configuration",
             Self::Tabs | Self::Notifications => return None,
@@ -413,6 +425,7 @@ impl Section {
             Self::RemoteControl => "icons/phone.svg",
             Self::ServerDeploy => "icons/globe.svg",
             Self::Fleet => "icons/link.svg",
+            Self::Vault => "icons/lock.svg",
             Self::Labs => "icons/sparkles.svg",
             Self::Configuration => "icons/file.svg",
         }

@@ -33,6 +33,8 @@ pub enum Error {
     Ssh(#[from] sheprd_ssh::Error),
     #[error("no operation given founds the fleet this phone joined")]
     Unfounded,
+    #[error(transparent)]
+    Vault(#[from] sheprd_credentials::vault::Error),
     // keep-sorted end
 }
 
@@ -55,6 +57,7 @@ impl Error {
             Self::Request(_) => "request",
             Self::Ssh(_) => "ssh",
             Self::Unfounded => "unfounded",
+            Self::Vault(_) => "vault",
         }
     }
 

@@ -9,10 +9,10 @@ with the same `sheprd machine` commands and the same claims.
 
 ## Where things stand
 
-- A virtual Mac runs inside the Sheprd app that started it
-  (`crates/sheprd-gpui/src/machine/vm.rs`, Virtualization.framework). Its
-  picture (`VZVirtualMachineView`) and its vsock device, which Sheprd Agent
-  answers on (`machine/agent.rs`), exist only in that process.
+- A virtual Mac runs inside `sheprd-vm` (`crates/sheprd-vm`,
+  Virtualization.framework), a launch agent of the user that outlives the
+  app. The app reaches its picture and its vsock device, which Sheprd Agent
+  answers on (`machine/agent.rs`), over XPC, on that computer only.
 - `MAX_ACTIVE_MACHINES = 2` (`sheprd-control-protocol`, `protocol/tabs.rs`)
   and `vm::capacity` count only this app's machines and a live installer.
   VMs of other programs, such as the Tart CI runners on the Mac minis

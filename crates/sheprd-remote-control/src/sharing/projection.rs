@@ -4,7 +4,7 @@
 
 use sheprd_chat_protocol::{
     ATTACHED, Change, Cursor, Entry, EntryId, EntryKind, MAX_ATTACHMENTS, Status, Tool,
-    ToolContent, Transcript,
+    ToolContent, Transcript, component,
     sharing::{
         MAX_RESPONSE_BYTES, Update,
         snapshot::{MAX_STATIC_ENTRIES, MAX_STATIC_SNAPSHOT_BYTES},
@@ -15,6 +15,10 @@ use crate::sharing::{Content, Error, Result, redact};
 
 const MAX_ENTRIES: usize = 256;
 const MAX_TEXT: usize = 16 * 1024;
+/// Agent messages carrying a `sheprd-luau` component fence need room for the
+/// component's full 32 KiB source plus its fence lines so the share viewer can
+/// run it intact.
+const MAX_COMPONENT_TEXT: usize = component::MAX_SOURCE + 1024;
 // Leave room for response framing and a whole update's delta overhead.
 const ENTRY_BUDGET: usize = MAX_RESPONSE_BYTES / 2;
 /// The live window's public IDs count up from here and older pages count down,
@@ -394,9 +398,17 @@ fn filter(kind: &EntryKind, content: Content) -> Option<EntryKind> {
                 note: None,
             })
         }
-        EntryKind::Agent { text: body } => Some(EntryKind::Agent {
-            text: text(&redact::private_fields(body), MAX_TEXT),
-        }),
+        EntryKind::Agent { text: body } => {
+            let redacted = redact::private_fields(body);
+            let limit = if has_luau_component_fence(&redacted) {
+                MAX_COMPONENT_TEXT
+            } else {
+                MAX_TEXT
+            };
+            Some(EntryKind::Agent {
+                text: text(&redacted, limit),
+            })
+        }
         EntryKind::Tool(tool) if content.tools => {
             let mut remaining = MAX_TEXT;
             let mut visible = Vec::new();
@@ -429,6 +441,21 @@ fn filter(kind: &EntryKind, content: Content) -> Option<EntryKind> {
         | EntryKind::Notice { .. }
         | EntryKind::Handoff(_) => None,
     }
+}
+
+fn has_luau_component_fence(body: &str) -> bool {
+    body.lines().any(|line| {
+        let trimmed = line.trim_start_matches(' ');
+        let Some(mark) = trimmed.chars().next().filter(|c| *c == '`' || *c == '~') else {
+            return false;
+        };
+        let count = trimmed.chars().take_while(|c| *c == mark).count();
+        count >= 3
+            && trimmed[count..]
+                .split_whitespace()
+                .next()
+                .is_some_and(|lang| lang.eq_ignore_ascii_case(component::FENCE))
+    })
 }
 
 fn text(value: &str, limit: usize) -> String {

@@ -6,7 +6,7 @@ with its own HOME, XDG folders, config, and sockets; the user's daemon is
 never touched), with one repository and `--trees` linked worktrees. The
 workload has phases: idle, steady terminal output in the shown pane, agents
 changing state, then focusing each workspace in turn. GPUI times every frame
-itself (`ZED_MEASUREMENTS=1`); this reads those lines and the app's CPU time.
+itself (`GPUI_MEASUREMENTS=1`); this reads those lines and the app's CPU time.
 
 Rounds alternate the apps, so load from the rest of the machine spreads over
 both, and the table shows the median of the rounds. It opens real windows,
@@ -186,7 +186,7 @@ def run_once(herdr: str, command: list[str], trees: int, phase_s: float) -> dict
     try:
         app = subprocess.Popen(
             command,
-            env={**sandbox.app_env(), "ZED_MEASUREMENTS": "1"},
+            env={**sandbox.app_env(), "GPUI_MEASUREMENTS": "1"},
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,

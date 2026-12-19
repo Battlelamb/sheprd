@@ -100,6 +100,7 @@ extension VaultRefusal {
         case .noWorkspace: "The chat's workspace is no longer on the computer."
         case .outsideRoot: "\(place) is outside the worktree, so nothing was written."
         case .notIgnored: "Git would track \(place): it is not ignored, so nothing was written."
+        case .superseded: "The copy at \(place) changed, so nothing was written."
         case .writeFailed: "The computer could not write \(place)."
         case let .other(word): "The computer refused it (\(word))."
         }

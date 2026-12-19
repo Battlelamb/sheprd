@@ -296,3 +296,71 @@ impl Config {
         Ok(Some(fresh))
     }
 }
+
+// The saved record is the entry the vault's auto-capture binds: header,
+// bearer and env secrets replicate, an OAuth session with a refresh token
+// makes the record a brokered lease, and removing every server clears it.
+// Discovery uses the same bindings as a registered sink, without the
+// process-wide registration other tests share.
+#[cfg(all(test, unix))]
+mod vault_capture {
+    #![allow(clippy::unwrap_used)]
+    use super::{Config, SavedCredential, Store, Vault};
+    use secrecy::SecretString;
+    use sheprd_credentials::vault::auto_capture::{
+        CapturePolicy, CredentialClass, discover_existing_credentials,
+    };
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fn captured(config: &Config) -> Option<CapturePolicy> {
+        discover_existing_credentials(&config.directory, "desktop", |_| Store::File)
+            .unwrap()
+            .into_iter()
+            .find(|policy| policy.name == "SHEPRD_MCP_CREDENTIALS")
+    }
+
+    #[test]
+    fn secrets_replicate_oauth_is_brokered_and_removal_clears() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let config = Config::at(dir.path().to_owned());
+        let mut vault = Vault::new();
+        vault.insert(
+            "bearer".into(),
+            SavedCredential::ApiKey {
+                token: SecretString::from("static-bearer"),
+                organization: None,
+                label: None,
+                api_url: None,
+            },
+        );
+        config.persist(Store::File, vault.clone()).unwrap();
+        let policy = captured(&config).unwrap();
+        assert_eq!(policy.feature, "mcp");
+        assert_eq!(policy.class, CredentialClass::StaticSecret);
+
+        vault.insert(
+            "oauth".into(),
+            SavedCredential::OAuth {
+                access_token: SecretString::from("access"),
+                refresh_token: Some(SecretString::from("refresh")),
+                expires_at: None,
+                client_id: None,
+                token_endpoint: None,
+                tenant: None,
+                email: None,
+                api_url: None,
+            },
+        );
+        config.persist(Store::File, vault).unwrap();
+        assert_eq!(
+            captured(&config).unwrap().class,
+            CredentialClass::RotatingOAuth {
+                refresh_owner: "desktop".into(),
+            }
+        );
+
+        config.persist(Store::File, Vault::new()).unwrap();
+        assert!(captured(&config).is_none());
+    }
+}

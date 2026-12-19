@@ -47,7 +47,7 @@ fn search_has_a_persistent_label_and_fixed_icon(cx: &mut gpui::TestAppContext) {
     });
     assert_eq!(
         placeholder(&view, cx),
-        "Devices, worktrees, branches, PRs, notes"
+        "Devices, worktrees, branches, PRs, notes, sessions, traces"
     );
 
     assert_eq!(cx.debug_bounds("sidebar-search-icon"), Some(icon));
@@ -120,7 +120,7 @@ fn focus_and_blur_redraw_the_cached_heading(cx: &mut gpui::TestAppContext) {
     assert!(renders(cx) > before, "focusing re-renders the sidebar");
     assert_eq!(
         placeholder(&view, cx),
-        "Devices, worktrees, branches, PRs, notes"
+        "Devices, worktrees, branches, PRs, notes, sessions, traces"
     );
 
     let before = renders(cx);

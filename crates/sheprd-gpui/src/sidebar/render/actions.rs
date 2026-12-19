@@ -20,14 +20,41 @@ impl SheprdWindow {
             .gap(px(20.))
             .child(
                 div()
-                    .id("new-workspace")
-                    .map(|button| self.sidebar_button(button, fl!("sidebar-new-workspace")))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(rgb(theme.foreground)))
-                    .child(fl!("sidebar-new"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.command(Command::Workspace, window, cx)
-                    })),
+                    .row()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("new-workspace")
+                            .debug_selector(|| "new-workspace".into())
+                            .map(|button| self.sidebar_button(button, fl!("sidebar-new-workspace")))
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(rgb(theme.foreground)))
+                            .child(fl!("sidebar-new"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.command(Command::Workspace, window, cx)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("new-workspace-options")
+                            .debug_selector(|| "new-workspace-options".into())
+                            .map(|button| {
+                                self.sidebar_button(button, fl!("workspace-dialog-backend"))
+                            })
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(rgb(theme.foreground)))
+                            .p(px(4.))
+                            .child(
+                                svg()
+                                    .path("icons/chevron-up.svg")
+                                    .size(px(12.))
+                                    .flex_none()
+                                    .text_color(rgb(theme.muted)),
+                            )
+                            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                                this.open_space_menu(event.position(), window, cx);
+                            })),
+                    ),
             )
             .child(
                 div()

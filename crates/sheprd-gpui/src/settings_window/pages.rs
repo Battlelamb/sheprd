@@ -21,6 +21,7 @@ mod suggestions;
 mod tabs;
 pub(in crate::settings_window) mod text_shortcuts;
 mod theme;
+pub(in crate::settings_window) mod vault;
 pub(in crate::settings_window) mod voice;
 mod window;
 

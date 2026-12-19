@@ -742,6 +742,14 @@ impl Log {
                 }
             }
         }
+        // Each vault key carries its member's own signature, so no proof
+        // operation is needed: a checkpoint signer cannot invent one.
+        for (member_id, vault) in &next_state.vault_keys {
+            let member = next_state.members.get(member_id).ok_or(Error::Checkpoint)?;
+            vault
+                .verify(&self.fleet, member_id, &member.bundle.verifying_key()?)
+                .map_err(|_| Error::Checkpoint)?;
+        }
         for ((host_id, member_id), reg) in &next_state.access {
             if !next_state.hosts.contains_key(host_id)
                 || !next_state

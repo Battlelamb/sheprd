@@ -9,6 +9,7 @@
 //! - Windows: a Task Scheduler task that runs at sign-in.
 
 pub mod files;
+pub(super) mod upgrade;
 
 use crate::app::{
     Error, Result,
@@ -509,6 +510,15 @@ fn restart_with_wait(
         run(&step)?;
     }
     Ok(Outcome::Started)
+}
+
+/// Release the control endpoint before switching an installed unit, even
+/// when the daemon listening there was started outside the service manager.
+pub(super) fn stop_for_reload(
+    host: &Host,
+    send: &impl Fn(&Request) -> Result<Response, crate::control::Error>,
+) {
+    stop_running(send, &mut || exited(host));
 }
 
 /// Asks whatever daemon answers the control endpoint to exit and, when it

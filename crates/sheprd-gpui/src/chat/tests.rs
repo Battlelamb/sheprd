@@ -40,6 +40,7 @@ mod credit_day;
 mod delta_sync;
 #[cfg(feature = "diagram")]
 mod diagrams;
+mod dictation;
 mod discovery;
 mod dispatch_brief;
 mod drafts;

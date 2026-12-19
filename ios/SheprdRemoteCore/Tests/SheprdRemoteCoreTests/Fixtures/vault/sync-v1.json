@@ -1,0 +1,113 @@
+{
+  "sync_push": {
+    "envelopes": [
+      {
+        "id": "update-8",
+        "sender_member_id": "abababababababababababababababababababababababababababababababab",
+        "recipient_member_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "seq": 8,
+        "created_secs": 1765200008,
+        "kind": "entry",
+        "ciphertext_b64": "+/8AAQ=="
+      },
+      {
+        "id": "update-9",
+        "sender_member_id": "abababababababababababababababababababababababababababababababab",
+        "recipient_member_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "seq": 9,
+        "created_secs": 1765200009,
+        "kind": "delivery",
+        "ciphertext_b64": "AAECAwQ="
+      },
+      {
+        "id": "update-10",
+        "sender_member_id": "abababababababababababababababababababababababababababababababab",
+        "recipient_member_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "seq": 10,
+        "created_secs": 1765200010,
+        "kind": "snapshot",
+        "ciphertext_b64": "AQIDBA=="
+      },
+      {
+        "id": "update-11",
+        "sender_member_id": "abababababababababababababababababababababababababababababababab",
+        "recipient_member_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "seq": 11,
+        "created_secs": 1765200011,
+        "kind": "resync_request",
+        "ciphertext_b64": "AAECAw=="
+      }
+    ]
+  },
+  "sync_push_reply": {
+    "accepted": 4,
+    "duplicate": 0,
+    "dropped_unknown_recipient": 0
+  },
+  "sync_pull_query": {
+    "recipient": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "after_seq": {
+      "abababababababababababababababababababababababababababababababab": 7
+    }
+  },
+  "sync_pull_reply": {
+    "envelopes": [
+      {
+        "id": "update-8",
+        "sender_member_id": "abababababababababababababababababababababababababababababababab",
+        "recipient_member_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "seq": 8,
+        "created_secs": 1765200008,
+        "kind": "entry",
+        "ciphertext_b64": "+/8AAQ=="
+      },
+      {
+        "id": "update-9",
+        "sender_member_id": "abababababababababababababababababababababababababababababababab",
+        "recipient_member_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "seq": 9,
+        "created_secs": 1765200009,
+        "kind": "delivery",
+        "ciphertext_b64": "AAECAwQ="
+      },
+      {
+        "id": "update-10",
+        "sender_member_id": "abababababababababababababababababababababababababababababababab",
+        "recipient_member_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "seq": 10,
+        "created_secs": 1765200010,
+        "kind": "snapshot",
+        "ciphertext_b64": "AQIDBA=="
+      },
+      {
+        "id": "update-11",
+        "sender_member_id": "abababababababababababababababababababababababababababababababab",
+        "recipient_member_id": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "seq": 11,
+        "created_secs": 1765200011,
+        "kind": "resync_request",
+        "ciphertext_b64": "AAECAw=="
+      }
+    ],
+    "resync_required": false,
+    "more": false
+  },
+  "sync_ack": {
+    "recipient": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "through_seq": {
+      "abababababababababababababababababababababababababababababababab": 11
+    }
+  },
+  "sync_ack_reply": {
+    "freed": 4
+  },
+  "lease_request": {
+    "entry_id": "entry-42",
+    "rejected_token_id": "0101010101010101010101010101010101010101010101010101010101010101"
+  },
+  "lease_grant": {
+    "access_token": "example-only-not-a-token",
+    "expires_at_secs": 1765200300,
+    "token_id": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+  }
+}

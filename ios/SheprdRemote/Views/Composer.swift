@@ -258,7 +258,8 @@ struct Composer: View {
         }
         .onChange(of: dictation.text) { _, words in
             guard dictation.active || !words.isEmpty else { return }
-            draft = beforeDictation.isEmpty ? words : beforeDictation + " " + words
+            let needsSpace = beforeDictation.last?.isWhitespace == false && words.first?.isWhitespace == false
+            draft = beforeDictation + (needsSpace ? " " : "") + words
         }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
             clipboardHasImage = UIPasteboard.general.hasImages
@@ -395,7 +396,20 @@ struct Composer: View {
 
     @ViewBuilder
     private var trailingButton: some View {
-        let stopping = draft.isEmpty && pictures.isEmpty && contexts.isEmpty && transcript.status == .working
+        let empty = draft.isEmpty && pictures.isEmpty && contexts.isEmpty
+        let stopping = empty && transcript.status == .working
+        if !dictation.active && !stopping {
+            Button {
+                beforeDictation = draft
+                Task { await dictation.start() }
+            } label: {
+                Image(systemName: "mic").font(.title3).foregroundStyle(.secondary)
+                    .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(readOnly || saving || checking != nil)
+            .accessibilityLabel("Dictate")
+        }
         if dictation.active {
             Button {
                 Task { await dictation.stop() }
@@ -405,17 +419,7 @@ struct Composer: View {
             }
             .buttonStyle(ComposerCircleStyle(fill: .red, ink: .white))
             .accessibilityLabel("Stop dictating")
-        } else if draft.isEmpty && pictures.isEmpty && contexts.isEmpty && !stopping {
-            Button {
-                beforeDictation = draft
-                Task { await dictation.start() }
-            } label: {
-                Image(systemName: "mic").font(.title3).foregroundStyle(.secondary)
-                    .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS).contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .disabled(readOnly)
-            .accessibilityLabel("Dictate")
+        } else if empty && !stopping {
             if destination == .chat {
                 Button {
                     talking = true

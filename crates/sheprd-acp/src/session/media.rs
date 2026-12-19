@@ -402,6 +402,7 @@ pub(crate) fn tail_snapshot(
         briefs: transcript.briefs.clone(),
         clients: transcript.clients,
         commands: transcript.commands.clone(),
+        creator: transcript.creator.clone(),
         delegation: transcript.delegation.clone(),
         draft: transcript.draft.clone(),
         entries: transcript.entries[start..].to_vec(),

@@ -606,6 +606,13 @@ impl SheprdWindow {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.command(Command::Workspace, window, cx);
                     }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_space_menu(event.position, window, cx);
+                        }),
+                    )
                     .child(label_text("+")),
             )
     }

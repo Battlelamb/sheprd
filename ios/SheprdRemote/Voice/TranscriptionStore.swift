@@ -19,13 +19,8 @@ extension TranscriptionAccount {
         try Keychain.write(JSONEncoder().encode(account), account: item, group: nil)
     }
 
-    /// The language to name to the provider: the phone's.
-    var language: String? {
-        provider == .google ? Locale.current.identifier(.bcp47) : Locale.current.language.languageCode?.identifier
-    }
-
     /// Transcribes `audio`, giving up after 20 seconds.
-    func transcribe(_ audio: WAV) async throws -> String {
+    func transcribe(_ audio: WAV, language: String?) async throws -> String {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 30

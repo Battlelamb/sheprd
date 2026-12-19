@@ -209,6 +209,7 @@ pub(crate) struct Creating(Option<CreateNowStep>);
 #[derive(Debug)]
 pub(super) struct Pending {
     chat: Option<(sheprd_chat_protocol::Agent, Option<String>)>,
+    creator: Option<sheprd_chat_protocol::EndpointId>,
     pub(super) endpoint_id: String,
     pub(super) id: String,
     pub(super) keeper: sheprd_session::Keeper,
@@ -443,6 +444,7 @@ pub(super) fn start_now<'a>(
     dialog: Dialog,
     cx: &mut Context<SheprdWindow>,
 ) -> Result<Creating, Response> {
+    let caller = caller.into();
     let id = checked(view, caller, &dialog, true)?;
     let Dialog::Create(create) = dialog else {
         return Err(Response::error(
@@ -457,6 +459,12 @@ pub(super) fn start_now<'a>(
     let agent = create.chat(view)?;
     let pending = Pending {
         chat: agent.map(|agent| (agent, create.prompt)),
+        creator: match caller {
+            Source::Local(caller) => super::super::chat::callers_pane(caller)
+                .and_then(|key| view.chats.launching_chat(&key)),
+            Source::Remote { pane, .. } => view.chats.launching_chat(pane),
+        }
+        .map(|pane| pane.target.endpoint.clone()),
         endpoint_id: view.endpoints[view.selected_endpoint].id.clone(),
         id,
         keeper: workspace.keeper,
@@ -511,6 +519,7 @@ fn prepare(
                 pending.base.as_deref(),
                 agent,
                 prompt,
+                pending.creator,
                 cx,
             )
             .map_err(|message| Response::error(ErrorCode::Failed, message))?;

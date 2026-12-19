@@ -137,6 +137,8 @@ the pinned upstream `herdr-core`. Packaging takes the helpers from beside each
 architecture's `sheprd`. Saved service paths use relative `herdr-*` symlinks
 to their `sheprd-*` helpers so the DMG and update archive each store the
 universal binaries only once. `sheprd-notify` postdates the rename.
+`Contents/Helpers/SheprdVM.app` holds `sheprd-vm`, the launch agent that owns
+virtual machines; it is signed first, with the virtualization entitlement only.
 The signing script checks the links and signs each helper once without the
 app's entitlements, then `sheprd`, then the bundle, all with hardened runtime and secure
 timestamps. The zipped app must receive JSON status `Accepted`, then the app is
@@ -584,7 +586,7 @@ conservative superset of any one release binary, not its exact linked inventory.
 The accepted-license list covers the current graph's reviewed choices; Apache is
 preferred for dual licenses. `CDLA-Permissive-2.0` covers `webpki-roots` trust data
 and requires its agreement text with redistribution. MPL is accepted only for
-`cbindgen 0.28.0` (build tool), `option-ext 0.2.0`, `nucleo-matcher 0.3.1`,
+`cbindgen 0.28.0` / `0.29.4` (build tool), `option-ext 0.2.0`, `nucleo-matcher 0.3.1`,
 `cssparser 0.38.0` and `dtoa-short 0.3.5` (via `ammonia`), the
 `symphonia` MP3 crates, and
 `dwrote 0.11.5` (Windows only). The wrapper rejects version

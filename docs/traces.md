@@ -144,8 +144,9 @@ batches are capped at 64 records and 512 KiB of serialized record data.
 
 ## Still missing
 
-- Full-text transcript search: the FTS index exists, but the UI searches only
-  session metadata.
+- Full-text transcript search on the Traces page itself: the sidebar's **Search
+  spaces** field queries `events_fts` across synced hosts, while the Traces
+  page's own filter still searches session metadata.
 - Pagination beyond the displayed session/event limits.
 - Retention, journal compaction, and a delete-everywhere operation with durable
   deletion records. Disconnecting or deleting a source file does not remove

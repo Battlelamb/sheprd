@@ -446,6 +446,30 @@ pub(super) const TOOLS: &[Entry] = &[
         "settings-fleet-none-description",
     ),
     entry(
+        Section::Vault,
+        "vault-status",
+        "settings-vault-status",
+        "settings-vault-status-description",
+    ),
+    entry(
+        Section::Vault,
+        "vault-entries",
+        "settings-vault-entries",
+        "settings-vault-entries-search",
+    ),
+    entry(
+        Section::Vault,
+        "vault-sync",
+        "settings-vault-sync",
+        "settings-vault-sync-search",
+    ),
+    entry(
+        Section::Vault,
+        "vault-methods",
+        "settings-vault-methods",
+        "settings-vault-methods-description",
+    ),
+    entry(
         Section::Configuration,
         "config-local",
         "settings-config-local",

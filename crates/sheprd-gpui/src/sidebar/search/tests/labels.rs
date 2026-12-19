@@ -45,7 +45,7 @@ fn matches_follow_sidebar_group_order_even_when_children_arrive_first() {
         .filter(|hit| hit.kind == Kind::Worktree)
         .filter_map(|hit| match &hit.target {
             Target::Workspace { workspace, .. } => Some(workspace.as_str()),
-            Target::Device { .. } => None,
+            Target::Device { .. } | Target::Session { .. } | Target::Trace(_) => None,
         })
         .collect();
     assert_eq!(actual, expected);

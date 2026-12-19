@@ -49,7 +49,7 @@ struct SecretRequestSection: View {
                     .sheet(isPresented: $choosing) {
                         if case let .found(request) = model.lookup {
                             NavigationStack {
-                                VaultChooseSheet(request: request, device: pane.device, entries: app.vault.entries) { entry in
+                                VaultChooseSheet(request: request, device: pane.device, entries: openable) { entry in
                                     model.fill(from: entry, pane: pane, app: app)
                                 }
                             }
@@ -141,7 +141,7 @@ struct SecretRequestSection: View {
     /// The vault's entries when its values can be opened; none otherwise,
     /// so only "Enter once" shows.
     private var openable: [VaultEntry] {
-        app.vault.phase == .ready && app.vault.biometry == .available ? app.vault.entries : []
+        app.vault.phase == .ready && app.vault.biometry == .available ? app.vault.entries.filter { $0.canSend } : []
     }
 
     private func canSave(_ request: VaultRequest) -> Bool {

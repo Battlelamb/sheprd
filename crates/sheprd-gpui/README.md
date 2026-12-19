@@ -1335,7 +1335,9 @@ Custom agent row templates continue to control their own text.
 sidebars or with the activity bar off, the header actions sit in a separate
 row above search. The field follows macOS, Windows, or Linux styling (Breeze
 on KDE Plasma, Adwaita elsewhere on Linux). It finds devices, worktrees,
-branches, pull requests, and notes. While it holds text, results grouped by
+branches, pull requests, notes, live agent sessions, and synced trace history
+(both session metadata and full-text transcript events from all replicated
+hosts, narrowed to the active device tag tab and device scope). While it holds text, results grouped by
 kind replace the spaces list. Type a pull request's number (`2206`, `#2206`, or `PR 2206`)
 to find the space that holds it: the one on its branch, a closed one that was,
 or one whose chat worked on it. The command palette's rows and the Overview's

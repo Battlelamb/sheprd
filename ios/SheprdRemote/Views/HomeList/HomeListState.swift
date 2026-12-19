@@ -96,7 +96,6 @@ final class HomeListBuilder {
     private struct Entry {
         var row: HomeRow
         var grouped: Bool
-        var showsComputer: Bool
         var pullRequest: Home.PullRequest?
         /// The minute it was made in: times such as "5m" age.
         var minute: Int
@@ -111,7 +110,7 @@ final class HomeListBuilder {
 
     func state(
         _ sections: [AgentSort.Section<HomeRow>], sort: AgentSort, folded: (String) -> Bool,
-        showsComputer: Bool, unpaired: [Computer], announcement: Announcement.Message? = nil, now: Date,
+        unpaired: [Computer], announcement: Announcement.Message? = nil, now: Date,
         pullRequest: (Home.Workspace) -> Home.PullRequest?
     ) -> HomeListState {
         // Observe layout changes even when every row is cached.
@@ -132,12 +131,12 @@ final class HomeListBuilder {
                     let grouped = sort == .workspace && !row.favorite
                     let pull = pullRequest(row.workspace)
                     let entry: Entry
-                    if let old = entries[row.id], old.minute == minute, old.grouped == grouped, old.showsComputer == showsComputer,
+                    if let old = entries[row.id], old.minute == minute, old.grouped == grouped,
                        old.pullRequest == pull, old.row == row {
                         entry = old
                     } else {
-                        let content = HomeRowContent.make(row, grouped: grouped, showsComputer: showsComputer, pullRequest: pull, now: now, luau: luau)
-                        entry = Entry(row: row, grouped: grouped, showsComputer: showsComputer, pullRequest: pull, minute: minute, content: content)
+                        let content = HomeRowContent.make(row, grouped: grouped, pullRequest: pull, now: now, luau: luau)
+                        entry = Entry(row: row, grouped: grouped, pullRequest: pull, minute: minute, content: content)
                     }
                     kept[row.id] = entry
                     state.contents[row.id] = entry.content

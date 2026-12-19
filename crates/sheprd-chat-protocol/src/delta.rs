@@ -35,6 +35,9 @@ pub struct TranscriptMeta {
     pub briefs: Vec<crate::Brief>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation: Option<crate::brief::DelegatedTask>,
+    /// Immediate creator's opaque chat target. Remains after the initial turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<String>,
     #[serde(default)]
     pub clients: u32,
     #[serde(default)]
@@ -110,6 +113,7 @@ impl Transcript {
             auto_accept,
             briefs,
             delegation,
+            creator,
             clients,
             commands,
             draft,
@@ -141,6 +145,7 @@ impl Transcript {
             auto_accept: *auto_accept,
             briefs: briefs.clone(),
             delegation: delegation.clone(),
+            creator: creator.clone(),
             clients: *clients,
             commands: commands.clone(),
             draft: draft.clone(),
@@ -175,6 +180,7 @@ impl Transcript {
             auto_accept,
             briefs,
             delegation,
+            creator,
             clients,
             commands,
             draft,
@@ -204,6 +210,7 @@ impl Transcript {
         self.auto_accept = auto_accept;
         self.briefs = briefs;
         self.delegation = delegation;
+        self.creator = creator;
         self.clients = clients;
         self.commands = commands;
         self.draft = draft;

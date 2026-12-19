@@ -80,6 +80,9 @@ pub(crate) struct View {
 /// A chat as a list row shows it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Summary {
+    pub(crate) creator: Option<String>,
+    /// Older programs only know the outer turn that owns the Live Activity.
+    pub(crate) coordinator: Option<String>,
     pub(crate) failed_tests: Option<u64>,
     /// Only the writer that confirmed a cursor can accept a targeted prompt.
     pub(crate) epoch: Option<uuid::Uuid>,
@@ -395,6 +398,10 @@ impl Chat {
         let state = lock(&self.state);
         let transcript = &state.transcript;
         Summary {
+            creator: transcript.creator.clone(),
+            coordinator: transcript
+                .delegated_brief()
+                .map(|(owner, _)| owner.endpoint.chat_target()),
             failed_tests: crate::control::recommendations::failed_tests(transcript),
             epoch: state.connected_cursor().map(|cursor| cursor.epoch),
             connected: state.connected,

@@ -747,6 +747,7 @@ pub(crate) fn run_owned(
             if keep_history && let Some(dir) = sheprd_chat_protocol::restore::restore_dir() {
                 session.keep_history(dir.with_file_name("conversations"));
             }
+            session.link_creator();
             if let Some(brief) = &brief {
                 session.link_delegation(&brief.text, options.muted_brief);
             }

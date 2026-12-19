@@ -39,6 +39,9 @@ pub(super) fn describe(chat: &ChatInfo) -> String {
     if chat.queued > 0 {
         let _ = write!(line, "  {} queued", chat.queued);
     }
+    if let Some(parent) = &chat.creator_pane_id {
+        let _ = write!(line, "  created by {parent}");
+    }
     line
 }
 

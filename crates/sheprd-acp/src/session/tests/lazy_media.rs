@@ -178,6 +178,8 @@ fn initial_tail_slices_snapshot_and_load_history_bridges_memory_and_disk() {
 #[test]
 fn initial_tail_on_unkept_session_pages_in_memory_entries_and_completes() {
     let mut harness = ready();
+    let creator = sheprd_chat_protocol::EndpointId::random().chat_target();
+    harness.session.transcript.creator = Some(creator.clone());
     for i in 0..8 {
         let id = prompt(&mut harness, 0, &format!("prompt {i}"));
         harness.agent_says(&format!("reply {i}"));
@@ -205,6 +207,7 @@ fn initial_tail_on_unkept_session_pages_in_memory_entries_and_completes() {
         .unwrap();
     assert_eq!(snapshot.entries.len(), 4);
     assert!(snapshot.truncated);
+    assert_eq!(snapshot.creator, Some(creator));
 
     let mut before = snapshot.entries[0].id;
     let mut collected = snapshot.entries;

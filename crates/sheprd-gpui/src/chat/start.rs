@@ -407,10 +407,13 @@ impl SheprdWindow {
     /// their bound; else the new chat starts with its agent's own.
     pub(crate) fn chat_env(&self, carry: Option<&Settings>) -> Cow<'_, BTreeMap<String, String>> {
         let brief = self.chats.brief.as_ref();
-        if carry.is_none() && brief.is_none() {
-            return Cow::Owned(self.app_chat_env());
-        }
         let mut env = self.app_chat_env();
+        if let Some(creator) = &self.chats.creator {
+            env.insert(
+                sheprd_chat_protocol::EndpointId::CREATOR_ENV.into(),
+                creator.to_string(),
+            );
+        }
         if let Some(brief) = brief {
             if let Some(parent) = &brief.parent
                 && let Ok(value) = serde_json::to_string(parent)
@@ -455,7 +458,7 @@ impl SheprdWindow {
     /// runs with, for a new chat like it; `None` when no chat this window
     /// shows runs there, or it runs a custom command.
     pub(crate) fn like_chat(&self, key: &str) -> Option<(Agent, Settings)> {
-        let transcript = self.chats.pane(key)?.session.transcript();
+        let transcript = self.chats.launching_chat(key)?.session.transcript();
         let agent = Self::home_agent(transcript)?;
         Some((agent, Settings::of(agent, transcript)))
     }

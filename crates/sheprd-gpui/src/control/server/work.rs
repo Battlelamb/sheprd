@@ -238,6 +238,7 @@ pub(super) enum Source<'a> {
     Remote {
         index: usize,
         scope: &'a crate::browser::Scope,
+        pane: &'a str,
         workspace: &'a str,
     },
 }
@@ -262,6 +263,7 @@ pub(super) fn find<'a, 'b>(
             index,
             scope,
             workspace,
+            ..
         } => {
             if view
                 .endpoints

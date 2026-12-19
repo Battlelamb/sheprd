@@ -97,6 +97,8 @@ fn a_chosen_chat_offers_its_agents_and_a_fixed_one_does_not() {
 #[test]
 fn switching_starts_the_new_agent_from_a_fresh_transcript() {
     let mut harness = choosing();
+    let creator = sheprd_chat_protocol::EndpointId::random().chat_target();
+    harness.session.transcript.creator = Some(creator.clone());
     let client = harness.subscribe(1, false, None);
     let before = harness.session.cursor();
     drain(&client);
@@ -119,6 +121,7 @@ fn switching_starts_the_new_agent_from_a_fresh_transcript() {
         panic!("the client starts over from a snapshot: {messages:?}");
     };
     assert_ne!(cursor.epoch, before.epoch);
+    assert_eq!(transcript.creator.as_ref(), Some(&creator));
     assert_eq!(transcript.agent, "Codex");
     assert_eq!(transcript.status, Status::Starting);
     assert_eq!(transcript.modes, None);

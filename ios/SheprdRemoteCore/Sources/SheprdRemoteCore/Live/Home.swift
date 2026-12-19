@@ -432,10 +432,24 @@ public struct Home: Codable, Hashable, Sendable {
         }
     }
 
+    /// Resolve only within this computer. A missing creator must never
+    /// redirect to a different chat with the same title or pane number.
+    public func origin(of pane: String) -> (chat: ChatRow, direct: Bool)? {
+        let rows = workspaces.lazy.flatMap(\.chats)
+        guard let child = rows.first(where: { $0.pane == pane }),
+              let target = child.creator ?? child.coordinator, !target.isEmpty,
+              target != child.labelTarget,
+              let parent = rows.first(where: { $0.labelTarget == target && $0.pane != pane })
+        else { return nil }
+        return (parent, child.creator != nil)
+    }
+
     public struct ChatRow: Codable, Hashable, Sendable, Identifiable {
         public var recommendations: NextStep.Recommendations? = nil
         public var labels: [String]? = nil
         public var labelTarget: String? = nil
+        public var creator: String? = nil
+        public var coordinator: String? = nil
         public var pane: String
         public var tab: String
         public var title: String
@@ -458,6 +472,7 @@ public struct Home: Codable, Hashable, Sendable {
 
         enum CodingKeys: String, CodingKey {
             case labels, pane, tab, title, agent, status, favorite, unread, backend, summary, recommendations
+            case creator, coordinator
             case labelTarget = "label_target"
         }
 

@@ -115,6 +115,7 @@ import org.sheprd.remote.ui.design.rememberReduceMotion
 
 private data class ChatScreenMeta(
     val item: ChatItem? = null,
+    val origin: Home.ChatRow? = null,
     val terminal: TerminalItem? = null,
     val workspace: Home.Workspace? = null,
     val activeMachine: Home.Machine? = null,
@@ -136,7 +137,7 @@ private fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): Cha
     val machine = computer?.home?.liveTargetFor(key.pane, ws?.id)
     val resolvedTitle = foundItem?.chat?.title?.takeIf { it.isNotBlank() } ?: foundTerm?.title ?: fallbackTitle
     return ChatScreenMeta(
-        foundItem, foundTerm, ws, machine, resolvedTitle,
+        foundItem, foundItem?.let { computer?.home?.originOf(it.chat) }, foundTerm, ws, machine, resolvedTitle,
         // The raw link, not presentedStatus: a stale "needs update" must
         // never hide that the computer went offline or unpaired.
         link = computer?.status.takeUnless { st.demoMode },
@@ -612,6 +613,13 @@ fun ChatScreen(
                 overflowActions = overflowActions,
                 pinnedActionCount = (if (hasActivityPanel) 1 else 0) + 1,
                 belowBar = {
+                    meta.origin?.let { parent ->
+                        val name = parent.title.ifBlank { parent.agent ?: "Chat" }
+                        TextButton(onClick = { onOpenRoute(AgentRoute.Chat(PaneKey(key.device, parent.pane), name)) }) {
+                            val prefix = if (item?.chat?.creator != null) "Created by" else "Coordinator"
+                            Text("$prefix · $name", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
+                    }
                     workspace?.let {
                         org.sheprd.remote.ui.github.LinkedIssue(fleet, key.device, it, onOpenIssue)
                     }

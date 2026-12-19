@@ -98,6 +98,32 @@ struct Aside {
 }
 
 impl super::Chats {
+    /// A chat can still be running while the window has set its connection
+    /// aside. Keep it eligible for origin lookups until discovery drops it.
+    pub(crate) fn origin_candidates(&self) -> impl Iterator<Item = &ChatPane> {
+        self.panes().chain(
+            self.resting
+                .panes
+                .iter()
+                .map(|(pane, _)| pane)
+                .filter(|pane| self.is_foreground_target(&pane.target)),
+        )
+    }
+
+    pub(crate) fn launching_chat(&self, key: &str) -> Option<&ChatPane> {
+        self.origin_candidates()
+            .find(|pane| pane.target.pane_id == key)
+    }
+
+    pub(crate) fn creator_of(&self, child: &ChatPane) -> Option<&ChatPane> {
+        let creator = child.session.transcript().creator.as_deref()?;
+        self.origin_candidates().find(|pane| {
+            pane.chat_target == creator
+                && pane.target.route == child.target.route
+                && pane.target.endpoint != child.target.endpoint
+        })
+    }
+
     /// Releases textures/pages of panes outside `targets`, resting those still
     /// in `known` and dropping the rest. Returns whether the pane count fell.
     pub(super) fn detach_unmatched(

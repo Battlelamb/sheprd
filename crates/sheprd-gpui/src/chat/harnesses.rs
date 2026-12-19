@@ -423,6 +423,26 @@ impl SheprdWindow {
         })
     }
 
+    /// The agents a new chat may run on host `index`: the installed ones
+    /// offered by that host's allowlist once known, none before.
+    pub(crate) fn chat_agents_at(&self, index: usize) -> Vec<Agent> {
+        if !self.config.features.acp_chats {
+            return Vec::new();
+        }
+        let Some(endpoint) = self.endpoints.get(index) else {
+            return Vec::new();
+        };
+        let can_start = if endpoint.connection.target.is_remote() {
+            endpoint.enabled
+        } else {
+            matches!(self.chats.program, Program::Found(_))
+        };
+        if !can_start {
+            return Vec::new();
+        }
+        self.probed_chat_agents_at(index).unwrap_or_default()
+    }
+
     /// The agents a new chat may run on the selected host: the installed ones
     /// offered by that host's allowlist once known, none before.
     pub(crate) fn chat_agents(&self) -> Vec<Agent> {

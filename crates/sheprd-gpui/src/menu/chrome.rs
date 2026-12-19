@@ -520,6 +520,8 @@ impl SheprdWindow {
                             } else if page == Page::Palette {
                                 // Wide like Raycast, so the query leads the panel.
                                 720. * (font.size / 12.)
+                            } else if page == Page::NewSpace {
+                                super::new_space::PANEL_WIDTH
                             } else {
                                 480.
                             },
@@ -541,6 +543,7 @@ impl SheprdWindow {
                         | Page::Usage(_)
                         | Page::RenameDevice
                         | Page::ForwardPort
+                        | Page::NewSpace
                 ),
                 |panel| {
                     // Dialogs draw their own full-bleed header and footer rules,
@@ -620,7 +623,10 @@ impl SheprdWindow {
                     .max_h((viewport.height - px(24.)).max(px(0.)))
             })
             .when(
-                matches!(page, Page::RenameDevice | Page::ForwardPort),
+                matches!(
+                    page,
+                    Page::RenameDevice | Page::ForwardPort | Page::NewSpace
+                ),
                 |panel| panel.flex().flex_col().overflow_hidden().shadow_lg(),
             )
             .when(page == Page::About, |panel| {
@@ -765,6 +771,8 @@ impl SheprdWindow {
             panel = self.render_group_menu(panel, cx);
         } else if page == Page::NavigationHistory {
             panel = self.render_navigation_history_menu(panel, cx);
+        } else if page == Page::NewSpace {
+            panel = panel.child(self.render_new_space(cx));
         } else if page == Page::MovePane {
             panel = self.render_move_picker(panel, cx);
         } else if matches!(

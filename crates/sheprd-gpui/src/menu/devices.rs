@@ -507,6 +507,35 @@ impl SheprdWindow {
                         })),
                 )
             })
+            .child(
+                div()
+                    .id("sidebar-menu")
+                    .debug_selector(|| "sidebar-menu".into())
+                    .role(Role::Button)
+                    .aria_label(fl!("sidebar-menu-label"))
+                    .map(|button| {
+                        self.chrome_stop(crate::window::chrome_focus::Region::Sidebar, button)
+                    })
+                    .size(px(28.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(crate::config::corners::CONTROL))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(self.theme.active)))
+                    .child(
+                        svg()
+                            .path("icons/more.svg")
+                            .size(px(16.))
+                            .text_color(rgb(self.theme.muted)),
+                    )
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.menu.anchor = event.position();
+                        this.open_menu(window, cx);
+                    })),
+            )
     }
 
     /// Machines still being added: progress only, not selectable rows, so

@@ -29,11 +29,13 @@ fn search_has_a_persistent_label_and_fixed_icon(cx: &mut gpui::TestAppContext) {
         assert!(icon.right() <= text.left());
     }
     let heading = cx.debug_bounds("header-spaces").unwrap();
+    let new_btn = cx.debug_bounds("sidebar-new-space").unwrap();
     let list = cx.debug_bounds("spaces-scroll").unwrap();
     assert_eq!(list.top(), heading.bottom(), "no line besides the heading");
+    assert!(field.right() < new_btn.left());
     assert_eq!(
         field.left() - heading.left(),
-        heading.right() - field.right()
+        heading.right() - new_btn.right()
     );
     assert!(field.size.height >= px(28.));
     let label = placeholder(&view, cx);

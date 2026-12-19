@@ -18,6 +18,40 @@ use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, ns_string};
 use sheprd_vm::protocol::{Button, Event, Gesture, Input, Pointer, Request, screen_size};
 use std::cell::{Cell, RefCell};
 
+/// The guest's cursor, as the service describes it. Its size follows the
+/// picture's, so the host's cursor is made anew when that changes.
+struct Shape {
+    picture: Vec<u8>,
+    /// Fractions of the screen's width.
+    size: NSSize,
+    hot: NSPoint,
+    /// The last one made, and the width of the picture it was made for.
+    made: RefCell<Option<(f64, Retained<NSCursor>)>>,
+}
+
+impl Shape {
+    /// The cursor for a picture `across` points wide.
+    fn cursor(&self, across: f64) -> Option<Retained<NSCursor>> {
+        if let Some((width, cursor)) = &*self.made.borrow()
+            && *width == across
+        {
+            return Some(cursor.clone());
+        }
+        if across <= 0. || self.size.width <= 0. || self.size.height <= 0. {
+            return None;
+        }
+        let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&self.picture))?;
+        image.setSize(NSSize::new(
+            self.size.width * across,
+            self.size.height * across,
+        ));
+        let hot = NSPoint::new(self.hot.x * across, self.hot.y * across);
+        let cursor = NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, hot);
+        self.made.replace(Some((across, cursor.clone())));
+        Some(cursor)
+    }
+}
+
 pub(crate) struct Ivars {
     name: Name,
     /// Whether the guest's screen follows this view's size.
@@ -26,7 +60,7 @@ pub(crate) struct Ivars {
     screen: Cell<Option<NSSize>>,
     /// The size last asked of the guest.
     asked: Cell<(u16, u16)>,
-    cursor: RefCell<Option<Retained<NSCursor>>>,
+    cursor: RefCell<Option<Shape>>,
     hovered: Cell<bool>,
 }
 
@@ -66,6 +100,7 @@ define_class!(
                 let () = msg_send![super(self), setFrameSize: size];
             }
             self.ask_size();
+            self.refresh_cursor();
         }
 
         #[unsafe(method(viewDidChangeBackingProperties))]
@@ -260,10 +295,12 @@ impl MachineView {
         // SAFETY: an `IOSurface`, as the service sends, has both.
         let (width, height): (isize, isize) =
             unsafe { (msg_send![surface, width], msg_send![surface, height]) };
-        self.ivars()
-            .screen
-            .set(Some(NSSize::new(width as f64, height as f64)));
+        let screen = Some(NSSize::new(width as f64, height as f64));
+        let resized = self.ivars().screen.replace(screen) != screen;
         self.set_contents(Some(surface));
+        if resized {
+            self.refresh_cursor();
+        }
     }
 
     fn set_contents(&self, contents: Option<&AnyObject>) {
@@ -294,25 +331,27 @@ impl MachineView {
         else {
             return;
         };
-        let across = self.picture().size.width;
-        let cursor = picture
-            .and_then(|picture| {
-                NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(picture))
-            })
-            .filter(|_| across > 0. && *width > 0. && *height > 0.)
-            .map(|image| {
-                image.setSize(NSSize::new(width * across, height * across));
-                let hot = NSPoint::new(hot_x * across, hot_y * across);
-                NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, hot)
-            });
-        self.ivars().cursor.replace(cursor);
+        let shape = picture.map(|picture| Shape {
+            picture: picture.to_vec(),
+            size: NSSize::new(*width, *height),
+            hot: NSPoint::new(*hot_x, *hot_y),
+            made: RefCell::default(),
+        });
+        self.ivars().cursor.replace(shape);
+        self.refresh_cursor();
+    }
+
+    /// Shows the cursor as it is now, if the pointer is here.
+    fn refresh_cursor(&self) {
         if self.ivars().hovered.get() {
             self.set_cursor();
         }
     }
 
     fn set_cursor(&self) {
-        match &*self.ivars().cursor.borrow() {
+        let across = self.picture().size.width;
+        let shape = self.ivars().cursor.borrow();
+        match shape.as_ref().and_then(|shape| shape.cursor(across)) {
             Some(cursor) => cursor.set(),
             None => NSCursor::arrowCursor().set(),
         }
@@ -374,9 +413,14 @@ impl MachineView {
         });
     }
 
-    fn pointer(&self, event: &NSEvent, pointer: Pointer) {
+    /// Where `event` is on the guest's screen.
+    fn place(&self, event: &NSEvent) -> (f64, f64) {
         let at = self.convertPoint_fromView(event.locationInWindow(), None);
-        let (x, y) = within(at, self.picture());
+        within(at, self.picture())
+    }
+
+    fn pointer(&self, event: &NSEvent, pointer: Pointer) {
+        let (x, y) = self.place(event);
         self.input(Input::Pointer {
             pointer,
             x,
@@ -391,12 +435,15 @@ impl MachineView {
     }
 
     fn gesture(&self, event: &NSEvent, gesture: Gesture) {
+        let (x, y) = self.place(event);
         let event = event
             .CGEvent()
             .and_then(|event| CGEvent::new_data(None, Some(&event)));
         if let Some(event) = event {
             self.input(Input::Gesture {
                 gesture,
+                x,
+                y,
                 event: event.to_vec(),
             });
         }

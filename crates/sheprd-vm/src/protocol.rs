@@ -225,9 +225,12 @@ pub enum Input {
         clicks: isize,
     },
     /// A scroll or a trackpad gesture, as Core Graphics writes it, which
-    /// keeps its phases and momentum.
+    /// keeps its phases and momentum. `x` and `y` are as a pointer's: the
+    /// event itself was on the app's window, not the guest's screen.
     Gesture {
         gesture: Gesture,
+        x: f64,
+        y: f64,
         event: Vec<u8>,
     },
     /// Whether the machine's tab has the keyboard. Losing it lets go of every

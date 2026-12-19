@@ -55,13 +55,10 @@ impl<R: FnMut(Update)> Session<R> {
     /// prompts that were briefs.
     pub(crate) fn keep_briefs(&mut self, dir: PathBuf) {
         if let Some(session) = &self.config.load {
-            self.briefs.known = briefs::load(&dir, session);
+            let file = briefs::load(&dir, session);
+            self.briefs.known = file.briefs;
             if self.transcript.creator.is_none() {
-                self.transcript.creator = self
-                    .briefs
-                    .known
-                    .iter()
-                    .find_map(|brief| brief.creator.clone());
+                self.transcript.creator = file.creator;
             }
         }
         self.briefs.dir = Some(dir);
@@ -81,14 +78,26 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
+    /// Persist the launch relationship as soon as the agent has a session ID.
+    pub(super) fn save_creator(&mut self, session: &str) {
+        if let Some(dir) = &self.briefs.dir
+            && let Some(creator) = &self.transcript.creator
+            && let Err(error) = briefs::save_creator(dir, session, creator)
+        {
+            self.notice(
+                NoticeLevel::Warning,
+                format!("A continued chat may lose its creator link: {error}"),
+            );
+        }
+    }
+
     /// Sends `brief` as the first prompt, like a client's, and marks its
     /// entry once the prompt shows.
     pub(crate) fn brief(&mut self, brief: briefs::Brief) {
         if !self.inherit_budget() {
             return;
         }
-        let mut known = Known::of(&brief.text, brief.from);
-        known.creator.clone_from(&self.transcript.creator);
+        let known = Known::of(&brief.text, brief.from);
         let sum = known.sum;
         self.briefs.known.retain(|kept| kept.sum != known.sum);
         self.briefs.known.push(known);

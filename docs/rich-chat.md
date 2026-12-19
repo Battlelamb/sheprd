@@ -1563,7 +1563,9 @@ the new chat links back to its immediate creator. Tap **Created by** above
 the conversation on iOS or Android, or click the chat pill in the desktop
 title bar. Follow the links one at a time through nested launches. On phones
 an older worker may only identify the **Coordinator** of its initial turn.
-The link follows renames and disappears if the source is no longer listed.
+Sheprd saves the creator when the agent opens its session, so resuming a
+worker keeps the link even if it started without a prompt. The link follows
+renames and disappears if the source is no longer listed.
 Sheprd never infers a parent from the brief text or the focused tab.
 
 On iOS, a chat and its delegated workers share a progress count. By default

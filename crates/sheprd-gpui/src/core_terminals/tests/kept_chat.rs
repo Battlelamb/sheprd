@@ -442,3 +442,59 @@ fn dispatched_worktree_chat_opens_only_acp_with_the_first_prompt(cx: &mut TestAp
         assert_eq!(text, "Fix login\nTest it");
     });
 }
+
+#[gpui::test]
+fn launcher_follows_the_spaces_terminal_even_when_settings_differ(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, false);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.core_terminals.pause_spawns_for_test();
+            view.config.terminal_backend = TerminalBackend::Tmux;
+            view.config.features.acp_chats = true;
+            view.chats.program = crate::chat::Program::Found("/opt/sheprd-acp".into());
+            let workspace = view
+                .open_kept_workspace(None, Path::new("/repo"), core_tab("t1"), window, cx)
+                .unwrap();
+            let group = view.active_group().unwrap();
+            view.start_chat_in(Agent::Claude, group, cx);
+            let wanted = view.core_terminals.wanted.pop_front().unwrap();
+            assert_eq!(wanted.backend, TerminalBackend::Core);
+            assert!(matches!(
+                wanted.purpose,
+                Purpose::Tab { workspace: id, group: Some(g), focus: true, .. }
+                    if id == workspace && g == group
+            ));
+            assert!(
+                wanted
+                    .spawn
+                    .labels
+                    .contains_key(sheprd_chat_protocol::TOKEN)
+            );
+            assert!(view.flash.as_ref().unwrap().0.text.contains("Claude"));
+            assert_eq!(view.config.terminal_backend, TerminalBackend::Tmux);
+        })
+    });
+}
+
+#[gpui::test]
+fn launching_while_the_first_shell_is_pending_uses_its_provider(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, false);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.core_terminals.pause_spawns_for_test();
+            view.config.terminal_backend = TerminalBackend::Sheprd;
+            view.config.features.acp_chats = true;
+            view.chats.program = crate::chat::Program::Found("/opt/sheprd-acp".into());
+            view.new_space_on(TerminalBackend::Core, window, cx);
+            let id = view.kept_in_front().unwrap().to_owned();
+            view.start_chat_or_flash(Agent::Codex, cx);
+            assert_eq!(view.core_terminals.wanted.len(), 2);
+            for wanted in &view.core_terminals.wanted {
+                assert_eq!(wanted.backend, TerminalBackend::Core);
+                assert!(
+                    matches!(&wanted.purpose, Purpose::Tab { workspace, .. } if workspace == &id)
+                );
+            }
+        })
+    });
+}

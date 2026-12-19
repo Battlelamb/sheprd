@@ -93,7 +93,7 @@ async-channel = { optional = true, workspace = true }
 futures-lite  = { optional = true, workspace = true }
 moonframe     = { optional = true, workspace = true }
 # The `diagram` feature: Mermaid and DOT fences in chats drawn as diagrams.
-gpui-component    = { optional = true, workspace = true }
+gpui-kit          = { optional = true, workspace = true }
 moonframe-diagram = { features = ["view"], optional = true, workspace = true }
 sha2.workspace                 = true
 skrifa.workspace               = true
@@ -168,7 +168,7 @@ railway = ["cloud", "sheprd-client/railway", "sheprd-remote/railway"]
 sprites = ["cloud", "sheprd-client/sprites", "sheprd-remote/sprites"]
 # Mermaid and Graphviz DOT fences in chat answers drawn as diagrams in the
 # theme, by Moonframe's diagram crate. Without it they stay code blocks.
-diagram = ["dep:gpui-component", "dep:moonframe-diagram"]
+diagram = ["dep:gpui-kit", "dep:moonframe-diagram"]
 # The Mac App Store build (`docs/mac-app-store.md`): no self-update and no
 # private API. Off by default; the Developer ID release never sets it.
 mas = ["sheprd-updater/mas"]

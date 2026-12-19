@@ -308,8 +308,8 @@ runs several times slower. GPUI times every frame in either window, so the same
 line reads both:
 
 ```sh
-SHEPRD_MOONFRAME=1 ZED_MEASUREMENTS=1 RUST_LOG=moonframe::perf=debug target/release/sheprd
-ZED_MEASUREMENTS=1 target/release/sheprd --classic
+SHEPRD_MOONFRAME=1 GPUI_MEASUREMENTS=1 RUST_LOG=moonframe::perf=debug target/release/sheprd
+GPUI_MEASUREMENTS=1 target/release/sheprd --classic
 ```
 
 `frame duration` is one frame's draw and present. `moonframe::perf` adds what

@@ -14,10 +14,16 @@ ABOUT_VERSION = "cargo-about 0.9.2"
 INSTALL = "cargo install cargo-about --version 0.9.2 --locked --features cli"
 # cargo-about package exceptions are name-scoped; require a new version review.
 MPL_VERSIONS = {
-    "cbindgen": "0.28.0", "cssparser": "0.38.0", "dtoa-short": "0.3.5",
-    "dwrote": "0.11.5", "nucleo-matcher": "0.3.1", "option-ext": "0.2.0",
-    "symphonia": "0.5.5", "symphonia-bundle-mp3": "0.5.5",
-    "symphonia-core": "0.5.5", "symphonia-metadata": "0.5.5",
+    "cbindgen": frozenset({"0.28.0", "0.29.4"}),
+    "cssparser": frozenset({"0.38.0"}),
+    "dtoa-short": frozenset({"0.3.5"}),
+    "dwrote": frozenset({"0.11.5"}),
+    "nucleo-matcher": frozenset({"0.3.1"}),
+    "option-ext": frozenset({"0.2.0"}),
+    "symphonia": frozenset({"0.5.5"}),
+    "symphonia-bundle-mp3": frozenset({"0.5.5"}),
+    "symphonia-core": frozenset({"0.5.5"}),
+    "symphonia-metadata": frozenset({"0.5.5"}),
 }
 LICENSE_NAME = re.compile(r"^(licen[cs]e|copying)(?:$|[._-])", re.I)
 NOTICE_NAME = re.compile(r"^(notice|copyright)(?:$|[._-])", re.I)
@@ -113,7 +119,7 @@ def render(evidence, lock_bytes):
         sections.append(f"\n{'=' * 78}\n{license['name']} ({license['id']})\nEvidence: {origin}\nUsed by:")
         for use in sorted(license["used_by"], key=lambda use: (use["crate"]["name"], use["crate"]["version"])):
             package = use["crate"]
-            if license["id"] == "MPL-2.0" and MPL_VERSIONS.get(package["name"]) != package["version"]:
+            if license["id"] == "MPL-2.0" and package["version"] not in MPL_VERSIONS.get(package["name"], ()):
                 raise ValueError(f"MPL exception needs version review: {package['name']} {package['version']}")
             sections.append(f"  {package['name']} {package['version']}")
         sections.append(license["text"].rstrip() + "\n")

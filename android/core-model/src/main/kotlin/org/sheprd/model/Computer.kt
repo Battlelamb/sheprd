@@ -163,12 +163,12 @@ data class TextShortcut(
             TextShortcut(
                 id = "sheprd-default-review-agent",
                 trigger = "Review agent",
-                expansion = "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow ~/.config/sheprd/prompts/review.md to review the code produced so far in this worktree.",
+                expansion = "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow review.md from Sheprd's prompts folder (\$XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.",
             ),
             TextShortcut(
                 id = "sheprd-default-security-review",
                 trigger = "Security review",
-                expansion = "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow ~/.config/sheprd/prompts/security-review.md to review the code produced so far in this worktree.",
+                expansion = "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow security-review.md from Sheprd's prompts folder (\$XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.",
             ),
             TextShortcut(
                 id = "6F1C2B0E-3A4D-4E5F-8A9B-0C1D2E3F4A5B",

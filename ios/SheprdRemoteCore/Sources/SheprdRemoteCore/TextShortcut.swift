@@ -109,13 +109,13 @@ public struct TextShortcut: Codable, Hashable, Identifiable, Sendable {
     public static let reviewAgent = TextShortcut(
         id: "sheprd-default-review-agent",
         title: "Review agent",
-        text: "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow ~/.config/sheprd/prompts/review.md to review the code produced so far in this worktree."
+        text: "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow review.md from Sheprd's prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree."
     )
 
     public static let securityReview = TextShortcut(
         id: "sheprd-default-security-review",
         title: "Security review",
-        text: "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow ~/.config/sheprd/prompts/security-review.md to review the code produced so far in this worktree."
+        text: "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow security-review.md from Sheprd's prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree."
     )
 
     public static let proceed = TextShortcut(

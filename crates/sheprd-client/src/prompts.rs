@@ -58,12 +58,34 @@ pub fn dir() -> Result<PathBuf, local_path::PathError> {
     Ok(local_path::config_dir()?.join(DIR_NAME))
 }
 
-/// Portable path shown to agents and embedded in text shortcuts.
-pub fn display_path(file_name: &str) -> String {
-    format!("~/.config/sheprd/{DIR_NAME}/{file_name}")
+/// Path string for `file_name` inside `dir`, shortening `$HOME` to `~` on
+/// Unix when `dir` lives under the user's home directory, and preserving the
+/// exact resolved path for custom `XDG_CONFIG_HOME` locations or Windows.
+pub fn display_path_in(dir: &Path, file_name: &str) -> String {
+    let full = dir.join(file_name);
+    #[cfg(not(windows))]
+    if let Some(home) = local_path::home_dir()
+        && let Ok(rel) = full.strip_prefix(&home)
+    {
+        return format!("~/{}", rel.display());
+    }
+    full.display().to_string()
 }
 
-/// Default text shortcut body for referencing `file_name` in `~/.config/sheprd/prompts/`.
+/// Resolved path string for `file_name` in this host's prompts directory.
+pub fn display_path(file_name: &str) -> String {
+    match dir() {
+        Ok(dir) => display_path_in(&dir, file_name),
+        Err(_) => format!("~/.config/sheprd/{DIR_NAME}/{file_name}"),
+    }
+}
+
+/// Default text shortcut body for referencing `file_name` inside `dir`.
+pub fn shortcut_text_for_in(dir: &Path, file_name: &str) -> String {
+    format!("Read and follow {}.", display_path_in(dir, file_name))
+}
+
+/// Default text shortcut body for referencing `file_name` in this host's prompts folder.
 pub fn shortcut_text_for(file_name: &str) -> String {
     format!("Read and follow {}.", display_path(file_name))
 }
@@ -233,8 +255,17 @@ mod tests {
         assert_eq!(listed[3].title, "Zeta check");
         assert!(!listed[3].builtin);
         assert_eq!(
-            shortcut_text_for("arch_review.markdown"),
-            "Read and follow ~/.config/sheprd/prompts/arch_review.markdown."
+            shortcut_text_for_in(&prompts_dir, "arch_review.markdown"),
+            format!(
+                "Read and follow {}.",
+                display_path_in(&prompts_dir, "arch_review.markdown")
+            )
+        );
+        // A path outside HOME keeps its exact resolved path rather than ~/.config.
+        let custom_dir = Path::new("/opt/custom-xdg/sheprd/prompts");
+        assert_eq!(
+            display_path_in(custom_dir, "review.md"),
+            custom_dir.join("review.md").display().to_string()
         );
     }
 }

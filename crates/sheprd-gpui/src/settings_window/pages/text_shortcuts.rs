@@ -401,7 +401,11 @@ impl SettingsWindow {
     ) -> Div {
         let theme = &self.theme;
         let path = prompt.path.clone();
-        let display = prompts::display_path(&prompt.file_name);
+        let prompt_dir = prompt.path.parent().map(std::path::Path::to_path_buf);
+        let display = match &prompt_dir {
+            Some(dir) => prompts::display_path_in(dir, &prompt.file_name),
+            None => prompts::display_path(&prompt.file_name),
+        };
         let title = prompt.title.clone();
         let file_name = prompt.file_name.clone();
         let open = ui::button(
@@ -421,11 +425,15 @@ impl SettingsWindow {
         )
         .when(can_add_shortcut, |button| {
             button.on_click(cx.listener(move |this, _, window, cx| {
+                let text = match &prompt_dir {
+                    Some(dir) => prompts::shortcut_text_for_in(dir, &file_name),
+                    None => prompts::shortcut_text_for(&file_name),
+                };
                 this.edit_text_shortcut(
                     Some(TextShortcut {
                         id: text_shortcuts::new_id(),
                         title: title.clone(),
-                        text: prompts::shortcut_text_for(&file_name),
+                        text,
                         uses: 0,
                         pinned: false,
                     }),
@@ -740,5 +748,5 @@ fn open_prompt_path(path: PathBuf, cx: &mut App) {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn open_prompt_path(path: PathBuf, cx: &mut App) {
-    cx.reveal_path(&path);
+    cx.open_with_system(&path);
 }

@@ -398,17 +398,11 @@ fn defaults_are_valid_unique_unedited_and_fit_within_hint_limit() {
     assert_eq!(defaults.hints().len(), defaults.shortcuts.len());
     assert!(defaults.shortcuts.iter().all(|s| !s.is_reserved()));
     assert_eq!(defaults.shortcuts[0].title, "Review agent");
-    assert!(
-        defaults.shortcuts[0]
-            .text
-            .contains("~/.config/sheprd/prompts/review.md")
-    );
+    assert!(defaults.shortcuts[0].text.contains("review.md"));
+    assert!(defaults.shortcuts[0].text.contains("XDG_CONFIG_HOME"));
+    assert!(defaults.shortcuts[0].text.contains("%APPDATA%"));
     assert_eq!(defaults.shortcuts[1].title, "Security review");
-    assert!(
-        defaults.shortcuts[1]
-            .text
-            .contains("~/.config/sheprd/prompts/security-review.md")
-    );
+    assert!(defaults.shortcuts[1].text.contains("security-review.md"));
     assert!(
         defaults
             .shortcuts

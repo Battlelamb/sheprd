@@ -297,14 +297,17 @@ fn prompt_files_list_and_prefill_a_new_shortcut(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("text-shortcut-prompt-0").is_some());
     assert!(cx.debug_bounds("text-shortcut-prompt-2").is_some());
 
-    // Clicking "Add shortcut" on the custom perf-audit.md pre-fills the form.
+    // Clicking "Add shortcut" on the custom perf-audit.md pre-fills the form
+    // using the actual prompt directory path rather than hardcoding ~/.config.
     click(cx, "text-shortcut-prompt-add-2");
     assert!(cx.debug_bounds("text-shortcut-form").is_some());
     click(cx, "text-shortcut-save");
     assert!(cx.debug_bounds("text-shortcut-form").is_none());
+    let expected = sheprd_client::prompts::shortcut_text_for_in(&prompts_dir, "perf-audit.md");
     let list = cx.update(|_, cx| Store::current(cx));
-    assert!(list.shortcuts.iter().any(|shortcut| {
-        shortcut.title == "Perf audit"
-            && shortcut.text == "Read and follow ~/.config/sheprd/prompts/perf-audit.md."
-    }));
+    assert!(
+        list.shortcuts
+            .iter()
+            .any(|shortcut| { shortcut.title == "Perf audit" && shortcut.text == expected })
+    );
 }

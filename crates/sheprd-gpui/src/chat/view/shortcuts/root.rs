@@ -18,14 +18,34 @@ use gpui::{prelude::*, *};
 /// previews and action pills while shrinking to fit narrow panes.
 pub(super) const ROOT_WIDTH: f32 = 360.;
 
-/// Prefix used by shortcuts that delegate to a reusable Markdown prompt file.
-const PROMPT_FILE_PREFIX: &str = "~/.config/sheprd/prompts/";
+/// Path markers used by shortcuts that delegate to a Markdown prompt file
+/// under Sheprd's prompts directory (default `~/.config/sheprd/prompts/`,
+/// custom `$XDG_CONFIG_HOME/sheprd/prompts/`, or Windows `%APPDATA%\sheprd\prompts\`).
+const PROMPT_PATH_MARKERS: [&str; 2] = ["sheprd/prompts/", "sheprd\\prompts\\"];
 
 /// Extracts the prompt filename (e.g. `review.md`) when `text` references a
-/// file under `~/.config/sheprd/prompts/`.
+/// Markdown prompt file in Sheprd's prompts directory.
 pub(super) fn prompt_file_badge(text: &str) -> Option<&str> {
-    let rest = text.split_once(PROMPT_FILE_PREFIX)?.1;
-    let candidate = rest
+    for marker in PROMPT_PATH_MARKERS {
+        if let Some((_, rest)) = text.split_once(marker)
+            && let Some(candidate) = plain_markdown_file(rest)
+        {
+            return Some(candidate);
+        }
+    }
+    if text.contains("sheprd/prompts") || text.contains("sheprd\\prompts") {
+        for token in text.split_whitespace() {
+            if let Some(candidate) = plain_markdown_file(token) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn plain_markdown_file(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim_start_matches(['`', '"', '\'', '(']);
+    let candidate = trimmed
         .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '"' | '\'' | '`'))
         .next()?
         .trim_end_matches('.');
@@ -339,12 +359,18 @@ mod tests {
             Some("review.md")
         );
         assert_eq!(
-            prompt_file_badge("Read and follow ~/.config/sheprd/prompts/security-review.md."),
+            prompt_file_badge("Read and follow /opt/xdg/sheprd/prompts/security-review.md."),
             Some("security-review.md")
         );
         assert_eq!(
-            prompt_file_badge("Read `~/.config/sheprd/prompts/arch.markdown`"),
+            prompt_file_badge(r"Read %APPDATA%\sheprd\prompts\arch.markdown"),
             Some("arch.markdown")
+        );
+        assert_eq!(
+            prompt_file_badge(
+                "Read and follow review.md from Sheprd's prompts folder ($XDG_CONFIG_HOME/sheprd/prompts)."
+            ),
+            Some("review.md")
         );
         assert_eq!(prompt_file_badge("Proceed with anything left."), None);
         assert_eq!(

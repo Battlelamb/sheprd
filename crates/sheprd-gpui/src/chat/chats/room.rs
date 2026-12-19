@@ -269,6 +269,7 @@ impl ChatPane {
     /// re-downloading the entire transcript on every tab or host switch.
     fn rest(&mut self) {
         self.link = None;
+        self.live_since = None;
         self.retry_at = None;
         self.failures = 0;
         self.dialed = None;

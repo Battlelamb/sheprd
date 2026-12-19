@@ -23,6 +23,8 @@ pub(in crate::chat) use history::HISTORY_PAGE_LIMIT;
 pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use launcher::{LauncherDeck, Toward};
 pub(crate) use menu::Menu;
+#[cfg(test)]
+pub(in crate::chat) use retry::HEALTHY_AFTER;
 pub(crate) use room::{RowPreview, Seen};
 #[cfg(test)]
 pub(in crate::chat) use schedule::{MAX_REMOTE_BG_CONNECTING, REMOTE_BG_PACE};
@@ -104,6 +106,8 @@ pub(crate) struct ChatPane {
     /// How the list follows a streaming reply.
     pub(crate) glide: super::glide::Glide,
     link: Option<(u64, Link)>,
+    /// When the current connection first reached live state without ending.
+    live_since: Option<Instant>,
     /// When the cold attach began, for the local loading grace threshold.
     loading_since: Option<Instant>,
     /// Last value of [`Self::loading_at`] observed during poll, so crossing
@@ -301,6 +305,7 @@ impl ChatPane {
             glide,
             history: Default::default(),
             link: None,
+            live_since: None,
             loading_since: None,
             loading_shown: false,
             list,
@@ -453,6 +458,7 @@ impl ChatPane {
         connect: &mut Connect<'_>,
     ) {
         self.retry_at = None;
+        self.live_since = None;
         self.generation += 1;
         self.session.begin();
         if !self.session.synced() {
@@ -473,36 +479,6 @@ impl ChatPane {
             Err(error) => self.fail(&error, now),
         }
         self.loading_shown = self.loading_at(now);
-    }
-
-    fn fail(&mut self, error: &Error, now: Instant) {
-        let before_live_ms = self.dialed.take().map(|(at, _)| super::millis_since(at));
-        diagnostics::ended(self, error, before_live_ms);
-        self.link = None;
-        self.syncing = false;
-        self.loading_since = None;
-        self.loading_shown = false;
-        self.session.lost(error);
-        self.menu = None;
-        self.menu_search = None;
-        self.shortcuts.set(false, crate::motion::now(), false);
-        self.drafts_menu.set(false, crate::motion::now(), false);
-        if error.permanent()
-            || (self.target.existing.is_some()
-                && matches!(error, Error::Bye(sheprd_chat_protocol::ByeReason::Exiting)))
-        {
-            self.permanent = true;
-            return;
-        }
-        // A stream that stopped fitting is fetched again at once, as a
-        // snapshot; anything else backs off.
-        let delay = if error.desynced() {
-            Duration::ZERO
-        } else {
-            self.failures = self.failures.saturating_add(1);
-            retry::delay(&self.target.route, self.failures)
-        };
-        self.retry_at = Some(now + delay);
     }
 
     /// Applies what the link read, returning whether anything shown changed.
@@ -555,8 +531,10 @@ impl ChatPane {
                 }
             }
         }
-        if self.session.live() {
-            self.failures = 0;
+        let was_available = self.available();
+        let failed = end.or(polled.end);
+        if failed.is_none() && self.session.live() {
+            self.note_live(now);
             self.syncing = false;
             self.loading_since = None;
             if let Some((at, snapshots)) = self.dialed.take() {
@@ -568,8 +546,11 @@ impl ChatPane {
                 );
             }
         }
-        if let Some(error) = end.or(polled.end) {
+        if let Some(error) = failed {
             self.fail(&error, now);
+            hidden_text_only = false;
+            changed = true;
+        } else if was_available != self.available() {
             hidden_text_only = false;
             changed = true;
         }

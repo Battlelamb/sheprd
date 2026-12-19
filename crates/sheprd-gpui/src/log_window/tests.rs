@@ -561,3 +561,54 @@ fn level_dropdown_keyboard_dismissal_focus_and_input_isolation(cx: &mut TestAppC
     cx.simulate_keystrokes("shift-tab");
     cx.update(|window, cx| assert!(view.read(cx).search.read(cx).focus.is_focused(window)));
 }
+
+#[gpui::test]
+fn export_prompts_in_downloads_directory_and_writes_jsonl(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = LogWindow::new(window, cx);
+        view.following = false;
+        view.generation = Some(diagnostics::generation());
+        view.retained = records();
+        view.rows = view.retained.clone();
+        view.scroll.reset(view.rows.len());
+        view.dropped = 5;
+        view
+    });
+    cx.run_until_parked();
+
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("herdr-gpui.jsonl");
+    let expected_dir = crate::chat::view::viewer::assets::downloads_dir();
+    let prompted_dir = Arc::new(std::sync::Mutex::new(None));
+    let prompted_slot = prompted_dir.clone();
+    let dest = saved.clone();
+
+    view.update(cx, |view, cx| {
+        view.share(true, cx);
+        assert!(view.exporting);
+    });
+    cx.run_until_parked();
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(move |directory| {
+        *prompted_slot.lock().unwrap() = Some(directory.to_path_buf());
+        Some(dest)
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !saved.exists() && std::time::Instant::now() < deadline {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.run_until_parked();
+
+    assert_eq!(
+        prompted_dir.lock().unwrap().as_deref(),
+        Some(expected_dir.as_path())
+    );
+    let text = std::fs::read_to_string(&saved).unwrap();
+    assert!(text.contains("\"dropped\":5"));
+    assert_eq!(exported_records(&text).len(), 3);
+    view.read_with(cx, |view, _| {
+        assert!(!view.exporting);
+        assert_eq!(view.status, fl!("log-window-exported"));
+    });
+}

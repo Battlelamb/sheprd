@@ -251,7 +251,7 @@ fn run(
     result
 }
 
-pub(super) fn snapshot(store: &Store) -> sheprd_traces::Result<Snapshot> {
+pub(crate) fn snapshot(store: &Store) -> sheprd_traces::Result<Snapshot> {
     Ok(Snapshot {
         activity: store.activity_for(now() - HISTORY_DAYS * DAY_MS, now(), None)?,
         ..snapshot_without_activity(store)?

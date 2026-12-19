@@ -508,12 +508,14 @@ fn concurrent_first_store_opens_write_one_metadata_key() {
             let barrier = Arc::clone(&barrier);
             std::thread::spawn(move || {
                 barrier.wait();
-                backend.snapshot().unwrap();
+                backend.snapshot().unwrap().device
             })
         })
         .collect();
-    for handle in handles {
-        handle.join().unwrap();
-    }
+    let devices: Vec<String> = handles
+        .into_iter()
+        .map(|handle| handle.join().unwrap())
+        .collect();
     assert_eq!(keys.metadata_writes.load(Ordering::SeqCst), 1);
+    assert!(devices.iter().all(|id| id == &devices[0]));
 }

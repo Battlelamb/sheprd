@@ -54,6 +54,7 @@ pub(crate) struct Backend {
     presence: Arc<dyn PresenceAuthenticator>,
     store_init: Mutex<()>,
     store: OnceLock<Arc<VaultStore>>,
+    device: OnceLock<String>,
 }
 
 impl Backend {
@@ -70,6 +71,7 @@ impl Backend {
             presence,
             store_init: Mutex::new(()),
             store: OnceLock::new(),
+            device: OnceLock::new(),
         }
     }
 
@@ -367,17 +369,34 @@ impl Backend {
     }
 
     /// This computer's id for scopes when it is in no fleet, made once.
+    /// Serialized so concurrent first snapshots never race writing `device-id`.
     fn device(&self) -> Result<String> {
-        let path = self.dir.join(DEVICE);
-        match std::fs::read_to_string(&path) {
-            Ok(id) if !id.trim().is_empty() => return Ok(id.trim().to_owned()),
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(Error::Io(error)),
+        if let Some(id) = self.device.get() {
+            return Ok(id.clone());
         }
-        let id = uuid::Uuid::new_v4().simple().to_string();
-        write_private(&self.dir, &path, id.as_bytes())?;
-        Ok(id)
+        let _guard = self
+            .store_init
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(id) = self.device.get() {
+            return Ok(id.clone());
+        }
+        let path = self.dir.join(DEVICE);
+        let id = match std::fs::read_to_string(&path) {
+            Ok(id) if !id.trim().is_empty() => id.trim().to_owned(),
+            Ok(_) => {
+                let id = uuid::Uuid::new_v4().simple().to_string();
+                write_private(&self.dir, &path, id.as_bytes())?;
+                id
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let id = uuid::Uuid::new_v4().simple().to_string();
+                write_private(&self.dir, &path, id.as_bytes())?;
+                id
+            }
+            Err(error) => return Err(Error::Io(error)),
+        };
+        Ok(self.device.get_or_init(|| id).clone())
     }
 }
 

@@ -343,11 +343,16 @@ mod tests {
         ));
         assert_eq!(error_cause(&connect).as_deref(), Some("refused"));
 
-        let json_err =
-            serde_json::from_str::<sheprd_chat_protocol::ServerMessage>("{not json}").unwrap_err();
+        let Err(json_err) =
+            serde_json::from_str::<sheprd_chat_protocol::ServerMessage>("{not json}")
+        else {
+            panic!("invalid JSON should fail to deserialize");
+        };
         let json_detail = json_err.to_string();
         let read_json = Error::Read(sheprd_chat_protocol::Error::Json(json_err));
-        let cause = error_cause(&read_json).expect("nested JSON source");
+        let Some(cause) = error_cause(&read_json) else {
+            panic!("expected nested JSON source");
+        };
         assert!(cause.contains("chat message is not valid JSON for this protocol"));
         assert!(cause.contains(&json_detail));
 

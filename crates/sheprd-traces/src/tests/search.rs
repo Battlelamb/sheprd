@@ -205,7 +205,7 @@ fn hostile_queries_and_like_wildcards_never_error() {
         });
         assert!(result.is_ok(), "query {query:?} failed: {result:?}");
     }
-    // `%` and `_` are escaped in LIKE so `%` does not match every session.
+    // `%` and `_` are not treated as wildcards in metadata search.
     let wild = store
         .search_sessions(&SearchQuery {
             query: "%",
@@ -214,4 +214,50 @@ fn hostile_queries_and_like_wildcards_never_error() {
         })
         .unwrap();
     assert!(wild.is_empty());
+}
+
+#[test]
+fn metadata_search_matches_unicode_case_insensitively_without_events() {
+    let store = Store::in_memory().unwrap();
+    let db = &store.connection;
+    db.execute(
+        "INSERT INTO hosts(host_id,label,os,kind) VALUES ('h1','studio','linux','peer')",
+        [],
+    )
+    .unwrap();
+    for (id, title, updated_at) in [
+        ("s-fr", "Équipe déploiement", 200),
+        ("s-tr", "İstanbul gateway", 100),
+    ] {
+        db.execute(
+            "INSERT INTO sessions(session_id,host_id,native_id,user,agent,title,started_at,updated_at)
+             VALUES (?1,'h1',?1,'me','claude',?2,?3,?3)",
+            params![id, title, updated_at],
+        )
+        .unwrap();
+    }
+
+    for query in ["équipe", "ÉQUIPE", "déploiement", "DÉPLOIEMENT"] {
+        let hits = store
+            .search_sessions(&SearchQuery {
+                query,
+                hosts: None,
+                limit: 10,
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1, "expected match for {query:?}");
+        assert_eq!(hits[0].session.id, "s-fr");
+        assert_eq!(hits[0].snippet, None);
+    }
+
+    // Matches `char::to_lowercase` expansion (`İ` -> `i` + combining dot),
+    // agreeing with the sidebar's in-memory matcher.
+    let hits = store
+        .search_sessions(&SearchQuery {
+            query: "i",
+            hosts: None,
+            limit: 10,
+        })
+        .unwrap();
+    assert!(hits.iter().any(|hit| hit.session.id == "s-tr"));
 }

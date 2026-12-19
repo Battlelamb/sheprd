@@ -408,24 +408,31 @@ impl SheprdWindow {
             self.sidebar_search.traces.key = Some(key);
             return;
         };
+        let keep_existing = self.sidebar_search.traces.key.as_ref() == Some(&key)
+            && !self.sidebar_search.traces.loading;
         let state = &mut self.sidebar_search.traces;
         state.key = Some(key.clone());
-        state.results.clear();
-        state.loading = true;
+        if !keep_existing {
+            state.results.clear();
+            state.failed = false;
+        }
+        state.loading = !keep_existing;
         state.show_loading = false;
-        state.failed = false;
-
-        let loading_key = key.clone();
-        state.loading_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(LOADING_DELAY).await;
-            let _ = this.update(cx, |this, cx| {
-                let state = &mut this.sidebar_search.traces;
-                if state.loading && state.key.as_ref() == Some(&loading_key) {
-                    state.show_loading = true;
-                    cx.notify();
-                }
-            });
-        }));
+        state.loading_task = if keep_existing {
+            None
+        } else {
+            let loading_key = key.clone();
+            Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(LOADING_DELAY).await;
+                let _ = this.update(cx, |this, cx| {
+                    let state = &mut this.sidebar_search.traces;
+                    if state.loading && state.key.as_ref() == Some(&loading_key) {
+                        state.show_loading = true;
+                        cx.notify();
+                    }
+                });
+            }))
+        };
 
         let run_key = key;
         state.task = Some(cx.spawn(async move |this, cx| {

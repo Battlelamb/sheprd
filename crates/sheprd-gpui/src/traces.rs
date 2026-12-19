@@ -237,6 +237,12 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.zen_layout() {
+            self.command(crate::controls::Command::ToggleZenMode, window, cx);
+        }
+        if !self.activity_bar_shown() {
+            self.config.sidebar_style.activity_bar = true;
+        }
         self.show_activity_panel(ActivityPanel::Traces, window, cx);
         self.ensure_traces_page(cx);
         let id = session.id.clone();

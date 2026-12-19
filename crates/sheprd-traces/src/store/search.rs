@@ -1,11 +1,13 @@
 //! Searching indexed trace sessions across metadata and full-text events.
 use super::{COLUMNS, MAX_LIMIT, Store, session};
 use crate::{Result, Session};
-use rusqlite::params;
+use rusqlite::{params, types::ValueRef};
 use std::collections::HashSet;
 
 /// Most FTS5 query tokens kept from a user query, bounding index work.
 const MAX_FTS_TOKENS: usize = 8;
+/// Maximum session metadata rows scanned for Unicode-aware substring matching.
+const MAX_META_SCAN: i64 = 50_000;
 
 /// Parameters for [`Store::search_sessions`].
 #[derive(Clone, Debug)]
@@ -29,9 +31,9 @@ pub struct SessionMatch {
 
 impl Store {
     /// Searches sessions by metadata (`title`, `cwd`, `branch`, `model`, host
-    /// label, `agent`) and full-text event content (`events_fts`), returning
-    /// metadata matches first and then full-text matches, newest first and
-    /// deduplicated by session ID.
+    /// label, `agent`) using Unicode case-insensitive substring matching and
+    /// full-text event content (`events_fts`), returning metadata matches first
+    /// and then full-text matches, newest first and deduplicated by session ID.
     pub fn search_sessions(&self, query: &SearchQuery<'_>) -> Result<Vec<SessionMatch>> {
         let trimmed = query.query.trim();
         if trimmed.is_empty() {
@@ -49,39 +51,35 @@ impl Store {
         let mut results = Vec::new();
         let mut seen = HashSet::new();
 
-        // Phase 1: session metadata matches (fast, exact substring).
-        let like = like_pattern(trimmed);
+        // Phase 1: Unicode case-insensitive session metadata match, agreeing
+        // with the sidebar's in-memory `find` matcher (e.g. `Équipe` / `équipe`).
+        let needle: Vec<char> = trimmed.chars().flat_map(char::to_lowercase).collect();
         let mut meta = self.connection.prepare_cached(&format!(
             "SELECT {COLUMNS}
              FROM sessions s
              JOIN hosts h ON h.host_id = s.host_id
-             WHERE (?2 IS NULL OR s.host_id IN (SELECT value FROM json_each(?2)))
-               AND (
-                   COALESCE(s.title, '') LIKE ?1 ESCAPE '\\'
-                OR COALESCE(s.cwd, '') LIKE ?1 ESCAPE '\\'
-                OR COALESCE(s.branch, '') LIKE ?1 ESCAPE '\\'
-                OR COALESCE(s.model, '') LIKE ?1 ESCAPE '\\'
-                OR h.label LIKE ?1 ESCAPE '\\'
-                OR s.agent LIKE ?1 ESCAPE '\\'
-               )
+             WHERE (?1 IS NULL OR s.host_id IN (SELECT value FROM json_each(?1)))
              ORDER BY COALESCE(s.updated_at, s.started_at, 0) DESC, s.session_id
-             LIMIT ?3"
+             LIMIT ?2"
         ))?;
-        let meta_rows =
-            meta.query_map(params![&like, hosts_json.as_deref(), limit as i64], session)?;
-        for row in meta_rows {
-            if let Some(session) = row?
+        let mut meta_rows = meta.query(params![hosts_json.as_deref(), MAX_META_SCAN])?;
+        while let Some(row) = meta_rows.next()? {
+            // Column indices in `COLUMNS`:
+            // 2 = h.label, 3 = s.agent, 6 = s.title, 7 = s.model, 8 = s.cwd, 9 = s.branch
+            if !row_matches_metadata(row, &needle)? {
+                continue;
+            }
+            if let Some(session) = session(row)?
                 && seen.insert(session.id.clone())
             {
                 results.push(SessionMatch {
                     session,
                     snippet: None,
                 });
+                if results.len() >= limit {
+                    return Ok(results);
+                }
             }
-        }
-        if results.len() >= limit {
-            results.truncate(limit);
-            return Ok(results);
         }
 
         // Phase 2: full-text search over event tools and bodies (`events_fts`).
@@ -127,18 +125,47 @@ impl Store {
     }
 }
 
-/// Escapes `%`, `_`, and `\` for a SQL `LIKE ... ESCAPE '\'` substring match.
-fn like_pattern(query: &str) -> String {
-    let mut out = String::with_capacity(query.len() + 2);
-    out.push('%');
-    for ch in query.chars() {
-        if matches!(ch, '%' | '_' | '\\') {
-            out.push('\\');
+/// Checks the borrowed metadata columns of a `COLUMNS` row without allocating
+/// `Session` strings for non-matching rows.
+fn row_matches_metadata(row: &rusqlite::Row<'_>, needle: &[char]) -> rusqlite::Result<bool> {
+    // 6 = title, 9 = branch, 8 = cwd, 7 = model, 2 = host label, 3 = agent
+    for index in [6usize, 9, 8, 7, 2, 3] {
+        if let ValueRef::Text(bytes) = row.get_ref(index)?
+            && let Ok(text) = std::str::from_utf8(bytes)
+            && contains_ignore_case(text, needle)
+        {
+            return Ok(true);
         }
-        out.push(ch);
     }
-    out.push('%');
-    out
+    Ok(false)
+}
+
+/// Unicode case-insensitive substring match using the same `char::to_lowercase`
+/// expansion rules as `sheprd-gpui`'s sidebar search `find`.
+fn contains_ignore_case(text: &str, needle: &[char]) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    text.char_indices()
+        .any(|(start, _)| starts_with_ignore_case(&text[start..], needle))
+}
+
+fn starts_with_ignore_case(text: &str, mut pending: &[char]) -> bool {
+    for ch in text.chars() {
+        for lower in ch.to_lowercase() {
+            let Some((first, rest)) = pending.split_first() else {
+                break;
+            };
+            if *first != lower {
+                return false;
+            }
+            pending = rest;
+        }
+        if pending.is_empty() {
+            return true;
+        }
+    }
+    false
 }
 
 /// Converts arbitrary user text into a safe FTS5 `MATCH` expression.

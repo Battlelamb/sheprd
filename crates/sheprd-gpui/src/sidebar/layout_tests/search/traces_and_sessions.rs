@@ -8,7 +8,15 @@ const NOW: i64 = 1_800_000_000_000;
 
 fn setup_traces_fixture(
     cx: &mut gpui::TestAppContext,
-) -> (tempfile::TempDir, Host, Host, String, String) {
+) -> (
+    tempfile::TempDir,
+    Host,
+    Host,
+    String,
+    String,
+    service::Snapshot,
+    impl Fn(service::Snapshot) + use<>,
+) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("private/traces.sqlite3");
     let work_logs = dir.path().join("work-sessions");
@@ -16,28 +24,38 @@ fn setup_traces_fixture(
     std::fs::create_dir_all(&work_logs).unwrap();
     std::fs::create_dir_all(&personal_logs).unwrap();
 
-    let work_line = format!(
-        "{}\n",
+    let work_lines = format!(
+        "{}\n{}\n",
         serde_json::json!({
             "type": "user",
             "timestamp": "2026-12-01T10:00:00Z",
             "cwd": "/code/work-app",
             "gitBranch": "feat/billing",
-            "message": { "content": "debug zephyr_billing_token expiry" }
+            "message": { "content": "debug billing token expiry" }
+        }),
+        serde_json::json!({
+            "type": "assistant",
+            "timestamp": "2026-12-01T10:01:00Z",
+            "message": { "content": [{ "type": "text", "text": "found zephyr_billing_token mismatch" }] }
         })
     );
-    let personal_line = format!(
-        "{}\n",
+    let personal_lines = format!(
+        "{}\n{}\n",
         serde_json::json!({
             "type": "user",
             "timestamp": "2026-12-01T10:00:00Z",
             "cwd": "/code/home-app",
             "gitBranch": "main",
-            "message": { "content": "tune zephyr_home_synth audio patch" }
+            "message": { "content": "tune audio synth patch" }
+        }),
+        serde_json::json!({
+            "type": "assistant",
+            "timestamp": "2026-12-01T10:01:00Z",
+            "message": { "content": [{ "type": "text", "text": "adjusted zephyr_home_synth filter" }] }
         })
     );
-    std::fs::write(work_logs.join("work-s1.jsonl"), work_line).unwrap();
-    std::fs::write(personal_logs.join("home-s1.jsonl"), personal_line).unwrap();
+    std::fs::write(work_logs.join("work-s1.jsonl"), work_lines).unwrap();
+    std::fs::write(personal_logs.join("home-s1.jsonl"), personal_lines).unwrap();
 
     let work_host = Host {
         id: Host::id_of("work-box"),
@@ -111,7 +129,7 @@ fn setup_traces_fixture(
         .clone();
 
     let snapshot = service::snapshot(&store).unwrap();
-    let (svc, _) = service::Service::fixture(path, snapshot);
+    let (svc, publish) = service::Service::fixture(path, snapshot.clone());
     cx.update(|cx| cx.set_global(svc));
     (
         dir,
@@ -119,6 +137,8 @@ fn setup_traces_fixture(
         personal_host,
         work_session_id,
         personal_session_id,
+        snapshot,
+        publish,
     )
 }
 
@@ -126,11 +146,20 @@ fn setup_traces_fixture(
 fn sidebar_search_finds_live_sessions_and_synced_traces_following_tag_tabs(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (_dir, _work_host, _personal_host, work_session_id, _personal_session_id) =
-        setup_traces_fixture(cx);
+    let (
+        _dir,
+        _work_host,
+        _personal_host,
+        work_session_id,
+        _personal_session_id,
+        snapshot,
+        publish,
+    ) = setup_traces_fixture(cx);
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = connected(window, cx);
-        view.config.sidebar_style.activity_bar = true;
+        // Keep the activity bar off to verify opening a trace hit still makes
+        // the Traces panel visible instead of silently doing nothing.
+        view.config.sidebar_style.activity_bar = false;
         view.poll_traces(cx);
         view
     });
@@ -150,7 +179,8 @@ fn sidebar_search_finds_live_sessions_and_synced_traces_following_tag_tabs(
     cx.run_until_parked();
 
     // 2. Full-text FTS5 trace search across all hosts finds both work & personal
-    // traces, and starts pending synchronously before the background read finishes.
+    // traces, starts pending synchronously, and ignores Enter while loading so
+    // it does not clear the query or start a finder agent.
     cx.update(|window, cx| {
         let focus = view.read(cx).sidebar_search.input.read(cx).focus.clone();
         window.focus(&focus, cx);
@@ -161,6 +191,14 @@ fn sidebar_search_finds_live_sessions_and_synced_traces_following_tag_tabs(
         view.read_with(cx, |view, _| view.sidebar_search.traces.is_loading()),
         "trace search should enter pending state synchronously on input"
     );
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.sidebar_search.query().map(str::to_owned)),
+        Some("zephyr".to_owned()),
+        "Enter while loading must not clear the query or ask an agent"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(100));
     cx.run_until_parked();
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
 
@@ -178,11 +216,25 @@ fn sidebar_search_finds_live_sessions_and_synced_traces_following_tag_tabs(
         "expected both hosts' traces: {all_hits:?}"
     );
 
+    // 2b. A background snapshot update while the same query is open must keep
+    // completed transcript hits visible instead of clearing them during refresh.
+    publish(snapshot);
+    view.update(cx, |view, cx| view.poll_traces(cx));
+    let during_refresh = view.read_with(cx, |view, cx| view.sidebar_search_hits(cx));
+    assert_eq!(
+        during_refresh.len(),
+        2,
+        "refreshing the same query should keep existing trace hits visible"
+    );
+    cx.run_until_parked();
+
     // 3. Narrowing to the `work` tag tab filters trace hits to `work` hosts only.
     view.update(cx, |view, cx| {
         view.device_tag_filter = Some("work".into());
         view.refresh_sidebar_trace_search(cx);
     });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(100));
     cx.run_until_parked();
     let work_hits = view.read_with(cx, |view, cx| view.sidebar_search_hits(cx));
     let work_trace_ids: Vec<&str> = work_hits
@@ -194,13 +246,15 @@ fn sidebar_search_finds_live_sessions_and_synced_traces_following_tag_tabs(
         .collect();
     assert_eq!(work_trace_ids, [work_session_id.as_str()]);
 
-    // 4. Pressing Enter opens the Traces panel with that session selected and
-    // loads its events, even if the session is outside the default 30-day range.
+    // 4. Pressing Enter opens the Traces panel (enabling the activity bar if it
+    // was off) with that session selected and loads its events, even if the
+    // session is outside the default 30-day range.
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     cx.update(|window, cx| {
         full_draw(window, cx).clear(cx);
         let view = view.read(cx);
+        assert!(view.activity_bar_shown());
         assert_eq!(view.activity_section(), Some(ActivityPanel::Traces));
         let page = view.traces.page.as_ref().unwrap();
         assert_eq!(page.selected.as_deref(), Some(work_session_id.as_str()));

@@ -87,7 +87,7 @@ impl AgentCapabilities {
 /// Maximum accepted screenshot width or height in pixels.
 const MAX_PNG_DIMENSION: u32 = 16_384;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     Hello,
@@ -142,6 +142,12 @@ pub enum Request {
 }
 
 impl Request {
+    /// Whether this request only observes the guest without posting input or
+    /// running commands. Watchers are restricted to read-only requests.
+    pub fn is_read_only(&self) -> bool {
+        matches!(self, Self::Hello | Self::Screenshot | Self::Frame { .. })
+    }
+
     /// How long the agent may take to post this input: its own typing, after
     /// any typing already under way, as it posts one request's input at a time.
     pub fn posting_time(&self) -> Duration {
@@ -156,7 +162,7 @@ impl Request {
 }
 
 /// Why the agent did not do what it was asked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Refusal {
     /// macOS does not let it post input yet.
@@ -180,7 +186,7 @@ struct Envelope {
     message: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Hello {
     pub version: u32,
     pub width: u32,
@@ -213,7 +219,7 @@ impl Hello {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exec {
     /// The exit code; none when a signal ended the command.
     #[serde(default)]
@@ -232,7 +238,7 @@ impl Exec {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Picture {
     pub png: String,
     pub width: u32,
@@ -253,7 +259,7 @@ impl Picture {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FrameReply {
     pub hash: String,
     pub width: u32,

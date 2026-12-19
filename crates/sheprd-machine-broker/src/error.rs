@@ -1,0 +1,79 @@
+//! Typed errors for `sheprd-machine-broker`.
+
+use sheprd_machine_broker_client::protocol::ErrorCode;
+use std::path::PathBuf;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    // keep-sorted start
+    #[error("guest agent refused: {message}")]
+    AgentRefused { message: String },
+    #[error("guest agent unreachable for {machine}: {reason}")]
+    AgentUnreachable { machine: String, reason: String },
+    #[error("machine or image already exists: {0}")]
+    AlreadyExists(String),
+    #[error("{0}")]
+    Busy(String),
+    #[error("{0}")]
+    CapacityFull(String),
+    #[error("broker client error: {0}")]
+    Client(#[from] sheprd_machine_broker_client::Error),
+    #[error("host machine error: {0}")]
+    Host(#[from] sheprd_machine_host::Error),
+    #[error("invalid request: {0}")]
+    InvalidRequest(String),
+    #[error("broker I/O failed: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("lease expired or unknown")]
+    LeaseExpired,
+    #[error("machine is not running: {0}")]
+    MachineNotRunning(String),
+    #[error("machine must be stopped first: {0}")]
+    MachineRunning(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("lease was preempted: {0}")]
+    Preempted(String),
+    #[error("broker socket already in use at {}", path.display())]
+    SocketInUse { path: PathBuf },
+    #[error("unauthorized: {0}")]
+    Unauthorized(String),
+    #[error("unsupported: {0}")]
+    Unsupported(String),
+    // keep-sorted end
+}
+
+impl Error {
+    /// Maps an internal broker error onto the wire [`ErrorCode`] and message.
+    pub fn to_wire(&self) -> (ErrorCode, String) {
+        let code = match self {
+            Self::AgentRefused { .. } => ErrorCode::AgentRefused,
+            Self::AgentUnreachable { .. } => ErrorCode::AgentUnreachable,
+            Self::AlreadyExists(_) => ErrorCode::AlreadyExists,
+            Self::Busy(_) => ErrorCode::Busy,
+            Self::CapacityFull(_) => ErrorCode::CapacityFull,
+            Self::Client(client) => client.broker_code().unwrap_or(ErrorCode::Internal),
+            Self::Host(host) => match host {
+                sheprd_machine_host::Error::InvalidName => ErrorCode::InvalidRequest,
+                sheprd_machine_host::Error::NotInstalled(_)
+                | sheprd_machine_host::Error::ImageNotFound(_) => ErrorCode::NotFound,
+                sheprd_machine_host::Error::Exists(_) => ErrorCode::AlreadyExists,
+                sheprd_machine_host::Error::Suspended(_) => ErrorCode::MachineRunning,
+                sheprd_machine_host::Error::Unsupported => ErrorCode::Unsupported,
+                _ => ErrorCode::Internal,
+            },
+            Self::InvalidRequest(_) => ErrorCode::InvalidRequest,
+            Self::Io(_) | Self::SocketInUse { .. } => ErrorCode::Internal,
+            Self::LeaseExpired => ErrorCode::LeaseExpired,
+            Self::MachineNotRunning(_) => ErrorCode::MachineNotRunning,
+            Self::MachineRunning(_) => ErrorCode::MachineRunning,
+            Self::NotFound(_) => ErrorCode::NotFound,
+            Self::Preempted(_) => ErrorCode::Preempted,
+            Self::Unauthorized(_) => ErrorCode::Unauthorized,
+            Self::Unsupported(_) => ErrorCode::Unsupported,
+        };
+        (code, self.to_string())
+    }
+}

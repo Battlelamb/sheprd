@@ -12479,6 +12479,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheprd-machine-broker"
+version = "0.1.0"
+dependencies = [
+ "dispatch2",
+ "getrandom 0.4.3",
+ "objc2-foundation 0.3.2",
+ "serde",
+ "serde_json",
+ "sheprd-machine-broker-client",
+ "sheprd-machine-host",
+ "sheprd-machine-protocol",
+ "sheprd-vm",
+ "sysinfo 0.39.6",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "sheprd-machine-broker-client"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sheprd-machine-protocol",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sheprd-machine-host"
 version = "0.1.0"
 dependencies = [

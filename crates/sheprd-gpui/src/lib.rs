@@ -6,6 +6,7 @@
 mod about;
 mod accessibility;
 mod actions;
+mod agent_answers;
 mod agent_favorites;
 mod agent_guidance;
 mod agent_interactions;

@@ -2,6 +2,7 @@
 
 mod acting;
 mod alert_shelf;
+mod answers;
 mod boot_fence;
 mod clear_alerts;
 mod clear_all;

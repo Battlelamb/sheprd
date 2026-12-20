@@ -265,6 +265,12 @@ impl SettingsWindow {
                 }
             }
         });
+        // A main window takes the shortcut only once it has read the save.
+        crate::inbox::shortcut::observe(cx, |this, cx| {
+            if this.section == Section::Notifications {
+                cx.notify();
+            }
+        });
         let nav_search = cx.new(crate::search_input::SearchInput::new);
         nav_search.update(cx, |input, cx| {
             input.set_placeholder_with(|| fl!("settings-search-placeholder"), cx)

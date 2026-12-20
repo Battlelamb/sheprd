@@ -87,7 +87,7 @@ pub(crate) fn label(text: &str) -> String {
 mod native {
     use super::{State, parse};
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
-    use gpui::{App, Global};
+    use gpui::{App, Context, Global};
 
     struct Shortcut {
         manager: GlobalHotKeyManager,
@@ -197,6 +197,22 @@ mod native {
         };
     }
 
+    /// Calls `changed` for as long as the view lives whenever [`state`] may
+    /// say something else.
+    pub(crate) fn observe<T: 'static>(
+        cx: &mut Context<T>,
+        mut changed: impl FnMut(&mut T, &mut Context<T>) + 'static,
+    ) {
+        cx.observe_global::<Installed>(move |view, cx| changed(view, cx))
+            .detach();
+    }
+
+    /// As on a desktop that lets no app take a shortcut.
+    #[cfg(test)]
+    pub(crate) fn unsupported(cx: &mut App) {
+        cx.set_global(Installed(None));
+    }
+
     /// None when this app does not take the shortcut: a second one, the
     /// demo, or a test.
     pub(crate) fn state(cx: &App) -> Option<State> {
@@ -207,8 +223,17 @@ mod native {
     }
 }
 
+#[cfg(all(test, any(target_os = "macos", windows, target_os = "linux")))]
+pub(crate) use native::unsupported;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
-pub(crate) use native::{apply, install, state};
+pub(crate) use native::{apply, install, observe, state};
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+pub(crate) fn observe<T: 'static>(
+    _: &mut gpui::Context<T>,
+    _: impl FnMut(&mut T, &mut gpui::Context<T>) + 'static,
+) {
+}
 
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 pub(crate) fn install(_: &mut App) {}

@@ -44,6 +44,8 @@ pub(super) struct Done {
 
 pub(crate) struct Panel {
     pub(super) items: Vec<Item>,
+    /// Which of them have an answer on its way, when last read.
+    answered: Vec<bool>,
     pub(super) working: usize,
     pub(super) selected: Option<Pick>,
     pub(super) done: Option<Done>,
@@ -102,6 +104,7 @@ impl Panel {
         });
         Self {
             items: Vec::new(),
+            answered: Vec::new(),
             working: 0,
             selected: None,
             done: None,
@@ -166,8 +169,11 @@ impl Panel {
                 settled = true;
             }
         }
-        let mut changed = settled || items != self.items;
+        // An answer its chat never took gives the choices back by itself.
+        let answered: Vec<bool> = items.iter().map(|item| answered(item, cx)).collect();
+        let mut changed = settled || items != self.items || answered != self.answered;
         self.items = items;
+        self.answered = answered;
         if settled || self.position().is_none() {
             let from = was.as_ref().map_or(0, |(at, ..)| *at);
             self.selected = self.next_open(from, cx);
@@ -212,6 +218,8 @@ impl Panel {
     pub(super) fn select(&mut self, pick: Pick, cx: &mut Context<Self>) {
         if self.selected.as_ref() != Some(&pick) {
             self.selected = Some(pick);
+            // The pause was for the agent answered before, not this one.
+            self.done = None;
             // The user chose it, so its choices can be pressed at once.
             self.arrived = None;
             self.notice = None;

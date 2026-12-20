@@ -244,7 +244,21 @@ mod tests {
 
     const FAST: &[Duration] = &[Duration::from_millis(10)];
     const SLOW: &[Duration] = &[Duration::from_secs(30)];
-    const ID: &str = "0123456789abcdef0123456789abcdef";
+
+    fn test_address() -> (EndpointId, PathBuf, Option<tempfile::TempDir>) {
+        let id = EndpointId::random();
+        #[cfg(unix)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let address = sheprd_chat_protocol::endpoint_path(&dir.path().join("acp"), &id);
+            (id, address, Some(dir))
+        }
+        #[cfg(windows)]
+        {
+            let address = sheprd_chat_protocol::endpoint_address(&id).unwrap();
+            (id, address, None)
+        }
+    }
 
     fn storage_full(path: &Path) -> Error {
         Error::Bind {
@@ -266,9 +280,7 @@ mod tests {
 
     #[test]
     fn retries_after_storage_full_and_notifies_once_bound() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join(format!("{ID}.sock"));
-        let endpoint: EndpointId = ID.parse().unwrap();
+        let (endpoint, socket, _dir) = test_address();
         let (inputs, _rx) = crossbeam_channel::bounded(4);
         let pending = PendingBind {
             path: socket.clone(),
@@ -306,12 +318,11 @@ mod tests {
 
     #[test]
     fn stops_retrying_on_non_transient_bind_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join(format!("{ID}.sock"));
+        let (endpoint, socket, _dir) = test_address();
         let (inputs, _rx) = crossbeam_channel::bounded(4);
         let pending = PendingBind {
             path: socket,
-            endpoint: ID.parse().unwrap(),
+            endpoint,
             inputs,
         };
         let attempts = Arc::new(AtomicUsize::new(0));
@@ -341,12 +352,11 @@ mod tests {
 
     #[test]
     fn drop_wakes_and_stops_retry_promptly() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join(format!("{ID}.sock"));
+        let (endpoint, socket, _dir) = test_address();
         let (inputs, _rx) = crossbeam_channel::bounded(4);
         let pending = PendingBind {
             path: socket,
-            endpoint: ID.parse().unwrap(),
+            endpoint,
             inputs,
         };
         let handle = pending

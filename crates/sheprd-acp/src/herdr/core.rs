@@ -168,23 +168,34 @@ fn run_core(
 }
 
 impl Reporter {
-    /// Publishes `endpoint` on this process's `herdr-core` terminal, when
-    /// running inside one and either already listening or retrying a transient
-    /// bind failure (`wait_for_endpoint`).
-    pub(crate) fn on_core(
+    /// Publishes `endpoint` on `target`, when already listening or retrying a
+    /// transient bind failure (`wait_for_endpoint`).
+    pub(super) fn on_core_target(
+        target: CoreTarget,
         endpoint: Option<String>,
         wait_for_endpoint: bool,
     ) -> Result<Option<Self>> {
         if endpoint.is_none() && !wait_for_endpoint {
             return Ok(None);
         }
-        let Some(target) = CoreTarget::from_env() else {
-            return Ok(None);
-        };
         let Ok(pid) = i32::try_from(std::process::id()) else {
             return Ok(None);
         };
         Self::start_core(target, endpoint, pid, RETRY_DELAYS).map(Some)
+    }
+
+    /// Publishes `endpoint` on this process's `herdr-core` terminal, when
+    /// running inside one and either already listening or retrying a transient
+    /// bind failure (`wait_for_endpoint`).
+    #[cfg(test)]
+    pub(crate) fn on_core(
+        endpoint: Option<String>,
+        wait_for_endpoint: bool,
+    ) -> Result<Option<Self>> {
+        let Some(target) = CoreTarget::from_env() else {
+            return Ok(None);
+        };
+        Self::on_core_target(target, endpoint, wait_for_endpoint)
     }
 
     pub(super) fn start_core(

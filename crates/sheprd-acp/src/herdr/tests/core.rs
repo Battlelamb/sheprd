@@ -1,12 +1,21 @@
 use super::super::core::CoreTarget;
 use super::*;
-use std::{collections::BTreeMap, ffi::OsString, path::Path};
-
-const ENDPOINT: &str = "0123456789abcdef0123456789abcdef";
-const OLD_ENDPOINT: &str = "fedcba9876543210fedcba9876543210";
+use std::{collections::BTreeMap, ffi::OsString};
 
 fn abs(path: &str) -> PathBuf {
     std::env::current_dir().unwrap().join(path)
+}
+
+#[test]
+fn choose_backend_prefers_injected_core_over_inherited_herdr1() {
+    assert_eq!(choose_backend(true, true, false), PaneBackend::Core);
+    assert_eq!(choose_backend(false, true, false), PaneBackend::Core);
+    assert_eq!(choose_backend(true, true, true), PaneBackend::Tmux);
+    assert_eq!(choose_backend(false, true, true), PaneBackend::Tmux);
+    assert_eq!(choose_backend(true, false, false), PaneBackend::Herdr1);
+    assert_eq!(choose_backend(true, false, true), PaneBackend::Herdr1);
+    assert_eq!(choose_backend(false, false, true), PaneBackend::Tmux);
+    assert_eq!(choose_backend(false, false, false), PaneBackend::None);
 }
 
 #[test]
@@ -59,9 +68,13 @@ mod socket_tests {
     use std::{
         io::{Read, Write},
         os::unix::net::{UnixListener, UnixStream},
+        path::Path,
         sync::atomic::{AtomicUsize, Ordering},
         time::Instant,
     };
+
+    const ENDPOINT: &str = "0123456789abcdef0123456789abcdef";
+    const OLD_ENDPOINT: &str = "fedcba9876543210fedcba9876543210";
 
     const FAST_RETRY: &[Duration] = &[
         Duration::from_millis(20),

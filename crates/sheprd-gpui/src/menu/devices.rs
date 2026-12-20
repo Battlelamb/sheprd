@@ -507,7 +507,7 @@ impl SheprdWindow {
                         })),
                 )
             })
-            .child(
+            .child(crate::sidebar::with_probe_hitbox(
                 div()
                     .id("sidebar-menu")
                     .debug_selector(|| "sidebar-menu".into())
@@ -535,7 +535,8 @@ impl SheprdWindow {
                         this.menu.anchor = event.position();
                         this.open_menu(window, cx);
                     })),
-            )
+                "menu",
+            ))
     }
 
     /// Machines still being added: progress only, not selectable rows, so

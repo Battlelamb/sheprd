@@ -512,7 +512,9 @@ fn http_mcp_rejects_non_loopback_and_enforces_total_request_deadline() {
     };
     assert!(serve_http(non_loopback, Arc::clone(&engine), Arc::clone(&tokens)).is_err());
 
-    // Slow trickle client sending 1 byte every 60ms must hit the 200ms total deadline.
+    // Slow trickle client sending 1 byte every 50ms must hit the 200ms total deadline.
+    // Read concurrently so Winsock drains the 408 response before the server closes
+    // the connection and a subsequent trickle write triggers WSAECONNRESET.
     let cfg = HttpMcpConfig {
         bind: std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
         request_deadline: std::time::Duration::from_millis(200),
@@ -520,17 +522,35 @@ fn http_mcp_rejects_non_loopback_and_enforces_total_request_deadline() {
     };
     let handle = serve_http(cfg, engine, tokens).unwrap();
     let mut stream = TcpStream::connect(handle.addr()).unwrap();
-    stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+    let mut reader = stream.try_clone().unwrap();
+    reader
+        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
         .unwrap();
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reader_done = Arc::clone(&done);
+    let reader_thread = std::thread::spawn(move || {
+        let mut resp = String::new();
+        let mut buf = [0u8; 512];
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            resp.push_str(&String::from_utf8_lossy(&buf[..n]));
+            if resp.contains("\r\n\r\n") {
+                reader_done.store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
+        reader_done.store(true, std::sync::atomic::Ordering::Release);
+        resp
+    });
     for byte in b"POST /mcp HTTP/1.1\r\nHost: localhost\r\n" {
-        if stream.write_all(&[*byte]).is_err() {
+        if done.load(std::sync::atomic::Ordering::Acquire) || stream.write_all(&[*byte]).is_err() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(40));
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    let mut resp = String::new();
-    let _ = stream.read_to_string(&mut resp);
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let resp = reader_thread.join().unwrap();
     assert!(
         resp.starts_with("HTTP/1.1 408"),
         "expected 408 timeout from slow trickle client, got: {resp}"

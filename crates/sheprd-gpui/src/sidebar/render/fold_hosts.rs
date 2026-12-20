@@ -77,7 +77,7 @@ impl SheprdWindow {
         let button = div()
             .id("sidebar-menu")
             .debug_selector(|| "sidebar-menu".into());
-        Some(
+        Some(crate::sidebar::with_probe_hitbox(
             self.sidebar_button(button, label)
                 .tooltip(move |_, cx| {
                     cx.new(|_| crate::usage::Hint {
@@ -107,7 +107,8 @@ impl SheprdWindow {
                         .size(px(icon))
                         .text_color(rgb(theme.muted)),
                 ),
-        )
+            "menu",
+        ))
     }
 
     /// Keep the actions together wherever the current layout places them.

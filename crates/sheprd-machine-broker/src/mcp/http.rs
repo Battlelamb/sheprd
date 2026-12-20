@@ -857,7 +857,9 @@ fn write_json_response(
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
     stream.write_all(&payload)?;
-    stream.flush()
+    stream.flush()?;
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    Ok(())
 }
 
 fn write_empty_response(

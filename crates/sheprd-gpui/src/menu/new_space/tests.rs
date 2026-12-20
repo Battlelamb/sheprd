@@ -223,3 +223,31 @@ fn hidden_device_footer_keeps_the_app_menu_button_accessible(cx: &mut TestAppCon
         view.read_with(cx, |view, _| assert_eq!(view.menu.page, Some(Page::Menu)));
     }
 }
+
+#[gpui::test]
+fn sidebar_menu_records_painted_probe_for_native_smoke_tests(cx: &mut TestAppContext) {
+    for footer in [
+        DeviceFooter::Always,
+        DeviceFooter::Never,
+        DeviceFooter::Auto,
+    ] {
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let mut view = fixture_window(window, cx);
+            view.config.sidebar_style.device_footer = footer;
+            view
+        });
+        cx.update(|_, cx| {
+            cx.set_global(crate::sidebar::layout_tests::PaintedProbes::default());
+        });
+        cx.simulate_resize(size(px(900.), px(600.)));
+        draw(cx);
+        let menu = bounds(cx, "sidebar-menu");
+        cx.update(|_, cx| {
+            let probes = &cx.global::<crate::sidebar::layout_tests::PaintedProbes>().0;
+            let probe = probes
+                .get("menu")
+                .unwrap_or_else(|| panic!("missing menu painted probe for footer={footer:?}"));
+            assert_eq!(probe.bounds, menu);
+        });
+    }
+}

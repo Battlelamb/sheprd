@@ -97,6 +97,23 @@ use workspaces::visible_workspace_entries;
 
 pub(crate) const DEVICE_FOOTER_HEIGHT: f32 = 40.;
 
+#[cfg(any(test, feature = "integration-test"))]
+pub(crate) fn with_probe_hitbox(
+    button: gpui::Stateful<gpui::Div>,
+    key: &'static str,
+) -> gpui::Stateful<gpui::Div> {
+    use gpui::{ParentElement as _, Styled as _};
+    button.relative().child(layout_tests::probe_hitbox(key))
+}
+
+#[cfg(not(any(test, feature = "integration-test")))]
+pub(crate) fn with_probe_hitbox(
+    button: gpui::Stateful<gpui::Div>,
+    _key: &'static str,
+) -> gpui::Stateful<gpui::Div> {
+    button
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum SidebarDrag {
     Width { start: f32, width: f32 },

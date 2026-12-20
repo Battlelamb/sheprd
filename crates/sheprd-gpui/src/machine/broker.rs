@@ -45,6 +45,7 @@ const BROKER_LINUX_UNIT: &str = "sheprd-machine-broker.service";
 const INTERACTION_COOLDOWN: Duration = Duration::from_secs(15);
 const INTERACTION_TTL_SECONDS: u64 = 60;
 const LIFECYCLE_TTL_SECONDS: u64 = 30;
+const DELETE_TTL_SECONDS: u64 = 300;
 const RENEW_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const CONNECT_WRITE_TIMEOUT: Duration = Duration::from_millis(300);
 const CONNECT_READ_TIMEOUT: Duration = Duration::from_millis(500);
@@ -110,6 +111,21 @@ enum Notice {
     Interact(String),
     Lifecycle(String),
     DropTracked(String),
+    TrackLegacy {
+        machine: String,
+        lease_id: LeaseId,
+        ttl_seconds: u64,
+    },
+}
+
+/// Active human lease held across VM deletion so external MCP agents cannot
+/// reclaim or start the VM while `Sheprd.app` stops and removes its folder.
+pub(crate) struct DeleteLeaseHold {
+    socket: PathBuf,
+    machine: String,
+    lease_id: LeaseId,
+    disposable: bool,
+    ttl_seconds: u64,
 }
 
 struct TrackedLease {
@@ -164,6 +180,20 @@ static NOTIFY_TX: LazyLock<Option<SyncSender<Notice>>> = LazyLock::new(|| {
                         Notice::DropTracked(machine) => {
                             tracked.remove(&machine);
                         }
+                        Notice::TrackLegacy {
+                            machine,
+                            lease_id,
+                            ttl_seconds,
+                        } => {
+                            tracked.insert(
+                                machine,
+                                TrackedLease {
+                                    lease_id,
+                                    ttl_seconds,
+                                    last_renewed: Instant::now(),
+                                },
+                            );
+                        }
                     }
                 }
                 if !tracked.is_empty()
@@ -211,15 +241,62 @@ pub(crate) fn notify_lifecycle(name: &Name) {
 }
 
 /// Blocking, bounded (<= 500 ms) best-effort preemption of any external MCP
-/// driver lease on `name` prior to destructive lifecycle work (such as VM
-/// deletion). Must be called off the UI thread; silent no-op if the broker is
-/// not running.
-pub(crate) fn preempt_before_lifecycle(name: &Name) {
+/// driver lease on `name` prior to VM deletion.
+///
+/// Keeps the human lease active until [`release_delete_hold`] is called after
+/// deletion finishes (on either success or failure), preventing external agents
+/// from reclaiming or starting the VM mid-delete. Must be called off the UI
+/// thread; silent no-op if the broker is not running.
+pub(crate) fn preempt_for_delete(name: &Name) -> Option<DeleteLeaseHold> {
     if let Some(tx) = NOTIFY_TX.as_ref() {
         let _ = tx.try_send(Notice::DropTracked(name.as_str().to_owned()));
     }
-    if let Ok(socket) = paths::default_socket_path() {
-        let _ = preempt_on_socket(&socket, name.as_str(), LIFECYCLE_TTL_SECONDS, true);
+    let socket = paths::default_socket_path().ok()?;
+    preempt_for_delete_on_socket(&socket, name.as_str())
+}
+
+fn preempt_for_delete_on_socket(socket: &Path, machine: &str) -> Option<DeleteLeaseHold> {
+    let lease = preempt_on_socket(socket, machine, DELETE_TTL_SECONDS)?;
+    Some(DeleteLeaseHold {
+        socket: socket.to_path_buf(),
+        machine: machine.to_owned(),
+        lease_id: lease.lease_id,
+        disposable: lease.disposable,
+        ttl_seconds: DELETE_TTL_SECONDS,
+    })
+}
+
+/// Releases a [`DeleteLeaseHold`] once VM deletion finishes (on either success
+/// or failure). Must be called off the UI thread.
+///
+/// If deletion failed while connected to an older broker that ignored
+/// `keep_machine` and left `disposable = true`, keeps renewing the lease
+/// instead of releasing it so the failed delete cannot trigger disposable
+/// reaping.
+pub(crate) fn release_delete_hold(hold: Option<DeleteLeaseHold>, deleted: bool) {
+    let Some(hold) = hold else {
+        return;
+    };
+    if !deleted && hold.disposable {
+        if let Some(tx) = NOTIFY_TX.as_ref() {
+            let _ = tx.try_send(Notice::TrackLegacy {
+                machine: hold.machine,
+                lease_id: hold.lease_id,
+                ttl_seconds: hold.ttl_seconds,
+            });
+        }
+        return;
+    }
+    release_lease_on_socket(&hold.socket, &hold.lease_id);
+}
+
+fn release_lease_on_socket(socket: &Path, lease_id: &LeaseId) {
+    let Ok(mut client) = Client::connect(socket) else {
+        return;
+    };
+    let _ = client.set_timeouts(CONNECT_WRITE_TIMEOUT, CONNECT_READ_TIMEOUT);
+    if let Err(error) = client.release(lease_id) {
+        tracing::debug!(%error, "Advisory broker delete lease release skipped");
     }
 }
 
@@ -251,7 +328,7 @@ fn record_preempted_lease(
     machine: &str,
     ttl_seconds: u64,
 ) {
-    let Some(lease) = preempt_on_socket(socket, machine, ttl_seconds, false) else {
+    let Some(lease) = preempt_on_socket(socket, machine, ttl_seconds) else {
         return;
     };
     // Newer brokers honour `keep_machine: true` and clear `disposable` immediately.
@@ -305,27 +382,14 @@ fn renew_tracked_leases(tracked: &mut HashMap<String, TrackedLease>, socket: &Pa
 /// Connects to `socket` with tight timeouts and issues a preserving human
 /// `TakeOver` (`keep_machine = true`) for `machine` so any external MCP client
 /// holding a driver lease is preempted without scheduling disposable cleanup.
-/// When `release_after` is true (before Sheprd itself deletes the VM), releases
-/// the human lease immediately after preemption so no stale lease remains.
 /// Silent no-op when the socket is absent or unreachable.
-fn preempt_on_socket(
-    socket: &Path,
-    machine: &str,
-    ttl_seconds: u64,
-    release_after: bool,
-) -> Option<LeaseInfo> {
+fn preempt_on_socket(socket: &Path, machine: &str, ttl_seconds: u64) -> Option<LeaseInfo> {
     let Ok(mut client) = Client::connect(socket) else {
         return None;
     };
     let _ = client.set_timeouts(CONNECT_WRITE_TIMEOUT, CONNECT_READ_TIMEOUT);
     match client.take_over_preserving(machine, sheprd_human_owner(), Some(ttl_seconds)) {
-        Ok(lease) => {
-            if release_after {
-                let _ = client.release(&lease.lease_id);
-                return None;
-            }
-            Some(lease)
-        }
+        Ok(lease) => Some(lease),
         Err(error) => {
             tracing::debug!(machine, %error, "Advisory broker human takeover skipped");
             None

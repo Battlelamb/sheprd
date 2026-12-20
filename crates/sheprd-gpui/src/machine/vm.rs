@@ -787,11 +787,12 @@ pub(crate) fn delete(name: &Name, cx: &mut App, done: impl FnOnce(Result<()>, &m
     }
     let name = name.clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
-        // Best-effort advisory preemption of any external MCP agent lease on
-        // the background executor before stopping and deleting the VM folder.
+        // Hold a preserving human lease across stop + folder deletion so
+        // external MCP clients cannot reclaim or restart the VM mid-delete.
         let preempt_name = name.clone();
-        cx.background_executor()
-            .spawn(async move { super::broker::preempt_before_lifecycle(&preempt_name) })
+        let delete_hold = cx
+            .background_executor()
+            .spawn(async move { super::broker::preempt_for_delete(&preempt_name) })
             .await;
         let removed = match stop_for_delete(&name, cx).await {
             Ok(()) => {
@@ -802,6 +803,10 @@ pub(crate) fn delete(name: &Name, cx: &mut App, done: impl FnOnce(Result<()>, &m
             }
             Err(error) => Err(error),
         };
+        let deleted_ok = removed.is_ok();
+        cx.background_executor()
+            .spawn(async move { super::broker::release_delete_hold(delete_hold, deleted_ok) })
+            .await;
         cx.update(|cx| {
             if removed.is_ok() {
                 // Tabs still naming it keep their views, so a machine made

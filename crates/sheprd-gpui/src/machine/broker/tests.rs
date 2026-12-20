@@ -14,8 +14,8 @@ use std::{
 fn preempt_on_missing_socket_is_silent_noop() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("does-not-exist.sock");
-    assert!(preempt_on_socket(&missing, "work", 30, false).is_none());
-    assert!(preempt_on_socket(&missing, "work", 30, true).is_none());
+    assert!(preempt_on_socket(&missing, "work", 30).is_none());
+    assert!(preempt_for_delete_on_socket(&missing, "work").is_none());
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn preempt_on_running_broker_sends_preserving_human_take_over() {
         write_frame(&mut stream, &reply, MAX_RESPONSE_BYTES).unwrap();
     });
 
-    let lease = preempt_on_socket(&socket_path, "macos-dev", 60, false).unwrap();
+    let lease = preempt_on_socket(&socket_path, "macos-dev", 60).unwrap();
     assert!(!lease.disposable);
     server.join().unwrap();
 
@@ -73,7 +73,7 @@ fn preempt_on_running_broker_sends_preserving_human_take_over() {
 }
 
 #[test]
-fn preempt_for_delete_releases_lease_immediately_and_fallback_renews_legacy_disposable() {
+fn preempt_for_delete_holds_lease_until_explicit_release_and_fallback_renews_legacy_disposable() {
     let dir = tempfile::tempdir().unwrap();
     let socket_path = dir.path().join("broker.sock");
     let listener = UnixListener::bind(&socket_path).unwrap();
@@ -81,7 +81,7 @@ fn preempt_for_delete_releases_lease_immediately_and_fallback_renews_legacy_disp
     let received_server = Arc::clone(&received);
 
     let server = thread::spawn(move || {
-        // Connection 1: TakeOver + Release (release_after = true).
+        // Connection 1: TakeOver for delete (must NOT release on this connection).
         let (mut s1, _) = listener.accept().unwrap();
         let req1: Request = read_frame(&mut s1, MAX_REQUEST_BYTES).unwrap();
         received_server.lock().unwrap().push(req1);
@@ -93,22 +93,25 @@ fn preempt_for_delete_releases_lease_immediately_and_fallback_renews_legacy_disp
                 role: LeaseRole::Driver,
                 disposable: false,
                 source_image: None,
-                expires_in_seconds: 30,
+                expires_in_seconds: DELETE_TTL_SECONDS,
                 paused_for_human: None,
             },
         });
         write_frame(&mut s1, &claimed, MAX_RESPONSE_BYTES).unwrap();
-        let req2: Request = read_frame(&mut s1, MAX_REQUEST_BYTES).unwrap();
+
+        // Connection 2: Release only after deletion completes.
+        let (mut s2, _) = listener.accept().unwrap();
+        let req2: Request = read_frame(&mut s2, MAX_REQUEST_BYTES).unwrap();
         received_server.lock().unwrap().push(req2);
         let released = WireResponse::ok(Reply::Released {
             machine: "clone-1".into(),
             deleted: false,
         });
-        write_frame(&mut s1, &released, MAX_RESPONSE_BYTES).unwrap();
+        write_frame(&mut s2, &released, MAX_RESPONSE_BYTES).unwrap();
 
-        // Connection 2: older broker replies with disposable = true; renewal follows.
-        let (mut s2, _) = listener.accept().unwrap();
-        let req3: Request = read_frame(&mut s2, MAX_REQUEST_BYTES).unwrap();
+        // Connection 3: older broker replies with disposable = true; renewal follows.
+        let (mut s3, _) = listener.accept().unwrap();
+        let req3: Request = read_frame(&mut s3, MAX_REQUEST_BYTES).unwrap();
         received_server.lock().unwrap().push(req3);
         let legacy_claimed = WireResponse::ok(Reply::Claimed {
             lease: LeaseInfo {
@@ -122,10 +125,10 @@ fn preempt_for_delete_releases_lease_immediately_and_fallback_renews_legacy_disp
                 paused_for_human: None,
             },
         });
-        write_frame(&mut s2, &legacy_claimed, MAX_RESPONSE_BYTES).unwrap();
+        write_frame(&mut s3, &legacy_claimed, MAX_RESPONSE_BYTES).unwrap();
 
-        let (mut s3, _) = listener.accept().unwrap();
-        let req4: Request = read_frame(&mut s3, MAX_REQUEST_BYTES).unwrap();
+        let (mut s4, _) = listener.accept().unwrap();
+        let req4: Request = read_frame(&mut s4, MAX_REQUEST_BYTES).unwrap();
         received_server.lock().unwrap().push(req4);
         let renewed = WireResponse::ok(Reply::Renewed {
             lease: LeaseInfo {
@@ -139,10 +142,18 @@ fn preempt_for_delete_releases_lease_immediately_and_fallback_renews_legacy_disp
                 paused_for_human: None,
             },
         });
-        write_frame(&mut s3, &renewed, MAX_RESPONSE_BYTES).unwrap();
+        write_frame(&mut s4, &renewed, MAX_RESPONSE_BYTES).unwrap();
     });
 
-    assert!(preempt_on_socket(&socket_path, "clone-1", 30, true).is_none());
+    // Lease must remain held until `release_delete_hold` runs after deletion.
+    let hold = preempt_for_delete_on_socket(&socket_path, "clone-1").unwrap();
+    assert_eq!(hold.lease_id.as_str(), "lease-del-1");
+    assert_eq!(
+        received.lock().unwrap().len(),
+        1,
+        "preempt_for_delete must NOT release the human lease before deletion completes"
+    );
+    release_delete_hold(Some(hold), true);
 
     let mut tracked = HashMap::new();
     record_preempted_lease(&mut tracked, &socket_path, "clone-2", 30);
@@ -160,6 +171,7 @@ fn preempt_for_delete_releases_lease_immediately_and_fallback_renews_legacy_disp
     server.join().unwrap();
     let captured = received.lock().unwrap();
     assert_eq!(captured.len(), 4);
+    assert!(matches!(captured[0], Request::TakeOver { .. }));
     assert!(matches!(captured[1], Request::Release { .. }));
     assert!(matches!(captured[3], Request::Renew { .. }));
 }

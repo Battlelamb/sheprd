@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -25,6 +26,43 @@ def make_png(width: int, height: int) -> bytes:
     ihdr_data = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     ihdr = struct.pack(">I", len(ihdr_data)) + b"IHDR" + ihdr_data + b"\x00\x00\x00\x00"
     return wayland.PNG_SIGNATURE + ihdr
+
+
+def make_jpeg(width: int, height: int) -> bytes:
+    """Builds a minimal JPEG with a valid SOF0 marker encoding `(width, height)`."""
+    sof0_payload = struct.pack(">BHHB", 8, height, width, 3) + b"\x01\x11\x00\x02\x11\x00\x03\x11\x00"
+    return b"\xff\xd8\xff\xc0" + struct.pack(">H", len(sof0_payload) + 2) + sof0_payload + b"\xff\xd9"
+
+
+def jpeg_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Parses `(width, height)` from a JPEG's SOF marker without decoding pixels."""
+    if len(data) < 4 or data[0] != 0xFF or data[1] != 0xD8:
+        return None
+    i = 2
+    sof_markers = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+    while i < len(data):
+        if data[i] != 0xFF:
+            return None
+        while i < len(data) and data[i] == 0xFF:
+            i += 1
+        if i >= len(data):
+            return None
+        marker = data[i]
+        i += 1
+        if marker in (0x00, 0x01) or 0xD0 <= marker <= 0xD8:
+            continue
+        if marker in (0xD9, 0xDA) or i + 2 > len(data):
+            return None
+        seg_len = struct.unpack(">H", data[i : i + 2])[0]
+        if seg_len < 2 or i + seg_len > len(data):
+            return None
+        if marker in sof_markers:
+            if seg_len < 7:
+                return None
+            height, width = struct.unpack(">HH", data[i + 3 : i + 7])
+            return width, height
+        i += seg_len
+    return None
 
 
 def exchange(server: agent.AgentServer, payload: dict) -> dict:
@@ -60,6 +98,7 @@ class StubWaylandBackend(wayland.WaylandBackend):
         has_wtype: bool = True,
         png_bytes: bytes | None = None,
         jpeg_bytes: bytes | None = None,
+        simulate_grim_geometry: bool = False,
     ) -> None:
         super().__init__(base_env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
         self.desktop_ready = desktop_ready
@@ -71,6 +110,7 @@ class StubWaylandBackend(wayland.WaylandBackend):
         self.has_wtype = has_wtype
         self.png_bytes = png_bytes if png_bytes is not None else make_png(width, height)
         self.jpeg_bytes = jpeg_bytes if jpeg_bytes is not None else b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\xff\xd9"
+        self.simulate_grim_geometry = simulate_grim_geometry
         self.commands: list[list[str]] = []
         self.fail_on_cmd_substring: str | None = None
 
@@ -99,6 +139,16 @@ class StubWaylandBackend(wayland.WaylandBackend):
             return subprocess.CompletedProcess(argv, 1, b"", b"simulated failure")
         if argv[0] == "grim":
             if "jpeg" in argv:
+                if self.simulate_grim_geometry:
+                    if "-s" in argv:
+                        factor = float(argv[argv.index("-s") + 1])
+                        logical_w = self.width / self.scale
+                        logical_h = self.height / self.scale
+                        out_w = max(1, round(logical_w * factor))
+                        out_h = max(1, round(logical_h * factor))
+                    else:
+                        out_w, out_h = self.width, self.height
+                    return subprocess.CompletedProcess(argv, 0, make_jpeg(out_w, out_h), b"")
                 return subprocess.CompletedProcess(argv, 0, self.jpeg_bytes, b"")
             return subprocess.CompletedProcess(argv, 0, self.png_bytes, b"")
         return subprocess.CompletedProcess(argv, 0, b"[]", b"")
@@ -405,16 +455,165 @@ class AgentProtocolTests(unittest.TestCase):
             ["grim", "-t", "jpeg", "-q", "85", "-"],
         )
 
-        # End-to-end check through the `frame` op with a 2x HiDPI Wayland output.
-        backend = StubWaylandBackend(width=2560, height=1600, scale=2.0)
-        server = agent.AgentServer(backend)
-        reply = exchange(server, {"op": "frame", "width": 1600, "quality": 85})
-        self.assertTrue(reply["ok"])
-        self.assertEqual(backend.commands[-1], ["grim", "-t", "jpeg", "-q", "85", "-s", "1.2500", "-"])
+        # Verify parsed JPEG dimensions for integer and fractional HiDPI outputs
+        # across both scaled and native requests (never half-res or oversized).
+        cases = [
+            (2560, 1600, 2.0, 1600, 85, (1600, 1000)),
+            (2560, 1600, 2.0, 2560, 88, (2560, 1600)),
+            (1920, 1200, 1.5, 960, 72, (960, 600)),
+            (1920, 1200, 1.5, 1920, 88, (1920, 1200)),
+            (2560, 1600, 1.25, 1600, 85, (1600, 1000)),
+            (1920, 1080, 1.3333, 1280, 80, (1280, 720)),
+        ]
+        for disp_w, disp_h, scale, req_w, quality, (exp_w, exp_h) in cases:
+            backend = StubWaylandBackend(
+                width=disp_w, height=disp_h, scale=scale, simulate_grim_geometry=True
+            )
+            reply = exchange(agent.AgentServer(backend), {"op": "frame", "width": req_w, "quality": quality})
+            self.assertTrue(reply["ok"])
+            dims = jpeg_dimensions(base64.b64decode(reply["jpeg"]))
+            self.assertIsNotNone(dims)
+            assert dims is not None
+            self.assertLessEqual(dims[0], disp_w)
+            self.assertLessEqual(dims[1], disp_h)
+            self.assertAlmostEqual(dims[0], exp_w, delta=1)
+            self.assertAlmostEqual(dims[1], exp_h, delta=1)
 
-        native = exchange(server, {"op": "frame", "width": 2560, "quality": 88})
-        self.assertTrue(native["ok"])
-        self.assertEqual(backend.commands[-1], ["grim", "-t", "jpeg", "-q", "88", "-"])
+        # Verify the binary push stream also produces expected HiDPI JPEG dimensions
+        # before and after a live SHCF reconfigure to native width.
+        stream_backend = StubWaylandBackend(
+            width=2560, height=1600, scale=2.0, simulate_grim_geometry=True
+        )
+        server = agent.AgentServer(stream_backend)
+        client, peer = socket.socketpair()
+        thread = threading.Thread(target=server.serve_connection, args=(peer,), daemon=True)
+        thread.start()
+        try:
+            req = json.dumps({"op": "stream", "width": 1600, "quality": 85, "max_fps": 20}).encode("utf-8")
+            client.sendall(struct.pack(">I", len(req)) + req)
+            client.settimeout(3.0)
+            hdr = agent.read_exactly(client, 4)
+            self.assertIsNotNone(hdr)
+            assert hdr is not None
+            (length,) = struct.unpack(">I", hdr)
+            ack = json.loads(agent.read_exactly(client, length).decode("utf-8"))
+            self.assertTrue(ack["ok"] and ack["stream"])
+
+            f_hdr = agent.read_exactly(client, stream.HEADER_STRUCT.size)
+            assert f_hdr is not None
+            _, sw, sh, _, flags, jpeg_len = stream.HEADER_STRUCT.unpack(f_hdr)
+            self.assertEqual((sw, sh, flags), (2560, 1600, 0))
+            jpeg1 = agent.read_exactly(client, jpeg_len)
+            assert jpeg1 is not None
+            self.assertEqual(jpeg_dimensions(jpeg1), (1600, 1000))
+
+            client.sendall(stream.CONFIG_STRUCT.pack(stream.CONFIG_MAGIC, 2560, 88, 20, 0))
+            server._stream_wake.set()
+            f_hdr2 = agent.read_exactly(client, stream.HEADER_STRUCT.size)
+            assert f_hdr2 is not None
+            _, sw2, sh2, _, flags2, jpeg_len2 = stream.HEADER_STRUCT.unpack(f_hdr2)
+            self.assertEqual((sw2, sh2, flags2), (2560, 1600, 0))
+            jpeg2 = agent.read_exactly(client, jpeg_len2)
+            assert jpeg2 is not None
+            self.assertEqual(jpeg_dimensions(jpeg2), (2560, 1600))
+        finally:
+            client.close()
+            thread.join(timeout=5.0)
+
+    def test_headless_sway_grim_hidpi_jpeg_dimensions(self) -> None:
+        if not all(shutil.which(tool) for tool in ("sway", "swaymsg", "grim")):
+            self.skipTest("requires sway, swaymsg, and grim on PATH")
+
+        with tempfile.TemporaryDirectory(prefix="sheprd-sway-test-") as runtime_dir:
+            os.chmod(runtime_dir, 0o700)
+            cfg_path = os.path.join(runtime_dir, "sway.conf")
+            with open(cfg_path, "w", encoding="utf-8") as cfg:
+                cfg.write("output HEADLESS-1 resolution 2560x1600 scale 2\n")
+            sway_sock = os.path.join(runtime_dir, f"sway-ipc.{os.getuid()}.test.sock")
+            env = dict(os.environ)
+            env.update(
+                {
+                    "XDG_RUNTIME_DIR": runtime_dir,
+                    "SWAYSOCK": sway_sock,
+                    "WLR_BACKENDS": "headless",
+                    "WLR_LIBINPUT_NO_DEVICES": "1",
+                    "WLR_RENDERER": "pixman",
+                }
+            )
+            env.pop("WAYLAND_DISPLAY", None)
+            env.pop("DISPLAY", None)
+            proc = subprocess.Popen(
+                ["sway", "-c", cfg_path],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                backend = wayland.WaylandBackend(base_env=env)
+                state = None
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        break
+                    probed = backend.probe()
+                    if probed.desktop_ready:
+                        state = probed
+                        break
+                    time.sleep(0.05)
+                if state is None:
+                    self.skipTest("headless sway did not expose a Wayland output")
+
+                sway_env = state.env
+                for mode, scale, req_scaled, exp_scaled, exp_native in [
+                    ("2560x1600", "2", 1600, (1600, 1000), (2560, 1600)),
+                    ("1920x1200", "1.5", 960, (960, 600), (1920, 1200)),
+                ]:
+                    res = subprocess.run(
+                        ["swaymsg", "-s", sway_env["SWAYSOCK"], "--", f"output HEADLESS-1 resolution {mode} scale {scale}"],
+                        env=sway_env,
+                        capture_output=True,
+                        timeout=5.0,
+                        check=False,
+                    )
+                    self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", errors="replace"))
+                    target_scale = float(scale)
+                    mode_deadline = time.monotonic() + 2.0
+                    while time.monotonic() < mode_deadline:
+                        probed = backend.probe()
+                        if (
+                            probed.desktop_ready
+                            and probed.display.width == exp_native[0]
+                            and probed.display.height == exp_native[1]
+                            and abs(probed.display.scale - target_scale) < 0.01
+                        ):
+                            break
+                        time.sleep(0.05)
+                    try:
+                        scaled_reply = backend.frame({"width": req_scaled, "quality": 85})
+                        native_reply = backend.frame({"width": exp_native[0], "quality": 88})
+                    except wayland.Refusal as exc:
+                        if "jpeg" in exc.message.lower() or "unsupported" in exc.message.lower():
+                            self.skipTest(f"grim JPEG support unavailable: {exc.message}")
+                        raise
+
+                    scaled_dims = jpeg_dimensions(base64.b64decode(scaled_reply["jpeg"]))
+                    native_dims = jpeg_dimensions(base64.b64decode(native_reply["jpeg"]))
+                    self.assertIsNotNone(scaled_dims)
+                    self.assertIsNotNone(native_dims)
+                    assert scaled_dims is not None and native_dims is not None
+                    self.assertLessEqual(scaled_dims[0], exp_native[0])
+                    self.assertLessEqual(scaled_dims[1], exp_native[1])
+                    self.assertAlmostEqual(scaled_dims[0], exp_scaled[0], delta=2)
+                    self.assertAlmostEqual(scaled_dims[1], exp_scaled[1], delta=2)
+                    self.assertEqual(native_dims, exp_native)
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
 
     def test_stream_sends_binary_frames_reconfigures_and_stops_on_eof(self) -> None:
         backend = StubWaylandBackend(width=1280, height=800)

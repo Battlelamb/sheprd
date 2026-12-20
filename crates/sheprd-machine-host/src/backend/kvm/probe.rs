@@ -1,6 +1,10 @@
 //! Host virtualization preflight checks on Linux (`/dev/kvm`, QEMU, OVMF,
 //! `swtpm`, `passt`, and `/dev/vhost-vsock`).
 //!
+//! UEFI firmware comes from a distribution OVMF/AAVMF package, else from the
+//! firmware QEMU installs beside itself (upstream QEMU and Nix, where there is
+//! no `/usr/share` package to install).
+//!
 //! Runs off the UI thread so Settings and VM starts can report concrete,
 //! actionable missing-dependency hints instead of opaque spawn errors.
 
@@ -34,11 +38,16 @@ impl HostCapabilities {
     /// Probes this Linux host's virtualization stack.
     pub fn probe() -> Self {
         let arch = GuestArch::host();
+        let qemu = find_qemu(arch);
+        let ovmf = find_ovmf(arch, false).or_else(|| {
+            qemu.as_deref()
+                .and_then(|qemu| find_qemu_bundled_firmware(arch, qemu))
+        });
         Self {
             arch,
             kvm_readable_writable: device_rw(Path::new("/dev/kvm")),
-            qemu: find_qemu(arch),
-            ovmf: find_ovmf(arch, false),
+            qemu,
+            ovmf,
             ovmf_secboot: find_ovmf(arch, true),
             swtpm: find_in_path("swtpm"),
             passt: find_in_path("passt"),
@@ -206,13 +215,35 @@ pub fn find_ovmf(arch: GuestArch, secure_boot: bool) -> Option<FirmwarePair> {
 }
 
 fn find_ovmf_in(candidates: &[(&str, &str)]) -> Option<FirmwarePair> {
-    candidates.iter().find_map(|(code, vars)| {
-        let code = PathBuf::from(code);
-        let vars_template = PathBuf::from(vars);
-        (code.is_file() && vars_template.is_file()).then_some(FirmwarePair {
-            code,
-            vars_template,
-        })
+    candidates
+        .iter()
+        .find_map(|(code, vars)| firmware_pair(PathBuf::from(code), PathBuf::from(vars)))
+}
+
+/// The UEFI firmware QEMU installs in `<prefix>/share/qemu` beside
+/// `<prefix>/bin/<qemu>`, as its own firmware descriptors pair them.
+///
+/// Never used for Secure Boot: QEMU's NVRAM template has no keys enrolled.
+pub(crate) fn find_qemu_bundled_firmware(arch: GuestArch, qemu: &Path) -> Option<FirmwarePair> {
+    let (code, vars) = match arch {
+        GuestArch::X86_64 => ("edk2-x86_64-code.fd", "edk2-i386-vars.fd"),
+        GuestArch::Arm64 => ("edk2-aarch64-code.fd", "edk2-arm-vars.fd"),
+    };
+    // Resolve symlinks (a Nix profile's `bin/`, `/usr/bin` alternatives) so
+    // the prefix is QEMU's own installation.
+    let prefix = std::fs::canonicalize(qemu)
+        .ok()?
+        .parent()?
+        .parent()?
+        .to_path_buf();
+    let share = prefix.join("share").join("qemu");
+    firmware_pair(share.join(code), share.join(vars))
+}
+
+fn firmware_pair(code: PathBuf, vars_template: PathBuf) -> Option<FirmwarePair> {
+    (code.is_file() && vars_template.is_file()).then_some(FirmwarePair {
+        code,
+        vars_template,
     })
 }
 
@@ -258,5 +289,47 @@ mod tests {
         assert!(caps.can_run_windows());
         assert!(caps.missing_for_linux().is_empty());
         assert!(caps.missing_for_windows().is_empty());
+    }
+
+    fn fake_qemu_install(root: &Path, code: &str, vars: &str) -> std::io::Result<PathBuf> {
+        let bin = root.join("qemu/bin");
+        let share = root.join("qemu/share/qemu");
+        std::fs::create_dir_all(&bin)?;
+        std::fs::create_dir_all(&share)?;
+        let qemu = bin.join("qemu-system-x86_64");
+        std::fs::write(&qemu, b"")?;
+        std::fs::write(share.join(code), b"code")?;
+        std::fs::write(share.join(vars), b"vars")?;
+        Ok(qemu)
+    }
+
+    #[test]
+    fn qemu_bundled_firmware_is_found_through_a_profile_symlink() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let qemu = fake_qemu_install(dir.path(), "edk2-x86_64-code.fd", "edk2-i386-vars.fd")?;
+        let profile_bin = dir.path().join("profile/bin");
+        std::fs::create_dir_all(&profile_bin)?;
+        let link = profile_bin.join("qemu-system-x86_64");
+        std::os::unix::fs::symlink(&qemu, &link)?;
+
+        let share = std::fs::canonicalize(dir.path())?.join("qemu/share/qemu");
+        assert_eq!(
+            find_qemu_bundled_firmware(GuestArch::X86_64, &link),
+            Some(FirmwarePair {
+                code: share.join("edk2-x86_64-code.fd"),
+                vars_template: share.join("edk2-i386-vars.fd"),
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn qemu_bundled_firmware_needs_both_files_for_the_arch() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let qemu = fake_qemu_install(dir.path(), "edk2-x86_64-code.fd", "edk2-i386-vars.fd")?;
+        assert_eq!(find_qemu_bundled_firmware(GuestArch::Arm64, &qemu), None);
+        std::fs::remove_file(dir.path().join("qemu/share/qemu/edk2-i386-vars.fd"))?;
+        assert_eq!(find_qemu_bundled_firmware(GuestArch::X86_64, &qemu), None);
+        Ok(())
     }
 }

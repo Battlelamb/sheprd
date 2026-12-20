@@ -202,6 +202,9 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         }
         crate::library::service::Service::install(cx);
         crate::text_shortcuts::Store::install(cx);
+        if !demo && primary {
+            crate::text_shortcuts::ensure_prompt_files(cx);
+        }
         #[cfg(feature = "cloud")]
         if !demo && primary {
             crate::cloud::install_idle_checks(cx);

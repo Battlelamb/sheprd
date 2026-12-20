@@ -5,12 +5,43 @@ import Testing
 @Suite struct TextShortcutTests {
     private static let now: UInt64 = 1_770_000_000_000
 
-    @Test func aNewInstallOffersProceedNeverEdited() {
+    @Test func aNewInstallOffersDefaultsNeverEdited() {
         let (shortcuts, migrated) = TextShortcuts.load(nil, legacy: nil, now: Self.now)
-        #expect(shortcuts.shortcuts == [.proceed])
+        #expect(shortcuts.shortcuts == TextShortcut.defaults)
+        #expect(shortcuts.shortcuts.count == 10)
+        #expect(shortcuts.shortcuts.first == .reviewAgent)
+        #expect(shortcuts.shortcuts.contains(.securityReview))
+        #expect(shortcuts.shortcuts.contains(.proceed))
         #expect(shortcuts.updatedMs == 0)
         #expect(!migrated)
-        #expect(TextShortcut.proceed.isUsable)
+        #expect(TextShortcut.defaults.allSatisfy { $0.isUsable })
+    }
+
+    @Test func addingDefaultsAppendsOnlyMissingAndRespectsMaxCount() {
+        let customProceed = TextShortcut(
+            id: TextShortcut.proceed.id,
+            title: "Proceed",
+            text: "My custom proceed",
+            uses: 5,
+            pinned: true
+        )
+        let custom = TextShortcut(id: "custom-1", title: "Mine", text: "Do mine", uses: 2)
+        let existing = [customProceed, custom]
+
+        let missing = TextShortcuts.missingDefaults(in: existing)
+        #expect(missing.count == TextShortcut.defaults.count - 1)
+        #expect(!missing.contains { $0.id == TextShortcut.proceed.id })
+
+        let merged = TextShortcuts.addingDefaults(to: existing)
+        #expect(merged.count == existing.count + missing.count)
+        #expect(merged[0] == customProceed)
+        #expect(merged[1] == custom)
+        #expect(TextShortcuts.missingDefaults(in: merged).isEmpty)
+
+        let nearlyFull = (0 ..< TextShortcuts.maxCount - 2).map {
+            TextShortcut(id: "u\($0)", title: "", text: "go")
+        }
+        #expect(TextShortcuts.addingDefaults(to: nearlyFull).count == TextShortcuts.maxCount)
     }
 
     @Test func savedListsRoundTripIncludingAnEmptyOne() throws {

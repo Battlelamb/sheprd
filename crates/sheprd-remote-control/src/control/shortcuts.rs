@@ -27,6 +27,98 @@ pub const MAX_WIRE_BYTES: usize = 2 * 1024 * 1024;
 /// it out, and every edit keeps it.
 pub const ISSUE_PROMPT_ID: &str = "sheprd-issue-prompt";
 
+/// The built-in starter shortcuts seeded on a fresh install and offered by
+/// "Add defaults" in Settings. Each has a stable id (keeping iOS's original
+/// UUID for `Proceed`) so adding defaults never duplicates an existing one.
+const DEFAULT_SHORTCUTS: &[(&str, &str, &str)] = &[
+    (
+        "sheprd-default-review-agent",
+        "Review agent",
+        "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow review.md from Sheprd's prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.",
+    ),
+    (
+        "sheprd-default-security-review",
+        "Security review",
+        "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow security-review.md from Sheprd's prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.",
+    ),
+    (
+        "6F1C2B0E-3A4D-4E5F-8A9B-0C1D2E3F4A5B",
+        "Proceed",
+        "Proceed with anything that is left to do.",
+    ),
+    (
+        "sheprd-default-interactive-explainer",
+        "Interactive explainer",
+        "Build a small interactive HTML explainer in a Sheprd browser tab so I can step through how this works, toggle cases, and annotate anything I want changed.",
+    ),
+    (
+        "sheprd-default-track-in-sidebar",
+        "Track in sidebar",
+        "Add a live checklist panel in the Sheprd right sidebar to track progress, key findings, and one-click next-step buttons as we work.",
+    ),
+    (
+        "sheprd-default-new-worktree-agent",
+        "New worktree agent",
+        "Create a new Git worktree in Sheprd and start a steerable ACP agent there to work on this in parallel without touching my current checkout.",
+    ),
+    (
+        "sheprd-default-save-to-memory",
+        "Save to memory",
+        "Save the key decisions, gotchas, and useful commands from this session to Sheprd's shared repository memory so future agents across worktrees can reuse them.",
+    ),
+    (
+        "sheprd-default-create-automation",
+        "Create automation",
+        "Write a Sheprd Luau automation script for this workflow, validate its plan with sheprd-automate check, and open it in Sheprd for my approval.",
+    ),
+    (
+        "sheprd-default-pr-and-ci",
+        "PR & CI status",
+        "Check my branch's pull request, CI checks, and review comments via Sheprd, summarize what needs attention, and put action buttons in the right sidebar.",
+    ),
+    (
+        "sheprd-default-test-in-vm",
+        "Test in VM",
+        "Reserve an available Sheprd virtual machine, run our build and tests inside it, and release the VM when finished.",
+    ),
+];
+
+/// The built-in starter shortcuts in their default order.
+pub fn default_shortcuts() -> Vec<TextShortcut> {
+    DEFAULT_SHORTCUTS
+        .iter()
+        .map(|&(id, title, text)| TextShortcut {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            text: text.to_owned(),
+            uses: 0,
+            pinned: false,
+        })
+        .collect()
+}
+
+/// The built-in starter shortcuts whose id is not already in `existing`.
+pub fn missing_defaults(existing: &[TextShortcut]) -> Vec<TextShortcut> {
+    default_shortcuts()
+        .into_iter()
+        .filter(|shortcut| existing.iter().all(|own| own.id != shortcut.id))
+        .collect()
+}
+
+/// `existing` with any missing built-in starter shortcuts appended, keeping
+/// existing shortcuts (and their uses, pins, and reserved entries) intact and
+/// stopping at [`MAX_SHORTCUTS`].
+pub fn with_defaults(existing: &[TextShortcut]) -> Vec<TextShortcut> {
+    let mut next = existing.to_vec();
+    for shortcut in missing_defaults(existing) {
+        if next.len() >= MAX_SHORTCUTS {
+            break;
+        }
+        next.push(shortcut);
+    }
+    next
+}
+
 /// How text shortcuts are ordered below any pinned shortcuts.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -79,6 +171,12 @@ pub struct TextShortcuts {
 }
 
 impl TextShortcuts {
+    /// What a new install starts with: the built-in starter shortcuts, never
+    /// edited (`updated_ms == 0`), so any list edited anywhere replaces it.
+    pub fn defaults() -> Self {
+        Self::new(default_shortcuts(), 0)
+    }
+
     /// `shortcuts` within bounds under [`ShortcutSort::MostUsed`]: a one-line
     /// title, text cut to [`MAX_TEXT_CHARS`], and none without text, without a
     /// plain id, or repeating an id, at most [`MAX_SHORTCUTS`] of them, with
@@ -285,6 +383,10 @@ impl Edited for TextShortcuts {
 
     fn bounded(self, updated_ms: u64) -> Self {
         Self::with_sort(self.shortcuts, self.sort, updated_ms)
+    }
+
+    fn initial() -> Self {
+        Self::defaults()
     }
 }
 

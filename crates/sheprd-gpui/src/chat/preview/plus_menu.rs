@@ -52,30 +52,37 @@ pub(super) fn apply(transcript: &mut Transcript, cx: &mut App) {
         TextShortcuts::new(
             [
                 shortcut(
+                    "sheprd-default-review-agent",
+                    "Review agent", // i18n: data
+                    "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow review.md from Sheprd's prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.", // i18n: data
+                    18,
+                    true,
+                ),
+                shortcut(
+                    "sheprd-default-security-review",
+                    "Security review", // i18n: data
+                    "Create a Sheprd tab and trigger a new ACP agent I can steer, sending a prompt to read and follow security-review.md from Sheprd's prompts folder ($XDG_CONFIG_HOME/sheprd/prompts, ~/.config/sheprd/prompts, or %APPDATA%\\sheprd\\prompts on Windows) to review the code produced so far in this worktree.", // i18n: data
+                    12,
+                    false,
+                ),
+                shortcut(
                     "commit",
                     "Commit",                                       // i18n: data
                     "Commit, push and create a PR if not existing", // i18n: data
-                    18,
-                    true,
+                    9,
+                    false,
                 ),
                 shortcut(
                     "proceed",
                     "Proceed",                                   // i18n: data
                     "Proceed with anything that is left to do.", // i18n: data
-                    11,
+                    6,
                     false,
                 ),
                 shortcut(
                     "fix-ci",
                     "Fix CI", // i18n: data
                     "Check the failing CI jobs, fix the root cause, and re-run.", // i18n: data
-                    7,
-                    false,
-                ),
-                shortcut(
-                    "merge-main",
-                    "Merge main",                               // i18n: data
-                    "Pull main and merge it into this branch.", // i18n: data
                     4,
                     false,
                 ),
@@ -95,6 +102,9 @@ pub(super) fn open(
     view.toggle_chat_shortcuts(pane_id, window, cx);
     if let Some(pane) = view.chats.pane_mut(pane_id) {
         pane.shortcuts.set(true, crate::motion::now(), true);
+        if case == "plus-menu" {
+            pane.palette.root_selected = Some(crate::chat::shortcuts::RootItem::Shortcut(0));
+        }
     }
     let category = match case {
         "plus-menu-commands" => Some(Category::Commands),

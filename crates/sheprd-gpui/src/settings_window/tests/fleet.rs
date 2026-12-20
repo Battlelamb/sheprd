@@ -24,7 +24,7 @@ static IN_FLEET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 /// The fleet removed this computer.
 static REMOVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// This computer holds the log as a shared host, not as a member.
-static HOSTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(super) static HOSTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// This computer's log refuses changes for being full.
 pub(super) static FULL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The joins the daemon lists.

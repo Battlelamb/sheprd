@@ -362,7 +362,7 @@ pub(crate) fn view(fleet: &Fleet) -> Option<View> {
                 .iter()
                 .filter_map(|(member, relay)| Some((host_id(member)?.to_string(), relay.clone())))
                 .collect(),
-            full: fleet.full(),
+            full: fleet.full(log.fleet()),
             ..View::of(log, &fleet.me(), &suspended)
         }
     })

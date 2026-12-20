@@ -263,6 +263,7 @@ impl SettingsWindow {
                             .last(),
                     ),
                 )
+                .children(self.fleet_stuck_card(&view, cx))
                 .child(ui::section(theme, &fl!("settings-fleet-members"), None))
                 .child(ui::rows_card(theme, self.fleet_member_names(&view)))
                 .children(self.fleet_scrub_only(cx));

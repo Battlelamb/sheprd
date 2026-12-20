@@ -385,7 +385,7 @@ impl Fleet {
     /// Signs `body` as this computer, on everything the log holds, and
     /// keeps it. Blocking: it writes the log.
     pub(crate) fn sign(&self, body: Body, now_ms: u64) -> Result<Op> {
-        self.full.signed(self.sign_for(body, 0, now_ms), now_ms)
+        self.note_signed(self.sign_for(body, 0, now_ms), now_ms)
     }
 
     /// Signs `admit` as [`Self::sign`] does, for a joiner whose build said
@@ -396,8 +396,7 @@ impl Fleet {
         level: u8,
         now_ms: u64,
     ) -> Result<Op> {
-        self.full
-            .signed(self.sign_for(Body::Admit(admit), level, now_ms), now_ms)
+        self.note_signed(self.sign_for(Body::Admit(admit), level, now_ms), now_ms)
     }
 
     fn sign_for(&self, body: Body, joiner: u8, now_ms: u64) -> Result<Op> {
@@ -692,7 +691,8 @@ impl Fleet {
             || after_root != before_root
             || after_proofs != before_proofs
             || kept != Suspensions::of(&inner);
-        self.full.received(full, changed, now_ms);
+        let held = inner.log.as_ref().map(Log::fleet);
+        self.full.received(held, full, changed, now_ms);
         if changed || !inner.unconfirmed.is_empty() || !inner.folded.is_empty() || self.is_unsaved()
         {
             // What changed takes effect even if the write fails, which the

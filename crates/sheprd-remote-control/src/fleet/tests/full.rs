@@ -40,6 +40,8 @@ async fn a_full_log_shows_in_status_until_it_is_trimmed() {
     a.fleet.receive(vec![op.clone()], now).unwrap();
     a.fleet.receive(vec![op], now + 1).unwrap();
     let full = a.view().full.expect("a full log shows in status");
+    // Another fleet, as one founded after leaving this one, is not full.
+    assert_eq!(a.fleet.full(FleetId([9; 32])), None);
     assert_eq!(full.since_ms, now);
     assert_eq!(full.last_ms, now + 1);
     assert_eq!(full.refusals, 2);

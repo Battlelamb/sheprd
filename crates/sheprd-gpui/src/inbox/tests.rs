@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     SheprdWindow,
+    agent_answers::Outbox,
     chat::Surface,
     overview::tests::answers::{ask, attach, permission, sent},
     sidebar::layout_tests::{fixture_window, snapshot},
@@ -16,7 +17,10 @@ use crate::{
 use gpui::{Entity, TestAppContext, VisualTestContext, WindowHandle};
 use sheprd_chat_protocol::{Command, Cursor, Entry, EntryId, EntryKind, PermissionId, Transcript};
 use sheprd_client::protocol::AgentStatus;
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// A main window with two agents waiting, `p0` and `p1`, and one finished.
 fn main(cx: &mut TestAppContext) -> (WindowHandle<SheprdWindow>, Entity<SheprdWindow>) {
@@ -81,8 +85,7 @@ fn the_command_opens_it_and_closes_it(cx: &mut TestAppContext) {
     window
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
+    cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert!(cx.windows().is_empty());
 }
@@ -242,4 +245,148 @@ fn an_empty_shortcut_takes_none() {
     assert_eq!(config.shortcut, "");
     let config: InboxConfig = toml::from_str("").unwrap();
     assert_eq!(config, InboxConfig::default());
+}
+
+/// The open panel on `p0`'s request, its answers held for a moment first.
+fn holding(
+    cx: &mut TestAppContext,
+) -> (
+    WindowHandle<SheprdWindow>,
+    Entity<SheprdWindow>,
+    WindowHandle<Panel>,
+) {
+    let (window, view) = main(cx);
+    view.update(cx, |view, _| {
+        attach(view, "p0", Surface::Herdr, vec![permission(4)]);
+        view.config.inbox.undo_ms = 1500;
+    });
+    let panel = open(cx);
+    (window, view, panel)
+}
+
+fn wait(cx: &mut TestAppContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+}
+
+fn answers(
+    window: WindowHandle<SheprdWindow>,
+    view: &Entity<SheprdWindow>,
+    cx: &mut TestAppContext,
+) -> usize {
+    let mut main = VisualTestContext::from_window(window.into(), cx);
+    sent(view, &mut main, "p0").len()
+}
+
+#[gpui::test]
+fn escape_takes_the_answer_back_then_closes(cx: &mut TestAppContext) {
+    let (window, view, panel) = holding(cx);
+    let mut keys = VisualTestContext::from_window(panel.into(), cx);
+    keys.simulate_keystrokes("1");
+    keys.run_until_parked();
+    assert!(keys.debug_bounds("inbox-undo").is_some());
+    wait(cx, 1000);
+    // It waits with the agent it is for, not the next one.
+    assert_eq!(pane(&panel, cx), "p0");
+    let mut keys = VisualTestContext::from_window(panel.into(), cx);
+    keys.simulate_keystrokes("escape");
+    assert_eq!(pane(&panel, cx), "p0");
+    panel
+        .update(cx, |panel, _, cx| {
+            assert!(panel.done.is_none() && panel.notice.is_none());
+            // A second press must not pick what replaced Undo.
+            let now = Instant::now();
+            assert!(!panel.takes_choice(now, cx));
+            assert!(panel.takes_choice(now + ARRIVING, cx));
+        })
+        .unwrap();
+    wait(cx, 3000);
+    assert_eq!(answers(window, &view, cx), 0);
+    assert!(shown(cx).is_some());
+    VisualTestContext::from_window(panel.into(), cx).simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(shown(cx).is_none());
+}
+
+#[gpui::test]
+fn the_undo_button_takes_the_answer_back(cx: &mut TestAppContext) {
+    let (window, view, panel) = holding(cx);
+    let mut panel_cx = VisualTestContext::from_window(panel.into(), cx);
+    panel_cx.simulate_keystrokes("2");
+    panel_cx.run_until_parked();
+    let undo = panel_cx.debug_bounds("inbox-undo").unwrap().center();
+    panel_cx.simulate_click(undo, Default::default());
+    panel_cx.run_until_parked();
+    assert!(panel_cx.debug_bounds("inbox-undo").is_none());
+    wait(cx, 3000);
+    assert_eq!(answers(window, &view, cx), 0);
+}
+
+#[gpui::test]
+fn escape_takes_back_an_answer_the_user_moved_on_from(cx: &mut TestAppContext) {
+    let (window, view, panel) = holding(cx);
+    VisualTestContext::from_window(panel.into(), cx).simulate_keystrokes("1 down");
+    assert_eq!(pane(&panel, cx), "p1");
+    VisualTestContext::from_window(panel.into(), cx).simulate_keystrokes("escape");
+    assert_eq!(pane(&panel, cx), "p0");
+    wait(cx, 3000);
+    assert_eq!(answers(window, &view, cx), 0);
+}
+
+#[gpui::test]
+fn an_answer_goes_out_though_the_panel_closed(cx: &mut TestAppContext) {
+    let (window, view, _) = holding(cx);
+    let panel = shown(cx).unwrap();
+    VisualTestContext::from_window(panel.into(), cx).simulate_keystrokes("1");
+    cx.update(super::toggle);
+    cx.run_until_parked();
+    assert!(shown(cx).is_none());
+    assert_eq!(answers(window, &view, cx), 0);
+    wait(cx, 1600);
+    assert_eq!(answers(window, &view, cx), 1);
+}
+
+#[gpui::test]
+fn closing_its_window_or_quitting_sends_nothing(cx: &mut TestAppContext) {
+    let (window, view, panel) = holding(cx);
+    VisualTestContext::from_window(panel.into(), cx).simulate_keystrokes("1");
+    let request = panel
+        .update(cx, |panel, _, _| {
+            match &panel.done.as_ref().unwrap().item.kind {
+                Kind::Asks(request) => request.clone(),
+                other => panic!("{other:?}"),
+            }
+        })
+        .unwrap();
+    let weak = view.downgrade();
+    drop(view);
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    wait(cx, 3000);
+    // The window's chats went with it, and nothing waits to be sent.
+    assert!(weak.upgrade().is_none());
+    cx.update(|cx| {
+        assert!(Outbox::given(&request, cx).is_none());
+        assert!(Outbox::undo(None, cx).is_none());
+    });
+}
+
+#[gpui::test]
+fn an_agent_that_moved_on_is_told_apart_from_an_undo(cx: &mut TestAppContext) {
+    let (window, view, panel) = holding(cx);
+    VisualTestContext::from_window(panel.into(), cx).simulate_keystrokes("1");
+    view.update(cx, |view, _| {
+        ask(view, "p0", Cursor::new_epoch(), vec![permission(9)]);
+    });
+    wait(cx, 400);
+    assert_eq!(pane(&panel, cx), "p0");
+    panel
+        .update(cx, |panel, _, _| {
+            assert!(panel.done.is_none());
+            assert!(panel.notice.is_some());
+        })
+        .unwrap();
+    wait(cx, 3000);
+    assert_eq!(answers(window, &view, cx), 0);
 }

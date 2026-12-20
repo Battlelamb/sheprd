@@ -140,6 +140,8 @@ pub(crate) enum Preference {
     UsageInline(bool),
     /// `[inbox] shortcut`; empty takes none.
     InboxShortcut(String),
+    /// `[inbox] undo_ms`: how long an answer can be taken back; 0 is off.
+    InboxUndo(u32),
     /// One `[suggestions]` switch.
     Suggestions(crate::suggestions::Switch, bool),
     /// `[updates] auto_update`: whether the updater installs and restarts into new releases on its own.
@@ -610,6 +612,7 @@ impl Config {
                 Preference::InboxShortcut(shortcut) => {
                     (Some("inbox"), "shortcut", Some(shortcut.into()))
                 }
+                Preference::InboxUndo(ms) => (Some("inbox"), "undo_ms", Some(i64::from(ms).into())),
                 Preference::Suggestions(switch, value) => {
                     (Some("suggestions"), switch.key(), Some(value.into()))
                 }

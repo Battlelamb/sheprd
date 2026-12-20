@@ -24,6 +24,7 @@ mod view;
 use gpui::{App, Bounds, Global, WindowBackgroundAppearance, WindowHandle, WindowKind, px, size};
 use panel::Panel;
 use serde::Deserialize;
+use std::time::Duration;
 
 /// The window, with room around the panel for its shadow.
 const SIZE: (f32, f32) = (580., 430.);
@@ -34,6 +35,25 @@ const SIZE: (f32, f32) = (580., 430.);
 pub struct InboxConfig {
     /// The system-wide shortcut that opens it; empty for none.
     pub shortcut: String,
+    /// How long an answer given here or in the Overview can be taken back
+    /// before it goes out, in milliseconds; 0 sends it at once.
+    pub undo_ms: u64,
+}
+
+impl InboxConfig {
+    /// Longer, and the agent waits for an answer the user thinks it has.
+    const MAX_UNDO_MS: u64 = 10_000;
+
+    pub(crate) fn undo(&self) -> Duration {
+        Duration::from_millis(self.undo_ms)
+    }
+
+    pub(crate) fn check(&self) -> Result<(), crate::config::Error> {
+        if self.undo_ms > Self::MAX_UNDO_MS {
+            return Err(crate::config::Error::InvalidInboxUndo);
+        }
+        Ok(())
+    }
 }
 
 impl Default for InboxConfig {
@@ -47,6 +67,7 @@ impl Default for InboxConfig {
         };
         Self {
             shortcut: shortcut.into(),
+            undo_ms: 1500,
         }
     }
 }

@@ -3,7 +3,8 @@
 //!
 //! Rows, the drawer, and the number keys all read the requests of the last
 //! tick, so an answer goes to what the page showed. One that went out stays
-//! marked as sent until its chat stops waiting ([`Outbox`]).
+//! marked as sent until its chat stops waiting. Before it goes out it is held
+//! for a moment, with Undo or Escape to take it back ([`Outbox`]).
 //!
 //! An agent in a plain terminal names no choices, so it has no request: its
 //! field queues text for once it is back at its prompt (`replies`).
@@ -12,7 +13,7 @@
 use super::{Open, Row, State, selection::Pick};
 use crate::{
     SheprdWindow,
-    agent_answers::{Answer, Outbox, Request},
+    agent_answers::{Answer, Given, Outbox, Request},
     chat::{Surface, chats::ChatPane},
     config::{corners, mix},
     devices_overview::Look,
@@ -33,8 +34,8 @@ const NUMBERED: usize = 9;
 #[derive(Debug, Default)]
 pub(super) struct Answers {
     requests: Vec<(Pick, Request)>,
-    /// How many of them have an answer on its way.
-    sent: usize,
+    /// The answer each of them has on its way.
+    given: Vec<Option<Given>>,
     /// Rows whose request just came up, and when.
     arrived: Vec<(Pick, Instant)>,
 }
@@ -79,6 +80,14 @@ impl Answers {
         }
     }
 
+    /// As if the sample question was just answered.
+    #[cfg(feature = "integration-test")]
+    pub(super) fn hold_sample(&self, cx: &mut App) {
+        for (_, request) in &self.requests {
+            Outbox::sample(request, 1, cx);
+        }
+    }
+
     fn of(&self, pick: &Pick) -> Option<&Request> {
         self.requests
             .iter()
@@ -99,13 +108,27 @@ impl Answers {
         self.arrived.clear();
     }
 
+    /// Offers `request` again after its answer was taken back, as one that
+    /// just came up: a second press on Undo must not pick what replaced it.
+    fn restore(&mut self, request: &Request, now: Instant) {
+        if let Some((pick, _)) = self.requests.iter().find(|(_, asked)| asked == request) {
+            self.arrived.retain(|(row, _)| row != pick);
+            self.arrived.push((pick.clone(), now));
+        }
+    }
+
     /// Takes in what is asked now. True when the page shows something else.
-    fn observe(&mut self, requests: Vec<(Pick, Request)>, sent: usize, now: Instant) -> bool {
+    fn observe(
+        &mut self,
+        requests: Vec<(Pick, Request)>,
+        given: Vec<Option<Given>>,
+        now: Instant,
+    ) -> bool {
         let arriving = self.arrived.len();
         self.arrived
             .retain(|(_, at)| now.saturating_duration_since(*at) < ARRIVING);
         let changed =
-            self.sent != sent || self.arrived.len() != arriving || self.requests != requests;
+            self.given != given || self.arrived.len() != arriving || self.requests != requests;
         for (pick, request) in &requests {
             if self.of(pick) != Some(request) {
                 self.arrived.retain(|(row, _)| row != pick);
@@ -113,7 +136,7 @@ impl Answers {
             }
         }
         self.requests = requests;
-        self.sent = sent;
+        self.given = given;
         changed
     }
 }
@@ -155,11 +178,11 @@ impl SheprdWindow {
         } else {
             Vec::new()
         };
-        let sent = requests
+        let given = requests
             .iter()
-            .filter(|(_, request)| Outbox::sent(request, cx).is_some())
-            .count();
-        if self.overview.answers.observe(requests, sent, now) {
+            .map(|(_, request)| Outbox::given(request, cx))
+            .collect();
+        if self.overview.answers.observe(requests, given, now) {
             cx.notify();
         }
     }
@@ -171,7 +194,7 @@ impl SheprdWindow {
             .flatten()
     }
 
-    /// Sends answer `index` of `request`, read from `row`. When its chat
+    /// Gives answer `index` to `request`, read from `row`. When its chat
     /// waits on something else by now, that chat opens instead.
     fn answer_overview_row(
         &mut self,
@@ -181,17 +204,32 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if Outbox::sent(request, cx).is_some()
+        if Outbox::given(request, cx).is_some()
             || self.overview.answers.fresh(&row.pick(), Instant::now())
         {
             return;
         }
-        match self.answer_request(request, index, cx) {
+        match self.give_answer(request, index, cx) {
             Ok(true) => {}
             Ok(false) => self.open_overview_row(row, window, cx),
             Err(error) => self.show_flash(Flash::warning(error.localize()), cx),
         }
         cx.notify();
+    }
+
+    /// Takes back the answer held for `request`, or else the last one held.
+    /// False when every answer went out.
+    pub(super) fn undo_overview_answer(
+        &mut self,
+        request: Option<&Request>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(request) = Outbox::undo(request, cx) else {
+            return false;
+        };
+        self.overview.answers.restore(&request, Instant::now());
+        cx.notify();
+        true
     }
 
     /// Answers the inspected row with the number key `key`. False when the
@@ -293,17 +331,39 @@ impl SheprdWindow {
         let place = if numbered { "drawer" } else { "row" }; // i18n: data
         let pick = row.pick().selector();
         let line = div().flex().flex_wrap().items_center().gap(px(6.));
-        if let Some(sent) = Outbox::sent(request, cx) {
-            let selector = format!("overview-answer-sent-{place}-{pick}");
-            return line.child(
+        if let Some(given) = Outbox::given(request, cx) {
+            let (state, text) = if given.held {
+                (
+                    "sending",
+                    fl!("overview-answer-sending", answer = given.label),
+                )
+            } else {
+                ("sent", fl!("overview-answer-sent", answer = given.label))
+            };
+            let selector = format!("overview-answer-{state}-{place}-{pick}");
+            let undo = given.held.then(|| {
+                let request = request.clone();
+                let id = format!("overview-answer-undo-{place}-{pick}");
+                undo_button(look, id).on_click(cx.listener(
+                    move |this, event: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        // The second half of a double click on the answer.
+                        if event.click_count() < 2 {
+                            this.undo_overview_answer(Some(&request), cx);
+                        }
+                    },
+                ))
+            });
+            let line = line.child(
                 div()
                     .debug_selector(move || selector.clone())
                     .h(px(24.))
                     .flex()
                     .items_center()
                     .text_color(rgb(look.theme.subtext()))
-                    .child(fl!("overview-answer-sent", answer = sent.label.clone())),
+                    .child(text),
             );
+            return line.children(undo);
         }
         if request.answers.is_empty() {
             return line.child(
@@ -341,6 +401,30 @@ fn request_detail(look: &Look, request: &Request) -> Option<Div> {
             .bg(rgb(look.theme.surface))
             .text_color(rgb(look.theme.foreground)),
     )
+}
+
+fn undo_button(look: &Look, id: String) -> Stateful<Div> {
+    let theme = look.theme;
+    let hover = theme.active;
+    let selector = id.clone();
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || selector.clone())
+        .role(Role::Button)
+        .aria_label(fl!("overview-answer-undo"))
+        .h(px(24.))
+        .px_2()
+        .flex()
+        .flex_none()
+        .items_center()
+        .rounded(px(corners::SMALL))
+        .border_1()
+        .border_color(rgb(mix(theme.background, theme.foreground, 20)))
+        .bg(rgb(theme.background))
+        .text_size(look.small())
+        .cursor_pointer()
+        .hover(move |style| style.bg(rgb(hover)))
+        .child(fl!("overview-answer-undo"))
 }
 
 fn answer_button(look: &Look, id: String, number: Option<usize>, answer: &Answer) -> Stateful<Div> {

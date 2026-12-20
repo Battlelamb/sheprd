@@ -18,6 +18,8 @@ inbox-waits-in-terminal = It waits in its terminal
 inbox-open = Open
 inbox-open-chat = Open chat
 inbox-open-terminal = Open terminal
+# Beside the answer picked, while it can still be taken back.
+inbox-sending = Sending…
 # A press that sent nothing.
 inbox-moved-on = Nothing was sent: this agent has moved on.
 # The space bar, in a shortcut such as Ctrl+Alt+Space.

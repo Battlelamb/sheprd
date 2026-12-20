@@ -263,6 +263,12 @@ pub(super) const TOOLS: &[Entry] = &[
     ),
     entry(
         Section::Notifications,
+        "notif-inbox-undo",
+        "settings-inbox-undo",
+        "settings-inbox-undo-description",
+    ),
+    entry(
+        Section::Notifications,
         "notif-suggestions-enabled",
         "settings-suggestions-enabled",
         "settings-suggestions-enabled-description",

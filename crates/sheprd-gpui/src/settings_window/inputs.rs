@@ -107,6 +107,7 @@ pub(in crate::settings_window) enum DropdownField {
     ToastPosition,
     QuietHours,
     InboxShortcut,
+    InboxUndo,
     SpeechVoice,
     SpeechModel,
     TranscriptionModel,
@@ -127,6 +128,7 @@ impl DropdownField {
             Self::TranscriptionModel => "voice-transcription-model-choice",
             Self::QuietHours => "notif-quiet-hours-control",
             Self::InboxShortcut => "notif-inbox-shortcut-control",
+            Self::InboxUndo => "notif-inbox-undo-control",
             Self::RemoteBind => "remote-bind-control",
             Self::PiProgram => "chat-pi-program-control",
         }
@@ -233,6 +235,14 @@ impl SettingsWindow {
                     return;
                 };
                 Preference::InboxShortcut(shortcut)
+            }
+            DropdownField::InboxUndo => {
+                let choices = super::pages::inbox_undos(self.config.inbox.undo_ms);
+                let Some(ms) = choices.get(index).and_then(|ms| u32::try_from(*ms).ok()) else {
+                    cx.notify();
+                    return;
+                };
+                Preference::InboxUndo(ms)
             }
             DropdownField::ClipboardEnabled => Preference::ClipboardEnabled(flag),
             DropdownField::ClipboardPosition => Preference::ClipboardPosition(

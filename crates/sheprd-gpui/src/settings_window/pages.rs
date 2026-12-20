@@ -33,7 +33,10 @@ use gpui::{prelude::*, *};
 pub(super) use language::language_choices;
 pub(super) use sidebar::Spacing;
 pub(super) use window::padding_ids;
-pub(super) use {inbox::inbox_shortcuts, notifications::quiet_hours_choices};
+pub(super) use {
+    inbox::{inbox_shortcuts, inbox_undos},
+    notifications::quiet_hours_choices,
+};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::settings_window) use configuration::open_path;

@@ -40,6 +40,10 @@ overview-inline-when-free = Send when it is free…
 # The button beside that field while the agent waits on an answer.
 overview-inline-queue = Queue
 # In place of a question's answers once one was picked; $answer is its label.
+# It can still be taken back, with the button after it.
+overview-answer-sending = Sending: { $answer }
+overview-answer-undo = Undo
+# The same, once it went out.
 overview-answer-sent = Sent: { $answer }
 # In place of the answers of a question that takes several, or of a request too
 # long to show whole.

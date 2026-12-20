@@ -154,6 +154,8 @@ impl SheprdWindow {
                 let focus = self.overview.search.read(cx).focus.clone();
                 window.focus(&focus, cx);
             }
+            // Before anything it could close: there is only a moment for it.
+            "escape" if self.undo_overview_answer(None, cx) => {}
             "escape" if self.overview.host_popover.is_some() => {
                 self.overview.host_popover = None;
                 cx.notify();

@@ -1,9 +1,11 @@
 //! The Notifications page's Inbox section: the system-wide shortcut that
-//! opens the floating inbox, and why it does not work when it does not.
+//! opens the floating inbox, why it does not work when it does not, and how
+//! long an answer can be taken back.
 // i18n: migrated
 use super::{SettingsWindow, ui};
 use crate::{i18n::fl, inbox::shortcut, settings_window::inputs::DropdownField};
 use gpui::{prelude::*, *};
+use std::time::Duration;
 
 impl SettingsWindow {
     pub(super) fn inbox_settings(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {
@@ -44,6 +46,22 @@ impl SettingsWindow {
         if trouble.is_some() {
             row = row.dot(theme.ink(theme.palette[3]));
         }
+        let undos = inbox_undos(self.config.inbox.undo_ms);
+        let undo = self
+            .dropdown_row(
+                cx,
+                DropdownField::InboxUndo,
+                "notif-inbox-undo",
+                fl!("settings-inbox-undo"),
+                fl!("settings-inbox-undo-description"),
+                undos.iter().map(|ms| undo_label(*ms).into()).collect(),
+                undos
+                    .iter()
+                    .position(|ms| *ms == self.config.inbox.undo_ms)
+                    .unwrap_or(0),
+                true,
+            )
+            .tag(ui::Source::Sheprd);
         [
             ui::section(
                 theme,
@@ -51,9 +69,30 @@ impl SettingsWindow {
                 Some(ui::Source::Sheprd),
             )
             .into_any_element(),
-            ui::card(theme).child(row.last()).into_any_element(),
+            ui::card(theme)
+                .child(row)
+                .child(undo.last())
+                .into_any_element(),
         ]
     }
+}
+
+/// How long answers can be taken back, in milliseconds: not at all, the usual
+/// ones, and `configured` when it is neither.
+pub(in crate::settings_window) fn inbox_undos(configured: u64) -> Vec<u64> {
+    let mut choices = vec![0, 1500, 3000, 5000];
+    if !choices.contains(&configured) {
+        choices.push(configured);
+    }
+    choices
+}
+
+fn undo_label(ms: u64) -> String {
+    if ms == 0 {
+        return fl!("settings-inbox-undo-off");
+    }
+    let seconds = Duration::from_millis(ms).as_secs_f64().to_string();
+    fl!("settings-inbox-undo-seconds", seconds = seconds)
 }
 
 /// What the shortcut row offers: none, the usual ones, and `configured` when

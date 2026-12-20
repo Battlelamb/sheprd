@@ -59,11 +59,16 @@ async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()
     for (theme, label) in [
         ("Catppuccin Mocha", "answers-dark"),  // i18n: data
         ("Catppuccin Latte", "answers-light"), // i18n: data
+        ("Catppuccin Mocha", "sending-dark"),  // i18n: data
+        ("Catppuccin Latte", "sending-light"), // i18n: data
     ] {
         handle.update(cx, |view, _, cx| -> Result<()> {
             view.config.theme = theme.into();
-            view.theme = view.config.theme(label == "answers-light")?;
+            view.theme = view.config.theme(label.ends_with("light"))?;
             view.overview.answers = super::answers::Answers::sample("local", "p1");
+            if label.starts_with("sending") {
+                view.overview.answers.hold_sample(cx);
+            }
             cx.notify();
             Ok(())
         })??;

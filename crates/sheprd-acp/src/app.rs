@@ -566,17 +566,18 @@ pub(crate) fn run_owned(
     }
     let keeper = crate::restore::keeper(
         target.as_ref(),
-        endpoint.as_ref(),
+        attach.reserved_endpoint(),
         &options.agent,
         adapter(&options),
         &cwd,
         agent_process.id(),
         thread_id,
-    );
+    )
+    .map(|keeper| crate::restore::SharedKeeper::new(keeper, agent_process.id()));
     let resumer = crate::resume::from_env(&options, adapter(&options), &cwd, thread_id);
     let session_resumer = resumer.clone();
     if let Some(keeper) = &keeper
-        && let Err(error) = keeper.agent_started(agent_process.id())
+        && let Err(error) = keeper.agent_started()
     {
         notices.push((
             NoticeLevel::Warning,
@@ -590,9 +591,13 @@ pub(crate) fn run_owned(
         attach.is_pending(),
     )?;
     let report = reporter.as_ref().map(Reporter::handle);
+    let late_keeper = keeper.clone();
     let late_report = reporter.as_ref().map(Reporter::handle);
     // Held to the end: dropping the handle stops any retry and removes its socket.
     let _server = attach.start(move |id| {
+        if let Some(keeper) = late_keeper {
+            keeper.repersist();
+        }
         if let Some(report) = late_report {
             report.endpoint(id.to_string());
         }
@@ -601,9 +606,9 @@ pub(crate) fn run_owned(
     let lock_release = lock_releaser
         .as_ref()
         .map(crate::locks::TurnLockReleaser::handle);
-    let mut session_keeper = keeper.as_ref().map(|k| k.copy());
+    let session_keeper = keeper.clone();
     let keep_history = keeper.is_some();
-    let switch_keeper = keeper.as_ref().map(|k| k.copy());
+    let switch_keeper = keeper.clone();
     let adapter = adapter(&options);
 
     let harness = match &options.agent {
@@ -688,7 +693,7 @@ pub(crate) fn run_owned(
             let mut had_working_turn = false;
             let mut session = Session::new(config, first.outbox, move |update| match update {
                 Update::Harness(agent) => {
-                    if let Some(keeper) = &mut session_keeper {
+                    if let Some(keeper) = &session_keeper {
                         keeper.switched(agent);
                     }
                     crate::resume::with(session_resumer.as_ref(), |resumer| {
@@ -699,7 +704,7 @@ pub(crate) fn run_owned(
                     }
                 }
                 Update::Started(pid) => {
-                    if let Some(keeper) = &mut session_keeper {
+                    if let Some(keeper) = &session_keeper {
                         keeper.agent_switched(pid);
                     }
                 }
@@ -901,6 +906,7 @@ pub(crate) fn run_owned(
     };
     let (ended, current, stopping, _resume_lock) = session_thread.join().unwrap_or_default();
     let expected = ended && result.is_ok();
+    drop(_server);
     // Only an intentional close or successful agent exit forgets continuity.
     // A failed view, failed agent, or panicked session keeps its record.
     if expected && let Some(keeper) = &keeper {
@@ -916,7 +922,6 @@ pub(crate) fn run_owned(
         let _ = handle.join();
     }
     drop(owned_agent);
-    drop(_server);
     if let Some(reporter) = reporter {
         reporter.close();
     }

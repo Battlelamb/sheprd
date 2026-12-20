@@ -112,10 +112,6 @@ impl Keeper {
 }
 
 impl Continuity for Keeper {
-    fn copy(&self) -> Box<dyn Continuity> {
-        Box::new(self.clone())
-    }
-
     /// Records the agent a reopened chat must find gone. Without it the
     /// chat keeps no record, so it is never reopened beside this agent.
     fn agent_started(&self, pid: u32) -> anyhow::Result<()> {

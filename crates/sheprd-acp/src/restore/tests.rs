@@ -131,3 +131,59 @@ fn a_switched_chat_restores_the_agent_it_switched_to() {
     assert_eq!(records[0].0.agent, Agent::Claude);
     assert_eq!(records[0].0.session, "claude-session");
 }
+
+#[test]
+fn shared_keeper_repersists_latest_state_until_ended() {
+    #[derive(Clone, Default)]
+    struct Spy(Arc<Mutex<Vec<String>>>);
+
+    impl Continuity for Spy {
+        fn agent_started(&self, pid: u32) -> anyhow::Result<()> {
+            self.0.lock().unwrap().push(format!("started:{pid}"));
+            Ok(())
+        }
+        fn switched(&mut self, agent: Agent) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("switched:{}", agent.name()));
+        }
+        fn agent_switched(&mut self, pid: u32) {
+            self.0.lock().unwrap().push(format!("agent_switched:{pid}"));
+        }
+        fn hold_for_switch(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn opened(&self, session: &str) {
+            self.0.lock().unwrap().push(format!("opened:{session}"));
+        }
+        fn ended(&self) {
+            self.0.lock().unwrap().push("ended".to_owned());
+        }
+    }
+
+    let spy = Spy::default();
+    let events = Arc::clone(&spy.0);
+    let shared = SharedKeeper::new(Box::new(spy), 101);
+    shared.opened("sess-1");
+    shared.switched(Agent::Claude);
+    shared.agent_switched(202);
+    // After a switch before a new session opens, repersist only writes the new pid.
+    events.lock().unwrap().clear();
+    shared.repersist();
+    assert_eq!(*events.lock().unwrap(), vec!["started:202"]);
+
+    shared.opened("sess-2");
+    events.lock().unwrap().clear();
+    shared.repersist();
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec!["started:202", "opened:sess-2"]
+    );
+
+    // Once ended, a racing repersist must not resurrect the record.
+    shared.ended();
+    events.lock().unwrap().clear();
+    shared.repersist();
+    assert!(events.lock().unwrap().is_empty());
+}

@@ -30,14 +30,17 @@ pub(crate) fn is_storage_full(error: &Error) -> bool {
     let Error::Bind { source, .. } = error else {
         return false;
     };
-    if source.kind() == io::ErrorKind::StorageFull {
-        return true;
-    }
-    #[cfg(unix)]
-    if source.raw_os_error() == Some(rustix::io::Errno::DQUOT.raw_os_error()) {
-        return true;
-    }
-    false
+    let quota_exceeded = {
+        #[cfg(unix)]
+        {
+            source.raw_os_error() == Some(rustix::io::Errno::DQUOT.raw_os_error())
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    };
+    source.kind() == io::ErrorKind::StorageFull || quota_exceeded
 }
 
 /// Result of the initial attach bind attempt at startup.
@@ -139,10 +142,21 @@ pub(crate) fn prepare(
 }
 
 impl Prepared {
+    /// The endpoint that is already listening, if the initial bind succeeded.
     pub(crate) fn endpoint(&self) -> Option<&EndpointId> {
         match self {
             Self::Bound { endpoint, .. } => Some(endpoint),
             Self::Pending(_) | Self::None => None,
+        }
+    }
+
+    /// The endpoint reserved for this chat, including while a disk-full bind
+    /// retry is pending, so continuity records and history stay wired to it.
+    pub(crate) fn reserved_endpoint(&self) -> Option<&EndpointId> {
+        match self {
+            Self::Bound { endpoint, .. } => Some(endpoint),
+            Self::Pending(pending) => Some(&pending.endpoint),
+            Self::None => None,
         }
     }
 
@@ -265,6 +279,21 @@ mod tests {
             path: path.to_owned(),
             source: io::Error::from(io::ErrorKind::StorageFull),
         }
+    }
+
+    #[test]
+    fn prepared_pending_exposes_reserved_endpoint_only() {
+        let (endpoint, socket, _dir) = test_address();
+        let (inputs, _rx) = crossbeam_channel::bounded(4);
+        let prepared = Prepared::Pending(PendingBind {
+            path: socket,
+            endpoint: endpoint.clone(),
+            inputs,
+        });
+        assert!(prepared.endpoint().is_none());
+        assert_eq!(prepared.reserved_endpoint(), Some(&endpoint));
+        assert!(prepared.is_pending());
+        assert!(Prepared::None.reserved_endpoint().is_none());
     }
 
     #[test]

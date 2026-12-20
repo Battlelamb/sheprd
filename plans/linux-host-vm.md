@@ -64,7 +64,7 @@ rather than failing with raw spawn errors.
 | --- | --- | --- |
 | `/dev/kvm` | Required (read/write) | Hardware virtualization (typically user-accessible via systemd-logind `uaccess` ACL). |
 | `qemu-system-x86_64` / `qemu-system-aarch64` | Required | Hypervisor matching host architecture. |
-| OVMF / AAVMF UEFI firmware | Required | Standard UEFI boot (`OVMF_CODE_4M.fd`, `OVMF_VARS_4M.fd` on x86_64; `AAVMF_CODE.fd`, `AAVMF_VARS.fd` on arm64). |
+| OVMF / AAVMF UEFI firmware | Required | Standard UEFI boot (`OVMF_CODE_4M.fd`, `OVMF_VARS_4M.fd` on x86_64; `AAVMF_CODE.fd`, `AAVMF_VARS.fd` on arm64). Without a distribution package, the `edk2-*` firmware QEMU installs in its own `share/qemu` (upstream QEMU, Nix) is used. |
 | OVMF Secure Boot + `swtpm` | Required for Windows 11 | UEFI Secure Boot (`OVMF_CODE_4M.secboot.fd`, `OVMF_VARS_4M.ms.fd`) and TPM 2.0 (`tpm-crb`). |
 | `passt` | Optional | Fast user-mode networking without root; falls back to QEMU's built-in `user` (SLIRP) netdev. |
 | `/dev/vhost-vsock` | Optional | Optional fast guest-agent transport; default uses `virtio-serial` which requires zero extra permissions. |

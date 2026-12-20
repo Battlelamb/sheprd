@@ -24,6 +24,7 @@ use crate::machine::{
 use gpui::{App, AsyncApp, Task};
 use std::{
     net::TcpStream,
+    os::unix::fs::PermissionsExt,
     os::unix::net::UnixStream,
     path::Path,
     sync::{Arc, Mutex, mpsc},
@@ -444,7 +445,10 @@ pub(crate) fn create_efi_vars(efi_vars: &Path, secure_boot: bool) -> Result<()> 
             .ok_or_else(|| Error::Framework(host.missing_for_linux().join("; ")))?
     };
     std::fs::copy(&pair.vars_template, efi_vars)
-        .map(|_| ())
+        .map_err(|source| store::write_error(efi_vars, source))?;
+    // `copy` keeps the template's mode, and a template in a read-only store
+    // (Nix) would leave QEMU unable to write UEFI variables.
+    std::fs::set_permissions(efi_vars, std::fs::Permissions::from_mode(0o600))
         .map_err(|source| store::write_error(efi_vars, source))
 }
 

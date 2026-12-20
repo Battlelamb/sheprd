@@ -649,6 +649,7 @@ mod suite {
                 machine: "dev".into(),
                 owner: owner("menubar", OwnerKind::Human),
                 ttl_seconds: Some(60),
+                keep_machine: false,
             })
             .expect("takeover succeeds during exec")
         else {
@@ -671,5 +672,95 @@ mod suite {
             .last_exec_timeout_ms
             .expect("exec recorded");
         assert!(observed_timeout <= sheprd_machine_broker_client::protocol::MAX_EXEC_TIMEOUT_MS);
+    }
+
+    #[test]
+    fn preserving_human_takeover_prevents_disposable_reap_on_expiry_and_release() {
+        let engine = BrokerEngine::new(RaceBackend::default().with_image("golden"));
+        let t0 = Instant::now();
+
+        let Reply::Claimed { lease: agent_lease } = engine
+            .handle_at(
+                Request::Claim {
+                    target: ClaimTarget::Image {
+                        image: "golden".into(),
+                        name_prefix: Some("agent".into()),
+                    },
+                    owner: owner("claude", OwnerKind::Agent),
+                    policy: LeasePolicy::disposable(60),
+                },
+                t0,
+            )
+            .expect("disposable claim")
+        else {
+            panic!("expected claimed");
+        };
+        assert!(agent_lease.disposable);
+
+        // Human takes over from Sheprd.app with keep_machine = true.
+        let Reply::Claimed { lease: human_lease } = engine
+            .handle_at(
+                Request::TakeOver {
+                    machine: agent_lease.machine.clone(),
+                    owner: owner("sheprd-ui", OwnerKind::Human),
+                    ttl_seconds: Some(30),
+                    keep_machine: true,
+                },
+                t0,
+            )
+            .expect("preserving human takeover")
+        else {
+            panic!("expected claimed");
+        };
+        assert!(
+            !human_lease.disposable,
+            "preserving takeover must clear disposable flag"
+        );
+
+        // Even after the human lease expires, the VM must NOT be reaped.
+        let reaped = engine.reap_expired(t0 + Duration::from_secs(120));
+        assert!(
+            reaped.is_empty(),
+            "preserved VM must never be reaped on expiry: {reaped:?}"
+        );
+
+        // Even a subsequent TakeOver(keep_machine=false) + Release must not delete it.
+        let Reply::Claimed { lease: second } = engine
+            .handle_at(
+                Request::TakeOver {
+                    machine: agent_lease.machine.clone(),
+                    owner: owner("sheprd-ui", OwnerKind::Human),
+                    ttl_seconds: Some(30),
+                    keep_machine: false,
+                },
+                t0 + Duration::from_secs(121),
+            )
+            .expect("second takeover")
+        else {
+            panic!("expected claimed");
+        };
+        assert!(!second.disposable);
+        let Reply::Released { deleted, .. } = engine
+            .handle_at(
+                Request::Release {
+                    lease_id: second.lease_id,
+                },
+                t0 + Duration::from_secs(122),
+            )
+            .expect("release")
+        else {
+            panic!("expected released");
+        };
+        assert!(!deleted, "preserved VM must never be deleted on release");
+        let Reply::Machines { machines } = engine
+            .handle_at(Request::ListMachines, t0 + Duration::from_secs(123))
+            .expect("list")
+        else {
+            panic!("expected machines");
+        };
+        assert!(
+            machines.iter().any(|m| m.name == agent_lease.machine),
+            "preserved VM must still exist"
+        );
     }
 }

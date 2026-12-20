@@ -27,9 +27,13 @@ const DEFAULT_BROKER_DISPLAY: &str = "sheprd-machine-broker"; // i18n: data
 #[derive(Default)]
 pub(in crate::settings_window) struct ExternalMcpState {
     pub(super) status: ExternalStatus,
+    #[cfg(target_os = "macos")]
     pub(super) busy_menubar: bool,
     pub(super) busy_broker: bool,
     pub(super) busy_token: bool,
+    #[cfg(target_os = "macos")]
+    pending_menubar_save: Option<bool>,
+    pending_broker_save: Option<bool>,
     pub(super) status_notice: Option<String>,
     pub(super) status_error: Option<String>,
     probes: u64,
@@ -57,12 +61,40 @@ impl SettingsWindow {
         .detach();
     }
 
+    /// Completes any External MCP / Menu Bar toggle that was waiting on
+    /// `Config::save_preference`. Only launches/installs after a successful
+    /// config write; clears pending busy state when the write fails.
+    pub(in crate::settings_window) fn finish_external_mcp_save(
+        &mut self,
+        saved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(target_os = "macos")]
+        if let Some(enable) = self.machines.external.pending_menubar_save.take() {
+            if saved {
+                self.run_vm_menubar_action(enable, cx);
+            } else {
+                self.machines.external.busy_menubar = false;
+                self.machines.external.status_notice = None;
+            }
+        }
+        if let Some(enable) = self.machines.external.pending_broker_save.take() {
+            if saved {
+                self.run_mcp_broker_action(enable, cx);
+            } else {
+                self.machines.external.busy_broker = false;
+                self.machines.external.status_notice = None;
+            }
+        }
+    }
+
     #[cfg(target_os = "macos")]
     fn toggle_vm_menubar(&mut self, enable: bool, cx: &mut Context<Self>) {
-        if self.machines.external.busy_menubar {
+        if self.busy() || self.machines.external.busy_menubar {
             return;
         }
         self.machines.external.busy_menubar = true;
+        self.machines.external.pending_menubar_save = Some(enable);
         self.machines.external.status_error = None;
         self.machines.external.status_notice = Some(if enable {
             fl!("settings-machines-external-menubar-starting")
@@ -71,7 +103,10 @@ impl SettingsWindow {
         });
         self.save_preference(Preference::MachineVmMenubar(enable), cx);
         cx.notify();
+    }
 
+    #[cfg(target_os = "macos")]
+    fn run_vm_menubar_action(&mut self, enable: bool, cx: &mut Context<Self>) {
         let work = cx.background_executor().spawn(async move {
             if enable {
                 broker::launch_menubar().map(Some)
@@ -113,10 +148,11 @@ impl SettingsWindow {
     }
 
     pub(super) fn toggle_mcp_broker(&mut self, enable: bool, cx: &mut Context<Self>) {
-        if self.machines.external.busy_broker {
+        if self.busy() || self.machines.external.busy_broker {
             return;
         }
         self.machines.external.busy_broker = true;
+        self.machines.external.pending_broker_save = Some(enable);
         self.machines.external.status_error = None;
         self.machines.external.status_notice = Some(if enable {
             fl!("settings-machines-external-broker-installing")
@@ -125,7 +161,9 @@ impl SettingsWindow {
         });
         self.save_preference(Preference::MachineMcpBroker(enable), cx);
         cx.notify();
+    }
 
+    fn run_mcp_broker_action(&mut self, enable: bool, cx: &mut Context<Self>) {
         let work = cx.background_executor().spawn(async move {
             if enable {
                 broker::install_broker_service()
@@ -295,7 +333,7 @@ impl SettingsWindow {
 
         let broker_checked =
             status.broker_installed || (self.config.machine.mcp_broker && status.broker_running);
-        let broker_enabled = !ext.busy_broker && status.broker_bin.is_some();
+        let broker_enabled = !self.busy() && !ext.busy_broker && status.broker_bin.is_some();
         let broker_dot = if status.broker_running {
             green
         } else if status.broker_installed {
@@ -415,8 +453,9 @@ impl SettingsWindow {
         #[cfg(target_os = "macos")]
         {
             let menubar_checked = status.menubar_running || self.config.machine.vm_menubar;
-            let menubar_enabled =
-                !ext.busy_menubar && (status.menubar_running || status.has_menubar_app());
+            let menubar_enabled = !self.busy()
+                && !ext.busy_menubar
+                && (status.menubar_running || status.has_menubar_app());
             let menubar_dot = if status.menubar_running { green } else { muted };
             let menubar_desc = if ext.busy_menubar {
                 ext.status_notice

@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 use sheprd_machine_broker_client::{
     Client, paths,
-    protocol::{Owner, OwnerKind},
+    protocol::{LeaseId, LeaseInfo, Owner, OwnerKind},
 };
 use std::{
     collections::HashMap,
@@ -21,7 +21,7 @@ use std::{
     process::Stdio,
     sync::{
         LazyLock, Mutex, PoisonError,
-        mpsc::{self, SyncSender},
+        mpsc::{self, RecvTimeoutError, SyncSender},
     },
     thread,
     time::{Duration, Instant},
@@ -45,9 +45,16 @@ const BROKER_LINUX_UNIT: &str = "sheprd-machine-broker.service";
 const INTERACTION_COOLDOWN: Duration = Duration::from_secs(15);
 const INTERACTION_TTL_SECONDS: u64 = 60;
 const LIFECYCLE_TTL_SECONDS: u64 = 30;
+const RENEW_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const CONNECT_WRITE_TIMEOUT: Duration = Duration::from_millis(300);
 const CONNECT_READ_TIMEOUT: Duration = Duration::from_millis(500);
 const NOTIFY_QUEUE_CAPACITY: usize = 32;
+#[cfg(target_os = "macos")]
+const HANDOFF_STOP_TIMEOUT: Duration = Duration::from_secs(3);
+#[cfg(target_os = "macos")]
+const HANDOFF_STOP_POLL: Duration = Duration::from_millis(50);
+const SERVICE_START_TIMEOUT: Duration = Duration::from_secs(3);
+const SERVICE_START_POLL: Duration = Duration::from_millis(100);
 
 /// Typed failures from Settings > Virtual Machines external MCP / menu bar actions.
 #[derive(Debug, thiserror::Error)]
@@ -93,6 +100,7 @@ pub(crate) struct ExternalStatus {
 
 impl ExternalStatus {
     /// Whether any menu bar bundle (standalone or embedded) can be launched.
+    #[cfg(target_os = "macos")]
     pub(crate) fn has_menubar_app(&self) -> bool {
         self.standalone_menubar.is_some() || self.bundled_menubar.is_some()
     }
@@ -101,6 +109,13 @@ impl ExternalStatus {
 enum Notice {
     Interact(String),
     Lifecycle(String),
+    DropTracked(String),
+}
+
+struct TrackedLease {
+    lease_id: LeaseId,
+    ttl_seconds: u64,
+    last_renewed: Instant,
 }
 
 static INTERACT_THROTTLE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
@@ -110,13 +125,51 @@ static NOTIFY_TX: LazyLock<Option<SyncSender<Notice>>> = LazyLock::new(|| {
     let spawn = thread::Builder::new()
         .name("sheprd-broker-advisory".into())
         .spawn(move || {
-            while let Ok(notice) = rx.recv() {
-                let (machine, ttl) = match notice {
-                    Notice::Interact(machine) => (machine, INTERACTION_TTL_SECONDS),
-                    Notice::Lifecycle(machine) => (machine, LIFECYCLE_TTL_SECONDS),
+            let mut tracked: HashMap<String, TrackedLease> = HashMap::new();
+            loop {
+                let notice = if tracked.is_empty() {
+                    match rx.recv() {
+                        Ok(notice) => Some(notice),
+                        Err(_) => break,
+                    }
+                } else {
+                    match rx.recv_timeout(RENEW_POLL_INTERVAL) {
+                        Ok(notice) => Some(notice),
+                        Err(RecvTimeoutError::Timeout) => None,
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
                 };
-                if let Ok(socket) = paths::default_socket_path() {
-                    preempt_on_socket(&socket, &machine, ttl);
+                if let Some(notice) = notice {
+                    match notice {
+                        Notice::Interact(machine) => {
+                            if let Ok(socket) = paths::default_socket_path() {
+                                record_preempted_lease(
+                                    &mut tracked,
+                                    &socket,
+                                    &machine,
+                                    INTERACTION_TTL_SECONDS,
+                                );
+                            }
+                        }
+                        Notice::Lifecycle(machine) => {
+                            if let Ok(socket) = paths::default_socket_path() {
+                                record_preempted_lease(
+                                    &mut tracked,
+                                    &socket,
+                                    &machine,
+                                    LIFECYCLE_TTL_SECONDS,
+                                );
+                            }
+                        }
+                        Notice::DropTracked(machine) => {
+                            tracked.remove(&machine);
+                        }
+                    }
+                }
+                if !tracked.is_empty()
+                    && let Ok(socket) = paths::default_socket_path()
+                {
+                    renew_tracked_leases(&mut tracked, &socket, Instant::now());
                 }
             }
         });
@@ -162,8 +215,11 @@ pub(crate) fn notify_lifecycle(name: &Name) {
 /// deletion). Must be called off the UI thread; silent no-op if the broker is
 /// not running.
 pub(crate) fn preempt_before_lifecycle(name: &Name) {
+    if let Some(tx) = NOTIFY_TX.as_ref() {
+        let _ = tx.try_send(Notice::DropTracked(name.as_str().to_owned()));
+    }
     if let Ok(socket) = paths::default_socket_path() {
-        preempt_on_socket(&socket, name.as_str(), LIFECYCLE_TTL_SECONDS);
+        let _ = preempt_on_socket(&socket, name.as_str(), LIFECYCLE_TTL_SECONDS, true);
     }
 }
 
@@ -189,16 +245,91 @@ fn sheprd_human_owner() -> Owner {
     })
 }
 
-/// Connects to `socket` with tight timeouts and issues a human `TakeOver` for
-/// `machine` so any external MCP client holding a driver lease is preempted.
-/// Silent no-op when the socket is absent or unreachable.
-fn preempt_on_socket(socket: &Path, machine: &str, ttl_seconds: u64) {
+fn record_preempted_lease(
+    tracked: &mut HashMap<String, TrackedLease>,
+    socket: &Path,
+    machine: &str,
+    ttl_seconds: u64,
+) {
+    let Some(lease) = preempt_on_socket(socket, machine, ttl_seconds, false) else {
+        return;
+    };
+    // Newer brokers honour `keep_machine: true` and clear `disposable` immediately.
+    // If an older broker returned a still-disposable lease, keep and renew it
+    // while Sheprd runs so expiry can never delete an idle or suspended VM.
+    if lease.disposable {
+        tracked.insert(
+            machine.to_owned(),
+            TrackedLease {
+                lease_id: lease.lease_id,
+                ttl_seconds,
+                last_renewed: Instant::now(),
+            },
+        );
+    } else {
+        tracked.remove(machine);
+    }
+}
+
+fn renew_tracked_leases(tracked: &mut HashMap<String, TrackedLease>, socket: &Path, now: Instant) {
+    let due: Vec<(String, LeaseId, u64)> = tracked
+        .iter()
+        .filter(|(_, entry)| {
+            let interval = Duration::from_secs((entry.ttl_seconds / 2).max(5));
+            now.saturating_duration_since(entry.last_renewed) >= interval
+        })
+        .map(|(machine, entry)| (machine.clone(), entry.lease_id.clone(), entry.ttl_seconds))
+        .collect();
+    if due.is_empty() {
+        return;
+    }
     let Ok(mut client) = Client::connect(socket) else {
+        tracked.clear();
         return;
     };
     let _ = client.set_timeouts(CONNECT_WRITE_TIMEOUT, CONNECT_READ_TIMEOUT);
-    if let Err(error) = client.take_over(machine, sheprd_human_owner(), Some(ttl_seconds)) {
-        tracing::debug!(machine, %error, "Advisory broker human takeover skipped");
+    for (machine, lease_id, ttl_seconds) in due {
+        match client.renew(&lease_id, Some(ttl_seconds)) {
+            Ok(lease) if lease.disposable => {
+                if let Some(entry) = tracked.get_mut(&machine) {
+                    entry.last_renewed = now;
+                }
+            }
+            Ok(_) | Err(_) => {
+                tracked.remove(&machine);
+            }
+        }
+    }
+}
+
+/// Connects to `socket` with tight timeouts and issues a preserving human
+/// `TakeOver` (`keep_machine = true`) for `machine` so any external MCP client
+/// holding a driver lease is preempted without scheduling disposable cleanup.
+/// When `release_after` is true (before Sheprd itself deletes the VM), releases
+/// the human lease immediately after preemption so no stale lease remains.
+/// Silent no-op when the socket is absent or unreachable.
+fn preempt_on_socket(
+    socket: &Path,
+    machine: &str,
+    ttl_seconds: u64,
+    release_after: bool,
+) -> Option<LeaseInfo> {
+    let Ok(mut client) = Client::connect(socket) else {
+        return None;
+    };
+    let _ = client.set_timeouts(CONNECT_WRITE_TIMEOUT, CONNECT_READ_TIMEOUT);
+    match client.take_over_preserving(machine, sheprd_human_owner(), Some(ttl_seconds)) {
+        Ok(lease) => {
+            if release_after {
+                let _ = client.release(&lease.lease_id);
+                return None;
+            }
+            Some(lease)
+        }
+        Err(error) => {
+            tracing::debug!(machine, %error, "Advisory broker human takeover skipped");
+            None
+        }
     }
 }
 
@@ -273,10 +404,7 @@ pub(crate) fn probe_status() -> ExternalStatus {
     let menubar_running = is_menubar_running();
     #[cfg(not(target_os = "macos"))]
     let menubar_running = false;
-    let broker_installed = service_definition_path().is_some_and(|path| path.is_file());
-    let broker_running = paths::default_socket_path()
-        .ok()
-        .is_some_and(|socket| Client::connect(socket).is_ok());
+    let (broker_installed, broker_running) = probe_service_status(broker_bin.as_deref());
     let active_tokens = paths::default_tokens_path()
         .ok()
         .map(|path| count_active_tokens(&path))
@@ -290,6 +418,41 @@ pub(crate) fn probe_status() -> ExternalStatus {
         broker_running,
         active_tokens,
     }
+}
+
+/// Parses `installed=<bool> running=<bool> ...` printed by
+/// `sheprd-machine-broker service status`.
+fn parse_service_status_output(output: &str) -> Option<(bool, bool)> {
+    let mut installed = None;
+    let mut running = None;
+    for token in output.split_whitespace() {
+        if let Some(value) = token.strip_prefix("installed=") {
+            installed = value.parse::<bool>().ok();
+        } else if let Some(value) = token.strip_prefix("running=") {
+            running = value.parse::<bool>().ok();
+        }
+    }
+    let installed = installed?;
+    let running = running?;
+    Some((installed, installed && running))
+}
+
+/// Checks the actual background broker service (LaunchAgent / systemd user
+/// unit) via `sheprd-machine-broker service status` so an embedded broker
+/// hosted inside `SheprdVMMenuBar` is never mistaken for the installed service.
+fn probe_service_status(broker_bin: Option<&Path>) -> (bool, bool) {
+    if let Some(bin) = broker_bin
+        && let Ok(stdout) = run_broker_command(bin, &["service", "status"])
+        && let Some(parsed) = parse_service_status_output(&stdout)
+    {
+        return parsed;
+    }
+    let installed = service_definition_path().is_some_and(|path| path.is_file());
+    (installed, false)
+}
+
+fn socket_accepting(socket: &Path) -> bool {
+    Client::connect(socket).is_ok()
 }
 
 fn service_definition_path() -> Option<PathBuf> {
@@ -416,15 +579,89 @@ pub(crate) fn ensure_menubar_at_startup(enabled: bool, cx: &mut gpui::App) {
 }
 
 /// Installs and starts the background `sheprd-machine-broker` user service
-/// listening on loopback Streamable HTTP (`127.0.0.1:7475`). Never touches VM
-/// files on disk. Must run off the UI thread.
+/// listening on loopback Streamable HTTP (`127.0.0.1:7475`).
+///
+/// On macOS, if `SheprdVMMenuBar.app` is already running with an embedded
+/// broker, stops it cleanly first and waits for the default broker socket to
+/// be released so the new LaunchAgent does not hit `SocketInUse`, verifies the
+/// LaunchAgent comes up, and then relaunches the menu bar so it attaches as a
+/// client. Never touches VM files on disk. Must run off the UI thread.
 pub(crate) fn install_broker_service() -> ControlResult<()> {
     let bin = broker_binary().ok_or(BrokerControlError::MissingBrokerBinary)?;
-    run_broker_command(
+    #[cfg(target_os = "macos")]
+    let menubar_was_running = is_menubar_running();
+    #[cfg(target_os = "macos")]
+    if menubar_was_running {
+        stop_menubar();
+        wait_for_menubar_handoff(&bin)?;
+    }
+
+    let install_result = run_broker_command(
         &bin,
         &["service", "install", "--mcp-http", DEFAULT_MCP_HTTP_ADDR],
-    )?;
+    )
+    .and_then(|_| verify_service_started(&bin));
+
+    #[cfg(target_os = "macos")]
+    if let Err(error) = install_result {
+        // Avoid leaving a broken LaunchAgent in a KeepAlive restart loop.
+        let _ = run_broker_command(&bin, &["service", "uninstall"]);
+        if menubar_was_running {
+            let _ = launch_menubar();
+        }
+        return Err(error);
+    }
+    #[cfg(not(target_os = "macos"))]
+    install_result?;
+
+    #[cfg(target_os = "macos")]
+    if menubar_was_running && let Err(error) = launch_menubar() {
+        tracing::debug!(
+            %error,
+            "Could not relaunch SheprdVMMenuBar.app after broker service install"
+        );
+    }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn wait_for_menubar_handoff(bin: &Path) -> ControlResult<()> {
+    let socket = paths::default_socket_path().ok();
+    let deadline = Instant::now() + HANDOFF_STOP_TIMEOUT;
+    loop {
+        let app_stopped = !is_menubar_running();
+        let socket_free = socket.as_deref().is_none_or(|path| !socket_accepting(path));
+        if app_stopped && socket_free {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(BrokerControlError::CommandFailed {
+                program: bin.display().to_string(),
+                detail: "timed out waiting for SheprdVMMenuBar to release the broker socket".into(),
+            });
+        }
+        thread::sleep(HANDOFF_STOP_POLL);
+    }
+}
+
+fn verify_service_started(bin: &Path) -> ControlResult<()> {
+    let socket = paths::default_socket_path().ok();
+    let deadline = Instant::now() + SERVICE_START_TIMEOUT;
+    loop {
+        let (installed, running) = probe_service_status(Some(bin));
+        let ready = socket.as_deref().is_none_or(socket_accepting);
+        if installed && running && ready {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(BrokerControlError::CommandFailed {
+                program: bin.display().to_string(),
+                detail: "broker service installed but did not stay running on the broker socket"
+                    .into(),
+            });
+        }
+        thread::sleep(SERVICE_START_POLL);
+    }
 }
 
 /// Stops and removes the background `sheprd-machine-broker` user service.

@@ -92,3 +92,43 @@ fn broker_toggle_sets_pending_state_synchronously_and_reports_missing_binary_err
         assert!(cx.debug_bounds("machine-external-error").is_some());
     }
 }
+
+#[gpui::test]
+fn broker_toggle_does_not_run_when_settings_is_busy_or_save_fails(cx: &mut TestAppContext) {
+    let (view, cx) = page(cx, vec![], None);
+    // 1. While another Settings save is in flight (`self.busy()`), toggling is ignored.
+    view.update(cx, |view, cx| {
+        view.saving = true;
+        view.toggle_mcp_broker(true, cx);
+        assert!(
+            !view.machines.external.busy_broker,
+            "toggle must not start broker work while Settings is busy saving"
+        );
+        assert!(view.machines.external.status_notice.is_none());
+        view.saving = false;
+    });
+
+    // 2. When saving the preference fails, the broker command must NOT run and
+    //    `busy_broker` must clear so the toggle never gets stuck.
+    view.update(cx, |view, cx| {
+        view.controls.preference_io =
+            Some(crate::settings_window::controls::preferences::PreferenceIo::failing());
+        view.toggle_mcp_broker(true, cx);
+        assert!(view.machines.external.busy_broker);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert!(
+            !view.machines.external.busy_broker,
+            "busy_broker must clear when preference save fails"
+        );
+        assert!(
+            view.machines.external.status_error.is_none(),
+            "broker command must not execute after a failed preference save"
+        );
+        assert!(
+            view.machines.external.status_notice.is_none(),
+            "stale pending notice must clear when preference save fails"
+        );
+    });
+}

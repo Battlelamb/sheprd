@@ -150,7 +150,8 @@ impl<B: Backend> BrokerEngine<B> {
                 machine,
                 owner,
                 ttl_seconds,
-            } => self.take_over(&machine, owner, ttl_seconds, clock),
+                keep_machine,
+            } => self.take_over(&machine, owner, ttl_seconds, keep_machine, clock),
             Request::PauseForHuman { lease_id, reason } => {
                 self.pause_for_human(&lease_id, reason, clock.now())
             }
@@ -460,6 +461,7 @@ impl<B: Backend> BrokerEngine<B> {
         raw_machine: &str,
         owner: Owner,
         ttl_seconds: Option<u64>,
+        keep_machine: bool,
         clock: Clock,
     ) -> Result<Reply> {
         owner.validate()?;
@@ -492,7 +494,7 @@ impl<B: Backend> BrokerEngine<B> {
             return Err(Error::Busy(format!("{canonical} is being created")));
         }
 
-        let (disposable, source_image, network) =
+        let (prev_disposable, prev_source_image, network) =
             if let Some(previous) = guard.drivers.remove(&canonical) {
                 guard.by_id.remove(&previous.id);
                 let reason = format!("taken over by {}", owner.label);
@@ -512,6 +514,20 @@ impl<B: Backend> BrokerEngine<B> {
                     .and_then(Clone::clone);
                 (disposable, source_image, NetworkPolicy::HostNat)
             };
+
+        // When the human caller explicitly preserves the machine (for example
+        // Sheprd.app interacting with, suspending, or deleting a VM), promote
+        // any disposable clone to persistent so lease expiry or release can
+        // never delete its disk or saved state behind the user's back.
+        let (disposable, source_image, outcome) = if keep_machine && prev_disposable {
+            guard.disposable_machines.remove(&canonical);
+            (false, None, "ok (preserved)")
+        } else if keep_machine {
+            guard.disposable_machines.remove(&canonical);
+            (false, prev_source_image, "ok")
+        } else {
+            (prev_disposable, prev_source_image, "ok")
+        };
 
         let lease = ActiveLease {
             id: lease_id.clone(),
@@ -536,7 +552,7 @@ impl<B: Backend> BrokerEngine<B> {
         guard.drivers.insert(canonical.clone(), lease);
         guard
             .audit
-            .record("take_over", Some(canonical), Some(owner), "ok");
+            .record("take_over", Some(canonical), Some(owner), outcome);
         self.notify.notify_all();
         Ok(Reply::Claimed { lease: info })
     }

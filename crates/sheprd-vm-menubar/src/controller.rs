@@ -357,6 +357,7 @@ impl WorkerRuntime {
                     machine: name.clone(),
                     owner,
                     ttl_seconds: Some(HUMAN_LEASE_TTL_SECONDS),
+                    keep_machine: false,
                 }) {
                     Ok(Reply::Claimed { lease }) => {
                         self.human_leases.insert(name.clone(), lease.lease_id);
@@ -534,6 +535,7 @@ impl WorkerRuntime {
             machine: name.to_owned(),
             owner,
             ttl_seconds: Some(60),
+            keep_machine: false,
         }) {
             Ok(Reply::Claimed { lease }) => lease.lease_id,
             Ok(_) => {

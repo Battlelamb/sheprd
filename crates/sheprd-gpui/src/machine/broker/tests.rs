@@ -14,11 +14,12 @@ use std::{
 fn preempt_on_missing_socket_is_silent_noop() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("does-not-exist.sock");
-    preempt_on_socket(&missing, "work", 30);
+    assert!(preempt_on_socket(&missing, "work", 30, false).is_none());
+    assert!(preempt_on_socket(&missing, "work", 30, true).is_none());
 }
 
 #[test]
-fn preempt_on_running_broker_sends_human_take_over() {
+fn preempt_on_running_broker_sends_preserving_human_take_over() {
     let dir = tempfile::tempdir().unwrap();
     let socket_path = dir.path().join("broker.sock");
     let listener = UnixListener::bind(&socket_path).unwrap();
@@ -48,7 +49,8 @@ fn preempt_on_running_broker_sends_human_take_over() {
         write_frame(&mut stream, &reply, MAX_RESPONSE_BYTES).unwrap();
     });
 
-    preempt_on_socket(&socket_path, "macos-dev", 60);
+    let lease = preempt_on_socket(&socket_path, "macos-dev", 60, false).unwrap();
+    assert!(!lease.disposable);
     server.join().unwrap();
 
     let captured = received.lock().unwrap();
@@ -58,14 +60,128 @@ fn preempt_on_running_broker_sends_human_take_over() {
             machine,
             owner,
             ttl_seconds,
+            keep_machine,
         } => {
             assert_eq!(machine, "macos-dev");
             assert_eq!(owner.kind, OwnerKind::Human);
             assert_eq!(owner.id, "sheprd-ui");
             assert_eq!(*ttl_seconds, Some(60));
+            assert!(*keep_machine, "Sheprd takeover must preserve the machine");
         }
         other => panic!("unexpected request: {other:?}"),
     }
+}
+
+#[test]
+fn preempt_for_delete_releases_lease_immediately_and_fallback_renews_legacy_disposable() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket_path = dir.path().join("broker.sock");
+    let listener = UnixListener::bind(&socket_path).unwrap();
+    let received: Arc<Mutex<Vec<Request>>> = Arc::new(Mutex::new(Vec::new()));
+    let received_server = Arc::clone(&received);
+
+    let server = thread::spawn(move || {
+        // Connection 1: TakeOver + Release (release_after = true).
+        let (mut s1, _) = listener.accept().unwrap();
+        let req1: Request = read_frame(&mut s1, MAX_REQUEST_BYTES).unwrap();
+        received_server.lock().unwrap().push(req1);
+        let claimed = WireResponse::ok(Reply::Claimed {
+            lease: LeaseInfo {
+                lease_id: LeaseId::new("lease-del-1"),
+                machine: "clone-1".into(),
+                owner: sheprd_human_owner(),
+                role: LeaseRole::Driver,
+                disposable: false,
+                source_image: None,
+                expires_in_seconds: 30,
+                paused_for_human: None,
+            },
+        });
+        write_frame(&mut s1, &claimed, MAX_RESPONSE_BYTES).unwrap();
+        let req2: Request = read_frame(&mut s1, MAX_REQUEST_BYTES).unwrap();
+        received_server.lock().unwrap().push(req2);
+        let released = WireResponse::ok(Reply::Released {
+            machine: "clone-1".into(),
+            deleted: false,
+        });
+        write_frame(&mut s1, &released, MAX_RESPONSE_BYTES).unwrap();
+
+        // Connection 2: older broker replies with disposable = true; renewal follows.
+        let (mut s2, _) = listener.accept().unwrap();
+        let req3: Request = read_frame(&mut s2, MAX_REQUEST_BYTES).unwrap();
+        received_server.lock().unwrap().push(req3);
+        let legacy_claimed = WireResponse::ok(Reply::Claimed {
+            lease: LeaseInfo {
+                lease_id: LeaseId::new("lease-legacy-1"),
+                machine: "clone-2".into(),
+                owner: sheprd_human_owner(),
+                role: LeaseRole::Driver,
+                disposable: true,
+                source_image: Some("golden".into()),
+                expires_in_seconds: 30,
+                paused_for_human: None,
+            },
+        });
+        write_frame(&mut s2, &legacy_claimed, MAX_RESPONSE_BYTES).unwrap();
+
+        let (mut s3, _) = listener.accept().unwrap();
+        let req4: Request = read_frame(&mut s3, MAX_REQUEST_BYTES).unwrap();
+        received_server.lock().unwrap().push(req4);
+        let renewed = WireResponse::ok(Reply::Renewed {
+            lease: LeaseInfo {
+                lease_id: LeaseId::new("lease-legacy-1"),
+                machine: "clone-2".into(),
+                owner: sheprd_human_owner(),
+                role: LeaseRole::Driver,
+                disposable: true,
+                source_image: Some("golden".into()),
+                expires_in_seconds: 30,
+                paused_for_human: None,
+            },
+        });
+        write_frame(&mut s3, &renewed, MAX_RESPONSE_BYTES).unwrap();
+    });
+
+    assert!(preempt_on_socket(&socket_path, "clone-1", 30, true).is_none());
+
+    let mut tracked = HashMap::new();
+    record_preempted_lease(&mut tracked, &socket_path, "clone-2", 30);
+    assert!(
+        tracked.contains_key("clone-2"),
+        "still-disposable lease from older broker must be tracked for renewal"
+    );
+    renew_tracked_leases(
+        &mut tracked,
+        &socket_path,
+        Instant::now() + Duration::from_secs(20),
+    );
+    assert!(tracked.contains_key("clone-2"));
+
+    server.join().unwrap();
+    let captured = received.lock().unwrap();
+    assert_eq!(captured.len(), 4);
+    assert!(matches!(captured[1], Request::Release { .. }));
+    assert!(matches!(captured[3], Request::Renew { .. }));
+}
+
+#[test]
+fn parses_service_status_output_without_mistaking_uninstalled_socket() {
+    assert_eq!(
+        parse_service_status_output(
+            "installed=true running=true path=/Users/test/Library/LaunchAgents/so.pen.sheprd.machine-broker.plist\n"
+        ),
+        Some((true, true))
+    );
+    assert_eq!(
+        parse_service_status_output("installed=true running=false path=/tmp/x.plist\n"),
+        Some((true, false))
+    );
+    // Even if running=true appeared while installed=false, service running is false.
+    assert_eq!(
+        parse_service_status_output("installed=false running=true path=/tmp/x.plist\n"),
+        Some((false, false))
+    );
+    assert_eq!(parse_service_status_output("unexpected output"), None);
 }
 
 #[test]

@@ -329,6 +329,7 @@ mod suite {
                     machine: "work".into(),
                     owner: owner("moltis-2", OwnerKind::Agent),
                     ttl_seconds: None,
+                    keep_machine: false,
                 },
                 t0,
             )
@@ -342,6 +343,7 @@ mod suite {
                     machine: "work".into(),
                     owner: owner("menubar", OwnerKind::Human),
                     ttl_seconds: Some(120),
+                    keep_machine: false,
                 },
                 t0,
             )

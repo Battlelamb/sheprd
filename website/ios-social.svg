@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="600" viewBox="0 0 1200 600">
-  <title>Sheprd Assistant for iPhone and iPad</title>
+  <title>Sheprd for iPhone and iPad</title>
   <defs>
     <linearGradient id="screen" x2=".8" y2="1">
       <stop stop-color="#fbaf75"/>
@@ -14,7 +14,7 @@
     <text x="142" y="94" font-size="28" font-weight="600">Sheprd</text>
     <text x="69" y="246" font-size="90" letter-spacing="-4" font-weight="700">Your agents,</text>
     <text x="69" y="337" font-size="90" letter-spacing="-4" font-weight="700">in your pocket.</text>
-    <text x="74" y="404" font-size="29" fill="#795b49">Sheprd Assistant for iPhone and iPad</text>
+    <text x="74" y="404" font-size="29" fill="#795b49">Sheprd for iPhone and iPad</text>
     <text x="74" y="536" font-size="23" font-weight="600">sheprd.org/ios</text>
   </g>
   <g transform="translate(805 96) rotate(12 160 255)">

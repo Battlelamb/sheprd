@@ -15,6 +15,8 @@ pub(crate) mod agent;
 pub(crate) mod backend;
 pub(crate) mod borrow;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) mod broker;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod guide;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod install;

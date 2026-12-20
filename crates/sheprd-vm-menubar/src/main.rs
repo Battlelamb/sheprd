@@ -128,14 +128,27 @@ fn run(args: &[String]) -> Result<(), String> {
 
 fn resolve_broker_binary() -> String {
     if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
+        && let Some(found) = resolve_broker_binary_from(&exe)
     {
-        let sibling = dir.join("sheprd-machine-broker");
-        if sibling.is_file() {
-            return sibling.to_string_lossy().into_owned();
-        }
+        return found.to_string_lossy().into_owned();
     }
     "sheprd-machine-broker".to_owned()
+}
+
+/// Locates `sheprd-machine-broker` relative to `exe`, checking:
+/// 1. Same directory (standalone `SheprdVMMenuBar.app/Contents/MacOS/` or dev `target/`).
+/// 2. Enclosing `Sheprd.app/Contents/MacOS/` when bundled under
+///    `Sheprd.app/Contents/Helpers/SheprdVMMenuBar.app/Contents/MacOS/`.
+fn resolve_broker_binary_from(exe: &std::path::Path) -> Option<PathBuf> {
+    if let Some(dir) = exe.parent() {
+        let sibling = dir.join("sheprd-machine-broker");
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    let enclosing_contents = exe.ancestors().nth(5)?;
+    let bundled = enclosing_contents.join("MacOS/sheprd-machine-broker");
+    bundled.is_file().then_some(bundled)
 }
 
 fn print_status_once(
@@ -163,3 +176,7 @@ fn print_status_once(
     print!("{}", format_cli_summary(&snapshot));
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "main_tests.rs"]
+mod tests;

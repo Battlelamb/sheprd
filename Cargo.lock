@@ -12374,6 +12374,7 @@ dependencies = [
  "sheprd-github",
  "sheprd-i18n",
  "sheprd-library",
+ "sheprd-machine-broker-client",
  "sheprd-machine-host",
  "sheprd-machine-protocol",
  "sheprd-mcp",

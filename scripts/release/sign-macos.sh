@@ -95,7 +95,7 @@ for helper in acp remote-control automate nearby; do
     alias_path=$app/Contents/MacOS/herdr-$helper
     [[ -L $alias_path && $(readlink "$alias_path") == "sheprd-$helper" ]] || fail "Invalid legacy helper link: herdr-$helper"
 done
-helpers=(sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby herdr-core)
+helpers=(sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby sheprd-machine-broker herdr-core)
 for executable in sheprd "${helpers[@]}"; do
     [[ -f $app/Contents/MacOS/$executable && ! -L $app/Contents/MacOS/$executable ]] || fail "Regular executable required: $executable"
     for arch in arm64 x86_64; do
@@ -106,6 +106,11 @@ vm=$app/Contents/Helpers/SheprdVM.app
 [[ -f $vm/Contents/MacOS/sheprd-vm && ! -L $vm/Contents/MacOS/sheprd-vm ]] || fail 'Regular executable required: sheprd-vm'
 for arch in arm64 x86_64; do
     lipo "$vm/Contents/MacOS/sheprd-vm" -verify_arch "$arch"
+done
+menubar=$app/Contents/Helpers/SheprdVMMenuBar.app
+[[ -f $menubar/Contents/MacOS/sheprd-vm-menubar && ! -L $menubar/Contents/MacOS/sheprd-vm-menubar ]] || fail 'Regular executable required: sheprd-vm-menubar'
+for arch in arm64 x86_64; do
+    lipo "$menubar/Contents/MacOS/sheprd-vm-menubar" -verify_arch "$arch"
 done
 # Nested code is signed before the app that seals it. sheprd-acp, a command
 # line program, sheprd-remote-control, the remote control daemon,
@@ -133,6 +138,8 @@ done
 # The service that runs virtual machines, which Virtualization refuses without
 # its entitlement. The app keeps its own to install macOS.
 sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --entitlements "$release_root/assets/macos/SheprdVM.entitlements" --timestamp "$vm"
+# The optional VM menu bar app carries no entitlements (zero host permissions).
+sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --timestamp "$menubar"
 if [[ -d "$app/Contents/PlugIns/SheprdShare.appex" ]]; then
     for arch in arm64 x86_64; do
         lipo "$app/Contents/PlugIns/SheprdShare.appex/Contents/MacOS/SheprdShare" -verify_arch "$arch"

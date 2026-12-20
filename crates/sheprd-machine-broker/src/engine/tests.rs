@@ -851,4 +851,85 @@ mod suite {
             "disposable clone {clone_name} must be deleted on EmergencyDisconnect"
         );
     }
+
+    #[test]
+    fn emergency_disconnect_preserves_user_vms_and_saved_images() {
+        let engine = BrokerEngine::new(
+            FakeBackend::default()
+                .with_machine("user-mac", MachineState::Stopped)
+                .with_image("golden-macos"),
+        );
+        let t0 = Instant::now();
+
+        // Agent claims both a persistent user VM and a disposable clone of the image.
+        let Reply::Claimed { lease: user_lease } = engine
+            .handle_at(
+                Request::Claim {
+                    target: ClaimTarget::Machine {
+                        name: "user-mac".into(),
+                    },
+                    owner: owner("claude", OwnerKind::Agent),
+                    policy: LeasePolicy::default(),
+                },
+                t0,
+            )
+            .expect("claim user vm")
+        else {
+            panic!("expected claimed");
+        };
+        assert!(!user_lease.disposable);
+
+        let Reply::Claimed { lease: clone_lease } = engine
+            .handle_at(
+                Request::Claim {
+                    target: ClaimTarget::Image {
+                        image: "golden-macos".into(),
+                        name_prefix: Some("scratch".into()),
+                    },
+                    owner: owner("claude", OwnerKind::Agent),
+                    policy: LeasePolicy::disposable(60),
+                },
+                t0,
+            )
+            .expect("claim disposable clone")
+        else {
+            panic!("expected claimed");
+        };
+        assert!(clone_lease.disposable);
+
+        let Reply::Disconnected { preempted } = engine
+            .handle_at(
+                Request::EmergencyDisconnect {
+                    owner: owner("sheprd-ui", OwnerKind::Human),
+                    reason: Some("safety stop".into()),
+                },
+                t0,
+            )
+            .expect("emergency disconnect")
+        else {
+            panic!("expected disconnected");
+        };
+        assert_eq!(preempted.len(), 2);
+
+        let Reply::Status {
+            machines, images, ..
+        } = engine
+            .handle_at(Request::Status, t0)
+            .expect("status after disconnect")
+        else {
+            panic!("expected status");
+        };
+        assert!(
+            machines.iter().any(|m| m.name == "user-mac"),
+            "user VM must never be deleted by EmergencyDisconnect"
+        );
+        assert!(
+            !machines.iter().any(|m| m.name == clone_lease.machine),
+            "disposable clone must be deleted by EmergencyDisconnect"
+        );
+        assert!(
+            images.iter().any(|img| img.name == "golden-macos"),
+            "golden images must never be deleted by EmergencyDisconnect"
+        );
+    }
 }

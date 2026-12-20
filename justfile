@@ -211,13 +211,13 @@ bundle profile="release" features="":
     esac
     app=target/{{profile}}/Sheprd.app
     cargo build --locked $flags --target-dir target -p sheprd-gpui --features "{{features}}" -p sheprd-acp
-    cargo build --locked $flags --target-dir target -p sheprd-automate -p sheprd-notify -p sheprd-remote-control -p sheprd-vm
+    cargo build --locked $flags --target-dir target -p sheprd-automate -p sheprd-notify -p sheprd-remote-control -p sheprd-vm -p sheprd-machine-broker -p sheprd-vm-menubar
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     # Replace the executables rather than rewrite them in place: macOS keeps
     # a signed file's old signature with its inode, so reading the rewritten
     # pages kills the reader, and a chat still running the old sheprd-acp
     # keeps its own copy.
-    rm -f "$app/Contents/MacOS/sheprd" "$app/Contents/MacOS/sheprd-acp" "$app/Contents/MacOS/sheprd-automate" "$app/Contents/MacOS/sheprd-remote-control" "$app/Contents/MacOS/sheprd-notify" "$app/Contents/MacOS/sheprd-nearby"
+    rm -f "$app/Contents/MacOS/sheprd" "$app/Contents/MacOS/sheprd-acp" "$app/Contents/MacOS/sheprd-automate" "$app/Contents/MacOS/sheprd-remote-control" "$app/Contents/MacOS/sheprd-notify" "$app/Contents/MacOS/sheprd-nearby" "$app/Contents/MacOS/sheprd-machine-broker"
     cp target/{{profile}}/sheprd "$app/Contents/MacOS/sheprd"
     # The automation daemon, found beside the app's executable.
     cp target/{{profile}}/sheprd-automate "$app/Contents/MacOS/sheprd-automate"
@@ -228,6 +228,9 @@ bundle profile="release" features="":
     cp target/{{profile}}/sheprd-remote-control "$app/Contents/MacOS/sheprd-remote-control"
     # Notifications post from the sheprd-notify beside it while it is closed.
     cp target/{{profile}}/sheprd-notify "$app/Contents/MacOS/sheprd-notify"
+    # Optional external MCP broker daemon, started only when enabled in Settings.
+    cp target/{{profile}}/sheprd-machine-broker "$app/Contents/MacOS/sheprd-machine-broker"
+    codesign --force --sign - "$app/Contents/MacOS/sheprd-machine-broker"
     # Virtual machines run in the sheprd-vm service, in a bundle of its own.
     # Virtualization refuses a process without the entitlement.
     vm="$app/Contents/Helpers/SheprdVM.app"
@@ -237,6 +240,14 @@ bundle profile="release" features="":
     cp assets/macos/SheprdVM-Info.plist "$vm/Contents/Info.plist"
     plutil -replace CFBundleIdentifier -string so.pen.herdr-gpui.dev.vm "$vm/Contents/Info.plist"
     codesign --force --sign - --entitlements assets/macos/SheprdVM.entitlements "$vm"
+    # Optional macOS VM menu bar helper (LSUIElement, zero host permissions);
+    # reuses Sheprd.app's SheprdVM.app and sheprd-machine-broker.
+    menubar="$app/Contents/Helpers/SheprdVMMenuBar.app"
+    rm -rf "$menubar"
+    mkdir -p "$menubar/Contents/MacOS"
+    cp target/{{profile}}/sheprd-vm-menubar "$menubar/Contents/MacOS/sheprd-vm-menubar"
+    cp assets/macos/SheprdVMMenuBar-Info.plist "$menubar/Contents/Info.plist"
+    codesign --force --sign - "$menubar"
     # Bluetooth pairing and presence run the Swift helper beside it; without
     # it the app pairs over the network only.
     xcrun swiftc -O -swift-version 6 macos/sheprd-nearby/main.swift macos/sheprd-nearby/Framing.swift \

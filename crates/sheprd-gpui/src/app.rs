@@ -217,6 +217,11 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
             let machine = cx.global::<InitialAppearance>().config.machine.clone();
             crate::machine::install_config(&machine, cx);
         }
+        #[cfg(target_os = "macos")]
+        if !demo && primary {
+            let vm_menubar = cx.global::<InitialAppearance>().config.machine.vm_menubar;
+            crate::machine::broker::ensure_menubar_at_startup(vm_menubar, cx);
+        }
     }
     let language = cx.global::<InitialAppearance>().config.language.clone();
     crate::i18n::install(&language, cx);

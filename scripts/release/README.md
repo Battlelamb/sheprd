@@ -132,13 +132,18 @@ as arguments, so the runner must not have untrusted local users. No GUI executab
 is run, including for version probing. Signing works on a copy of the input app.
 
 The bundle holds `Contents/MacOS/sheprd`, the `sheprd-acp` chat runner,
-`sheprd-remote-control`, `sheprd-automate`, `sheprd-notify`, `sheprd-nearby`, and
-the pinned upstream `herdr-core`. Packaging takes the helpers from beside each
-architecture's `sheprd`. Saved service paths use relative `herdr-*` symlinks
-to their `sheprd-*` helpers so the DMG and update archive each store the
-universal binaries only once. `sheprd-notify` postdates the rename.
+`sheprd-remote-control`, `sheprd-automate`, `sheprd-notify`, `sheprd-nearby`,
+`sheprd-machine-broker`, and the pinned upstream `herdr-core`. Packaging takes
+the helpers from beside each architecture's `sheprd`. Saved service paths use
+relative `herdr-*` symlinks to their `sheprd-*` helpers so the DMG and update
+archive each store the universal binaries only once. `sheprd-notify` and
+`sheprd-machine-broker` postdate the rename.
 `Contents/Helpers/SheprdVM.app` holds `sheprd-vm`, the launch agent that owns
 virtual machines; it is signed first, with the virtualization entitlement only.
+`Contents/Helpers/SheprdVMMenuBar.app` holds the optional macOS VM menu bar
+helper (`LSUIElement = true`, zero host Accessibility or Screen Recording keys)
+and reuses `Sheprd.app`'s `SheprdVM.app` and `sheprd-machine-broker` without
+duplicating either binary; it is signed with hardened runtime and no entitlements.
 The signing script checks the links and signs each helper once without the
 app's entitlements, then `sheprd`, then the bundle, all with hardened runtime and secure
 timestamps. The zipped app must receive JSON status `Accepted`, then the app is

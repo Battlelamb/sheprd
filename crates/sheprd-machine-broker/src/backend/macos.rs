@@ -243,8 +243,7 @@ fn ensure_service_installed() -> Result<()> {
     }
     let candidate = std::env::current_exe()
         .ok()
-        .and_then(|exe| service::program(&exe))
-        .filter(|path| path.is_file())
+        .and_then(|exe| find_vm_program(&exe))
         .or_else(|| {
             let app = PathBuf::from(
                 "/Applications/Sheprd.app/Contents/Helpers/SheprdVM.app/Contents/MacOS/sheprd-vm",
@@ -263,6 +262,19 @@ fn ensure_service_installed() -> Result<()> {
             machine: "sheprd-vm".into(),
             reason: error.to_string(),
         })
+}
+
+/// Locates `SheprdVM.app/Contents/MacOS/sheprd-vm` relative to `exe`, supporting
+/// both top-level bundles (`Sheprd.app/Contents/MacOS/sheprd-machine-broker` or
+/// standalone `SheprdVMMenuBar.app/Contents/MacOS/sheprd-vm-menubar`) and the
+/// nested helper layout (`Sheprd.app/Contents/Helpers/SheprdVMMenuBar.app/...`).
+fn find_vm_program(exe: &std::path::Path) -> Option<PathBuf> {
+    if let Some(direct) = service::program(exe).filter(|path| path.is_file()) {
+        return Some(direct);
+    }
+    let enclosing_contents = exe.ancestors().nth(5)?;
+    let sibling = enclosing_contents.join("Helpers/SheprdVM.app/Contents/MacOS/sheprd-vm");
+    sibling.is_file().then_some(sibling)
 }
 
 fn map_state(state: VmState) -> MachineState {
@@ -334,3 +346,6 @@ fn build_spec(name: &Name, bundle: &Bundle) -> Result<Spec> {
         resume: bundle.saved.is_some(),
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -83,6 +83,7 @@ define_class!(
 
         #[unsafe(method(becomeFirstResponder))]
         fn become_first_responder(&self) -> bool {
+            crate::machine::broker::notify_human_interaction(&self.ivars().name);
             self.input(Input::Focus { focused: true });
             true
         }
@@ -137,6 +138,7 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
+            crate::machine::broker::notify_human_interaction(&self.ivars().name);
             self.key(event, true);
         }
 
@@ -178,6 +180,7 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
+            crate::machine::broker::notify_human_interaction(&self.ivars().name);
             self.pointer(event, Pointer::Down(Button::Left));
         }
 
@@ -193,6 +196,7 @@ define_class!(
 
         #[unsafe(method(rightMouseDown:))]
         fn right_mouse_down(&self, event: &NSEvent) {
+            crate::machine::broker::notify_human_interaction(&self.ivars().name);
             self.pointer(event, Pointer::Down(Button::Right));
         }
 
@@ -208,6 +212,7 @@ define_class!(
 
         #[unsafe(method(otherMouseDown:))]
         fn other_mouse_down(&self, event: &NSEvent) {
+            crate::machine::broker::notify_human_interaction(&self.ivars().name);
             self.pointer(event, Pointer::Down(Button::Other));
         }
 
@@ -223,6 +228,7 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
+            crate::machine::broker::notify_human_interaction(&self.ivars().name);
             self.gesture(event, Gesture::Scroll);
         }
 

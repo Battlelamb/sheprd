@@ -685,6 +685,8 @@ pub(crate) fn suspend(name: &Name, cx: &mut App) -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     {
+        // Best-effort advisory preemption of any external MCP client before saving state.
+        super::broker::notify_lifecycle(name);
         // What becomes of it arrives through `heard`.
         let name = name.clone();
         live.vm.suspend(cx.to_async(), move |error, _| {
@@ -764,6 +766,7 @@ pub(crate) fn shut_down(name: &Name, cx: &mut App) -> Result<()> {
     let Some(live) = live else {
         return Ok(());
     };
+    super::broker::notify_lifecycle(name);
     #[cfg(target_os = "macos")]
     {
         live.vm.request_stop(cx.to_async());
@@ -784,6 +787,12 @@ pub(crate) fn delete(name: &Name, cx: &mut App, done: impl FnOnce(Result<()>, &m
     }
     let name = name.clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
+        // Best-effort advisory preemption of any external MCP agent lease on
+        // the background executor before stopping and deleting the VM folder.
+        let preempt_name = name.clone();
+        cx.background_executor()
+            .spawn(async move { super::broker::preempt_before_lifecycle(&preempt_name) })
+            .await;
         let removed = match stop_for_delete(&name, cx).await {
             Ok(()) => {
                 let name = name.clone();

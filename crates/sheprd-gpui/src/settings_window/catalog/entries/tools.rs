@@ -367,6 +367,34 @@ pub(super) const TOOLS: &[Entry] = &[
         "settings-cloud-setup-description",
     )
     .only(Availability::CloudProviders),
+    #[cfg(target_os = "macos")]
+    entry(
+        Section::Machines,
+        "machine-external-menubar",
+        "settings-machines-external-menubar",
+        "settings-machines-external-menubar-description",
+    ),
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    entry(
+        Section::Machines,
+        "machine-external-broker",
+        "settings-machines-external-broker",
+        "settings-machines-external-broker-description",
+    ),
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    entry(
+        Section::Machines,
+        "machine-external-config",
+        "settings-machines-external-config",
+        "settings-machines-external-config-description",
+    ),
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    entry(
+        Section::Machines,
+        "machine-external-tokens",
+        "settings-machines-external-tokens",
+        "settings-machines-external-tokens-description",
+    ),
     entry(
         Section::RemoteControl,
         "remote-enabled",

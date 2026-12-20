@@ -138,6 +138,8 @@ pub(crate) enum Preference {
     Remote(remote::Edit),
     /// `[usage] inline`: whether the sidebar draws the daemon's configured rows.
     UsageInline(bool),
+    /// `[inbox] shortcut`; empty takes none.
+    InboxShortcut(String),
     /// One `[suggestions]` switch.
     Suggestions(crate::suggestions::Switch, bool),
     /// `[updates] auto_update`: whether the updater installs and restarts into new releases on its own.
@@ -605,6 +607,9 @@ impl Config {
                     (Some("machine"), "mcp_broker", Some(value.into()))
                 }
                 Preference::UsageInline(value) => (Some("usage"), "inline", Some(value.into())),
+                Preference::InboxShortcut(shortcut) => {
+                    (Some("inbox"), "shortcut", Some(shortcut.into()))
+                }
                 Preference::Suggestions(switch, value) => {
                     (Some("suggestions"), switch.key(), Some(value.into()))
                 }

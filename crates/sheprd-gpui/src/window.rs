@@ -318,6 +318,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) hovered_terminal_link: bool,
     /// Names the missing icon font once a pane draws an icon it lacks.
     pub(crate) icon_font_notice: crate::icon_font_notice::IconFontNotice,
+    /// The inbox shortcut this window last applied.
+    pub(crate) inbox_shortcut: Option<String>,
     #[cfg(feature = "integration-test")]
     pub(crate) input_probe: smoke::InputProbe,
     pub(crate) install_warning_shown: bool,
@@ -934,6 +936,7 @@ impl SheprdWindow {
         self.poll_demo_journal(cx);
         self.poll_core_terminals(window, cx);
         self.poll_overview(cx);
+        self.poll_inbox_shortcut(cx);
         self.poll_security(cx);
         self.poll_traces(cx);
         self.poll_memory(cx);

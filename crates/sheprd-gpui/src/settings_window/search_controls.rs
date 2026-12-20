@@ -160,6 +160,7 @@ impl SettingsWindow {
             "notif-when-closed" => !c.notification_overrides.when_closed(),
             "notif-finished" => c.notifications.finished != d.notifications.finished,
             "notif-quiet-hours" => c.notifications.quiet_hours != d.notifications.quiet_hours,
+            "notif-inbox-shortcut" => c.inbox != d.inbox,
             "notif-delay" => c.notification_overrides.delay_seconds().is_some(),
             "notif-position" => c.notification_overrides.position().is_some(),
             "notif-sound" => shared.is_some_and(|s| !s.sound_enabled),

@@ -90,7 +90,7 @@ serde_json.workspace           = true
 # The `moonframe` feature: Sheprd in a window Moonframe lays out in Luau.
 # Its developer tools ship with it. Not `syntax`: its
 # SQL grammar pins `cc` to a range the workspace can't share.
-async-channel = { optional = true, workspace = true }
+async-channel = { workspace = true }
 futures-lite  = { optional = true, workspace = true }
 moonframe     = { optional = true, workspace = true }
 # The `diagram` feature: Mermaid and DOT fences in chats drawn as diagrams.
@@ -189,7 +189,7 @@ mockup = ["gpui_platform/test-support", "sheprd-github/test-support"]
 # Release builds include the compiled layout, with
 # Moonframe's Developer Mode (Inspect Element, the Developer tools) and the
 # sparkles agent (`acp`), which edits the user's copy of the layout.
-moonframe = ["dep:async-channel", "dep:futures-lite", "dep:moonframe", "moonframe/acp", "moonframe/studio"]
+moonframe = ["dep:futures-lite", "dep:moonframe", "moonframe/acp", "moonframe/studio"]
 # Development only, never in release builds: with `moonframe`, the layout is
 # read from `moonframe/app` in this checkout so saving a file reloads it, and
 # the sparkles' agent edits it there. `just run-moonframe` builds it.
@@ -219,6 +219,8 @@ rustix = { features = ["fs", "process", "system"], workspace = true }
 # Native web views for embedded browser tabs (macOS WKWebView, Windows WebView2,
 # Linux WebKitGTK on X11/XWayland; Wayland falls back to Phase 1 loopback HTTP).
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+# The system-wide shortcut of the floating inbox (`inbox/shortcut`).
+global-hotkey.workspace = true
 wry.workspace = true
 
 # `windows-sys` sets the window attributes and reads the

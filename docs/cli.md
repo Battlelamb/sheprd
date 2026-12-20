@@ -419,6 +419,7 @@ not take it either.
 | `keybinds [list]`, `keybinds check` | Shortcuts; custom Herdr commands this client cannot reach |
 | `caffeine [status]`, `caffeine on\|off\|toggle [--for 30m]` | Keep the machine awake |
 | `sound [list]`, `sound play [done\|request]`, `bell` | Preview the selected theme at `sound.volume` percent, even while muted. The terminal bell is separate |
+| `run floating_inbox`, `config set inbox.shortcut ctrl-alt-i` | Open or close the [floating inbox](../website/docs/notifications.md#the-floating-inbox) of agents waiting for you, or set the system-wide shortcut that does (`'""'` for none) |
 | `ui settings sound`, `config set sound.enabled false`, `config set sound.theme orc`, `config set sound.volume 30` | Open Sound settings, mute automatic notifications and chat cues, choose `classic`, `orc`, `duck` or `arcade`, or set volume (0–100) |
 | `update [status]`, `update check` | Never downloads or installs. `--json` adds the running app's `current` version |
 | `update install [--confirmed]` | Open the App Updates window for the user to approve installation. Returns busy (exit 6) if App Updates is already open or opening. `--confirmed` is how another Sheprd that reaches this machine over SSH hands over an update its user approved there: the app downloads, verifies, installs, and restarts as for a paired phone. It is refused from this app's own panes and terminals |

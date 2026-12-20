@@ -104,6 +104,7 @@ mod host_setup;
 mod i18n;
 mod icon_font_notice;
 mod icons;
+mod inbox;
 mod input;
 mod instance;
 mod integrations;

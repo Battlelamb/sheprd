@@ -3,8 +3,7 @@
 //!
 //! Rows, the drawer, and the number keys all read the requests of the last
 //! tick, so an answer goes to what the page showed. One that went out stays
-//! marked as sent until its chat stops waiting; if it still waits after
-//! [`UNTAKEN`], the choices come back.
+//! marked as sent until its chat stops waiting ([`Outbox`]).
 //!
 //! An agent in a plain terminal names no choices, so it has no request: its
 //! field queues text for once it is back at its prompt (`replies`).
@@ -13,7 +12,7 @@
 use super::{Open, Row, State, selection::Pick};
 use crate::{
     SheprdWindow,
-    agent_answers::{Answer, Request},
+    agent_answers::{Answer, Outbox, Request},
     chat::{Surface, chats::ChatPane},
     config::{corners, mix},
     devices_overview::Look,
@@ -21,42 +20,21 @@ use crate::{
     window::Flash,
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::PermissionId;
 use sheprd_client::protocol::AgentStatus;
 use std::time::{Duration, Instant};
-use uuid::Uuid;
 
-/// How long a sent answer may go without its chat moving on.
-const UNTAKEN: Duration = Duration::from_secs(5);
 /// How long a request that just came up under a row takes no answer: a press
 /// already on its way was meant for what the row showed before.
 const ARRIVING: Duration = Duration::from_millis(600);
 /// The answers number keys reach.
 const NUMBERED: usize = 9;
 
-/// An answer on its way to its chat.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Sent {
-    chat: String,
-    epoch: Uuid,
-    permission: PermissionId,
-    label: String,
-    at: Instant,
-}
-
-impl Sent {
-    fn answers(&self, request: &Request) -> bool {
-        self.chat == request.chat
-            && self.epoch == request.epoch
-            && self.permission == request.permission
-    }
-}
-
 /// What the waiting agents asked on the last tick, and what was answered.
 #[derive(Debug, Default)]
 pub(super) struct Answers {
     requests: Vec<(Pick, Request)>,
-    sent: Vec<Sent>,
+    /// How many of them have an answer on its way.
+    sent: usize,
     /// Rows whose request just came up, and when.
     arrived: Vec<(Pick, Instant)>,
 }
@@ -85,8 +63,8 @@ impl Answers {
                 route: crate::chat::Route::Local,
                 surface: Surface::Herdr,
             },
-            epoch: Uuid::nil(),
-            permission: PermissionId(1),
+            epoch: uuid::Uuid::nil(),
+            permission: sheprd_chat_protocol::PermissionId(1),
             text: "Where should the rate-limit counters live?".into(), // i18n: data
             detail: None,
             answers: answers.into(),
@@ -121,23 +99,13 @@ impl Answers {
         self.arrived.clear();
     }
 
-    fn sent(&self, request: &Request) -> Option<&Sent> {
-        self.sent.iter().find(|sent| sent.answers(request))
-    }
-
     /// Takes in what is asked now. True when the page shows something else.
-    fn observe(&mut self, requests: Vec<(Pick, Request)>, now: Instant) -> bool {
-        let before = self.sent.len();
-        self.sent.retain(|sent| {
-            now.saturating_duration_since(sent.at) < UNTAKEN
-                && requests.iter().any(|(_, request)| sent.answers(request))
-        });
+    fn observe(&mut self, requests: Vec<(Pick, Request)>, sent: usize, now: Instant) -> bool {
         let arriving = self.arrived.len();
         self.arrived
             .retain(|(_, at)| now.saturating_duration_since(*at) < ARRIVING);
-        let changed = self.sent.len() != before
-            || self.arrived.len() != arriving
-            || self.requests != requests;
+        let changed =
+            self.sent != sent || self.arrived.len() != arriving || self.requests != requests;
         for (pick, request) in &requests {
             if self.of(pick) != Some(request) {
                 self.arrived.retain(|(row, _)| row != pick);
@@ -145,13 +113,14 @@ impl Answers {
             }
         }
         self.requests = requests;
+        self.sent = sent;
         changed
     }
 }
 
 impl SheprdWindow {
     /// The chat this window holds over `row`'s agent.
-    fn overview_chat(&self, row: &Row) -> Option<&ChatPane> {
+    pub(crate) fn overview_chat(&self, row: &Row) -> Option<&ChatPane> {
         match &row.open {
             Open::Pane { endpoint, pane, .. } => {
                 let index = self
@@ -177,7 +146,7 @@ impl SheprdWindow {
         if !waits && self.overview.answers.requests.is_empty() {
             return;
         }
-        let requests = if waits {
+        let requests: Vec<_> = if waits {
             self.overview_rows(cx)
                 .iter()
                 .filter(|row| row.state == State::Blocked)
@@ -186,7 +155,11 @@ impl SheprdWindow {
         } else {
             Vec::new()
         };
-        if self.overview.answers.observe(requests, now) {
+        let sent = requests
+            .iter()
+            .filter(|(_, request)| Outbox::sent(request, cx).is_some())
+            .count();
+        if self.overview.answers.observe(requests, sent, now) {
             cx.notify();
         }
     }
@@ -208,23 +181,13 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.overview.answers.sent(request).is_some()
+        if Outbox::sent(request, cx).is_some()
             || self.overview.answers.fresh(&row.pick(), Instant::now())
         {
             return;
         }
         match self.answer_request(request, index, cx) {
-            Ok(true) => {
-                if let Some(answer) = request.answers.get(index) {
-                    self.overview.answers.sent.push(Sent {
-                        chat: request.chat.clone(),
-                        epoch: request.epoch,
-                        permission: request.permission,
-                        label: answer.label.clone(),
-                        at: Instant::now(),
-                    });
-                }
-            }
+            Ok(true) => {}
             Ok(false) => self.open_overview_row(row, window, cx),
             Err(error) => self.show_flash(Flash::warning(error.localize()), cx),
         }
@@ -330,7 +293,7 @@ impl SheprdWindow {
         let place = if numbered { "drawer" } else { "row" }; // i18n: data
         let pick = row.pick().selector();
         let line = div().flex().flex_wrap().items_center().gap(px(6.));
-        if let Some(sent) = self.overview.answers.sent(request) {
+        if let Some(sent) = Outbox::sent(request, cx) {
             let selector = format!("overview-answer-sent-{place}-{pick}");
             return line.child(
                 div()

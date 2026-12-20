@@ -19,10 +19,11 @@ use crate::{
     chat::{self, Target, chats::ChatPane},
     notifications::safe_text,
 };
-use gpui::Context;
+use gpui::{App, Context, Global};
 use sheprd_chat_protocol::{
     Command, EntryKind, Permission, PermissionId, PermissionKind, ToolContent, ToolKind, Transcript,
 };
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 /// Characters and lines shown of what an agent asks.
@@ -30,6 +31,52 @@ const TEXT_LIMIT: usize = 400;
 const TEXT_LINES: usize = 6;
 /// Characters shown of one answer, which agents name themselves.
 const LABEL_LIMIT: usize = 80;
+
+/// How long a sent answer may go without its chat moving on before its
+/// choices come back.
+const UNTAKEN: Duration = Duration::from_secs(5);
+
+/// An answer on its way to its chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Sent {
+    chat: String,
+    epoch: Uuid,
+    permission: PermissionId,
+    pub label: String,
+    at: Instant,
+}
+
+/// The answers on their way, whichever window or panel they were given in,
+/// so no other one offers the same request again meanwhile.
+#[derive(Debug, Default)]
+pub(crate) struct Outbox(Vec<Sent>);
+
+impl Global for Outbox {}
+
+impl Outbox {
+    pub(crate) fn sent<'a>(request: &Request, cx: &'a App) -> Option<&'a Sent> {
+        let now = Instant::now();
+        cx.try_global::<Self>()?.0.iter().find(|sent| {
+            now.saturating_duration_since(sent.at) < UNTAKEN
+                && sent.chat == request.chat
+                && sent.epoch == request.epoch
+                && sent.permission == request.permission
+        })
+    }
+
+    fn note(request: &Request, label: String, cx: &mut App) {
+        let now = Instant::now();
+        let sent = &mut cx.default_global::<Self>().0;
+        sent.retain(|sent| now.saturating_duration_since(sent.at) < UNTAKEN);
+        sent.push(Sent {
+            chat: request.chat.clone(),
+            epoch: request.epoch,
+            permission: request.permission,
+            label,
+            at: now,
+        });
+    }
+}
 
 /// One answer the user can pick.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -253,8 +300,9 @@ impl SheprdWindow {
         })
     }
 
-    /// Sends answer `index` of `request`. False when the chat no longer waits
-    /// on that very request, and nothing is sent.
+    /// Sends answer `index` of `request`, and notes it in the [`Outbox`].
+    /// False when the chat no longer waits on that very request, and nothing
+    /// is sent.
     pub(crate) fn answer_request(
         &mut self,
         request: &Request,
@@ -273,6 +321,7 @@ impl SheprdWindow {
             return Ok(false);
         }
         self.chat_send_checked(&request.chat, &request.target, answer.command.clone(), cx)?;
+        Outbox::note(request, answer.label.clone(), cx);
         Ok(true)
     }
 }

@@ -82,6 +82,30 @@ An answer goes only to the request you see. If the chat has moved on since, Shep
 
 An agent in a terminal names no answers Sheprd can send, so open it to answer. Text typed in the row's **Send when it is free…** field waits until the agent is back at its prompt.
 
+## The floating inbox
+
+The inbox lists every agent waiting on you in a small panel that opens over any app. Press **Ctrl-Cmd-I** on macOS, or **Ctrl+Alt+Shift+I** on Windows, wherever you are. **View > Floating Inbox**, the command palette, and `sheprd run floating_inbox` open it too. The same shortcut closes it.
+
+Agents waiting for you come first, the longest wait on top, then those that finished. The right side shows what the chosen agent last said, what it asks, and its answers:
+
+- **1** to **9** send an answer, or a finished agent's suggested reply. The next agent waiting then comes up.
+- The arrow keys, or **J** and **K**, choose another agent.
+- **Enter** opens the agent in Sheprd. An agent in a terminal, or a request that cannot be shown whole, is answered there.
+- **Escape** closes the panel, as does clicking elsewhere. On macOS the keyboard goes back to the app you came from.
+
+Answers follow the same rules as [on the Overview](#answering-from-the-overview): one goes only to the request you see.
+
+Pick another shortcut, or none, under **Settings > Notifications > Inbox**, or set your own:
+
+```toml
+[inbox]
+shortcut = "ctrl-cmd-i"
+```
+
+It needs Ctrl, Alt, or Cmd, or a function key, and names the key by its place on a US keyboard. An empty `shortcut` takes none. Settings says when another app already uses it. On macOS it needs no Accessibility permission.
+
+On Linux no shortcut is taken until you pick one, and only X11 lets apps take one. On Wayland, add a shortcut that runs `sheprd run floating_inbox` in your desktop's keyboard settings.
+
 ## Muting a device, workspace, or tab
 
 Right-click to quiet one place instead of everything:

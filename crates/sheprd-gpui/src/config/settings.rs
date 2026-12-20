@@ -42,6 +42,7 @@ pub(super) struct Settings {
     pub(super) greptile: Option<sheprd_review::LegacyGreptileConfig>,
     pub(super) herdr_2_scrollback: Option<usize>,
     pub(super) herdr_2_terminals: Option<bool>,
+    pub(super) inbox: crate::inbox::InboxConfig,
     pub(super) keep_selection_after_copy: Option<bool>,
     pub(super) keybindings: BTreeMap<String, Binding>,
     pub(super) language: Option<sheprd_i18n::Language>,

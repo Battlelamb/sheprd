@@ -18,6 +18,7 @@ commands-cycle-windows = 창 순환
 commands-decrease-font-size = 글꼴 크기 줄이기
 commands-detach = 분리
 commands-devices-overview = 기기 개요
+commands-floating-inbox = 떠 있는 받은함
 commands-notification-history = 알림 기록
 commands-edit-scrollback = 스크롤백을 에디터에서 열기
 commands-edit-worktree-note = 워크트리 메모 편집

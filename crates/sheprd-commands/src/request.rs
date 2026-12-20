@@ -160,6 +160,7 @@ pub fn request(command: Command, snapshot: &ClientShellSnapshot) -> Option<(Meth
         | Command::FocusPreviousRegion
         | Command::ToggleZenMode
         | Command::DevicesOverview
+        | Command::FloatingInbox
         | Command::NotificationHistory
         | Command::ClearAllNotifications
         | Command::NewTmuxTerminal

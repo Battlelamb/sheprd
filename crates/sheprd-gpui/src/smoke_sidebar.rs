@@ -146,6 +146,10 @@ pub fn start_sidebar(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
         crate::overview::native::start(handle, cx);
         return;
     }
+    if std::env::var_os("HERDR_TEST_INBOX_ONLY").is_some() {
+        crate::inbox::native::start(handle, cx);
+        return;
+    }
     if std::env::var_os("HERDR_TEST_HOST_ROUTES_ONLY").is_some() {
         cx.spawn(async move |cx| match host_routes::run(handle, cx).await {
             Ok(()) => {

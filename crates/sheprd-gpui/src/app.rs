@@ -191,6 +191,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         if !demo && primary {
             crate::relay_sharing::RelaySharing::install(cx);
             crate::fleet::Fleet::install(cx);
+            crate::inbox::shortcut::install(cx);
             crate::cli_updater::CliUpdater::install(cx);
             crate::pods::install(cx);
         }

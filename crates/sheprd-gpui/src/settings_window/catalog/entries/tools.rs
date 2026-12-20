@@ -257,6 +257,12 @@ pub(super) const TOOLS: &[Entry] = &[
     ),
     entry(
         Section::Notifications,
+        "notif-inbox-shortcut",
+        "settings-inbox-shortcut",
+        "settings-inbox-shortcut-description",
+    ),
+    entry(
+        Section::Notifications,
         "notif-suggestions-enabled",
         "settings-suggestions-enabled",
         "settings-suggestions-enabled-description",

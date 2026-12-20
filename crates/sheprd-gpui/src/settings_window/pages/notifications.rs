@@ -156,6 +156,7 @@ impl SettingsWindow {
                 None,
             ))
             .child(sound_card)
+            .children(self.inbox_settings(cx))
             .children(self.suggestions_settings(cx))
     }
 

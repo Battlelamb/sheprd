@@ -48,6 +48,7 @@ The in-app reference lists every command, its default on your platform, and your
 | New browser tab | Cmd-Shift-B | Ctrl+Alt+Shift+B |
 | Toggle sidebar / status bar | Cmd-B / Cmd-Alt-B | Ctrl+Shift+B / Ctrl+Alt+B |
 | Toggle zen mode | Ctrl-Cmd-Z | Ctrl+Alt+Z |
+| [Floating inbox](notifications.md#the-floating-inbox), from any app | Ctrl-Cmd-I | Ctrl+Alt+Shift+I on Windows; pick one on Linux |
 | Larger / smaller text | Cmd-= / Cmd-- | Ctrl+Shift+= / Ctrl+Shift+- |
 | Reset text size | Cmd-0 | Ctrl+Shift+0 (Linux), Ctrl+0 (Windows) |
 | Sessions | Cmd-Shift-S | Ctrl+Shift+S |

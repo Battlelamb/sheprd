@@ -655,6 +655,10 @@ impl SheprdWindow {
                 self.open_devices_overview(window, cx);
                 return;
             }
+            Command::FloatingInbox => {
+                crate::inbox::toggle(cx);
+                return;
+            }
             Command::NotificationHistory => {
                 self.show_notification_history(window, cx);
                 return;

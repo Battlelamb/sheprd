@@ -6,6 +6,7 @@ mod configuration;
 pub(in crate::settings_window) mod fleet;
 mod fonts;
 mod general;
+mod inbox;
 mod indicators;
 mod labs;
 mod language;
@@ -30,9 +31,9 @@ use crate::i18n::{self, fl};
 pub(super) use fonts::size_control;
 use gpui::{prelude::*, *};
 pub(super) use language::language_choices;
-pub(super) use notifications::quiet_hours_choices;
 pub(super) use sidebar::Spacing;
 pub(super) use window::padding_ids;
+pub(super) use {inbox::inbox_shortcuts, notifications::quiet_hours_choices};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::settings_window) use configuration::open_path;

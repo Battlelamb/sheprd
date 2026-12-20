@@ -50,14 +50,16 @@ mod selection;
 mod view;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use marks::Marks;
 pub(crate) use model::{Key, Open, Row, Sections, State};
 pub(crate) use replies::MAX_TEXT as MAX_REPLY;
 // What the app badge, built where it is shown, reads of the user's marks.
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
-pub(crate) use {core::core_agent_key, marks::Hold, model::agent_key};
+pub(crate) use {
+    core::core_agent_key, marks::Hold, model::agent_key, presets::elapsed, selection::Pick,
+};
 
 use crate::{SheprdWindow, i18n::fl, sidebar::ActivityPanel};
 use gpui::{prelude::*, *};
@@ -94,12 +96,12 @@ pub enum Error {
 /// twin agents sharing a checkout and name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum InlineReplyOwner {
-    Row(selection::Pick),
-    Drawer(selection::Pick),
+    Row(Pick),
+    Drawer(Pick),
 }
 
 impl InlineReplyOwner {
-    pub(super) fn pick(&self) -> &selection::Pick {
+    pub(super) fn pick(&self) -> &Pick {
         match self {
             Self::Row(pick) | Self::Drawer(pick) => pick,
         }
@@ -164,7 +166,7 @@ pub(crate) struct Page {
     /// The host whose rows alone the page shows, by endpoint id.
     host_filter: Option<String>,
     /// The row the bottom peek drawer shows, kept while it slides away.
-    inspected: Option<selection::Pick>,
+    inspected: Option<Pick>,
     inspector: crate::motion::Toggle,
     /// Whether the peek drawer's snooze menu is open.
     inspector_menu: bool,
@@ -536,7 +538,12 @@ impl SheprdWindow {
 
     /// Shows a row's agent: its pane among the terminals, or its herdr-core
     /// terminal.
-    fn open_overview_row(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_overview_row(
+        &mut self,
+        row: &Row,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.overview.menu = None;
         self.overview.selection.clear();
         self.overview.batch_menu = false;

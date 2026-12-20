@@ -38,6 +38,7 @@ menus-increase-font-size = 글꼴 크기 키우기
 menus-decrease-font-size = 글꼴 크기 줄이기
 menus-reset-font-size = 글꼴 크기 초기화
 menus-devices-overview = 기기 개요
+menus-floating-inbox = 떠 있는 받은함
 menus-toggle-full-screen = 전체 화면 전환
 menus-toggle-zen-mode = 젠 모드 전환
 

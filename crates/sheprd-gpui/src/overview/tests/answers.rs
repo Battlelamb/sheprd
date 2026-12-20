@@ -22,7 +22,7 @@ use std::{sync::Arc, time::Instant};
 
 const PANE: &str = "p0";
 
-fn permission(id: u64) -> Permission {
+pub(crate) fn permission(id: u64) -> Permission {
     let option = |id: &str, kind, name: &str| PermissionOption {
         id: id.into(),
         kind,
@@ -61,7 +61,12 @@ fn question(multiple: bool) -> Permission {
     }
 }
 
-fn attach(view: &mut SheprdWindow, pane: &str, surface: Surface, asked: Vec<Permission>) {
+pub(crate) fn attach(
+    view: &mut SheprdWindow,
+    pane: &str,
+    surface: Surface,
+    asked: Vec<Permission>,
+) {
     let target = Target {
         endpoint: EndpointId::random(),
         existing: None,
@@ -104,7 +109,12 @@ fn attach_at(view: &mut SheprdWindow, target: Target, asked: Vec<Permission>) {
 }
 
 /// What the chat over `pane` waits on from now on.
-fn ask(view: &mut SheprdWindow, pane: &str, cursor: Cursor, permissions: Vec<Permission>) {
+pub(crate) fn ask(
+    view: &mut SheprdWindow,
+    pane: &str,
+    cursor: Cursor,
+    permissions: Vec<Permission>,
+) {
     let transcript = Transcript {
         agent: "claude".into(),
         permissions,
@@ -121,7 +131,11 @@ fn ask(view: &mut SheprdWindow, pane: &str, cursor: Cursor, permissions: Vec<Per
         .unwrap();
 }
 
-fn sent(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, pane: &str) -> Vec<Command> {
+pub(crate) fn sent(
+    view: &Entity<SheprdWindow>,
+    cx: &mut VisualTestContext,
+    pane: &str,
+) -> Vec<Command> {
     view.update(cx, |view, _| {
         view.chats
             .pane_mut(pane)

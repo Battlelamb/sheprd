@@ -35,6 +35,11 @@ fn general_data(_: &SettingsWindow, _: &App) -> Vec<String> {
 }
 
 /// Tabs & panes: each SSH host's name above its scrollback switch.
+/// The inbox shortcut, as the platform writes it.
+fn notifications_data(view: &SettingsWindow, _: &App) -> Vec<String> {
+    vec![crate::inbox::shortcut::label(&view.config.inbox.shortcut)]
+}
+
 fn tabs_data(view: &SettingsWindow, _: &App) -> Vec<String> {
     view.remote_history
         .hosts()
@@ -195,7 +200,7 @@ pages! {
     tabs: Tabs, tabs_data;
     chat: Chat, chat_data;
     code: Code, none;
-    notifications: Notifications, none;
+    notifications: Notifications, notifications_data;
     sound: Sound, none;
     voice: Voice, none;
     integrations: Integrations, none;

@@ -297,6 +297,14 @@ project_roots = []
 # custom notifications (herdr notification show) still appear.
 # finished = true
 
+# The floating inbox: a small panel of the agents waiting for you, over any app.
+# The shortcut is taken from every app, so it needs Ctrl, Alt, or Cmd, or a
+# function key; "" takes none. Defaults: "ctrl-cmd-i" on macOS,
+# "ctrl-alt-shift-i" on Windows, none on Linux, where only X11 lets apps take
+# one (on Wayland, have the desktop run `sheprd run floating_inbox`).
+# [inbox]
+# shortcut = "ctrl-cmd-i"
+
 # The "copied to clipboard" flash shown after a terminal selection is copied.
 # Left commented out, this follows the daemon config's [ui.toast.clipboard], so
 # setting it there covers both clients. Uncomment a key to override that one

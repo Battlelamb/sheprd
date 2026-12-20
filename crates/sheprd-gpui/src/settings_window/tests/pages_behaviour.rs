@@ -481,3 +481,23 @@ fn shared_controls_hold_while_a_save_is_in_flight(cx: &mut TestAppContext) {
         assert!(!view.shared.as_ref().unwrap().copy_on_select);
     });
 }
+
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+#[gpui::test]
+fn the_inbox_shortcut_row_follows_what_became_of_the_shortcut(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    show(&view, Section::Notifications, cx);
+    let redraws = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = redraws.clone();
+    let _changes = cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
+    // A main window takes the shortcut after the save was drawn.
+    cx.update(|_, cx| crate::inbox::shortcut::unsupported(cx));
+    cx.run_until_parked();
+    assert!(redraws.get() > 0);
+    show(&view, Section::General, cx);
+    cx.run_until_parked();
+    redraws.set(0);
+    cx.update(|_, cx| crate::inbox::shortcut::unsupported(cx));
+    cx.run_until_parked();
+    assert_eq!(redraws.get(), 0);
+}

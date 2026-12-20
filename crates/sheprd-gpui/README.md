@@ -1531,6 +1531,13 @@ follow the sound settings, and QA previews still appear. Settings > Notification
 has the same switch, and `sheprd config set notifications.finished false`
 writes it.
 
+`[inbox] shortcut` is the system-wide shortcut that opens the floating inbox,
+the panel of waiting agents, over any app. It defaults to `ctrl-cmd-i` on macOS,
+`ctrl-alt-shift-i` on Windows, and none on Linux, where only X11 lets apps take
+one; an empty value takes none. Settings > Notifications > Inbox offers common
+shortcuts and says when one cannot be used. `sheprd run floating_inbox` opens the
+same panel.
+
 Delivery defaults off, matching upstream. The delay accepts integer seconds from
 0 through 3600; Custom notifications always bypass the delay. Corners are
 `top-left`, `top-right`, `bottom-left`, and `bottom-right`; an explicit corner in

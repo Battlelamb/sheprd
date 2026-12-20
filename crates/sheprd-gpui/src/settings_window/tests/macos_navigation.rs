@@ -479,3 +479,38 @@ fn virtual_macs_and_fleet_open_directly_from_sidebar_as_root_panes(cx: &mut Test
         );
     }
 }
+
+#[gpui::test]
+fn voice_opens_directly_from_sidebar_and_is_removed_from_chat_drill_down(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    cx.simulate_resize(size(px(960.), px(1200.)));
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+
+    let voice_row = cx
+        .debug_bounds(leak(Pane::Voice.selector()))
+        .unwrap_or_else(|| panic!("Voice pane in sidebar"))
+        .center();
+    cx.simulate_click(voice_row, Default::default());
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| assert_eq!(view.section, Section::Voice));
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    assert!(
+        cx.debug_bounds("settings-breadcrumb-parent").is_none(),
+        "Voice is a top-level pane, not a drill-down sub-page"
+    );
+
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.select_section(Section::Chat, window, cx);
+        });
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    assert!(
+        cx.debug_bounds("chat-drill-voice").is_none(),
+        "Voice drill-down row should no longer appear in Agents & chat"
+    );
+    assert!(
+        cx.debug_bounds("chat-drill-text-shortcuts").is_some(),
+        "Text shortcuts drill-down row stays in Agents & chat"
+    );
+}

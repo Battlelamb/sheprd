@@ -326,6 +326,7 @@ impl SheprdWindow {
             .and_then(super::section::list_of)
             .and(self.activity.section_view);
         self.activity.tasks_listed = views.iter().any(|(_, view)| view.read(cx).has_tasks());
+        let signed_out = self.github_signed_out();
         for (id, view) in views {
             let accounts: Vec<_> = view
                 .read(cx)
@@ -345,7 +346,7 @@ impl SheprdWindow {
                 view.set_terminals(terminals.clone());
                 view.set_chats(chats.clone(), cx);
                 for (target, token, login) in accounts {
-                    view.set_github(&target, token, login, cx);
+                    view.set_github(&target, token, login, signed_out, cx);
                 }
             });
         }

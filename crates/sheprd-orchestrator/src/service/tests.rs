@@ -12,6 +12,7 @@ fn closing_the_view_does_not_cancel_an_accepted_action() {
         mailbox: Arc::default(),
         notices: Arc::default(),
         visible: Arc::default(),
+        github_signed_out: Arc::default(),
     };
     let (started, starting) = mpsc::sync_channel(1);
     let (resume, resumed) = mpsc::sync_channel(1);
@@ -35,6 +36,7 @@ mod gitlab_viewer;
 mod glab_mapping;
 mod refresh;
 mod repaired;
+mod signed_out;
 mod stores;
 mod syncing_count;
 mod unreached;

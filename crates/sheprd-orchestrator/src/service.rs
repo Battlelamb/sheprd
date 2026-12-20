@@ -248,12 +248,26 @@ pub struct Snapshot {
     pub catalog: Option<Arc<azure::organization::Catalog>>,
 }
 
+fn from_github(item: &Item) -> bool {
+    item.key.source.provider == Provider::Github
+}
+
+impl Snapshot {
+    /// Leaves the GitHub items out, as while no GitHub account is signed in.
+    pub fn hide_github(&mut self) {
+        if self.items.iter().any(from_github) {
+            Arc::make_mut(&mut self.items).retain(|item| !from_github(item));
+        }
+    }
+}
+
 pub struct Service {
     commands: SyncSender<Command>,
     mailbox: Arc<Mutex<Option<Snapshot>>>,
     notices: Arc<Mutex<VecDeque<Notice>>>,
     cancelled: Arc<AtomicBool>,
     visible: Arc<AtomicBool>,
+    github_signed_out: Arc<AtomicBool>,
 }
 
 impl Service {
@@ -279,6 +293,7 @@ impl Service {
         // Shown until the view says otherwise, so a view opened on screen
         // never waits out the hidden period.
         let visible = Arc::new(AtomicBool::new(true));
+        let github_signed_out = Arc::new(AtomicBool::new(false));
         let worker = Worker {
             request,
             mailbox: mailbox.clone(),
@@ -302,6 +317,8 @@ impl Service {
             gitlab_viewer_read: false,
             cooldown: None,
             visible: visible.clone(),
+            github_signed_out: github_signed_out.clone(),
+            github_hidden: false,
             checks: HashMap::new(),
             remembered: HashMap::new(),
             failures: HashMap::new(),
@@ -312,6 +329,7 @@ impl Service {
             notices,
             cancelled,
             visible,
+            github_signed_out,
         };
         (service, worker, receiver)
     }
@@ -360,9 +378,22 @@ impl Service {
         self.visible.store(visible, Ordering::Relaxed);
     }
 
+    /// Whether it is certain that no GitHub account is signed in. GitHub
+    /// items then stay stored but are not listed, so a later sign-in goes on
+    /// from them. A flag like [`Self::set_visible`]; a refresh applies it at
+    /// once.
+    pub fn set_github_signed_out(&self, signed_out: bool) {
+        self.github_signed_out.store(signed_out, Ordering::Relaxed);
+    }
+
     /// The newest snapshot since the last call, if any.
     pub fn poll(&self) -> Option<Snapshot> {
-        self.mailbox.lock().ok()?.take()
+        let mut snapshot = self.mailbox.lock().ok()?.take()?;
+        // A worker busy with a read has not applied a sign-out yet.
+        if self.github_signed_out.load(Ordering::Relaxed) {
+            snapshot.hide_github();
+        }
+        Some(snapshot)
     }
 }
 
@@ -416,6 +447,10 @@ struct Worker {
     cooldown: Option<Duration>,
     /// Whether the view is on screen, as the UI last said.
     visible: Arc<AtomicBool>,
+    /// No GitHub account is signed in, as the UI last said.
+    github_signed_out: Arc<AtomicBool>,
+    /// Whether the last reload left the GitHub items out.
+    github_hidden: bool,
     /// When each GitHub source's checks were last read, and what was open.
     checks: HashMap<SourceKey, schedule::ChecksRead>,
     /// The checkpoint of each GitHub listing in `uncached`.
@@ -863,6 +898,10 @@ impl Worker {
                 .items
                 .extend(self.uncached.values().flatten().cloned());
         }
+        self.github_hidden = self.github_signed_out.load(Ordering::Relaxed);
+        if self.github_hidden {
+            snapshot.items.retain(|item| !from_github(item));
+        }
         self.snapshot.items = Arc::new(snapshot.items);
         self.snapshot.runs = Arc::new(snapshot.runs);
         self.snapshot.sessions = Arc::new(snapshot.sessions);
@@ -873,10 +912,13 @@ impl Worker {
         let Some(store) = &self.store else {
             return false;
         };
-        let changed = match store.data_version() {
+        let stored_changed = match store.data_version() {
             Ok(version) => Some(version) != self.data_version,
             Err(_) => true,
         };
+        let signed_out_changed =
+            self.github_hidden != self.github_signed_out.load(Ordering::Relaxed);
+        let changed = stored_changed || signed_out_changed;
         if changed {
             if let Err(error) = self.reload() {
                 self.snapshot.error = Some(Arc::new(error));

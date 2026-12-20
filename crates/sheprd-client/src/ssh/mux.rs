@@ -66,8 +66,11 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
 /// cannot fall back to direct logins.
 #[cfg(unix)]
 const RELAY_BACKOFF: Duration = Duration::from_secs(10);
+/// The longest a relay host that keeps failing waits. Each start dials every
+/// relay the host listens on, and those dials share one limit per network
+/// address, so hosts that are off must not use it up for hosts that are on.
 #[cfg(unix)]
-const MAX_RELAY_BACKOFF: Duration = Duration::from_secs(60);
+const MAX_RELAY_BACKOFF: Duration = Duration::from_secs(5 * 60);
 /// A master with no channels or forwards open for this long is stopped.
 #[cfg(unix)]
 const IDLE: Duration = Duration::from_secs(600);
@@ -170,8 +173,9 @@ pub(crate) fn rides_user_master(target: &str, lane: Lane) -> bool {
 /// changed (the user's config can pick a LAN or a VPN address), so the host's
 /// current masters are retired: commands already on them finish, and the
 /// next one starts a new master. A first connect keeps them, so the master a
-/// probe or startup read just opened is reused. Any earlier failure backoff is
-/// cleared so the explicit connect tries at once.
+/// probe or startup read just opened is reused. A direct host's failure backoff
+/// is cleared so the connect tries at once; a relay host's holds, since bridges
+/// reconnect on their own every few seconds. See [`forget_failures`].
 pub(crate) fn bridge_connecting(target: &str, session: &str) {
     // Without masters, every connect may have taken a new path.
     #[cfg(not(unix))]
@@ -220,6 +224,16 @@ fn generations() -> &'static std::sync::Mutex<std::collections::HashMap<String, 
 pub(crate) fn bridge_connected(target: &str) {
     #[cfg(unix)]
     shared::registry().bridge_connected(target);
+    #[cfg(not(unix))]
+    let _ = target;
+}
+
+/// Clears `target`'s start backoff before a connect with a new reason to work:
+/// the user asked for it, or the network came back. Only takes a lock, so the
+/// UI thread may call it.
+pub fn forget_failures(target: &str) {
+    #[cfg(unix)]
+    shared::registry().forget_failures(target);
     #[cfg(not(unix))]
     let _ = target;
 }

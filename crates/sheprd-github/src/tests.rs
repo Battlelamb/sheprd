@@ -30,6 +30,7 @@ mod installation;
 mod installation_routing;
 mod limits;
 mod moved_repository;
+mod no_account;
 mod rate_limit_spelling;
 mod rejection;
 mod responses;

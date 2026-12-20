@@ -5,12 +5,14 @@ use sheprd_machine_broker_client::protocol::{
     MAX_AUDIT_LIMIT, MAX_LEASE_TTL_SECONDS, MAX_REASON_BYTES, MAX_WAIT_SECONDS,
     MIN_LEASE_TTL_SECONDS,
 };
-use sheprd_machine_protocol::{MAX_MACHINE_TYPE_CHARS, MachineButton, MachineModifier};
+use sheprd_machine_protocol::{
+    MAX_MACHINE_SCROLL_DELTA, MAX_MACHINE_TYPE_CHARS, MachineButton, MachineModifier,
+};
 use sheprd_mcp::{Annotations, Tool};
 
 pub(super) const MAX_NAME_LEN: usize = 64;
 pub(super) const MAX_COORDINATE: u64 = 16_384;
-pub(super) const MAX_SCROLL_DELTA: i64 = 500;
+pub(super) const MAX_SCROLL_DELTA: i64 = MAX_MACHINE_SCROLL_DELTA as i64;
 pub(super) const MAX_ARGS: usize = 128;
 pub(super) const MAX_ARG_LEN: usize = 4096;
 pub(super) const MAX_KEY_LEN: usize = 64;

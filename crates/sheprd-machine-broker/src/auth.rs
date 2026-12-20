@@ -69,10 +69,18 @@ struct StoreFile {
     tokens: Vec<StoredToken>,
 }
 
-/// Thread-safe handle to a private on-disk hashed bearer token store.
+/// Thread-safe and process-safe handle to a private on-disk hashed bearer token
+/// store. Serializes both intra-process threads and cross-process callers
+/// (broker daemon, CLI, and menu bar app) using an advisory lock on a sibling
+/// `.lock` file so concurrent writes can never overwrite a revocation.
 pub struct TokenStore {
     path: PathBuf,
     lock: Mutex<()>,
+}
+
+struct StoreLockGuard<'a> {
+    _thread_guard: std::sync::MutexGuard<'a, ()>,
+    _file_lock: Option<fs::File>,
 }
 
 impl TokenStore {
@@ -85,6 +93,45 @@ impl TokenStore {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    fn lock_path(&self) -> PathBuf {
+        let mut os = self.path.as_os_str().to_os_string();
+        os.push(".lock");
+        PathBuf::from(os)
+    }
+
+    fn lock_exclusive(&self) -> Result<StoreLockGuard<'_>> {
+        let thread_guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let file = open_lock_file(&self.path, &self.lock_path(), true)?;
+        file.lock()?;
+        Ok(StoreLockGuard {
+            _thread_guard: thread_guard,
+            _file_lock: Some(file),
+        })
+    }
+
+    fn lock_shared(&self) -> Result<StoreLockGuard<'_>> {
+        let thread_guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lock_path = self.lock_path();
+        let file = match open_lock_file(&self.path, &lock_path, false) {
+            Ok(file) => {
+                file.lock_shared()?;
+                Some(file)
+            }
+            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        Ok(StoreLockGuard {
+            _thread_guard: thread_guard,
+            _file_lock: file,
+        })
     }
 
     /// Issues a new bearer token for an `Agent` or `Automation` client.
@@ -111,10 +158,7 @@ impl TokenStore {
             ));
         }
 
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = self.lock_exclusive()?;
         let mut store = self.load_locked()?;
         let active = store.tokens.iter().filter(|token| !token.revoked).count();
         if active >= MAX_TOKENS {
@@ -163,10 +207,7 @@ impl TokenStore {
             return Ok(None);
         }
         let candidate = sha256_bytes(raw_token.as_bytes());
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = self.lock_shared()?;
         let store = self.load_locked()?;
         let mut matched: Option<TokenSummary> = None;
         for record in &store.tokens {
@@ -184,10 +225,7 @@ impl TokenStore {
 
     /// Returns whether `token_id` currently exists and has not been revoked.
     pub fn is_active(&self, token_id: &str) -> Result<bool> {
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = self.lock_shared()?;
         let store = self.load_locked()?;
         Ok(store
             .tokens
@@ -197,10 +235,7 @@ impl TokenStore {
 
     /// Lists all token summaries (never hashes or raw secrets).
     pub fn list(&self) -> Result<Vec<TokenSummary>> {
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = self.lock_shared()?;
         let store = self.load_locked()?;
         Ok(store.tokens.iter().map(StoredToken::summary).collect())
     }
@@ -212,10 +247,7 @@ impl TokenStore {
 
     /// Revokes one token by ID. Returns `true` if an active token was revoked.
     pub fn revoke(&self, id: &str) -> Result<bool> {
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = self.lock_exclusive()?;
         let mut store = self.load_locked()?;
         let mut changed = false;
         for token in &mut store.tokens {
@@ -232,10 +264,7 @@ impl TokenStore {
 
     /// Revokes all active tokens. Returns how many tokens were revoked.
     pub fn revoke_all(&self) -> Result<usize> {
-        let _guard = self
-            .lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = self.lock_exclusive()?;
         let mut store = self.load_locked()?;
         let mut count = 0usize;
         for token in &mut store.tokens {
@@ -320,6 +349,33 @@ impl TokenStore {
         }
         Ok(())
     }
+}
+
+fn open_lock_file(store_path: &Path, lock_path: &Path, create: bool) -> Result<fs::File> {
+    if create {
+        let Some(parent) = store_path.parent() else {
+            return Err(Error::InvalidRequest(
+                "token store path has no parent".into(),
+            ));
+        };
+        ensure_private_parent(parent)?;
+    }
+    if let Ok(meta) = fs::symlink_metadata(lock_path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(Error::InvalidRequest(format!(
+            "refusing symlinked token lock at {}",
+            lock_path.display()
+        )));
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true).write(create).create(create);
+    #[cfg(unix)]
+    if create {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    Ok(opts.open(lock_path)?)
 }
 
 fn ensure_private_parent(parent: &Path) -> Result<()> {

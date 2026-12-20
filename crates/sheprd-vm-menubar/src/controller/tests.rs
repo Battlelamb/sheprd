@@ -90,3 +90,43 @@ fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
 
     controller.shutdown();
 }
+
+#[test]
+fn copy_http_config_does_not_mint_token_when_endpoint_is_unreachable() {
+    let dir = TempDir::new().unwrap();
+    // Pick an unused port by binding and dropping a listener immediately.
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let unused_addr = probe.local_addr().unwrap();
+    drop(probe);
+
+    let config = ControllerConfig {
+        socket_path: dir.path().join("missing-broker.sock"),
+        tokens_path: dir.path().join("tokens.json"),
+        broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
+        embed_broker_if_offline: false,
+        mcp_http_bind: Some(unused_addr),
+    };
+
+    let controller = MenuController::start(config);
+    controller.dispatch(MenuAction::CopyHttpMcpConfig);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let snap = controller.snapshot();
+        if snap
+            .last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("no HTTP MCP server reachable"))
+        {
+            assert_eq!(snap.active_tokens, 0);
+            assert!(controller.take_clipboard().is_none());
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "expected unreachable HTTP error, got: {:?}",
+            snap.last_error
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+    controller.shutdown();
+}

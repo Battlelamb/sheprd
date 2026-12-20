@@ -23,7 +23,12 @@ use objc2_foundation::{
     MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes,
     NSString, NSTimer,
 };
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    time::{Duration, Instant},
+};
+
+const QUIT_CLEANUP_CAP: Duration = Duration::from_secs(5);
 
 struct DelegateState {
     config: Option<ControllerConfig>,
@@ -34,6 +39,7 @@ struct DelegateState {
     actions: Vec<MenuAction>,
     last_title: String,
     last_attention: bool,
+    quit_started_at: Option<Instant>,
 }
 
 define_class!(
@@ -80,13 +86,17 @@ define_class!(
                 return;
             };
             let should_quit = matches!(action, MenuAction::Quit);
-            if let Some(controller) = self.ivars().borrow().controller.as_ref() {
-                controller.dispatch(action);
-            }
-            if should_quit {
-                let mtm = MainThreadMarker::from(self);
-                let app = NSApplication::sharedApplication(mtm);
-                app.terminate(None);
+            {
+                let mut state = self.ivars().borrow_mut();
+                if let Some(controller) = state.controller.as_ref() {
+                    controller.dispatch(action);
+                }
+                if should_quit && state.quit_started_at.is_none() {
+                    // Keep the main run loop pumping while the worker finishes
+                    // releasing leases (including XPC stops dispatched to the
+                    // main queue), then terminate once `is_finished()` flips.
+                    state.quit_started_at = Some(Instant::now());
+                }
             }
         }
 
@@ -108,6 +118,7 @@ impl StatusBarDelegate {
             actions: Vec::new(),
             last_title: String::new(),
             last_attention: false,
+            quit_started_at: None,
         }));
         unsafe { msg_send![super(this), init] }
     }
@@ -161,15 +172,16 @@ impl StatusBarDelegate {
             menu.setDelegate(None);
         }
         state.status_item = None;
-        if let Some(controller) = state.controller.take() {
-            drop(state);
-            controller.shutdown();
+        if let Some(mut controller) = state.controller.take() {
+            // Join only if already finished; never block AppKit's main thread
+            // while XPC cleanup callbacks could still depend on the main loop.
+            controller.join_if_finished();
         }
     }
 
     fn sync_status_bar(&self) {
         let mtm = MainThreadMarker::from(self);
-        let (snapshot, clipboard, should_quit) = {
+        let (snapshot, clipboard, should_quit, worker_finished, quit_started_at) = {
             let state = self.ivars().borrow();
             let Some(controller) = state.controller.as_ref() else {
                 return;
@@ -178,6 +190,8 @@ impl StatusBarDelegate {
                 controller.snapshot(),
                 controller.take_clipboard(),
                 controller.quit_requested(),
+                controller.is_finished(),
+                state.quit_started_at,
             )
         };
 
@@ -206,9 +220,15 @@ impl StatusBarDelegate {
             state.last_title = title;
             state.last_attention = attention;
         }
+        if should_quit && state.quit_started_at.is_none() {
+            state.quit_started_at = Some(Instant::now());
+        }
         drop(state);
 
-        if should_quit {
+        let quit_elapsed = quit_started_at
+            .map(|started| started.elapsed() >= QUIT_CLEANUP_CAP)
+            .unwrap_or(false);
+        if should_quit && (worker_finished || quit_elapsed) {
             let app = NSApplication::sharedApplication(mtm);
             app.terminate(None);
         }

@@ -807,4 +807,48 @@ mod suite {
             )
             .expect("human lease still valid");
     }
+
+    #[test]
+    fn emergency_disconnect_deletes_disposable_agent_clones() {
+        let engine = BrokerEngine::new(FakeBackend::default().with_image("base"));
+        let t0 = Instant::now();
+        let Reply::Claimed { lease } = engine
+            .handle_at(
+                Request::Claim {
+                    target: ClaimTarget::Image {
+                        image: "base".into(),
+                        name_prefix: Some("agent".into()),
+                    },
+                    owner: owner("claude", OwnerKind::Agent),
+                    policy: LeasePolicy::disposable(60),
+                },
+                t0,
+            )
+            .expect("disposable claim")
+        else {
+            panic!("expected claimed");
+        };
+        let clone_name = lease.machine.clone();
+
+        engine
+            .handle_at(
+                Request::EmergencyDisconnect {
+                    owner: owner("menubar", OwnerKind::Human),
+                    reason: Some("kill switch".into()),
+                },
+                t0,
+            )
+            .expect("emergency disconnect");
+
+        let Reply::Machines { machines } = engine
+            .handle_at(Request::ListMachines, t0)
+            .expect("list machines")
+        else {
+            panic!("expected machines");
+        };
+        assert!(
+            !machines.iter().any(|m| m.name == clone_name),
+            "disposable clone {clone_name} must be deleted on EmergencyDisconnect"
+        );
+    }
 }

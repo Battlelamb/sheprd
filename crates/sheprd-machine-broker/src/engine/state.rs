@@ -112,6 +112,11 @@ pub(super) struct LeaseState {
     pub(super) disposable_machines: HashMap<String, Option<String>>,
     waiters: Vec<Waiter>,
     next_wait_seq: u64,
+    /// Monotonically incremented on every human `EmergencyDisconnect` so
+    /// in-flight disk clones and forks started beforehand cannot install a new
+    /// non-human lease after the kill switch completes.
+    pub(super) disconnect_epoch: u64,
+    pub(super) last_disconnect_reason: Option<String>,
     pub(super) audit: AuditLog,
 }
 

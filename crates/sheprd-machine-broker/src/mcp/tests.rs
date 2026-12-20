@@ -468,8 +468,26 @@ fn http_mcp_enforces_bearer_auth_origin_sessions_and_teardown() {
         .to_owned();
     assert!(clone_name.starts_with("ci-"));
 
-    // Revoking the token rejects the next call and releases/deletes the disposable clone.
+    // Revoking the token triggers background reaping and deletes the disposable clone
+    // without requiring any further HTTP traffic.
     assert!(tokens.revoke(&summary.id).unwrap());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let list = engine.handle(Request::ListMachines).unwrap();
+        let sheprd_machine_broker_client::protocol::Reply::Machines { machines } = list else {
+            panic!("expected machines");
+        };
+        if handle.active_sessions() == 0 && !machines.iter().any(|m| m.name == clone_name) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "reaper did not prune revoked session and delete clone"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    // Subsequent call with revoked token returns 401.
     let (status, _, _) = send_http(
         addr,
         &format!(
@@ -478,14 +496,44 @@ fn http_mcp_enforces_bearer_auth_origin_sessions_and_teardown() {
         ),
     );
     assert_eq!(status, 401);
+    handle.shutdown();
+}
 
-    // Emergency disconnect drops all sessions and frees the disposable clone.
-    handle.disconnect_all();
-    assert_eq!(handle.active_sessions(), 0);
-    let list = engine.handle(Request::ListMachines).unwrap();
-    let sheprd_machine_broker_client::protocol::Reply::Machines { machines } = list else {
-        panic!("expected machines");
+#[test]
+fn http_mcp_rejects_non_loopback_and_enforces_total_request_deadline() {
+    let dir = TempDir::new().unwrap();
+    let tokens = Arc::new(TokenStore::new(dir.path().join("tokens.json")));
+    let engine = Arc::new(BrokerEngine::new(MockBackend::new(2)));
+
+    // Non-loopback bind is always refused so bearer tokens never leave loopback in cleartext.
+    let non_loopback = HttpMcpConfig {
+        bind: std::net::SocketAddr::from(([0, 0, 0, 0], 0)),
+        ..HttpMcpConfig::loopback(0)
     };
-    assert!(!machines.iter().any(|m| m.name == clone_name));
+    assert!(serve_http(non_loopback, Arc::clone(&engine), Arc::clone(&tokens)).is_err());
+
+    // Slow trickle client sending 1 byte every 60ms must hit the 200ms total deadline.
+    let cfg = HttpMcpConfig {
+        bind: std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+        request_deadline: std::time::Duration::from_millis(200),
+        reap_interval: std::time::Duration::from_millis(50),
+    };
+    let handle = serve_http(cfg, engine, tokens).unwrap();
+    let mut stream = TcpStream::connect(handle.addr()).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    for byte in b"POST /mcp HTTP/1.1\r\nHost: localhost\r\n" {
+        if stream.write_all(&[*byte]).is_err() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    assert!(
+        resp.starts_with("HTTP/1.1 408"),
+        "expected 408 timeout from slow trickle client, got: {resp}"
+    );
     handle.shutdown();
 }

@@ -12,10 +12,12 @@ use sheprd_machine_broker_client::{
 };
 use std::{
     collections::HashMap,
-    net::SocketAddr,
+    io::{Read, Write},
+    net::{SocketAddr, TcpStream},
     path::PathBuf,
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread::{self, JoinHandle},
@@ -54,6 +56,7 @@ struct SharedState {
 pub struct MenuController {
     shared: Arc<Mutex<SharedState>>,
     tx: Sender<MenuAction>,
+    worker_done: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -71,12 +74,40 @@ impl MenuController {
             quit_requested: false,
         }));
         let (tx, rx) = mpsc::channel();
+        let worker_done = Arc::new(AtomicBool::new(false));
         let worker_shared = Arc::clone(&shared);
+        let worker_flag = Arc::clone(&worker_done);
         let worker = thread::Builder::new()
             .name("vm-menubar-worker".into())
-            .spawn(move || run_worker(config, worker_shared, rx))
+            .spawn(move || {
+                run_worker(config, worker_shared, rx);
+                worker_flag.store(true, Ordering::Release);
+            })
             .ok();
-        Self { shared, tx, worker }
+        if worker.is_none() {
+            worker_done.store(true, Ordering::Release);
+        }
+        Self {
+            shared,
+            tx,
+            worker_done,
+            worker,
+        }
+    }
+
+    /// Returns true once the background worker has released leases and exited.
+    pub fn is_finished(&self) -> bool {
+        self.worker_done.load(Ordering::Acquire)
+    }
+
+    /// Joins the background worker only if it has already finished, avoiding
+    /// blocking AppKit's main run loop while XPC cleanup callbacks are pending.
+    pub fn join_if_finished(&mut self) {
+        if self.is_finished()
+            && let Some(worker) = self.worker.take()
+        {
+            let _ = worker.join();
+        }
     }
 
     /// Returns the latest snapshot without performing any I/O.
@@ -128,7 +159,11 @@ impl MenuController {
 impl Drop for MenuController {
     fn drop(&mut self) {
         let _ = self.tx.send(MenuAction::Quit);
-        if let Some(worker) = self.worker.take() {
+        // Join synchronously only if not already detached by AppKit main-thread
+        // teardown (or when the worker has already completed).
+        if let Some(worker) = self.worker.take()
+            && self.worker_done.load(Ordering::Acquire)
+        {
             let _ = worker.join();
         }
     }
@@ -204,7 +239,7 @@ impl WorkerRuntime {
         };
         let cfg = HttpMcpConfig {
             bind,
-            allow_non_loopback: false,
+            ..HttpMcpConfig::loopback(bind.port())
         };
         match mcp::http::serve_http(cfg, Arc::clone(engine), Arc::clone(&self.tokens)) {
             Ok(handle) => {
@@ -410,26 +445,36 @@ impl WorkerRuntime {
                         .unwrap_or_else(ControllerConfig::default_http_bind);
                     self.start_http_mcp(bind);
                 }
-                let url = self.http_mcp.as_ref().map_or_else(
-                    || {
-                        format!(
-                            "http://{}/mcp",
-                            self.config
-                                .mcp_http_bind
-                                .unwrap_or_else(ControllerConfig::default_http_bind)
-                        )
-                    },
-                    HttpMcpHandle::url,
-                );
-                match self.tokens.create("HTTP MCP Client", OwnerKind::Agent) {
-                    Ok((summary, raw_token)) => {
-                        set_clipboard(shared, http_mcp_config(&url, &raw_token));
-                        self.notice = Some(format!(
-                            "Created token {} and copied HTTP MCP config JSON",
-                            summary.id
+                let confirmed_url = if let Some(handle) = self.http_mcp.as_ref() {
+                    Some(handle.url())
+                } else if self.embedded_engine.is_some() {
+                    // Startup failed above; preserve `self.last_error` without minting a token.
+                    None
+                } else {
+                    let probe_addr = self
+                        .config
+                        .mcp_http_bind
+                        .unwrap_or_else(ControllerConfig::default_http_bind);
+                    if probe_http_mcp_health(probe_addr) {
+                        Some(format!("http://{probe_addr}/mcp"))
+                    } else {
+                        self.last_error = Some(format!(
+                            "no HTTP MCP server reachable at http://{probe_addr}/mcp (start broker with --mcp-http {probe_addr})"
                         ));
+                        None
                     }
-                    Err(error) => self.last_error = Some(error.to_string()),
+                };
+                if let Some(url) = confirmed_url {
+                    match self.tokens.create("HTTP MCP Client", OwnerKind::Agent) {
+                        Ok((summary, raw_token)) => {
+                            set_clipboard(shared, http_mcp_config(&url, &raw_token));
+                            self.notice = Some(format!(
+                                "Created token {} and copied HTTP MCP config JSON",
+                                summary.id
+                            ));
+                        }
+                        Err(error) => self.last_error = Some(error.to_string()),
+                    }
                 }
             }
             MenuAction::RevokeAllTokens => match self.tokens.revoke_all() {
@@ -445,16 +490,22 @@ impl WorkerRuntime {
                 Err(error) => self.last_error = Some(error.to_string()),
             },
             MenuAction::EmergencyDisconnect => {
+                // 1. Revoke all bearer tokens so no HTTP client can authenticate.
                 let revoked = self.tokens.revoke_all().unwrap_or(0);
+                // 2. Immediately preempt all non-human broker leases and waiters
+                //    before touching HTTP sessions so long tool calls cannot
+                //    delay the kill switch.
+                let owner = self.human_owner();
+                let disconnect_result = self.call_broker(Request::EmergencyDisconnect {
+                    owner,
+                    reason: Some("triggered from macOS menu bar".into()),
+                });
+                // 3. Detach all HTTP MCP sessions without blocking on in-flight calls.
                 let dropped = self
                     .http_mcp
                     .as_ref()
                     .map_or(0, HttpMcpHandle::disconnect_all);
-                let owner = self.human_owner();
-                match self.call_broker(Request::EmergencyDisconnect {
-                    owner,
-                    reason: Some("triggered from macOS menu bar".into()),
-                }) {
+                match disconnect_result {
                     Ok(Reply::Disconnected { preempted }) => {
                         self.notice = Some(format!(
                             "Emergency Disconnect: preempted {} VM(s), revoked {revoked} token(s), closed {dropped} HTTP session(s)",
@@ -501,6 +552,28 @@ impl WorkerRuntime {
             Err(error) => self.last_error = Some(error),
         }
     }
+}
+
+fn probe_http_mcp_health(addr: SocketAddr) -> bool {
+    if !addr.ip().is_loopback() {
+        return false;
+    }
+    let timeout = Duration::from_millis(400);
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, timeout) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let req = format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 512];
+    let Ok(read) = stream.read(&mut buf) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&buf[..read]);
+    text.starts_with("HTTP/1.1 200") && text.contains("\"host_control\":\"impossible\"")
 }
 
 fn set_clipboard(shared: &Arc<Mutex<SharedState>>, text: String) {

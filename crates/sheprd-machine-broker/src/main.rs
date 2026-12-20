@@ -65,7 +65,7 @@ fn run(args: &[String]) -> Result<(), String> {
 fn print_usage() {
     eprintln!(
         "Usage:\n\
-  sheprd-machine-broker serve [--socket PATH] [--mcp-http ADDR] [--allow-non-loopback] [--tokens PATH]\n\
+  sheprd-machine-broker serve [--socket PATH] [--mcp-http ADDR] [--tokens PATH]\n\
   sheprd-machine-broker mcp [--socket PATH] [--owner-id ID] [--owner-label LABEL] [--ttl SECONDS]\n\
   sheprd-machine-broker status [--socket PATH] [--json]\n\
   sheprd-machine-broker audit [--socket PATH] [--since N] [--limit N] [--json]\n\
@@ -83,7 +83,6 @@ struct Options {
     socket: Option<PathBuf>,
     tokens: Option<PathBuf>,
     mcp_http: Option<String>,
-    allow_non_loopback: bool,
     json: bool,
     since: Option<u64>,
     limit: Option<u32>,
@@ -106,7 +105,6 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
             "--mcp-http" => {
                 opts.mcp_http = Some(next_value(args, &mut i, "--mcp-http")?.to_owned())
             }
-            "--allow-non-loopback" => opts.allow_non_loopback = true,
             "--json" => opts.json = true,
             "--since" => {
                 let raw = next_value(args, &mut i, "--since")?;
@@ -183,7 +181,7 @@ fn cmd_serve(args: &[String]) -> Result<(), String> {
         let tokens = Arc::new(TokenStore::new(tokens_path));
         let config = HttpMcpConfig {
             bind,
-            allow_non_loopback: opts.allow_non_loopback,
+            ..HttpMcpConfig::loopback(bind.port())
         };
         let http_handle = mcp::http::serve_http(config, Arc::clone(&engine), tokens)
             .map_err(|error| error.to_string())?;

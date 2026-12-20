@@ -1,13 +1,18 @@
-//! Authenticated Streamable HTTP MCP endpoint for `sheprd-machine-broker`.
+//! Authenticated loopback-only Streamable HTTP MCP endpoint for
+//! `sheprd-machine-broker`.
 //!
-//! Allows any MCP client that speaks Streamable HTTP (such as remote agents,
-//! Cursor, Moltis, or Claude clients) to drive VMs through the shared broker
-//! without `Sheprd.app`, guarded by:
-//! - Loopback-only binding by default (explicit opt-in required otherwise).
+//! Allows MCP clients that speak Streamable HTTP to drive VMs through the
+//! shared broker without `Sheprd.app`, guarded by:
+//! - Loopback-only binding (`127.0.0.1` / `[::1]`): bearer tokens never travel
+//!   over a network in cleartext (use SSH or Sheprd relay tunneling for remote
+//!   agents).
 //! - Constant-time SHA-256 `Authorization: Bearer <token>` authentication.
-//! - Strict loopback `Origin` validation to block browser CSRF / DNS rebinding.
-//! - Token-bound `Mcp-Session-Id` sessions whose VM leases are released on
-//!   `DELETE /mcp`, token revocation, idle expiry, or Emergency Disconnect.
+//! - Strict loopback `Host` and `Origin` validation to block browser CSRF and
+//!   DNS rebinding.
+//! - Total per-request wall-clock deadline across headers and body before
+//!   authentication, preventing slow-client slot exhaustion.
+//! - Periodic background pruning of idle or revoked sessions so token
+//!   revocation releases VM leases without waiting for another client request.
 
 use super::{BrokerMcpHandler, InProcessTransport, server_info};
 use crate::{Error, Result, auth::TokenStore, backend::Backend, engine::BrokerEngine};
@@ -29,14 +34,20 @@ const MAX_HTTP_CONNECTIONS: usize = 32;
 const MAX_HTTP_SESSIONS: usize = 16;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = sheprd_mcp::MAX_MESSAGE;
-const IO_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_REQUEST_DEADLINE: Duration = Duration::from_secs(10);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const DEFAULT_REAP_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Configuration for [`serve_http`].
 #[derive(Clone, Debug)]
 pub struct HttpMcpConfig {
+    /// Loopback bind address (`127.0.0.1:<port>` or `[::1]:<port>`).
     pub bind: SocketAddr,
-    pub allow_non_loopback: bool,
+    /// Total wall-clock budget allowed to read request headers and body.
+    pub request_deadline: Duration,
+    /// How frequently revoked and idle sessions are pruned in the background.
+    pub reap_interval: Duration,
 }
 
 impl HttpMcpConfig {
@@ -44,7 +55,8 @@ impl HttpMcpConfig {
     pub fn loopback(port: u16) -> Self {
         Self {
             bind: SocketAddr::from(([127, 0, 0, 1], port)),
-            allow_non_loopback: false,
+            request_deadline: DEFAULT_REQUEST_DEADLINE,
+            reap_interval: DEFAULT_REAP_INTERVAL,
         }
     }
 }
@@ -104,12 +116,16 @@ impl<B: Backend> SessionTable<B> {
                 .collect()
         };
         for entry in dropped {
-            if let Ok(mut session) = entry.lock() {
+            if let Ok(mut session) = entry.try_lock() {
                 session.handler.release_all_leases();
             }
         }
     }
 
+    /// Removes all sessions immediately without blocking on any session
+    /// currently running a long tool call (`vm_exec` / `vm_wait`). Idle
+    /// sessions release their leases right away; busy sessions release theirs
+    /// automatically when their in-flight request completes.
     fn disconnect_all(&self) -> usize {
         let dropped: Vec<Arc<Mutex<ActiveSession<B>>>> = {
             let mut map = self
@@ -120,11 +136,18 @@ impl<B: Backend> SessionTable<B> {
         };
         let count = dropped.len();
         for entry in dropped {
-            if let Ok(mut session) = entry.lock() {
+            if let Ok(mut session) = entry.try_lock() {
                 session.handler.release_all_leases();
             }
         }
         count
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(id)
     }
 
     fn active_count(&self) -> usize {
@@ -141,6 +164,7 @@ pub struct HttpMcpHandle<B: Backend> {
     shutdown: Arc<AtomicBool>,
     sessions: Arc<SessionTable<B>>,
     accept_thread: Option<JoinHandle<()>>,
+    reaper_thread: Option<JoinHandle<()>>,
 }
 
 impl<B: Backend> HttpMcpHandle<B> {
@@ -156,7 +180,8 @@ impl<B: Backend> HttpMcpHandle<B> {
         self.sessions.active_count()
     }
 
-    /// Immediately closes all active HTTP MCP sessions and releases their leases.
+    /// Immediately detaches all active HTTP MCP sessions and releases idle
+    /// sessions' leases without waiting for in-flight tool calls.
     pub fn disconnect_all(&self) -> usize {
         self.sessions.disconnect_all()
     }
@@ -171,6 +196,9 @@ impl<B: Backend> HttpMcpHandle<B> {
         if let Some(handle) = self.accept_thread.take() {
             let _ = handle.join();
         }
+        if let Some(handle) = self.reaper_thread.take() {
+            let _ = handle.join();
+        }
         self.sessions.disconnect_all();
     }
 }
@@ -181,23 +209,44 @@ impl<B: Backend> Drop for HttpMcpHandle<B> {
     }
 }
 
-/// Starts the authenticated Streamable HTTP MCP server bound to `config.bind`.
+/// Starts the authenticated loopback-only Streamable HTTP MCP server.
 pub fn serve_http<B: Backend + 'static>(
     config: HttpMcpConfig,
     engine: Arc<BrokerEngine<B>>,
     tokens: Arc<TokenStore>,
 ) -> Result<HttpMcpHandle<B>> {
-    if !config.bind.ip().is_loopback() && !config.allow_non_loopback {
+    if !config.bind.ip().is_loopback() {
         return Err(Error::InvalidRequest(format!(
-            "refusing non-loopback HTTP MCP bind {} without --allow-non-loopback",
+            "refusing non-loopback HTTP MCP bind {}; bind a loopback address and tunnel remote clients over SSH or a relay so bearer tokens are never sent in cleartext",
             config.bind
         )));
     }
     let listener = TcpListener::bind(config.bind)?;
     let addr = listener.local_addr()?;
-    let enforce_loopback_host = !config.allow_non_loopback;
+    let request_deadline = config.request_deadline.max(Duration::from_millis(100));
+    let reap_interval = config.reap_interval.max(Duration::from_millis(50));
     let shutdown = Arc::new(AtomicBool::new(false));
     let sessions = Arc::new(SessionTable::default());
+
+    let reaper_shutdown = Arc::clone(&shutdown);
+    let reaper_sessions = Arc::clone(&sessions);
+    let reaper_tokens = Arc::clone(&tokens);
+    let reaper_thread = thread::Builder::new()
+        .name("machine-broker-mcp-reaper".into())
+        .spawn(move || {
+            while !reaper_shutdown.load(Ordering::SeqCst) {
+                let slice = reap_interval.min(Duration::from_millis(200));
+                let mut waited = Duration::ZERO;
+                while waited < reap_interval && !reaper_shutdown.load(Ordering::SeqCst) {
+                    thread::sleep(slice);
+                    waited += slice;
+                }
+                if reaper_shutdown.load(Ordering::SeqCst) {
+                    break;
+                }
+                reaper_sessions.prune(&reaper_tokens, Instant::now());
+            }
+        })?;
 
     let accept_shutdown = Arc::clone(&shutdown);
     let accept_sessions = Arc::clone(&sessions);
@@ -223,6 +272,7 @@ pub fn serve_http<B: Backend + 'static>(
                 if prev >= MAX_HTTP_CONNECTIONS {
                     open.fetch_sub(1, Ordering::AcqRel);
                     let mut stream = stream;
+                    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
                     let _ = write_json_response(
                         &mut stream,
                         503,
@@ -244,7 +294,7 @@ pub fn serve_http<B: Backend + 'static>(
                             &conn_engine,
                             &conn_tokens,
                             &conn_sessions,
-                            enforce_loopback_host,
+                            request_deadline,
                         );
                         conn_open.fetch_sub(1, Ordering::AcqRel);
                     });
@@ -259,6 +309,7 @@ pub fn serve_http<B: Backend + 'static>(
         shutdown,
         sessions,
         accept_thread: Some(accept_thread),
+        reaper_thread: Some(reaper_thread),
     })
 }
 
@@ -274,12 +325,11 @@ fn handle_connection<B: Backend + 'static>(
     engine: &Arc<BrokerEngine<B>>,
     tokens: &Arc<TokenStore>,
     sessions: &Arc<SessionTable<B>>,
-    enforce_loopback_host: bool,
+    request_deadline: Duration,
 ) {
-    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
 
-    let request = match read_http_request(&mut stream) {
+    let request = match read_http_request(&mut stream, request_deadline) {
         Ok(request) => request,
         Err((status, reason, message)) => {
             let _ = write_json_response(
@@ -293,8 +343,7 @@ fn handle_connection<B: Backend + 'static>(
         }
     };
 
-    if enforce_loopback_host
-        && let Some(host) = request.headers.get("host")
+    if let Some(host) = request.headers.get("host")
         && !is_loopback_host(host)
     {
         let _ = write_json_response(
@@ -489,8 +538,9 @@ fn handle_mcp_post<B: Backend + 'static>(
             .dispatcher
             .handle_bytes(&request.body, &mut active.handler);
         active.last_used = Instant::now();
-        let keep =
-            active.dispatcher.initialized() && tokens.is_active(&active.token_id).unwrap_or(false);
+        let keep = active.dispatcher.initialized()
+            && sessions.contains(&session_id)
+            && tokens.is_active(&active.token_id).unwrap_or(false);
         if !keep {
             active.handler.release_all_leases();
         }
@@ -629,9 +679,13 @@ fn is_loopback_host(host_port: &str) -> bool {
     false
 }
 
+/// Reads an HTTP/1.1 request under a single overall wall-clock `total_timeout`
+/// spanning both headers and body, preventing slow-trickle slot exhaustion.
 fn read_http_request(
     stream: &mut TcpStream,
+    total_timeout: Duration,
 ) -> std::result::Result<ParsedHttpRequest, (u16, &'static str, &'static str)> {
+    let deadline = Instant::now() + total_timeout;
     let mut buffer = Vec::with_capacity(2048);
     let mut chunk = [0u8; 2048];
     let header_end = loop {
@@ -641,9 +695,7 @@ fn read_http_request(
         if buffer.len() >= MAX_HEADER_BYTES {
             return Err((431, "Request Header Fields Too Large", "headers too large"));
         }
-        let read = stream
-            .read(&mut chunk)
-            .map_err(|_| (408, "Request Timeout", "timed out reading request"))?;
+        let read = read_with_deadline(stream, &mut chunk, deadline)?;
         if read == 0 {
             return Err((400, "Bad Request", "unexpected EOF"));
         }
@@ -695,17 +747,17 @@ fn read_http_request(
 
     let mut body = Vec::with_capacity(content_length);
     let already_read = &buffer[header_end..];
-    if already_read.len() > content_length {
+    if already_read.len() >= content_length {
         body.extend_from_slice(&already_read[..content_length]);
     } else {
         body.extend_from_slice(already_read);
-        let remaining = content_length - body.len();
-        if remaining > 0 {
-            let start = body.len();
-            body.resize(content_length, 0);
-            stream
-                .read_exact(&mut body[start..])
-                .map_err(|_| (408, "Request Timeout", "timed out reading body"))?;
+        while body.len() < content_length {
+            let need = (content_length - body.len()).min(chunk.len());
+            let read = read_with_deadline(stream, &mut chunk[..need], deadline)?;
+            if read == 0 {
+                return Err((400, "Bad Request", "unexpected EOF while reading body"));
+            }
+            body.extend_from_slice(&chunk[..read]);
         }
     }
 
@@ -715,6 +767,33 @@ fn read_http_request(
         headers,
         body,
     })
+}
+
+fn read_with_deadline(
+    stream: &mut TcpStream,
+    buf: &mut [u8],
+    deadline: Instant,
+) -> std::result::Result<usize, (u16, &'static str, &'static str)> {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err((
+                408,
+                "Request Timeout",
+                "request exceeded total read deadline",
+            ));
+        }
+        stream
+            .set_read_timeout(Some(remaining))
+            .map_err(|_| (500, "Internal Server Error", "failed to set socket timeout"))?;
+        match stream.read(buf) {
+            Ok(n) => return Ok(n),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                return Err((408, "Request Timeout", "timed out reading request"));
+            }
+        }
+    }
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {

@@ -147,6 +147,11 @@ pub fn install(config: &ServiceConfig) -> Result<ServiceStatus> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    if let Some(log_parent) = config.log_path.parent()
+        && !log_parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(log_parent)?;
+    }
     let plist = render_launchd_plist(MACOS_LABEL, config);
     fs::write(&path, plist)?;
 

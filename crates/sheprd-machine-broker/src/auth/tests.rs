@@ -62,3 +62,34 @@ fn rejects_human_token_kind_and_empty_labels() {
     assert!(store.create("   ", OwnerKind::Agent).is_err());
     assert!(store.create("bad\nlabel", OwnerKind::Agent).is_err());
 }
+
+#[test]
+fn separate_store_handles_preserve_revocations_under_concurrency() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("tokens.json");
+    let store_a = TokenStore::new(&path);
+    let store_b = TokenStore::new(&path);
+
+    let (victim, raw_victim) = store_a.create("Victim", OwnerKind::Agent).unwrap();
+
+    // Run concurrent creates on handle A and revoke on handle B.
+    let path_a = path.clone();
+    let path_b = path.clone();
+    let victim_id = victim.id.clone();
+    let t1 = std::thread::spawn(move || {
+        let s = TokenStore::new(&path_a);
+        for i in 0..8 {
+            let _ = s.create(format!("Worker-{i}"), OwnerKind::Agent).unwrap();
+        }
+    });
+    let t2 = std::thread::spawn(move || {
+        let s = TokenStore::new(&path_b);
+        assert!(s.revoke(&victim_id).unwrap());
+    });
+    t1.join().unwrap();
+    t2.join().unwrap();
+
+    // Revocation must never be overwritten by concurrent token creation.
+    assert!(store_b.verify(&raw_victim).unwrap().is_none());
+    assert!(!store_a.is_active(&victim.id).unwrap());
+}

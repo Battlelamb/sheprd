@@ -62,22 +62,24 @@ fn waking_redials_dropped_endpoints_now_and_leaves_detached_ones(cx: &mut gpui::
         view.wake = WakeClock::new(now, wall, NetworkChanges::default());
 
         let quiet = now + Duration::from_secs(1);
-        assert!(!view.recover_connections(
+        let recovered = view.recover_connections(
             quiet,
             wall + Duration::from_secs(1),
-            NetworkChanges::default()
-        ));
+            NetworkChanges::default(),
+        );
+        assert_eq!(recovered, None);
         for endpoint in &mut view.endpoints {
             endpoint.poll(quiet);
         }
         assert!(view.endpoints.iter().all(|e| e.retry_at == later));
 
         let woke = now + Duration::from_secs(2);
-        assert!(view.recover_connections(
+        let recovered = view.recover_connections(
             woke,
             wall + Duration::from_secs(600),
-            NetworkChanges::default()
-        ));
+            NetworkChanges::default(),
+        );
+        assert_eq!(recovered, Some(Trigger::Sleep));
         // Each endpoint recovers in its own poll, after taking its update.
         assert_eq!(view.endpoints[1].retry_at, later);
         for endpoint in &mut view.endpoints {

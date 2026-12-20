@@ -820,7 +820,7 @@ impl SheprdWindow {
 
     /// Marks every Herdr 2 view of `host`, the stand-in shell's included, as
     /// on a link that ended, so each attaches again once the hub has a core.
-    fn stale_core_views(&mut self, host: &Host, cx: &mut Context<Self>) {
+    pub(super) fn stale_core_views(&mut self, host: &Host, cx: &mut Context<Self>) {
         let terminals = &self.core_terminals;
         let fallback = (*host == Host::Local)
             .then(|| match &terminals.fallback {
@@ -970,8 +970,8 @@ impl SheprdWindow {
             .map(|endpoint| &endpoint.connection.target)
     }
 
-    /// Drops the hub of every host whose device was removed or now connects
-    /// somewhere else, with its views and a terminal wanted there, so no new
+    /// Drops the hub of every host whose device was removed or edited to name
+    /// another machine (a route switch moves its hub first, `reroute`), with its views and a terminal wanted there, so no new
     /// terminal starts on a machine the device no longer names. A host still
     /// saved gets a new hub the next time its tabs ask. True when any went.
     fn forget_stale_core_hosts(&mut self, cx: &mut gpui::App) -> bool {

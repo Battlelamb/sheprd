@@ -1,20 +1,36 @@
 //! Window-level coordination for multi-route SSH endpoints: syncing Fleet
-//! relay routes, draining background discovery/probe workers, applying
-//! fastest-route switches, and handling manual route picks from the host menu.
+//! relay routes, draining background discovery/probe workers, applying route
+//! switches, carrying what the window keeps for a host along with them, and
+//! handling manual route picks from the host menu.
 
 use super::{
     HostRoutes, RouteSelection,
-    probe::{HostProbeRequest, MENU_PROBE_AGE, PROBE_INTERVAL},
+    probe::{CONFIRM_INTERVAL, HostProbeRequest, MENU_PROBE_AGE, PROBE_INTERVAL},
 };
-use crate::{SheprdWindow, endpoint::Endpoint, fleet::Fleet};
+use crate::{
+    SheprdWindow,
+    chat::Route,
+    endpoint::{Endpoint, STABLE_CONNECTION_PERIOD, wake::Trigger},
+    fleet::Fleet,
+    i18n::fl,
+};
 use gpui::Context;
 use sheprd_client::ConnectTarget;
 use std::time::Instant;
 
+fn ssh_route(target: &ConnectTarget) -> Option<&str> {
+    match target {
+        ConnectTarget::Ssh { target, .. } => Some(target),
+        _ => None,
+    }
+}
+
 impl Endpoint {
     /// Switches this SSH endpoint's live connection to another verified route
     /// target while preserving its canonical `saved` profile, identity, label,
-    /// tags, theme, and kept workspaces.
+    /// tags, theme, and kept workspaces. It is the same machine, so what Git
+    /// found in its folders still holds, and a connection that was up, or was
+    /// already being replaced, reads as reconnecting rather than as a new host.
     pub(crate) fn switch_route(&mut self, next_target: String) -> bool {
         let ConnectTarget::Ssh { target, session } = &self.connection.target else {
             return false;
@@ -31,29 +47,44 @@ impl Endpoint {
             "Switching host connection route"
         );
         if let Some(routes) = &mut self.routes {
-            routes.active = next_target.clone();
+            routes.switch(next_target.clone());
         }
+        let up = self.live.status.is_connected() && self.live.snapshot.is_some();
+        let outage = self
+            .outage
+            .take()
+            .or_else(|| up.then(|| fl!("endpoint-connection-lost")));
+        let folders = std::mem::take(&mut self.live.folder_checkouts);
         self.retarget(ConnectTarget::Ssh {
             target: next_target,
             session,
         });
+        self.outage = outage;
+        self.live.folder_checkouts = folders;
         self.retry_at = Instant::now();
         true
     }
 
     /// Called when an SSH connection drops or fails: marks the active route's
-    /// cooldown and immediately fails over to the next fastest route when
-    /// running in Auto mode.
+    /// cooldown and immediately fails over to the next preferred route when
+    /// running in Auto mode. A host that answered and has no Herdr 1, or one
+    /// this client cannot speak to, says the same over every route.
     pub(in crate::endpoint) fn handle_route_failure(&mut self, now: Instant) {
         let auth_like = self
             .live
             .ssh_failure
             .as_ref()
             .is_some_and(sheprd_client::SshFailure::needs_user);
+        let answered = self.live.ssh_failure == Some(sheprd_client::SshFailure::HerdrMissing)
+            || self.live.version_mismatch.is_some();
         let next = {
             let Some(routes) = &mut self.routes else {
                 return;
             };
+            routes.answered = answered;
+            if answered {
+                return;
+            }
             let active = routes.active.clone();
             routes.record_failure(&active, auth_like, now);
             routes.choose_route(false, now)
@@ -81,13 +112,21 @@ impl Endpoint {
 }
 
 impl SheprdWindow {
-    /// Called after wake from sleep or a network path change: clears route
-    /// failure cooldowns and triggers a fresh LAN/Tailscale discovery and ping
-    /// pass across SSH endpoints.
-    pub(in crate::endpoint) fn refresh_routes_after_network_change(&mut self, now: Instant) {
+    /// Called after wake from sleep or a network path change: triggers a fresh
+    /// LAN/Tailscale discovery and ping pass across SSH endpoints. Failures
+    /// from before a sleep or an outage say nothing about the network now, so
+    /// those also clear the cooldowns; a path change alone, reported every few
+    /// seconds on some networks, does not.
+    pub(in crate::endpoint) fn refresh_routes_after_network_change(
+        &mut self,
+        trigger: Trigger,
+        now: Instant,
+    ) {
         for endpoint in &mut self.endpoints {
             if let Some(routes) = &mut endpoint.routes {
-                routes.clear_failures();
+                if trigger >= Trigger::NetworkRestored {
+                    routes.clear_failures();
+                }
                 routes.last_probed = None;
             }
         }
@@ -97,7 +136,7 @@ impl SheprdWindow {
     }
 
     /// Synchronizes Fleet relay routes, drains completed route probes, switches
-    /// endpoints when a faster route wins, and starts due probes off the UI
+    /// endpoints when a preferred route wins, and starts due probes off the UI
     /// thread. Returns `true` when any visible state changed.
     pub(in crate::endpoint) fn poll_host_routes(
         &mut self,
@@ -115,7 +154,7 @@ impl SheprdWindow {
             else {
                 continue;
             };
-            let connected = self.endpoint_online(index);
+            let online = self.endpoint_online(index);
             let endpoint = &mut self.endpoints[index];
             let Some(routes) = &mut endpoint.routes else {
                 continue;
@@ -135,7 +174,7 @@ impl SheprdWindow {
             changed = true;
             if endpoint.enabled
                 && !endpoint.detached
-                && let Some(next) = routes.choose_route(connected, now)
+                && let Some(next) = routes.choose_route(online || routes.answered, now)
                 && endpoint.switch_route(next)
             {
                 changed = true;
@@ -158,13 +197,24 @@ impl SheprdWindow {
                 let saved_target = endpoint.saved_ssh().map(|(target, _)| target.to_owned());
                 let id = endpoint.id.clone();
                 let label = endpoint.label.clone();
+                let stable = endpoint
+                    .online_since
+                    .is_some_and(|since| now.duration_since(since) >= STABLE_CONNECTION_PERIOD);
                 let Some(routes) = &mut endpoint.routes else {
                     continue;
+                };
+                if stable {
+                    routes.note_stable();
+                }
+                let interval = if routes.confirming(now) {
+                    CONFIRM_INTERVAL
+                } else {
+                    PROBE_INTERVAL
                 };
                 let due = discovery_updated
                     || routes
                         .last_probed
-                        .is_none_or(|at| now.duration_since(at) >= PROBE_INTERVAL);
+                        .is_none_or(|at| now.duration_since(at) >= interval);
                 if due && !routes.probing {
                     let request = build_probe_request(id, label, saved_target, routes);
                     if self.route_prober.request_probe(request) {
@@ -177,6 +227,32 @@ impl SheprdWindow {
         self.route_prober
             .retain_endpoints(|id| endpoints.iter().any(|endpoint| endpoint.id == id));
         changed
+    }
+
+    /// Moves what the window keeps for a host over to the route its endpoint
+    /// switched to: the herdr-core link with its checkouts and tabs, and the
+    /// open chats. Left on the old route, they would read as another machine's
+    /// and be dropped.
+    pub(crate) fn follow_route_switches(&mut self, cx: &mut Context<Self>) {
+        for index in 0..self.endpoints.len() {
+            let endpoint = &mut self.endpoints[index];
+            let Some(from) = endpoint.routes.as_mut().and_then(HostRoutes::take_switch) else {
+                continue;
+            };
+            let Some(to) = ssh_route(&endpoint.connection.target).map(str::to_owned) else {
+                continue;
+            };
+            let host = crate::core_terminals::Host::of(&crate::browser::scope(endpoint));
+            self.reroute_core_host(&host, cx);
+            // Another saved session of the same machine may still use the old
+            // route, and a Herdr 1 chat does not say which one it came from.
+            let shared = self
+                .endpoints
+                .iter()
+                .any(|other| ssh_route(&other.connection.target) == Some(from.as_str()));
+            self.chats
+                .reroute(&Route::Ssh(from), &Route::Ssh(to), &host, shared);
+        }
     }
 
     /// Triggers a fresh discovery and ping probe for one SSH endpoint (for
@@ -232,7 +308,7 @@ impl SheprdWindow {
         else {
             return;
         };
-        let connected = self.endpoint_online(index);
+        let online = self.endpoint_online(index);
         let endpoint = &mut self.endpoints[index];
         let Some(routes) = &mut endpoint.routes else {
             return;
@@ -241,12 +317,16 @@ impl SheprdWindow {
         routes.clear_failures();
         let next = match &routes.selection {
             RouteSelection::Pinned(target) => (target != &routes.active).then(|| target.clone()),
+            // Asked for by hand, the preferred route is taken at once, without
+            // waiting for it to prove itself. With none reachable, a working
+            // connection stays where it is.
             RouteSelection::Auto => routes
                 .choose_route(false, now)
-                .or_else(|| routes.choose_route(connected, now)),
+                .filter(|target| !online || routes.reachable(target)),
         };
         if let Some(target) = next {
             endpoint.switch_route(target);
+            self.follow_route_switches(cx);
         }
         cx.notify();
     }

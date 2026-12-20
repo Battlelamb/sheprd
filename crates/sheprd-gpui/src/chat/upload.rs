@@ -71,7 +71,7 @@ impl SheprdWindow {
                         return false;
                     };
                     pane.uploads.retain(|upload| !upload.is(&progress));
-                    if pane.target != target {
+                    if !pane.target.same_chat(&target) {
                         return false;
                     }
                     pane.uploading = pane.uploading.saturating_sub(count);

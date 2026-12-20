@@ -13,6 +13,7 @@ mod media;
 mod menu;
 mod origin_pull;
 mod remeasure;
+mod reroute;
 mod retry;
 mod room;
 mod schedule;
@@ -208,7 +209,7 @@ impl ChatPane {
     /// Whether a callback made for `target` at `cursor` still applies: the
     /// same binding and the same transcript epoch, not a replacement session.
     pub(crate) fn is_current(&self, target: &Target, cursor: Option<Cursor>) -> bool {
-        self.target == *target
+        self.target.same_chat(target)
             && self.session.since().map(|cursor| cursor.epoch) == cursor.map(|cursor| cursor.epoch)
     }
 

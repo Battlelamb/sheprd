@@ -21,6 +21,20 @@ impl SheprdWindow {
             return Vec::new();
         }
         let mut resting = selected_known.to_vec();
+        // A host reconnecting lists no chats, though its programs still run:
+        // theirs rest until it answers, rather than loading from nothing.
+        for endpoint in &self.endpoints {
+            if endpoint.enabled
+                && endpoint.outage().is_some()
+                && let Some(route) = discovery::remote_route(&endpoint.connection.target)
+            {
+                for target in self.chats.herdr_chats_on(&route) {
+                    if !resting.contains(&target) {
+                        resting.push(target);
+                    }
+                }
+            }
+        }
         for (index, endpoint) in self.endpoints.iter().enumerate() {
             if index == self.selected_endpoint || endpoint.outage().is_some() {
                 continue;

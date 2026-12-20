@@ -22,6 +22,8 @@ use std::{
 const DISCOVERY_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// How often an endpoint re-probes its routes while connected.
 pub(crate) const PROBE_INTERVAL: Duration = Duration::from_secs(3 * 60);
+/// How often it does while a preferred route is proving itself.
+pub(crate) const CONFIRM_INTERVAL: Duration = Duration::from_secs(30);
 /// Minimum age before opening the host right-click menu starts a fresh probe.
 pub(crate) const MENU_PROBE_AGE: Duration = Duration::from_secs(10);
 /// Per-route probe timeout for direct TCP+SSH banner checks.

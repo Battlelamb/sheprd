@@ -177,16 +177,15 @@ impl SheprdWindow {
     /// than wait out its backoff: the network the user woke to, or just
     /// joined, may be the one it was waiting for. Each endpoint recovers in
     /// its own poll, once it has taken what its worker reported, so a
-    /// recovery never acts on a status one update old.
+    /// recovery never acts on a status one update old. Returns what started
+    /// it, or `None` when nothing is due.
     pub(crate) fn recover_connections(
         &mut self,
         instant: Instant,
         wall: SystemTime,
         network: NetworkChanges,
-    ) -> bool {
-        let Some(trigger) = self.wake.due(instant, wall, network) else {
-            return false;
-        };
+    ) -> Option<Trigger> {
+        let trigger = self.wake.due(instant, wall, network)?;
         match trigger {
             Trigger::Sleep => {
                 tracing::info!(category = "wake", "machine woke; checking connections");
@@ -207,7 +206,7 @@ impl SheprdWindow {
         for endpoint in &mut self.endpoints {
             endpoint.recovery = endpoint.recovery.max(Some(trigger));
         }
-        true
+        Some(trigger)
     }
 }
 

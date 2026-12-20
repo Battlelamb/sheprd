@@ -78,7 +78,7 @@ impl SheprdWindow {
                 let Some(pane) = this
                     .chats
                     .pane_mut(&pane_id)
-                    .filter(|pane| pane.target == target)
+                    .filter(|pane| pane.target.same_chat(&target))
                 else {
                     return;
                 };

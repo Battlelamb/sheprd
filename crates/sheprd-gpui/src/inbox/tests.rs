@@ -10,7 +10,10 @@ use crate::{
     SheprdWindow,
     agent_answers::Outbox,
     chat::Surface,
-    overview::tests::answers::{ask, attach, permission, sent},
+    overview::{
+        Marks, State,
+        tests::answers::{ask, attach, permission, sent},
+    },
     sidebar::layout_tests::{fixture_window, snapshot},
     state::ConnectionStatus,
 };
@@ -148,6 +151,71 @@ fn a_request_that_changed_takes_no_answer(cx: &mut TestAppContext) {
         .unwrap();
     let mut main_cx = VisualTestContext::from_window(window.into(), cx);
     assert!(sent(&view, &mut main_cx, "p0").is_empty());
+}
+
+#[gpui::test]
+fn another_agent_chosen_in_the_pause_is_not_marked_answered(cx: &mut TestAppContext) {
+    let (_, view) = main(cx);
+    view.update(cx, |view, _| {
+        attach(view, "p0", Surface::Herdr, vec![permission(4)]);
+    });
+    let panel = open(cx);
+    let mut keys = VisualTestContext::from_window(panel.into(), cx);
+    keys.simulate_keystrokes("1");
+    keys.run_until_parked();
+    assert!(keys.debug_bounds("inbox-sent").is_some());
+    keys.simulate_keystrokes("down");
+    keys.run_until_parked();
+    assert!(keys.debug_bounds("inbox-sent").is_none());
+    assert_eq!(pane(&panel, cx), "p1");
+    panel
+        .update(cx, |panel, _, cx| {
+            let now = Instant::now();
+            assert!(panel.takes_choice(now, cx));
+            // Nor does the end of the pause move on from it.
+            panel.refresh(now + SETTLE, cx);
+        })
+        .unwrap();
+    assert_eq!(pane(&panel, cx), "p1");
+}
+
+#[gpui::test]
+fn an_answer_never_taken_redraws_its_choices(cx: &mut TestAppContext) {
+    let (_, view) = main(cx);
+    view.update(cx, |view, _| {
+        attach(view, "p0", Surface::Herdr, vec![permission(4)]);
+    });
+    let panel = open(cx);
+    VisualTestContext::from_window(panel.into(), cx).simulate_keystrokes("1 down up");
+    panel
+        .update(cx, |panel, _, cx| {
+            let now = Instant::now();
+            panel.refresh(now, cx);
+            assert!(!panel.takes_choice(now, cx));
+            assert!(!panel.refresh(now, cx));
+            // As once it has waited long enough.
+            cx.set_global(Outbox::default());
+            assert!(panel.refresh(now, cx));
+            assert!(panel.takes_choice(now, cx));
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn a_pinned_agent_at_work_counts_as_working(cx: &mut TestAppContext) {
+    let (_, view) = main(cx);
+    view.update(cx, |view, cx| {
+        let mut shown = (**view.live.snapshot.as_ref().unwrap()).clone();
+        shown.agents[0].agent_status = AgentStatus::Working;
+        view.live.snapshot = Some(Arc::new(shown));
+        let rows = view.overview_rows(cx);
+        let row = rows.iter().find(|row| row.state == State::Working);
+        let mut marks = Marks::default();
+        assert!(marks.toggle_pin(&row.unwrap().key));
+        cx.set_global(marks);
+        assert!(view.overview_sections(cx).working.is_empty());
+    });
+    cx.update(|cx| assert_eq!(super::items::gather(cx).1, 1));
 }
 
 #[gpui::test]

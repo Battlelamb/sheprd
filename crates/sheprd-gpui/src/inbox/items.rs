@@ -74,7 +74,12 @@ pub(super) fn gather(cx: &App) -> (Vec<Item>, usize) {
             continue;
         };
         let sections = view.overview_sections(cx);
-        for row in &sections.working {
+        // Pinned agents are listed apart, whatever they do.
+        let pinned = sections
+            .pinned
+            .iter()
+            .filter(|row| row.state == State::Working);
+        for row in sections.working.iter().chain(pinned) {
             let pick = row.pick();
             if !working.contains(&pick) {
                 working.push(pick);

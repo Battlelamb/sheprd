@@ -7,7 +7,7 @@ use super::{
     items::{Item, Kind, gather},
 };
 use crate::{
-    agent_answers::{Outbox, Request},
+    agent_answers::{Given, Outbox, Request},
     config::{FontConfig, Theme},
     i18n::{Localize, fl},
     overview::Pick,
@@ -45,6 +45,8 @@ pub(super) struct Done {
 
 pub(crate) struct Panel {
     pub(super) items: Vec<Item>,
+    /// The answer each of them has on its way, when last read.
+    answered: Vec<Option<Given>>,
     pub(super) working: usize,
     pub(super) selected: Option<Pick>,
     pub(super) done: Option<Done>,
@@ -103,6 +105,7 @@ impl Panel {
         });
         Self {
             items: Vec::new(),
+            answered: Vec::new(),
             working: 0,
             selected: None,
             done: None,
@@ -184,8 +187,12 @@ impl Panel {
                 settled = true;
             }
         }
-        let mut changed = settled || items != self.items;
+        // An answer its chat never took gives the choices back by itself, and
+        // one held says Sending… until it goes out.
+        let answered: Vec<Option<Given>> = items.iter().map(|item| given(item, cx)).collect();
+        let mut changed = settled || items != self.items || answered != self.answered;
         self.items = items;
+        self.answered = answered;
         if settled || self.position().is_none() {
             let from = was.as_ref().map_or(0, |(at, ..)| *at);
             self.selected = self.next_open(from, cx);
@@ -231,7 +238,8 @@ impl Panel {
     pub(super) fn select(&mut self, pick: Pick, cx: &mut Context<Self>) {
         if self.selected.as_ref() != Some(&pick) {
             self.selected = Some(pick);
-            // An answer still held goes on without it.
+            // The pause was for the agent answered before, not this one, and
+            // an answer still held goes on without it.
             self.done = None;
             // The user chose it, so its choices can be pressed at once.
             self.arrived = None;
@@ -408,9 +416,17 @@ impl Panel {
     }
 }
 
+/// The answer on its way to `item`'s request.
+fn given(item: &Item, cx: &App) -> Option<Given> {
+    match &item.kind {
+        Kind::Asks(request) => Outbox::given(request, cx),
+        _ => None,
+    }
+}
+
 /// Whether an answer to `item`'s request is on its way.
 pub(super) fn answered(item: &Item, cx: &App) -> bool {
-    matches!(&item.kind, Kind::Asks(request) if Outbox::given(request, cx).is_some())
+    given(item, cx).is_some()
 }
 
 impl Focusable for Panel {

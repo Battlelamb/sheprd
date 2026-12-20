@@ -73,7 +73,7 @@ data class UserSettings(
     val requireBiometricLock: Boolean = false,
     val speechAccount: SpeechAccount = SpeechAccount(),
     val termKeys: TermKeysLayout = TermKeysLayout(),
-    val shortcuts: TextShortcuts = TextShortcuts(),
+    val shortcuts: TextShortcuts = TextShortcuts.DEFAULTS,
     val relays: List<SavedRelay> = defaultRelays,
     val githubToken: String = "",
     val githubRefreshToken: String = "",
@@ -172,7 +172,7 @@ class AppRepository(private val context: Context) {
             requireBiometricLock = p[KEY_BIOMETRIC_LOCK] ?: false,
             speechAccount = p[KEY_SPEECH]?.let { runCatching { SheprdJson.decodeFromString<SpeechAccount>(it) }.getOrNull() } ?: SpeechAccount(),
             termKeys = p[KEY_TERM_KEYS]?.let { runCatching { SheprdJson.decodeFromString<TermKeysLayout>(it) }.getOrNull() } ?: TermKeysLayout(),
-            shortcuts = p[KEY_SHORTCUTS]?.let { runCatching { SheprdJson.decodeFromString<TextShortcuts>(it) }.getOrNull() } ?: TextShortcuts(),
+            shortcuts = p[KEY_SHORTCUTS]?.let { runCatching { SheprdJson.decodeFromString<TextShortcuts>(it) }.getOrNull() } ?: TextShortcuts.DEFAULTS,
             relays = p[KEY_RELAYS]?.let { runCatching { SheprdJson.decodeFromString(ListSerializer(SavedRelay.serializer()), it) }.getOrNull() }
                 ?: UserSettings.defaultRelays,
             githubToken = decryptSecret(p[KEY_GH_TOKEN]),
@@ -211,7 +211,7 @@ class AppRepository(private val context: Context) {
                 requireBiometricLock = p[KEY_BIOMETRIC_LOCK] ?: false,
                 speechAccount = p[KEY_SPEECH]?.let { runCatching { SheprdJson.decodeFromString<SpeechAccount>(it) }.getOrNull() } ?: SpeechAccount(),
                 termKeys = p[KEY_TERM_KEYS]?.let { runCatching { SheprdJson.decodeFromString<TermKeysLayout>(it) }.getOrNull() } ?: TermKeysLayout(),
-                shortcuts = p[KEY_SHORTCUTS]?.let { runCatching { SheprdJson.decodeFromString<TextShortcuts>(it) }.getOrNull() } ?: TextShortcuts(),
+                shortcuts = p[KEY_SHORTCUTS]?.let { runCatching { SheprdJson.decodeFromString<TextShortcuts>(it) }.getOrNull() } ?: TextShortcuts.DEFAULTS,
                 relays = p[KEY_RELAYS]?.let { runCatching { SheprdJson.decodeFromString(ListSerializer(SavedRelay.serializer()), it) }.getOrNull() }
                     ?: UserSettings.defaultRelays,
                 githubToken = decryptSecret(p[KEY_GH_TOKEN]),

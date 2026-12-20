@@ -1,6 +1,7 @@
 //! Composer `+` menu with cascading submenus and inline `/` completion.
 
 mod inline;
+mod root;
 
 use crate::chat::{
     chats::{ChatPane, Menu},
@@ -20,8 +21,6 @@ pub(super) const TEXT_SHORTCUT_ICON: &str = "icons/note.svg";
 
 /// How far the popover rises into place as it opens.
 const RISE: f32 = 6.;
-/// Preferred width of the root `+` menu.
-const ROOT_WIDTH: f32 = 220.;
 /// Preferred width of a cascading submenu panel.
 const SUBMENU_WIDTH: f32 = 340.;
 /// Padding (4 px) plus border (1 px) around the root menu panel.
@@ -551,10 +550,12 @@ impl SheprdWindow {
         let root_width = if measured > px(0.) {
             measured + px(2.)
         } else {
-            px(ROOT_WIDTH)
+            px(root::ROOT_WIDTH)
         };
         let inset = px(PANEL_INSET);
+        let sends_shortcut = chat.shortcut_sends_immediately(cx);
         let menu = self.chat_palette_root(chat, shortcuts, cx);
+        let has_shortcuts = menu.quick.iter().any(Option::is_some);
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut previous = None;
         for item in menu.items {
@@ -573,18 +574,7 @@ impl SheprdWindow {
             }
             if starts_shortcuts {
                 rows.push(
-                    div()
-                        .id("chat-shortcuts-heading")
-                        .debug_selector(|| "chat-shortcuts-heading".into())
-                        .role(Role::Heading)
-                        .flex_none()
-                        .px(px(8.))
-                        .pt(px(4.))
-                        .pb(px(2.))
-                        .text_size(self.chat_small_text() - px(1.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme.subtext()))
-                        .child(title(Category::Shortcuts))
+                    root::shortcuts_heading(theme, self.chat_small_text(), sends_shortcut)
                         .into_any_element(),
                 );
             }
@@ -593,7 +583,7 @@ impl SheprdWindow {
                 RootItem::Shortcut(index) => {
                     if let Some(row) = menu.quick[index] {
                         rows.push(
-                            self.palette_row(
+                            self.root_shortcut_row(
                                 chat,
                                 row,
                                 PaletteRow {
@@ -601,7 +591,7 @@ impl SheprdWindow {
                                     index,
                                     number: index,
                                     selected: chat.palette.root_selected == Some(item),
-                                    sends_shortcut: chat.shortcut_sends_immediately(cx),
+                                    sends_shortcut,
                                 },
                                 cx,
                             )
@@ -768,7 +758,7 @@ impl SheprdWindow {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .w(px(ROOT_WIDTH))
+                    .w(px(root::ROOT_WIDTH))
                     .max_w_full()
                     .p(px(4.))
                     .max_h(max)
@@ -789,6 +779,13 @@ impl SheprdWindow {
                             .track_scroll(&chat.palette.root_scroll)
                             .children(rows),
                     )
+                    .when(has_shortcuts, |panel| {
+                        panel.child(root::root_hint_footer(
+                            theme,
+                            self.chat_small_text(),
+                            sends_shortcut,
+                        ))
+                    })
                     .child(
                         canvas(move |rect, _, _| root_bounds.set(rect), |_, _, _, _| {})
                             .absolute()

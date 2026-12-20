@@ -19,7 +19,7 @@ use crate::device_tags::Daemon;
 use gpui::{App, BorrowAppContext, Global};
 use sheprd_remote_control::control::shortcuts::{
     ShortcutSort, TextShortcut, TextShortcuts, move_shortcut, record_use, same_or_stripped,
-    toggle_pin,
+    toggle_pin, with_defaults,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -81,6 +81,15 @@ pub(crate) fn settle(
             Settled::Raise(stood)
         } else {
             Settled::Keep
+        }
+    } else if stood.updated_ms == 0 {
+        if current.updated_ms == 0 {
+            // Neither side has been edited yet (e.g. an older daemon returned
+            // an empty unedited list while this app holds starter defaults).
+            Settled::Keep
+        } else {
+            // Edited here; the peer is still unedited, so offer our copy again.
+            Settled::Again
         }
     } else if drops_metadata
         && current.updated_ms == offered_ms
@@ -235,6 +244,18 @@ pub(crate) fn without(list: &[TextShortcut], id: &str) -> Vec<TextShortcut> {
     list.iter().filter(|own| own.id != id).cloned().collect()
 }
 
+/// Ensures built-in Markdown prompt files exist in `~/.config/sheprd/prompts/`
+/// without overwriting any user edits. Runs off the UI thread.
+pub(crate) fn ensure_prompt_files(cx: &App) {
+    cx.background_executor()
+        .spawn(async {
+            if let Err(error) = sheprd_client::prompts::ensure_builtins_default() {
+                tracing::debug!(%error, "Could not seed default prompt files");
+            }
+        })
+        .detach();
+}
+
 /// A new shortcut's id, as the phone makes them.
 pub(crate) fn new_id() -> String {
     uuid::Uuid::new_v4().to_string().to_uppercase()
@@ -280,6 +301,7 @@ impl Global for Store {}
 impl Store {
     pub(crate) fn install(cx: &mut App) {
         cx.set_global(Self {
+            list: Arc::new(TextShortcuts::defaults()),
             sharing: true,
             read_only: crate::instance::is_secondary(),
             ..Self::default()
@@ -296,6 +318,11 @@ impl Store {
         });
     }
 
+    /// Whether the store is backed by real user state rather than a test fixture.
+    pub(crate) fn is_sharing(cx: &App) -> bool {
+        cx.try_global::<Self>().is_some_and(|this| this.sharing)
+    }
+
     /// The copy to draw from; empty before [`Self::install`].
     pub(crate) fn current(cx: &App) -> Arc<TextShortcuts> {
         cx.try_global::<Self>()
@@ -308,6 +335,18 @@ impl Store {
     pub(crate) fn set(cx: &mut App, shortcuts: Vec<TextShortcut>) {
         let sort = Self::current(cx).sort;
         Self::set_with_sort(cx, shortcuts, sort);
+    }
+
+    /// Appends any missing built-in starter shortcuts without altering
+    /// existing ones, and offers the updated list to every computer at once.
+    /// Also ensures built-in prompt files exist in `~/.config/sheprd/prompts/`.
+    pub(crate) fn add_defaults(cx: &mut App) {
+        if Self::is_sharing(cx) {
+            ensure_prompt_files(cx);
+        }
+        let current = Self::current(cx);
+        let next = with_defaults(&current.shortcuts);
+        Self::set_with_sort(cx, next, current.sort);
     }
 
     /// Switches how shortcuts are ordered below pinned items and offers the
@@ -535,10 +574,12 @@ impl Store {
     fn read(cx: &mut App, id: &str, stood: Option<TextShortcuts>) {
         let changed = cx.update_global::<Self, _>(|this, _| {
             this.links.entry(id.to_owned()).or_default().running = false;
-            // Of the computers' copies, the newest stands, as it would here.
-            let Some(stood) =
-                stood.filter(|stood| !this.kept && stood.updated_ms >= this.list.updated_ms)
-            else {
+            // Of the computers' copies, the newest edited copy stands, as it
+            // would here; an unedited peer (updated_ms == 0) never replaces
+            // starter defaults.
+            let Some(stood) = stood.filter(|stood| {
+                !this.kept && stood.updated_ms > 0 && stood.updated_ms >= this.list.updated_ms
+            }) else {
                 return false;
             };
             // A newer copy with the same shortcuts still raises the time, so

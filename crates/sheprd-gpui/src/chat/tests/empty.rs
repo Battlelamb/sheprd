@@ -486,3 +486,24 @@ fn provider_and_model_menus_keep_the_welcome_composer_in_place(cx: &mut TestAppC
         }
     );
 }
+
+#[gpui::test]
+fn a_remote_empty_acp_chat_shows_the_welcome_home_dashboard(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = overlay::open(
+        cx,
+        ConnectTarget::Ssh {
+            target: "me@framework".into(),
+            session: "default".into(),
+        },
+    );
+    let program = Program::new();
+    let _stream = overlay::attach_with(&view, &program, snapshot(cursor(1, 0), Vec::new()), cx);
+
+    assert!(cx.debug_bounds("chat-home").is_some());
+    assert!(cx.debug_bounds("chat-composer").is_some());
+    view.read_with(cx, |view, _| {
+        let pane = view.chats.pane("w1:p1").unwrap();
+        assert!(!pane.target.is_local());
+        assert!(view.home_project(pane).is_none());
+    });
+}

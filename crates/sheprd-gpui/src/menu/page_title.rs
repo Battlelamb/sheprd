@@ -86,6 +86,7 @@ impl Page {
             Self::MovePane => fl!("menu-page-move-pane"),
             Self::MoveTab => fl!("menu-page-move-tab"),
             Self::NavigationHistory => fl!("menu-page-navigation-history"),
+            Self::NewSpace => fl!("menu-page-new-space"),
             Self::OpenCheckout => fl!("menu-page-open-checkout"),
             Self::OpenLink => fl!("menu-page-open-link"),
             Self::OverviewReply => fl!("overview-reply"),

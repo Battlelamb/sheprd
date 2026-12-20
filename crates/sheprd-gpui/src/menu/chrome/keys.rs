@@ -261,6 +261,13 @@ impl SheprdWindow {
             self.navigation_history_menu_key(event, window, cx);
             return;
         }
+        if self.menu.page == Some(Page::NewSpace) {
+            if self.new_space_key(event, window, cx) {
+                cx.stop_propagation();
+                window.prevent_default();
+            }
+            return;
+        }
         if matches!(
             self.menu.page,
             Some(

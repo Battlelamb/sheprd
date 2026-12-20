@@ -51,8 +51,8 @@ impl SheprdWindow {
                                     .flex_none()
                                     .text_color(rgb(theme.muted)),
                             )
-                            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                                this.open_space_menu(event.position(), window, cx);
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_new_space_modal(None, window, cx);
                             })),
                     ),
             )

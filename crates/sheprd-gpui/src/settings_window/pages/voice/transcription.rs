@@ -144,6 +144,16 @@ impl SettingsWindow {
         self.voice.saved.as_ref().and_then(transcribe::derived)
     }
 
+    /// The transcription account currently in effect: the saved one, else
+    /// derived from the speaking voice when its provider also transcribes.
+    pub(super) fn active_transcription(&self) -> Option<TranscriptionAccount> {
+        self.voice
+            .transcription
+            .saved
+            .clone()
+            .or_else(|| self.derived_transcription())
+    }
+
     pub(super) fn show_transcribers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self
             .voice
@@ -381,56 +391,104 @@ impl SettingsWindow {
         )
     }
 
-    /// The section's row on the page, below the speaking voice.
+    /// The section's card on the Voice page, below the speaking voice.
     pub(super) fn render_transcription(&self, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
         let state = &self.voice.transcription;
-        let active = match (&state.saved, self.derived_transcription()) {
-            (Some(saved), _) => fl!(
-                "settings-voice-transcription-active",
-                provider = saved.provider.name(),
-                model = saved.model.as_str()
+        let derived = self.derived_transcription();
+        let has_active = state.saved.is_some() || derived.is_some();
+        let (description, pill) = match (&state.saved, derived.as_ref()) {
+            (Some(saved), _) => {
+                let description = match saved.language() {
+                    Some(language) => fl!(
+                        "settings-voice-transcription-summary-lang",
+                        provider = saved.provider.name(),
+                        model = saved.model.as_str(),
+                        language = language
+                    ),
+                    None => fl!(
+                        "settings-voice-transcription-summary-auto",
+                        provider = saved.provider.name(),
+                        model = saved.model.as_str()
+                    ),
+                };
+                let pill = crate::settings_window::providers::status_pill(
+                    theme,
+                    fl!("settings-voice-status-ready"),
+                    theme.palette[2],
+                );
+                (description, pill)
+            }
+            (None, Some(derived)) => (
+                fl!(
+                    "settings-voice-transcription-derived",
+                    provider = derived.provider.name()
+                ),
+                crate::settings_window::providers::status_pill(
+                    theme,
+                    fl!("settings-voice-status-derived"),
+                    theme.palette[4],
+                ),
             ),
-            (None, Some(derived)) => fl!(
-                "settings-voice-transcription-derived",
-                provider = derived.provider.name()
+            (None, None) => (
+                fl!("settings-voice-transcription-lead"),
+                crate::settings_window::providers::status_pill(
+                    theme,
+                    fl!("settings-voice-status-none"),
+                    theme.muted,
+                ),
             ),
-            (None, None) => fl!("settings-voice-transcription-none"),
         };
         let idle = !self.voice.busy;
+        let narrow = self.viewport_width - self.navigation_width.width(self.viewport_width) < 600.;
+        let mut row = ui::row(
+            theme,
+            "voice-transcription",
+            fl!("settings-voice-transcription-provider"),
+        )
+        .description(description)
+        .last()
+        .control(pill);
+        if narrow {
+            row = row.stacked();
+        }
+        if has_active {
+            row = row.control(self.quick_probe_button(cx));
+        }
+        let change_label = if has_active {
+            fl!("settings-voice-change")
+        } else {
+            fl!("settings-voice-setup")
+        };
+        row = row.control(
+            ui::button(theme, "voice-transcription-change", change_label, idle).when(idle, |b| {
+                b.on_click(cx.listener(|this, _, window, cx| this.show_transcribers(window, cx)))
+            }),
+        );
         div()
             .flex()
             .flex_col()
-            .gap(px(10.))
             .child(ui::section(
-                &self.theme,
+                theme,
                 &fl!("settings-voice-transcription"),
                 None,
             ))
-            .child(
-                ui::row(
-                    &self.theme,
-                    "voice-transcription",
-                    fl!("settings-voice-transcription-provider"),
-                )
-                .description(fl!("settings-voice-transcription-lead"))
-                .control(div().child(active))
-                .control(
-                    ui::button(
-                        &self.theme,
-                        "voice-transcription-change",
-                        fl!("settings-voice-change"),
-                        idle,
-                    )
-                    .when(idle, |b| {
-                        b.on_click(
-                            cx.listener(|this, _, window, cx| this.show_transcribers(window, cx)),
-                        )
-                    }),
-                ),
+            .child(ui::card(theme).child(row))
+            .when_some(
+                (!self.voice.visibility.is_open())
+                    .then(|| self.probe_status())
+                    .flatten(),
+                |p, status| p.child(div().mt(px(8.)).child(self.control_note(status))),
             )
             .when(
                 !self.voice.visibility.is_open() && !state.notice.is_empty(),
-                |p| p.child(self.control_note(state.notice.clone())),
+                |p| {
+                    p.child(
+                        div()
+                            .mt(px(8.))
+                            .child(self.control_note(state.notice.clone())),
+                    )
+                },
             )
     }
 

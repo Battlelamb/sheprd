@@ -292,13 +292,16 @@ fn main() -> ExitCode {
         }
         #[cfg(feature = "integration-test")]
         Ok(cli::Parsed::MockupServe(path)) => mockup_result(mockup::serve(&path)),
-        Ok(cli::Parsed::Run(options)) => match app::run(options) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("sheprd-acp: {error:#}");
-                ExitCode::FAILURE
+        Ok(cli::Parsed::Run(options)) => {
+            let _ = sheprd_client::prompts::ensure_builtins_default();
+            match app::run(options) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("sheprd-acp: {error:#}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
         Err(error) => {
             eprintln!("sheprd-acp: {error}\n\nRun `sheprd-acp --help` for usage.");
             ExitCode::from(2)

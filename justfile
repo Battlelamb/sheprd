@@ -311,24 +311,13 @@ bundle-vm-menubar profile="release":
         debug) flags="" ;;
         *) echo "Unknown profile: {{profile}} (release or debug)" >&2; exit 2 ;;
     esac
-    app=target/{{profile}}/SheprdVMMenuBar.app
     cargo build --locked $flags --target-dir target -p sheprd-vm-menubar -p sheprd-machine-broker -p sheprd-vm
-    rm -rf "$app"
-    mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers/SheprdVM.app/Contents/MacOS"
-    cp target/{{profile}}/sheprd-vm-menubar "$app/Contents/MacOS/sheprd-vm-menubar"
-    cp target/{{profile}}/sheprd-machine-broker "$app/Contents/MacOS/sheprd-machine-broker"
-    cp assets/macos/SheprdVMMenuBar-Info.plist "$app/Contents/Info.plist"
-    plutil -lint "$app/Contents/Info.plist"
-    # Embed SheprdVM.app so the standalone menu bar app can start Virtualization.framework
-    # VMs even when Sheprd.app is not installed.
-    vm="$app/Contents/Helpers/SheprdVM.app"
-    cp target/{{profile}}/sheprd-vm "$vm/Contents/MacOS/sheprd-vm"
-    cp assets/macos/SheprdVM-Info.plist "$vm/Contents/Info.plist"
-    plutil -replace CFBundleIdentifier -string so.pen.sheprd.vm-menubar.vm "$vm/Contents/Info.plist"
-    plutil -lint "$vm/Contents/Info.plist"
-    codesign --force --sign - --entitlements assets/macos/SheprdVM.entitlements "$vm"
-    codesign --force --sign - "$app/Contents/MacOS/sheprd-machine-broker"
-    codesign --force --sign - "$app"
+    rm -rf "target/{{profile}}/SheprdVMMenuBar.app"
+    bash scripts/release/package-vm-menubar.sh --ad-hoc-sign 0.1.0 \
+        "target/{{profile}}/sheprd-vm-menubar" \
+        "target/{{profile}}/sheprd-machine-broker" \
+        "target/{{profile}}/sheprd-vm" \
+        "target/{{profile}}"
 
 # Build and launch the standalone macOS VM menu bar app.
 run-vm-menubar *args:

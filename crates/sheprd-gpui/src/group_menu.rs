@@ -157,7 +157,6 @@ impl Action {
 #[derive(Clone, Copy)]
 enum Target {
     Tabs(GroupId),
-    NewSpace,
 }
 
 pub(crate) struct GroupMenu {
@@ -261,11 +260,7 @@ impl SheprdWindow {
     }
 
     fn activate_group_menu(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(target) = self.menu.group.as_ref().map(|menu| menu.target) else {
-            return;
-        };
-        let Target::Tabs(group) = target else {
-            self.activate_space_menu(action, window, cx);
+        let Some(Target::Tabs(group)) = self.menu.group.as_ref().map(|menu| menu.target) else {
             return;
         };
         self.dismiss_menu(window, cx);

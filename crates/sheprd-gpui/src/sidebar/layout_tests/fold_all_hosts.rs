@@ -63,11 +63,13 @@ fn workspaces_title_takes_the_actions_when_they_fit(cx: &mut gpui::TestAppContex
         cx.run_until_parked();
         cx.update(|window, cx| full_draw(window, cx).clear(cx));
         let field = cx.debug_bounds("sidebar-search").unwrap();
+        let new_btn = cx.debug_bounds("sidebar-new-space").unwrap();
         let title = cx.debug_bounds("activity-title").unwrap();
         let fold = cx.debug_bounds("sidebar-fold-hosts").unwrap();
         let pause = cx.debug_bounds("sidebar-pause-remote").unwrap();
         let toggle = cx.debug_bounds("toggle-sidebar").unwrap();
-        assert!(field.size.width >= px(width - 20.));
+        assert!(field.right() < new_btn.left());
+        assert!(new_btn.right() - field.left() >= px(width - 20.));
         assert!(fold.right() <= pause.left());
         assert!(pause.bottom() <= field.top());
         if width > 160. {

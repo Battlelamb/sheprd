@@ -22,6 +22,7 @@ pub(crate) mod gitlab;
 pub(crate) mod lock_inspect;
 mod lock_unlock;
 mod mute;
+mod new_space;
 mod open_checkout;
 mod open_link;
 mod overview_reply;

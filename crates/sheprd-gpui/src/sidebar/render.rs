@@ -85,7 +85,7 @@ impl SheprdWindow {
             .bg(self.fill().panel(theme.sidebar_background()))
             .border_e(px(1.))
             .border_color(rgb(theme.active))
-            .child(spaces.child(self.sidebar_actions(cx)))
+            .child(spaces)
             .when(agents_panel, |sidebar| {
                 let mut agents = self.render_agent_section(indicators, width, window, cx);
                 agents.style().flex_grow = Some(1. - split);

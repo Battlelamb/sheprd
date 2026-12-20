@@ -150,6 +150,17 @@ impl SheprdWindow {
         self.pr_profile().is_some() || self.github_accounts_signed_in()
     }
 
+    /// Whether it is certain that no account reads GitHub on any device:
+    /// the main sign-in, each device's own, and every additional or
+    /// Enterprise one were looked for and hold none.
+    pub(crate) fn github_signed_out(&self) -> bool {
+        let menu = &self.menu;
+        std::iter::once(&menu.github)
+            .chain(menu.github_hosts.values())
+            .chain(menu.github_accounts.iter().map(|account| &account.auth))
+            .all(Auth::has_no_account)
+    }
+
     /// Whether [`Self::main_tokens`] has any token, without building them.
     pub(crate) fn main_signed_in(&self) -> bool {
         self.menu.github.connected() || self.github_accounts_signed_in()

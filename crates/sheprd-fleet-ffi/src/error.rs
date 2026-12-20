@@ -29,6 +29,8 @@ pub enum Error {
     RelayDirectory(#[from] sheprd_relay_directory::Error),
     #[error("a fleet request is not a call")]
     Request(#[from] serde_json::Error),
+    #[error(transparent)]
+    Ssh(#[from] sheprd_ssh::Error),
     #[error("no operation given founds the fleet this phone joined")]
     Unfounded,
     #[error(transparent)]
@@ -53,14 +55,18 @@ impl Error {
             Self::Panicked => "panicked",
             Self::RelayDirectory(_) => "relay_directory",
             Self::Request(_) => "request",
+            Self::Ssh(_) => "ssh",
             Self::Unfounded => "unfounded",
             Self::Vault(_) => "vault",
         }
     }
 
-    /// For a refusal by the log, the rule that failed.
+    /// For a refusal by the log or an SSH call, the rule or code that failed.
     #[must_use]
     pub fn rule(&self) -> Option<&'static str> {
+        if let Self::Ssh(error) = self {
+            return Some(error.code());
+        }
         let Self::Log(error) = self else {
             return None;
         };

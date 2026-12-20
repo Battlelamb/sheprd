@@ -51,7 +51,7 @@ struct IPadRoot: View {
     /// inside it, hiding their search and buttons.
     var body: some View {
         Group {
-            if model.hasComputers || model.serverDeploy.hasWorkspaceEntry {
+            if model.hasComputers || model.serverDeploy.hasWorkspaceEntry || model.sshInstall.hasWorkspaceEntry {
                 columns
             } else {
                 // Nothing to list yet: the offer to install, pair, or

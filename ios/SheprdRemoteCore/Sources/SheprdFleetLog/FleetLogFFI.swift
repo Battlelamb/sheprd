@@ -7,15 +7,7 @@ import SheprdFleetFFI
 enum FleetLogFFI {
     /// Answers `request`'s `ok` value, or throws its `error`.
     static func call(_ request: some Encodable) throws -> Data {
-        let body = try JSONEncoder().encode(request)
-        var response: UnsafeMutablePointer<UInt8>?
-        var length = 0
-        let code = body.withUnsafeBytes { bytes in
-            sheprd_fleet_call(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &response, &length)
-        }
-        guard code == 0, let response else { throw FleetLogError.call }
-        defer { sheprd_fleet_free(response, length) }
-        let answer = Data(bytes: response, count: length)
+        let answer = try invoke(request)
         let envelope = try JSONDecoder().decode(Envelope.self, from: answer)
         if let error = envelope.error { throw FleetLogError(error) }
         guard let object = try JSONSerialization.jsonObject(with: answer) as? [String: Any],
@@ -24,13 +16,27 @@ enum FleetLogFFI {
         return try JSONSerialization.data(withJSONObject: ok)
     }
 
-    private struct Envelope: Decodable {
+    /// Invokes `sheprd_fleet_call` and returns the raw JSON answer (`{"ok":…}` or `{"error":…}`).
+    static func invoke(_ request: some Encodable) throws -> Data {
+        let body = try JSONEncoder().encode(request)
+        var response: UnsafeMutablePointer<UInt8>?
+        var length = 0
+        let code = body.withUnsafeBytes { bytes in
+            sheprd_fleet_call(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &response, &length)
+        }
+        guard code == 0, let response else { throw FleetLogError.call }
+        defer { sheprd_fleet_free(response, length) }
+        return Data(bytes: response, count: length)
+    }
+
+    struct Envelope: Decodable {
         let error: Refusal?
     }
 
     struct Refusal: Decodable {
         let kind: String
         let rule: String?
+        let message: String?
     }
 }
 

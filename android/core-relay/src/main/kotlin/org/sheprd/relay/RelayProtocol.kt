@@ -182,4 +182,5 @@ data class SavedRelay(
     val name: String = "",
     val region: String = "",
     val enabled: Boolean = true,
+    val quicPin: String? = null,
 )

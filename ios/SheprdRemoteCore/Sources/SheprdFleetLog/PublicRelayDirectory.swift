@@ -6,6 +6,12 @@ public struct PublicRelayDirectory: Decodable, Sendable {
     public struct Entry: Decodable, Sendable {
         public let endpoint: RelayEndpoint
         public let name: String?
+        public let quicPin: String?
+
+        enum CodingKeys: String, CodingKey {
+            case endpoint, name
+            case quicPin = "quic_pin"
+        }
     }
 
     public let relays: [Entry]

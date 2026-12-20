@@ -208,6 +208,11 @@ impl Global for TextColors {}
 pub(crate) struct AccountClose(pub Option<Bounds<Pixels>>);
 impl Global for AccountClose {}
 
+/// The native driver has no VisualTestContext to look up the menu icon button.
+#[derive(Default)]
+pub(crate) struct SidebarMenuButton(pub Option<Bounds<Pixels>>);
+impl Global for SidebarMenuButton {}
+
 #[derive(Default)]
 pub(crate) struct PaintedProbes(
     pub std::collections::BTreeMap<String, PaintedText>,
@@ -235,39 +240,6 @@ impl PaintedProbes {
     pub(crate) fn check(&mut self) -> Result<()> {
         self.1.take().map_or(Ok(()), Err)
     }
-
-    pub(crate) fn record_hitbox(
-        &mut self,
-        key: &'static str,
-        bounds: Bounds<Pixels>,
-        window: &Window,
-    ) {
-        let mask = window.content_mask().bounds;
-        if bounds.size.width > px(0.) && bounds.size.height > px(0.) && bounds.intersects(&mask) {
-            self.0.entry(key.to_owned()).or_insert(PaintedText {
-                bounds,
-                mask,
-                cached: key.to_owned(),
-                glyph_text: key.to_owned(),
-                width: bounds.size.width,
-                clipped: false,
-            });
-        }
-    }
-}
-
-pub(crate) fn probe_hitbox(key: &'static str) -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| (),
-        move |bounds, (), window, cx| {
-            if cx.has_global::<PaintedProbes>() {
-                cx.default_global::<PaintedProbes>()
-                    .record_hitbox(key, bounds, window);
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
 }
 
 #[derive(Default)]

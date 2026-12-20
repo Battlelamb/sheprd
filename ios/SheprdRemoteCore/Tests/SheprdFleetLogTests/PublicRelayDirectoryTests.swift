@@ -15,6 +15,7 @@ struct PublicRelayDirectoryTests {
         let list = try PublicRelayDirectory.verify(bytes, openpgp: signature, ed25519: nil, now: now, kept: nil)
         #expect(list.relays.map(\.name) == ["San Francisco", "Amsterdam"])
         #expect(list.relays.first?.endpoint.description == "https://sfo3.relay.sheprd.org")
+        #expect(list.relays.first?.quicPin == "CwavFJ088phCb422oqSczCoLrBYTe4rOm1L5pvaSmj4")
         for (payload, time, kept) in [(bytes + Data([10]), now, list.serial),
                                       (bytes, list.expires, list.serial),
                                       (bytes, now, list.serial + 1)] {

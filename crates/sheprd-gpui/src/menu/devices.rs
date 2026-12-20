@@ -340,7 +340,17 @@ impl SheprdWindow {
         let bar = self.activity_bar_shown();
         let hosts = self.endpoints.len();
         let initials = footer_initials(&label);
-        div()
+        let footer = div();
+        #[cfg(any(test, feature = "integration-test"))]
+        let footer = footer.on_children_prepainted(|children, window, cx| {
+            use crate::sidebar::layout_tests::SidebarMenuButton;
+            let mask = window.content_mask().bounds;
+            cx.default_global::<SidebarMenuButton>().0 = children
+                .last()
+                .copied()
+                .filter(|bounds| bounds.intersect(&mask) == *bounds);
+        });
+        footer
             .id("device-footer")
             .debug_selector(|| "device-footer".into())
             .h(px(crate::sidebar::DEVICE_FOOTER_HEIGHT))
@@ -507,7 +517,7 @@ impl SheprdWindow {
                         })),
                 )
             })
-            .child(crate::sidebar::with_probe_hitbox(
+            .child(
                 div()
                     .id("sidebar-menu")
                     .debug_selector(|| "sidebar-menu".into())
@@ -535,8 +545,7 @@ impl SheprdWindow {
                         this.menu.anchor = event.position();
                         this.open_menu(window, cx);
                     })),
-                "menu",
-            ))
+            )
     }
 
     /// Machines still being added: progress only, not selectable rows, so

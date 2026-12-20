@@ -15,6 +15,7 @@ import org.sheprd.remote.data.HttpAnnouncementSource
 import org.sheprd.remote.data.MorningReturn
 import org.sheprd.remote.data.PrefsAnnouncementStore
 import org.sheprd.remote.deploy.ServerDeployController
+import org.sheprd.remote.ssh.SshInstallController
 import org.sheprd.remote.system.SheprdNotifications
 import org.sheprd.remote.vault.AndroidVaultKeys
 import org.sheprd.remote.vault.VaultController
@@ -32,6 +33,8 @@ class SheprdApp : Application() {
     lateinit var fleet: FleetController
         private set
     lateinit var serverDeploy: ServerDeployController
+        private set
+    lateinit var sshInstall: SshInstallController
         private set
 
     /** The secret vault; built on first use, since most launches never open it. */
@@ -57,6 +60,7 @@ class SheprdApp : Application() {
         repository = AppRepository(this)
         fleet = FleetController(this, repository)
         serverDeploy = ServerDeployController(this, fleet)
+        sshInstall = SshInstallController(this, fleet)
     }
 
     companion object {

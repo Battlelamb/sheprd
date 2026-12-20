@@ -495,16 +495,32 @@ pub fn start_sidebar(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
                 cx.default_global::<sidebar::layout_tests::PaintedProbes>()
                     .0
                     .clear();
+                cx.default_global::<sidebar::layout_tests::SidebarMenuButton>()
+                    .0 = None;
                 window.draw(cx).clear(cx);
-                let label = match step {
-                    0 => "\u{25be}",
-                    1 => "\u{25b8}",
-                    _ => "menu",
+                let point = match step {
+                    0 => cx
+                        .global::<sidebar::layout_tests::PaintedProbes>()
+                        .0
+                        .get("\u{25be}")
+                        .map(|probe| probe.bounds.center()),
+                    1 => cx
+                        .global::<sidebar::layout_tests::PaintedProbes>()
+                        .0
+                        .get("\u{25b8}")
+                        .map(|probe| probe.bounds.center()),
+                    _ => cx
+                        .global::<sidebar::layout_tests::SidebarMenuButton>()
+                        .0
+                        .map(|bounds| bounds.center())
+                        .or_else(|| {
+                            cx.global::<sidebar::layout_tests::PaintedProbes>()
+                                .0
+                                .get("menu")
+                                .map(|probe| probe.bounds.center())
+                        }),
                 };
-                cx.global::<sidebar::layout_tests::PaintedProbes>()
-                    .0
-                    .get(label)
-                    .map(|probe| probe.bounds.center())
+                point
                     .context("missing native click target")
                     .and_then(|point| Ok((sidebar::native_tests::Target::acquire(window)?, point)))
             });
@@ -611,12 +627,18 @@ pub fn start_sidebar(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
                     cx.notify();
                 });
                 cx.default_global::<sidebar::layout_tests::PaintedProbes>().0.clear();
+                cx.default_global::<sidebar::layout_tests::SidebarMenuButton>().0 = None;
                 window.refresh();
                 window.draw(cx).clear(cx);
                 let probes = &cx.global::<sidebar::layout_tests::PaintedProbes>().0;
+                let has_menu = cx
+                    .global::<sidebar::layout_tests::SidebarMenuButton>()
+                    .0
+                    .is_some()
+                    || probes.contains_key("menu");
                 if probes.contains_key("Claude Code") != show_agents
                     || !probes.contains_key("herdr")
-                    || !probes.contains_key("menu")
+                    || !has_menu
                 {
                     bail!("native Agents visibility did not follow configuration");
                 }

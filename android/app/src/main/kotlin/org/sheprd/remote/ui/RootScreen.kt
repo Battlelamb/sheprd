@@ -99,6 +99,7 @@ import org.sheprd.remote.ui.components.LocalAgentHighlight
 import org.sheprd.remote.ui.navigation.PushStackHost
 import org.sheprd.remote.SheprdApp
 import org.sheprd.remote.ui.deploy.ServerDeploySheet
+import org.sheprd.remote.ui.ssh.SshInstallSheet
 import org.sheprd.remote.ui.design.FloatingTab
 import org.sheprd.remote.ui.design.FloatingTabBar
 import org.sheprd.remote.ui.design.FloatingTabBarInset
@@ -158,6 +159,8 @@ private fun RootTabGlyph(tab: RootTab) {
 data class PendingDeepLink(
     val openVoice: Boolean = false,
     val openNewWorkspace: Boolean = false,
+    val openPair: Boolean = false,
+    val openSshInstall: Boolean = false,
     val openChat: PaneKey? = null,
 )
 
@@ -178,8 +181,10 @@ fun RootScreen(
     val settings by fleet.settings.collectAsState()
     val deployController = SheprdApp.from(LocalContext.current).serverDeploy
     val deployUi by deployController.ui.collectAsState()
-    // A server being deployed is listed in Workspaces, so the tabs show for it too.
-    val showsTabs = state.hasComputers || deployUi.showsInWorkspaces
+    val sshController = SheprdApp.from(LocalContext.current).sshInstall
+    val sshUi by sshController.ui.collectAsState()
+    // A server being deployed or installed over SSH is listed in Workspaces, so the tabs show for it too.
+    val showsTabs = state.hasComputers || deployUi.showsInWorkspaces || sshUi.showsInWorkspaces
     val githubLease by fleet.githubAuth.activeLease.collectAsState()
     val person = remember(settings.githubToken, settings.githubLogin, settings.githubHost, state.machines, githubLease) {
         accountPerson(settings, state.machines, githubLease)
@@ -242,7 +247,7 @@ fun RootScreen(
     // person is still where they asked for it, else its toast offers it.
     val creations by fleet.creations.items.collectAsState()
     // A sheet over the screen: a workspace opened now would land behind it.
-    fun sheetShown(): Boolean = nav.showPair || nav.showDeployServer || nav.showVoice || nav.showAccount ||
+    fun sheetShown(): Boolean = nav.showPair || nav.showDeployServer || nav.showSshInstall || nav.showVoice || nav.showAccount ||
         nav.newWorkspaceTarget != null || nav.newProjectDevice != null
     fun openCreation(item: PendingCreation, created: Created) {
         fleet.creations.dismiss(item.id)
@@ -333,6 +338,8 @@ fun RootScreen(
         if (deepLink == null) return@LaunchedEffect
         if (deepLink.openVoice) nav.showVoice = true
         if (deepLink.openNewWorkspace) nav.newWorkspaceTarget = null to null
+        if (deepLink.openPair) nav.showPair = true
+        if (deepLink.openSshInstall) nav.showSshInstall = true
         deepLink.openChat?.let { key -> nav.push(DetailRoute.Chat(key, "Chat")) }
         onDeepLinkConsumed()
     }
@@ -455,6 +462,8 @@ fun RootScreen(
             onOpenPair = { nav.showPair = true },
             onOpenDeployServer = { nav.showDeployServer = true },
             onDismissFailedDeploy = deployController::dismissFailedDeploy,
+            onOpenSshInstall = { nav.showSshInstall = true },
+            onDismissFailedSshInstall = sshController::dismissFailedInstall,
             onOpenVoice = { nav.showVoice = true },
             onNewWorkspace = { d, f -> nav.newWorkspaceTarget = d to f },
             onSearch = { nav.homeSearch = it },
@@ -472,6 +481,7 @@ fun RootScreen(
             onLeaveSettings = if (isWide) null else ({ nav.back() }),
         )
         val deploying = DeployingServerRow.from(deployUi)
+        val sshInstalling = DeployingServerRow.fromSsh(sshUi)
 
         @Composable
         fun TabRoot(tab: RootTab) {
@@ -484,6 +494,7 @@ fun RootScreen(
                 fleet = fleet,
                 activity = activity,
                 deploying = deploying,
+                sshInstalling = sshInstalling,
                 actions = actions,
             )
         }
@@ -642,6 +653,7 @@ fun RootScreen(
             fleet = fleet,
             onDismiss = { nav.showPair = false },
             onOpenDeployServer = { nav.showDeployServer = true },
+            onOpenSshInstall = { nav.showSshInstall = true },
         )
     }
 
@@ -651,6 +663,18 @@ fun RootScreen(
             onDismiss = { nav.showDeployServer = false },
             onOpenWorkspaces = {
                 nav.showDeployServer = false
+                nav.showPair = false
+                selectTab(RootTab.WORKSPACES)
+            },
+        )
+    }
+
+    if (nav.showSshInstall) {
+        SshInstallSheet(
+            controller = sshController,
+            onDismiss = { nav.showSshInstall = false },
+            onOpenWorkspaces = {
+                nav.showSshInstall = false
                 nav.showPair = false
                 selectTab(RootTab.WORKSPACES)
             },

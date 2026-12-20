@@ -5,6 +5,7 @@
 //! keeps only the latest standing and prompt, so a slow daemon never holds up
 //! the chat.
 
+mod core;
 pub(crate) mod naming;
 #[cfg(feature = "tmux")]
 mod tmux;
@@ -60,6 +61,8 @@ struct Mailbox {
     closing: bool,
     /// The agent's new display name, after the chat switched agents.
     display: Option<String>,
+    /// The attach endpoint, published once a delayed bind succeeds.
+    endpoint: Option<String>,
     prompt: Option<String>,
     standing: Option<Standing>,
 }
@@ -100,6 +103,13 @@ impl Report {
         lock.lock().unwrap_or_else(PoisonError::into_inner).prompt = Some(prompt);
         wake.notify_one();
     }
+
+    /// Publishes an attach endpoint that became available after startup.
+    pub(crate) fn endpoint(&self, endpoint: String) {
+        let (lock, wake) = &*self.0;
+        lock.lock().unwrap_or_else(PoisonError::into_inner).endpoint = Some(endpoint);
+        wake.notify_one();
+    }
 }
 
 pub(crate) struct Reporter {
@@ -107,7 +117,80 @@ pub(crate) struct Reporter {
     mailbox: Arc<(Mutex<Mailbox>, Condvar)>,
 }
 
+/// Which pane backend a chat reports to, in precedence order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PaneBackend {
+    Core,
+    Herdr1,
+    Tmux,
+    None,
+}
+
+/// Chooses the pane backend for this process.
+///
+/// A `herdr-core` daemon started from a Herdr 1 pane can pass that pane's
+/// `HERDR_PANE_ID` into its shells, so the injected `herdr-core` identity takes
+/// precedence over an inherited Herdr 1 target. Inside tmux under `herdr-core`,
+/// tmux owns the foreground pane so tmux wins over `herdr-core`. Outside
+/// `herdr-core`, Herdr 1 keeps precedence over tmux.
+fn choose_backend(has_herdr1: bool, has_core: bool, has_tmux: bool) -> PaneBackend {
+    if has_core {
+        if has_tmux {
+            PaneBackend::Tmux
+        } else {
+            PaneBackend::Core
+        }
+    } else if has_herdr1 {
+        PaneBackend::Herdr1
+    } else if has_tmux {
+        PaneBackend::Tmux
+    } else {
+        PaneBackend::None
+    }
+}
+
 impl Reporter {
+    /// Starts the appropriate pane reporter for this process: `herdr-core`
+    /// (preferred over an inherited Herdr 1 pane), tmux, or Herdr 1.
+    pub(crate) fn for_pane(
+        target: Option<&Target>,
+        display: String,
+        endpoint: Option<String>,
+        wait_for_endpoint: bool,
+    ) -> Result<Option<Self>> {
+        let core_target = core::CoreTarget::from_env();
+        #[cfg(feature = "tmux")]
+        let has_tmux = sheprd_tmux::Tmux::caller().is_some();
+        #[cfg(not(feature = "tmux"))]
+        let has_tmux = false;
+        match choose_backend(target.is_some(), core_target.is_some(), has_tmux) {
+            PaneBackend::Core => {
+                let Some(core_target) = core_target else {
+                    return Ok(None);
+                };
+                Self::on_core_target(core_target, endpoint, wait_for_endpoint)
+            }
+            PaneBackend::Herdr1 => {
+                let Some(target) = target else {
+                    return Ok(None);
+                };
+                Self::start(target.clone(), display, endpoint).map(Some)
+            }
+            PaneBackend::Tmux => {
+                #[cfg(feature = "tmux")]
+                {
+                    Self::on_tmux(display, endpoint)
+                }
+                #[cfg(not(feature = "tmux"))]
+                {
+                    let _ = (display, endpoint);
+                    Ok(None)
+                }
+            }
+            PaneBackend::None => Ok(None),
+        }
+    }
+
     /// Starts reporting for `target`; `endpoint` is the token Sheprd finds the
     /// chat by, absent when the chat does not listen.
     pub(crate) fn start(target: Target, display: String, endpoint: Option<String>) -> Result<Self> {
@@ -145,6 +228,7 @@ fn run(
     mailbox: &(Mutex<Mailbox>, Condvar),
 ) {
     let mut display = display.to_owned();
+    let mut endpoint = endpoint.map(str::to_owned);
     let mut seq = Sequence::default();
     // Whether the agent was reported, so closing withdraws it, and whether
     // the token reached Herdr: until it has, the native view cannot find
@@ -174,11 +258,12 @@ fn run(
     // label left with the old name for one the user gave.
     let mut relabel: Option<(String, u32)> = None;
     loop {
-        let (standing, renamed, prompt, closing) = {
+        let (standing, renamed, bound_endpoint, prompt, closing) = {
             let (lock, wake) = mailbox;
             let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
             while state.standing.is_none()
                 && state.display.is_none()
+                && state.endpoint.is_none()
                 && state.prompt.is_none()
                 && !state.closing
             {
@@ -203,10 +288,15 @@ fn run(
             (
                 state.standing.take(),
                 state.display.take(),
+                state.endpoint.take(),
                 state.prompt.take(),
                 state.closing,
             )
         };
+        if let Some(bound) = bound_endpoint {
+            endpoint = Some(bound);
+            announced = false;
+        }
         if let Some(renamed) = renamed.filter(|renamed| *renamed != display) {
             // The tab still named after the agent before takes the new
             // name below, and the pane's metadata goes out again with it.
@@ -242,7 +332,7 @@ fn run(
         }
         if reported && !announced && !closing {
             let mut tokens = serde_json::Map::new();
-            if let Some(endpoint) = endpoint {
+            if let Some(endpoint) = endpoint.as_deref() {
                 tokens.insert(sheprd_chat_protocol::TOKEN.to_owned(), json!(endpoint));
             }
             announced = call(

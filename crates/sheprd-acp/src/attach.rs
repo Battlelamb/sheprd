@@ -22,6 +22,7 @@ use crate::{
 };
 
 mod downgrade;
+pub(crate) mod retry;
 pub(crate) use downgrade::Downgrade;
 
 /// Messages queued for one client before it counts as lagging.

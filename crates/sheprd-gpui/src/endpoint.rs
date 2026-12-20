@@ -299,6 +299,13 @@ impl Endpoint {
         self.stop();
         self.detached = false;
         self.initial_surface = active;
+        // No failed attempts behind it means a new reason to expect an answer
+        // (the user asked, the network came back), so no earlier wait applies.
+        if self.attempts == 0
+            && let ConnectTarget::Ssh { target, .. } = &self.connection.target
+        {
+            sheprd_client::forget_ssh_failures(target);
+        }
         self.attempts = self.attempts.saturating_add(1);
         self.connection.reconnect(options, false, active);
         self.live = self.connection.take_update().unwrap_or_default();
@@ -461,6 +468,9 @@ impl Endpoint {
         }
         if thorough {
             self.attempts = 0;
+            if let Some(routes) = &mut self.routes {
+                routes.unanswered.clear();
+            }
         }
         match &self.connection.handle {
             Some(handle) => handle.check_liveness(trigger.suspicion()),

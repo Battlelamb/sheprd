@@ -141,3 +141,29 @@ fn changed_target_and_manual_reconnect_reset_retry_history(cx: &mut gpui::TestAp
         assert_eq!(view.endpoints[0].base_retry_delay(), Duration::from_secs(1));
     });
 }
+
+#[test]
+fn failing_over_to_another_route_keeps_the_failed_attempts() {
+    let relay = "user@r-0123456789abcdef.sheprd.invalid";
+    let mut endpoint = Endpoint::new(
+        "ssh:test".into(),
+        "Test".into(),
+        ConnectTarget::Ssh {
+            target: "user@devbox".into(),
+            session: "default".into(),
+        },
+        true,
+    );
+    let mut routes = routes::HostRoutes::new("user@devbox");
+    routes.sync_fleet_candidates(&[relay.to_owned()]);
+    assert!(routes.add_verified_fleet_route(relay.to_owned()));
+    endpoint.routes = Some(routes);
+    endpoint.attempts = 8;
+    endpoint.handle_route_failure(Instant::now());
+    assert_eq!(
+        endpoint.saved_ssh().map(|(target, _)| target),
+        Some(relay),
+        "the live connection moved to the relay"
+    );
+    assert_eq!(endpoint.attempts, 8);
+}

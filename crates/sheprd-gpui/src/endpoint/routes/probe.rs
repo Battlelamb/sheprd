@@ -49,6 +49,8 @@ pub(crate) struct HostProbeOutcome {
     pub(crate) saved_target: String,
     pub(crate) generation: u64,
     pub(crate) verified_fleet_targets: Vec<String>,
+    /// Fleet relay targets checked without proving the host's key.
+    pub(crate) unverified_fleet_targets: Vec<String>,
     pub(crate) verified_routes: Vec<VerifiedRoute>,
     pub(crate) results: Vec<ProbeResult>,
 }
@@ -195,6 +197,8 @@ fn run_host_probe(
         &host_keys,
         state_dir.as_deref(),
     );
+    let mut unverified_fleet_targets = request.pending_fleet_targets;
+    unverified_fleet_targets.retain(|target| !verified_fleet_targets.contains(target));
     let verified_routes = verify_discovered_routes(
         &request.label,
         &request.saved_target,
@@ -221,6 +225,7 @@ fn run_host_probe(
         saved_target: request.saved_target,
         generation: request.generation,
         verified_fleet_targets,
+        unverified_fleet_targets,
         verified_routes,
         results,
     }

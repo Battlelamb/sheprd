@@ -6,6 +6,7 @@
 pub(crate) mod dedup;
 pub(crate) mod discover;
 pub(crate) mod probe;
+mod unanswered;
 mod window;
 
 use crate::i18n::fl;
@@ -148,6 +149,8 @@ pub(crate) struct HostRoutes {
     pub(crate) pending_fleet_targets: Vec<String>,
     pub(crate) last_probed: Option<Instant>,
     pub(crate) probing: bool,
+    /// Relay routes whose last checks went unanswered, checked less often.
+    pub(crate) unanswered: unanswered::Unanswered,
 }
 
 impl HostRoutes {
@@ -172,6 +175,7 @@ impl HostRoutes {
             pending_fleet_targets: Vec::new(),
             last_probed: None,
             probing: false,
+            unanswered: Default::default(),
         }
     }
 
@@ -197,6 +201,7 @@ impl HostRoutes {
         self.pending_fleet_targets.clear();
         self.last_probed = None;
         self.probing = false;
+        self.unanswered.clear();
     }
 
     /// Reconciles the saved canonical target, resolved SSH user, locally
@@ -359,6 +364,10 @@ impl HostRoutes {
         self.probing = false;
         self.last_probed = Some(now);
         for result in results {
+            if sheprd_client::classify_ssh_target(&result.target) == RouteKind::Relay {
+                let answered = result.probe != RouteProbe::Unreachable;
+                self.unanswered.note(&result.target, answered, now);
+            }
             if let Some(entry) = self
                 .candidates
                 .iter_mut()

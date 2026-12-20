@@ -3,7 +3,7 @@
 //! fastest-route switches, and handling manual route picks from the host menu.
 
 use super::{
-    HostRoutes, RouteSelection,
+    HostRoutes, RouteProbe, RouteSelection,
     probe::{HostProbeRequest, MENU_PROBE_AGE, PROBE_INTERVAL},
 };
 use crate::{SheprdWindow, endpoint::Endpoint, fleet::Fleet};
@@ -58,8 +58,12 @@ impl Endpoint {
             routes.record_failure(&active, auth_like, now);
             routes.choose_route(false, now)
         };
-        if let Some(target) = next {
-            self.switch_route(target);
+        // Failing over is another attempt at the same host, not a fresh start.
+        let attempts = self.attempts;
+        if let Some(target) = next
+            && self.switch_route(target)
+        {
+            self.attempts = attempts;
         }
     }
 
@@ -128,6 +132,9 @@ impl SheprdWindow {
             for target in outcome.verified_fleet_targets {
                 routes.add_verified_fleet_route(target);
             }
+            for target in &outcome.unverified_fleet_targets {
+                routes.unanswered.note(target, false, now);
+            }
             for verified in outcome.verified_routes {
                 routes.add_discovered(verified.target, verified.kind, verified.source);
             }
@@ -166,7 +173,7 @@ impl SheprdWindow {
                         .last_probed
                         .is_none_or(|at| now.duration_since(at) >= PROBE_INTERVAL);
                 if due && !routes.probing {
-                    let request = build_probe_request(id, label, saved_target, routes);
+                    let request = build_probe_request(id, label, saved_target, routes, now);
                     if self.route_prober.request_probe(request) {
                         routes.mark_probing();
                     }
@@ -210,7 +217,9 @@ impl SheprdWindow {
         if fresh || routes.probing || !can_probe {
             return;
         }
-        let request = build_probe_request(id, label, saved_target, routes);
+        // The user is looking at the routes, so every one is checked.
+        routes.unanswered.clear();
+        let request = build_probe_request(id, label, saved_target, routes, now);
         if self.route_prober.request_probe(request) {
             routes.mark_probing();
         }
@@ -321,11 +330,14 @@ impl SheprdWindow {
     }
 }
 
-fn build_probe_request(
+/// The routes of one host to check at `now`, leaving out relay routes that
+/// have not answered lately and are not due yet.
+pub(super) fn build_probe_request(
     endpoint_id: String,
     label: String,
     saved_target: Option<String>,
     routes: &HostRoutes,
+    now: Instant,
 ) -> HostProbeRequest {
     let saved_target = saved_target.unwrap_or_else(|| routes.saved_target.clone());
     HostProbeRequest {
@@ -338,8 +350,18 @@ fn build_probe_request(
         targets: routes
             .candidates
             .iter()
+            // One with no reading yet would otherwise show as being checked
+            // until its turn came.
+            .filter(|entry| {
+                entry.probe != RouteProbe::Unreachable || routes.unanswered.due(&entry.target, now)
+            })
             .map(|entry| entry.target.clone())
             .collect(),
-        pending_fleet_targets: routes.pending_fleet_targets.clone(),
+        pending_fleet_targets: routes
+            .pending_fleet_targets
+            .iter()
+            .filter(|target| routes.unanswered.due(target, now))
+            .cloned()
+            .collect(),
     }
 }

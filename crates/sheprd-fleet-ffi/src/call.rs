@@ -440,8 +440,8 @@ fn handle(call: Call) -> Result<Vec<u8>> {
                 now,
                 kept,
             )?;
-            // Include `quic_pin` so SSH installs can pin relay certificates on newly
-            // configured hosts, matching desktop Settings.
+            // Include `quic_pin` (base64url) so SSH installs can pin relay
+            // certificates on newly configured hosts, matching desktop Settings.
             let relays: Vec<_> = list
                 .directory
                 .relays
@@ -450,7 +450,7 @@ fn handle(call: Call) -> Result<Vec<u8>> {
                     json!({
                         "endpoint": relay.endpoint.to_string(),
                         "name": relay.name.or(relay.region),
-                        "quic_pin": relay.quic_pin,
+                        "quic_pin": relay.quic_pin.map(|pin| sync::text(&pin)),
                     })
                 })
                 .collect();

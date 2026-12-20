@@ -204,3 +204,30 @@ fn ssh_live_host_install_and_enroll() {
     assert!(final_snap["enrolled"]["device"].as_str().is_some());
     assert!(final_snap["enrolled"]["fingerprint"].as_str().is_some());
 }
+
+#[test]
+fn verify_relay_directory_returns_quic_pin_as_base64url_string() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let directory = include_bytes!(
+        "../../../../ios/SheprdRemoteCore/Tests/SheprdFleetLogTests/Fixtures/relays.json"
+    );
+    let openpgp = include_bytes!(
+        "../../../../ios/SheprdRemoteCore/Tests/SheprdFleetLogTests/Fixtures/relays.json.asc"
+    );
+    let response = ok(&json!({
+        "call": "verify_relay_directory",
+        "directory": URL_SAFE_NO_PAD.encode(directory),
+        "openpgp": URL_SAFE_NO_PAD.encode(openpgp),
+        "now": 1_795_852_800u64,
+    }));
+    let relays = response["relays"].as_array().expect("relays array");
+    assert_eq!(relays.len(), 2);
+    assert_eq!(
+        relays[0]["quic_pin"].as_str(),
+        Some("CwavFJ088phCb422oqSczCoLrBYTe4rOm1L5pvaSmj4")
+    );
+    assert_eq!(
+        relays[1]["quic_pin"].as_str(),
+        Some("EPheL3TQ_cfMtzIEHjaV1lPx2Ynm-ygKbPRJcyfoj5U")
+    );
+}

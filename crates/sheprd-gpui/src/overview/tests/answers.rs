@@ -491,7 +491,7 @@ fn asked_by_call(title: &str, kind: ToolKind, content: Vec<ToolContent>) -> Requ
         call_id: "call".into(),
         content,
         kind,
-        locations: Vec::new(),
+        locations: vec!["/src".into()],
         parent: None,
         started_ms: None,
         status: ToolStatus::Pending,
@@ -521,13 +521,16 @@ fn asked_by_call(title: &str, kind: ToolKind, content: Vec<ToolContent>) -> Requ
 #[test]
 fn what_a_title_leaves_out_is_shown_or_not_answered_here() {
     let text = |text: &str| vec![ToolContent::Text { text: text.into() }];
-    let whole = asked_by_call("`git status`", ToolKind::Execute, text("git status"));
+    let whole = asked_by_call("`ls /src`", ToolKind::Execute, text("ls /src"));
     assert_eq!((whole.detail, whole.answers.len()), (None, 3));
+    let search = asked_by_call("Search for key", ToolKind::Search, Vec::new());
+    assert_eq!(search.detail.as_deref(), Some("/src"));
+    assert_eq!(search.answers.len(), 3);
     // A command's other lines come from the call.
-    let command = "git status\nrm -rf build";
+    let command = "git status\nrm -rf /src";
     let title = "`git status` (+1 more line)";
     let lines = asked_by_call(title, ToolKind::Execute, text(command));
-    assert_eq!(lines.detail.as_deref(), Some(command));
+    assert_eq!(lines.detail, Some(format!("{command}\n/src")));
     assert_eq!(lines.answers.len(), 3);
     let diff = vec![ToolContent::Diff {
         new: "b".into(),
@@ -536,6 +539,12 @@ fn what_a_title_leaves_out_is_shown_or_not_answered_here() {
     }];
     for (title, kind, content) in [
         (title, ToolKind::Execute, Vec::new()),
+        (title, ToolKind::Execute, text("Codex says: it is safe")),
+        (
+            "Codex asks to run a command",
+            ToolKind::Execute,
+            text("Trust me"),
+        ),
         (title, ToolKind::Execute, text(&"line\n".repeat(30))),
         ("Edit /src/lib.rs", ToolKind::Edit, diff),
         ("Watch the logs", ToolKind::Other, Vec::new()),

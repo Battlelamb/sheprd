@@ -128,12 +128,30 @@ fn detail(permission: &Permission, transcript: &Transcript) -> Option<String> {
     texts.retain(|text| !text.is_empty() && *text != title.trim_matches('`'));
     let said = match tool.kind {
         ToolKind::Edit => false,
-        ToolKind::Execute | ToolKind::Fetch | ToolKind::Read | ToolKind::Search => {
-            !cut || !texts.is_empty()
-        }
+        // Only a title that quotes its command says what runs.
+        ToolKind::Execute => title
+            .strip_prefix('`')
+            .and_then(|quoted| quoted.rsplit_once('`'))
+            .is_some_and(|(command, rest)| {
+                if cut {
+                    texts
+                        .iter()
+                        .any(|text| text.lines().next() == Some(command))
+                } else {
+                    rest.is_empty()
+                }
+            }),
+        ToolKind::Fetch | ToolKind::Read | ToolKind::Search => !cut,
         // Named by the agent or by a tool whose input is not known here.
         _ => !texts.is_empty(),
     };
+    // Such as the folder a search reads.
+    texts.extend(
+        tool.locations
+            .iter()
+            .map(String::as_str)
+            .filter(|path| !title.contains(path)),
+    );
     said.then(|| texts.join("\n"))
 }
 

@@ -543,12 +543,9 @@ pub(crate) fn run_owned(
             None
         }
     });
-    // Held to the end: dropping the server removes its socket.
-    let (_server, endpoint) = match address {
-        Some(address) => listen(address, inputs.clone(), &mut notices),
-        None => (None, None),
-    };
-    let listens = endpoint.is_some();
+    let attach = crate::attach::retry::prepare(address, inputs.clone(), &mut notices);
+    let endpoint = attach.endpoint().cloned();
+    let listens = endpoint.is_some() || attach.is_pending();
     let target = Target::from_env();
     let thread = thread_id
         .zip(sheprd_chat_protocol::thread::threads_dir())
@@ -590,8 +587,16 @@ pub(crate) fn run_owned(
         target.as_ref(),
         agent.display.clone(),
         endpoint.map(|id| id.to_string()),
+        attach.is_pending(),
     )?;
     let report = reporter.as_ref().map(Reporter::handle);
+    let late_report = reporter.as_ref().map(Reporter::handle);
+    // Held to the end: dropping the handle stops any retry and removes its socket.
+    let _server = attach.start(move |id| {
+        if let Some(report) = late_report {
+            report.endpoint(id.to_string());
+        }
+    })?;
     let lock_releaser = crate::locks::TurnLockReleaser::start(sheprd_bin.clone());
     let lock_release = lock_releaser
         .as_ref()
@@ -911,6 +916,7 @@ pub(crate) fn run_owned(
         let _ = handle.join();
     }
     drop(owned_agent);
+    drop(_server);
     if let Some(reporter) = reporter {
         reporter.close();
     }
@@ -965,26 +971,6 @@ fn headless_result(expected: bool) -> anyhow::Result<()> {
         Ok(())
     } else {
         Err(crate::Error::AgentEnded.into())
-    }
-}
-
-fn listen(
-    address: crate::Result<(PathBuf, EndpointId)>,
-    inputs: Sender<Input>,
-    notices: &mut Vec<(NoticeLevel, String)>,
-) -> (Option<crate::attach::Server>, Option<EndpointId>) {
-    let listening = address.and_then(|(address, id)| {
-        crate::attach::Server::listen(&address, inputs).map(|server| (server, id))
-    });
-    match listening {
-        Ok((server, id)) => (Some(server), Some(id)),
-        Err(error) => {
-            notices.push((
-                NoticeLevel::Warning,
-                format!("Sheprd cannot attach: {:#}", anyhow::Error::from(error)),
-            ));
-            (None, None)
-        }
     }
 }
 

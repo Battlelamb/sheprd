@@ -115,13 +115,30 @@ fn announce_once(target: &CoreTarget, endpoint: &str, pid: i32) -> Outcome {
     }
 }
 
+fn wait_for_endpoint(mailbox: &(Mutex<Mailbox>, Condvar)) -> Option<String> {
+    let (lock, wake) = mailbox;
+    let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    loop {
+        if state.closing {
+            return None;
+        }
+        if let Some(endpoint) = state.endpoint.take() {
+            return Some(endpoint);
+        }
+        state = wake.wait(state).unwrap_or_else(PoisonError::into_inner);
+    }
+}
+
 fn run_core(
     target: CoreTarget,
-    endpoint: String,
+    endpoint: Option<String>,
     pid: i32,
     delays: &[Duration],
     mailbox: &(Mutex<Mailbox>, Condvar),
 ) {
+    let Some(endpoint) = endpoint.or_else(|| wait_for_endpoint(mailbox)) else {
+        return;
+    };
     let (lock, wake) = mailbox;
     let mut attempt = 0;
     loop {
@@ -152,11 +169,15 @@ fn run_core(
 
 impl Reporter {
     /// Publishes `endpoint` on this process's `herdr-core` terminal, when
-    /// running inside one and listening for clients.
-    pub(crate) fn on_core(endpoint: Option<String>) -> Result<Option<Self>> {
-        let Some(endpoint) = endpoint else {
+    /// running inside one and either already listening or retrying a transient
+    /// bind failure (`wait_for_endpoint`).
+    pub(crate) fn on_core(
+        endpoint: Option<String>,
+        wait_for_endpoint: bool,
+    ) -> Result<Option<Self>> {
+        if endpoint.is_none() && !wait_for_endpoint {
             return Ok(None);
-        };
+        }
         let Some(target) = CoreTarget::from_env() else {
             return Ok(None);
         };
@@ -168,7 +189,7 @@ impl Reporter {
 
     pub(super) fn start_core(
         target: CoreTarget,
-        endpoint: String,
+        endpoint: Option<String>,
         pid: i32,
         delays: &'static [Duration],
     ) -> Result<Self> {

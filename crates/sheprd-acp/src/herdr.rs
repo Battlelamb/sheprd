@@ -61,6 +61,8 @@ struct Mailbox {
     closing: bool,
     /// The agent's new display name, after the chat switched agents.
     display: Option<String>,
+    /// The attach endpoint, published once a delayed bind succeeds.
+    endpoint: Option<String>,
     prompt: Option<String>,
     standing: Option<Standing>,
 }
@@ -101,6 +103,13 @@ impl Report {
         lock.lock().unwrap_or_else(PoisonError::into_inner).prompt = Some(prompt);
         wake.notify_one();
     }
+
+    /// Publishes an attach endpoint that became available after startup.
+    pub(crate) fn endpoint(&self, endpoint: String) {
+        let (lock, wake) = &*self.0;
+        lock.lock().unwrap_or_else(PoisonError::into_inner).endpoint = Some(endpoint);
+        wake.notify_one();
+    }
 }
 
 pub(crate) struct Reporter {
@@ -115,6 +124,7 @@ impl Reporter {
         target: Option<&Target>,
         display: String,
         endpoint: Option<String>,
+        wait_for_endpoint: bool,
     ) -> Result<Option<Self>> {
         if let Some(target) = target {
             return Self::start(target.clone(), display, endpoint).map(Some);
@@ -125,7 +135,7 @@ impl Reporter {
         }
         #[cfg(not(feature = "tmux"))]
         let _ = display;
-        Self::on_core(endpoint)
+        Self::on_core(endpoint, wait_for_endpoint)
     }
 
     /// Starts reporting for `target`; `endpoint` is the token Sheprd finds the
@@ -165,6 +175,7 @@ fn run(
     mailbox: &(Mutex<Mailbox>, Condvar),
 ) {
     let mut display = display.to_owned();
+    let mut endpoint = endpoint.map(str::to_owned);
     let mut seq = Sequence::default();
     // Whether the agent was reported, so closing withdraws it, and whether
     // the token reached Herdr: until it has, the native view cannot find
@@ -194,11 +205,12 @@ fn run(
     // label left with the old name for one the user gave.
     let mut relabel: Option<(String, u32)> = None;
     loop {
-        let (standing, renamed, prompt, closing) = {
+        let (standing, renamed, bound_endpoint, prompt, closing) = {
             let (lock, wake) = mailbox;
             let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
             while state.standing.is_none()
                 && state.display.is_none()
+                && state.endpoint.is_none()
                 && state.prompt.is_none()
                 && !state.closing
             {
@@ -223,10 +235,15 @@ fn run(
             (
                 state.standing.take(),
                 state.display.take(),
+                state.endpoint.take(),
                 state.prompt.take(),
                 state.closing,
             )
         };
+        if let Some(bound) = bound_endpoint {
+            endpoint = Some(bound);
+            announced = false;
+        }
         if let Some(renamed) = renamed.filter(|renamed| *renamed != display) {
             // The tab still named after the agent before takes the new
             // name below, and the pane's metadata goes out again with it.
@@ -262,7 +279,7 @@ fn run(
         }
         if reported && !announced && !closing {
             let mut tokens = serde_json::Map::new();
-            if let Some(endpoint) = endpoint {
+            if let Some(endpoint) = endpoint.as_deref() {
                 tokens.insert(sheprd_chat_protocol::TOKEN.to_owned(), json!(endpoint));
             }
             announced = call(

@@ -50,7 +50,7 @@ fn core_target_reads_only_injected_terminal_identity() {
 
 #[test]
 fn on_core_does_nothing_without_an_endpoint() {
-    assert!(Reporter::on_core(None).unwrap().is_none());
+    assert!(Reporter::on_core(None, false).unwrap().is_none());
 }
 
 #[cfg(unix)]
@@ -183,7 +183,7 @@ mod socket_tests {
                 terminal: "t9".to_owned(),
                 socket,
             },
-            ENDPOINT.to_owned(),
+            Some(ENDPOINT.to_owned()),
             4242,
             FAST_RETRY,
         )
@@ -213,7 +213,7 @@ mod socket_tests {
                 terminal: "t9".to_owned(),
                 socket,
             },
-            ENDPOINT.to_owned(),
+            Some(ENDPOINT.to_owned()),
             4242,
             FAST_RETRY,
         )
@@ -259,7 +259,7 @@ mod socket_tests {
                 terminal: "t9".to_owned(),
                 socket,
             },
-            ENDPOINT.to_owned(),
+            Some(ENDPOINT.to_owned()),
             4242,
             FAST_RETRY,
         )
@@ -300,7 +300,7 @@ mod socket_tests {
                 terminal: "t9".to_owned(),
                 socket,
             },
-            ENDPOINT.to_owned(),
+            Some(ENDPOINT.to_owned()),
             4242,
             FAST_RETRY,
         )
@@ -321,12 +321,68 @@ mod socket_tests {
                 terminal: "t9".to_owned(),
                 socket: dir.path().join("missing.sock"),
             },
-            ENDPOINT.to_owned(),
+            Some(ENDPOINT.to_owned()),
             4242,
             LONG_RETRY,
         )
         .unwrap();
         thread::sleep(Duration::from_millis(30));
+        let started = Instant::now();
+        reporter.close();
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn waits_for_late_bound_endpoint_then_publishes_acp_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let (socket, rx) =
+            start_fake_core(dir.path(), |_, request| match request["method"].as_str() {
+                Some("terminal.list") => json!({
+                    "terminals": [terminal_json("t9", 4242, None, json!({}))]
+                }),
+                Some("terminal.label") => terminal_json("t9", 4242, None, json!({"acp": ENDPOINT})),
+                other => panic!("unexpected method {other:?}"),
+            });
+        let reporter = Reporter::start_core(
+            CoreTarget {
+                terminal: "t9".to_owned(),
+                socket,
+            },
+            None,
+            4242,
+            FAST_RETRY,
+        )
+        .unwrap();
+        let handle = reporter.handle();
+        thread::sleep(Duration::from_millis(30));
+        assert!(rx.try_recv().is_err());
+        handle.endpoint(ENDPOINT.to_owned());
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap()["method"],
+            "terminal.list"
+        );
+        let label = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(label["method"], "terminal.label");
+        assert_eq!(
+            label["params"],
+            json!({"terminal": "t9", "labels": {"acp": ENDPOINT}})
+        );
+        reporter.close();
+    }
+
+    #[test]
+    fn close_wakes_core_reporter_waiting_for_late_endpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let reporter = Reporter::start_core(
+            CoreTarget {
+                terminal: "t9".to_owned(),
+                socket: dir.path().join("missing.sock"),
+            },
+            None,
+            4242,
+            LONG_RETRY,
+        )
+        .unwrap();
         let started = Instant::now();
         reporter.close();
         assert!(started.elapsed() < Duration::from_secs(2));

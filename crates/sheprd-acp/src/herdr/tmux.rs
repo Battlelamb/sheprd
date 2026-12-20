@@ -29,6 +29,7 @@ impl Reporter {
                         && state.standing.is_none()
                         && state.prompt.is_none()
                         && state.display.is_none()
+                        && state.endpoint.is_none()
                     {
                         if result.is_err() {
                             let (next, waited) = wake
@@ -49,6 +50,9 @@ impl Reporter {
                     }
                     if let Some(display) = state.display.take() {
                         report.display = display;
+                    }
+                    if let Some(endpoint) = state.endpoint.take() {
+                        report.endpoint = Some(endpoint);
                     }
                     if let Some(prompt) = state.prompt.take() {
                         report.title = naming::title(&prompt);

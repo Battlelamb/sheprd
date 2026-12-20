@@ -86,6 +86,61 @@ fn reports_announce_the_agent_and_token_then_withdraw_them() {
 
 #[cfg(unix)]
 #[test]
+fn late_bound_endpoint_reannounces_acp_token_to_herdr() {
+    use std::os::unix::net::UnixListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("api.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let (sender, receiver) = crossbeam_channel::unbounded::<Value>();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            let id = request["id"].clone();
+            sender.send(request).unwrap();
+            writeln!(stream, "{}", json!({"id": id, "result": {"type": "ok"}})).unwrap();
+        }
+    });
+    let reporter = Reporter::start(
+        Target {
+            pane: "p_1".to_owned(),
+            socket,
+        },
+        "Claude".to_owned(),
+        None,
+    )
+    .unwrap();
+    let handle = reporter.handle();
+    handle.report(Standing::Working);
+    assert_eq!(
+        receiver.recv_timeout(Duration::from_secs(10)).unwrap()["method"],
+        "pane.report_agent"
+    );
+    assert_eq!(
+        receiver.recv_timeout(Duration::from_secs(10)).unwrap()["method"],
+        "pane.get"
+    );
+    let initial = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(initial["method"], "pane.report_metadata");
+    assert_eq!(initial["params"]["tokens"], json!({}));
+
+    handle.endpoint("0123456789abcdef0123456789abcdef".to_owned());
+    let reannounced = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(reannounced["method"], "pane.report_metadata");
+    assert_eq!(
+        reannounced["params"]["tokens"]["acp"],
+        "0123456789abcdef0123456789abcdef"
+    );
+    reporter.close();
+}
+
+#[cfg(unix)]
+#[test]
 fn an_api_error_is_typed() {
     use std::os::unix::net::UnixListener;
 

@@ -11,7 +11,7 @@ IOS = Path(__file__).resolve().parents[1]
 ROOT = IOS.parent
 LISTING = tomllib.loads((IOS / "AppStore/metadata.toml").read_text())
 # App Store Connect's limits, in characters.
-LIMITS = {"name": 30, "subtitle": 30, "promotional_text": 170, "keywords": 100, "description": 4000}
+LIMITS = {"name": 30, "subtitle": 30, "promotional_text": 170, "keywords": 100, "description": 4000, "whats_new": 4000}
 
 
 class AppStoreListingTests(unittest.TestCase):

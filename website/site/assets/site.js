@@ -248,21 +248,39 @@ document.addEventListener("DOMContentLoaded", function () {
   }
   if (S) features();
 
-  /* Install at the top: the visitor's system, one line, one click to copy. */
+  /* Install at the top: direct download for macOS/Windows, CLI on demand. */
   function heroInstall() {
     var root = document.getElementById("hero-install");
     if (!root) return;
     var OS = {
-      macOS: { cmd: "brew install sheprd-labs/tap/sheprd", req: "macOS 14.2 or newer, Apple silicon or Intel." },
-      Linux: { cmd: "curl -fsSL https://sheprd.org/install.sh | sh", req: "x86_64 and ARM64, with APT, DNF, zypper or pacman." },
-      Windows: { cmd: "irm https://sheprd.org/install.ps1 | iex", req: "x86_64 and ARM64, in PowerShell. No admin rights needed." }
+      macOS: {
+        dl: { href: "/download/macos", label: "Download for macOS", ext: ".dmg" },
+        cliLabel: "Or install via Homebrew",
+        cmd: "brew install sheprd-labs/tap/sheprd",
+        req: "Universal app · Apple silicon & Intel · macOS 14.2 or newer.",
+        altLabel: "macOS (.dmg)"
+      },
+      Windows: {
+        dl: { href: "/download/windows", label: "Download for Windows", ext: ".exe" },
+        arch: { href: "/download/windows-arm64", label: "ARM64 (.exe)" },
+        cliLabel: "Or install via PowerShell",
+        cmd: "irm https://sheprd.org/install.ps1 | iex",
+        req: "64-bit installer (x64) · Per-user, no admin rights needed.",
+        altLabel: "Windows (.exe)"
+      },
+      Linux: {
+        cmd: "curl -fsSL https://sheprd.org/install.sh | sh",
+        req: "x86_64 and ARM64, with APT, DNF, zypper or pacman.",
+        altLabel: "Linux"
+      }
     };
     var current = platform;
+    var cliOpen = false;
     var os = root.querySelector(".ins-os");
     // The mobile links work directly without JavaScript. Reuse their targets in the picker.
     var mobile = {
-      iOS: { cta: "Join the TestFlight beta ↗" },
-      Android: { cta: "Join the Google Play closed beta ↗", req: "Android 10+ · Phones, tablets and foldables." }
+      iOS: { cta: "Join the TestFlight beta ↗", altLabel: "iOS" },
+      Android: { cta: "Join the Google Play closed beta ↗", req: "Android 10+ · Phones, tablets and foldables.", altLabel: "Android" }
     };
     os.querySelectorAll("a").forEach(function (link) {
       var name = link.textContent.trim();
@@ -270,16 +288,47 @@ document.addEventListener("DOMContentLoaded", function () {
       OS[name].href = link.href;
     });
     os.replaceChildren();
+
+    var dlRow = el("div", "ins-dl-row");
+    var dlLink = el("a", "btn ins-dl");
+    var dlSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    dlSvg.setAttribute("class", "dl-ico");
+    dlSvg.setAttribute("viewBox", "0 0 24 24");
+    dlSvg.setAttribute("aria-hidden", "true");
+    var dlPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    dlPath.setAttribute("d", "M12 3v12m0 0l-5-5m5 5l5-5M5 20h14");
+    dlSvg.appendChild(dlPath);
+    var dlText = el("span");
+    var dlExt = el("span", "dl-ext");
+    dlLink.appendChild(dlSvg);
+    dlLink.appendChild(dlText);
+    dlLink.appendChild(dlExt);
+    var archLink = el("a", "ins-arch");
     var store = el("a", "btn store");
-    root.appendChild(store);
+    dlRow.appendChild(dlLink);
+    dlRow.appendChild(archLink);
+    dlRow.appendChild(store);
+
     var cmd = el("div", "ins-cmd");
     var code = el("code");
     var copy = el("button", "ins-copy", "Copy");
-    var req = el("p", "ins-req");
-    var iosNote = root.querySelector(".ins-ios");
     copy.type = "button";
     cmd.appendChild(code);
     cmd.appendChild(copy);
+
+    var req = el("p", "ins-req");
+    var iosNote = root.querySelector(".ins-ios");
+
+    var alt = el("div", "ins-alt");
+    var cliToggle = el("button", "ins-cli-toggle");
+    cliToggle.type = "button";
+    var sep = el("span", "ins-sep", "·");
+    sep.setAttribute("aria-hidden", "true");
+    var also = el("span", null, "Also for");
+    alt.appendChild(cliToggle);
+    alt.appendChild(sep);
+    alt.appendChild(also);
+    alt.appendChild(os);
 
     // Keep the command whole on one line: shrink it to its box, down to a readable floor.
     function fit() {
@@ -292,26 +341,74 @@ document.addEventListener("DOMContentLoaded", function () {
       if (text > room) code.style.fontSize = Math.max(10.5, Math.floor(parseFloat(style.fontSize) * room / text * 10) / 10) + "px";
     }
     var buttons = Object.keys(OS).map(function (name) {
-      var b = el("button", null, name);
+      var b = el("button", null, OS[name].altLabel);
       b.type = "button";
-      b.addEventListener("click", function () { current = name; draw(); });
+      b.dataset.os = name;
+      b.addEventListener("click", function () {
+        var hadFocus = document.activeElement === b;
+        current = name;
+        cliOpen = false;
+        draw(hadFocus);
+      });
       os.appendChild(b);
       return b;
     });
-    function draw() {
+    cliToggle.addEventListener("click", function () {
+      cliOpen = !cliOpen;
+      draw(false);
+    });
+    function draw(focusPrimary) {
       var choice = OS[current];
-      cmd.hidden = !choice.cmd;
-      store.hidden = !choice.href;
-      if (choice.href) {
+      root.dataset.platform = current;
+      var hasDl = Boolean(choice.dl);
+      var hasStore = Boolean(choice.href);
+      var hasDrawer = hasDl && Boolean(choice.cmd);
+      dlRow.hidden = !hasDl && !hasStore;
+      dlLink.hidden = !hasDl;
+      if (hasDl) {
+        dlLink.href = choice.dl.href;
+        dlText.textContent = choice.dl.label;
+        dlExt.textContent = choice.dl.ext;
+      }
+      archLink.hidden = !choice.arch;
+      if (choice.arch) {
+        archLink.href = choice.arch.href;
+        archLink.textContent = choice.arch.label;
+      }
+      store.hidden = !hasStore;
+      if (hasStore) {
         store.href = choice.href;
         store.textContent = choice.cta;
       }
+      cliToggle.hidden = !hasDrawer;
+      sep.hidden = !hasDrawer;
+      if (hasDrawer) {
+        cliToggle.setAttribute("aria-expanded", String(cliOpen));
+        cliToggle.textContent = (cliOpen ? "▾ " : "▸ ") + choice.cliLabel;
+      }
+      var showCmd = Boolean(choice.cmd) && (!hasDrawer || cliOpen);
+      cmd.hidden = !showCmd;
+      cmd.classList.toggle("ins-cmd-drawer", hasDrawer);
       copy.textContent = "Copy";
       code.textContent = choice.cmd || "";
       iosNote.hidden = current !== "iOS";
       req.hidden = !choice.req;
       req.textContent = choice.req || "";
-      buttons.forEach(function (b) { b.setAttribute("aria-pressed", b.textContent === current ? "true" : "false"); });
+      // Position the command box: primary slot on Linux, drawer below .ins-alt on macOS/Windows.
+      if (hasDrawer) {
+        alt.after(cmd);
+      } else {
+        dlRow.after(cmd);
+      }
+      // Move focus to the newly shown primary action before hiding the activated platform button.
+      if (focusPrimary) {
+        (hasDl ? dlLink : hasStore ? store : copy).focus({ preventScroll: true });
+      }
+      buttons.forEach(function (b) {
+        var on = b.dataset.os === current;
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+        b.hidden = on;
+      });
       fit();
     }
     copy.addEventListener("click", function () {
@@ -324,9 +421,11 @@ document.addEventListener("DOMContentLoaded", function () {
       }, function () { status.textContent = "Copy failed; select the command instead."; });
     });
     root.querySelector(".ins-fallback").remove();
+    root.appendChild(dlRow);
     root.appendChild(cmd);
     root.appendChild(req);
     root.appendChild(iosNote);
+    root.appendChild(alt);
     draw();
     window.addEventListener("resize", fit);
   }

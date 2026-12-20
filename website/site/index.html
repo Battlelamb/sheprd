@@ -23,12 +23,36 @@
 <meta name="twitter:image:alt" content="Start on one device. Pick up on another. Sheprd shows a desktop code review and a mobile agent list. Native on macOS, Windows, Linux, iOS and Android.">
 <meta property="og:type" content="website">
 <link rel="canonical" href="https://sheprd.org/">
+<meta name="apple-itunes-app" content="app-id=6828536568">
 <link rel="icon" href="assets/paw.svg">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Sheprd",
+  "alternateName": "Sheprd: AI Coding Agents",
+  "description": "Run AI coding agents side by side, review changes, open remote terminals, and reply from your phone. Native, open-source apps for macOS, Windows, Linux, iPhone, iPad and Android.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "macOS, Windows, Linux, iOS, iPadOS, watchOS, Android",
+  "url": "https://sheprd.org/",
+  "downloadUrl": "https://apps.apple.com/app/id6828536568",
+  "sameAs": [
+    "https://github.com/sheprd-labs/sheprd",
+    "https://apps.apple.com/app/id6828536568",
+    "https://play.google.com/store/apps/details?id=org.sheprd.remote"
+  ],
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
 <link rel="stylesheet" href="assets/base.css">
-<link rel="stylesheet" href="assets/site.css?v=2">
+<link rel="stylesheet" href="assets/site.css?v=3">
 <link rel="stylesheet" href="assets/tour.css">
 <script src="assets/features.js?v=2" defer></script>
-<script src="assets/site.js?v=3" defer></script>
+<script src="assets/site.js?v=4" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -56,11 +80,14 @@
       <h1 id="hero-h">Your coding agents, wherever you&nbsp;are.</h1>
       <p class="dek">Run Claude Code, Codex and more side by side, locally or remotely. Review changes and reply in <strong>native apps</strong> for macOS, Windows, Linux, iPhone, iPad and Android.</p>
       <div class="hero-install" id="hero-install">
-        <div class="ins-os" role="group" aria-label="Your system">
+        <div class="ins-dl-row ins-fallback">
+          <a class="btn ins-dl" href="/download/macos"><svg class="dl-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/></svg>Download for macOS <span class="dl-ext">.dmg</span></a>
+          <a class="btn btn-ghost ins-dl" href="/download/windows">Windows <span class="dl-ext">.exe</span></a>
+        </div>
+        <div class="ins-os" role="group" aria-label="Other platforms">
           <a href="/testflight/" aria-label="iOS on TestFlight">iOS</a>
           <a href="/android/" aria-label="Android on Google Play closed beta">Android</a>
         </div>
-        <p class="ins-fallback"><a class="btn" href="#get">Get Sheprd</a></p>
         <p class="ins-req ins-ios">For iPhone and iPad. The <a href="/ios/">App Store</a> version gets updates later.</p>
       </div>
       <p class="hero-more">
@@ -772,15 +799,30 @@ sheprd checkpoint restore &lt;id&gt;   # opens the dialog; you confirm</code></p
       <p class="get-lede">Releases come from <a href="https://github.com/sheprd-labs/sheprd">github.com/sheprd-labs/sheprd</a>. Existing Homebrew installs from <code>penso/tap</code> keep upgrading there.</p>
       <div class="get-tabs" role="tablist" aria-label="Choose your platform">
       <button role="tab" id="t-mac" aria-controls="p-mac" aria-selected="true">macOS</button>
-      <button role="tab" id="t-linux" aria-controls="p-linux" aria-selected="false" tabindex="-1">Linux</button>
       <button role="tab" id="t-win" aria-controls="p-win" aria-selected="false" tabindex="-1">Windows</button>
+      <button role="tab" id="t-linux" aria-controls="p-linux" aria-selected="false" tabindex="-1">Linux</button>
       <button role="tab" id="t-nix" aria-controls="p-nix" aria-selected="false" tabindex="-1">Nix</button>
       <button role="tab" id="t-phone" aria-controls="p-phone" aria-selected="false" tabindex="-1">Mobile</button>
     </div>
-      <div class="get-panel" role="tabpanel" id="p-mac" aria-labelledby="t-mac"><pre><code>brew install sheprd-labs/tap/sheprd</code></pre><p>macOS 14.2 or newer, universal app. Current channel.</p></div>
-    <div class="get-panel" role="tabpanel" id="p-linux" aria-labelledby="t-linux" hidden><pre><code>curl -fsSL https://sheprd.org/install.sh | sh</code></pre><p>x86_64 and ARM64; APT, DNF, zypper or pacman. Current channel.</p></div>
-    <div class="get-panel" role="tabpanel" id="p-win" aria-labelledby="t-win" hidden><pre><code>irm https://sheprd.org/install.ps1 | iex</code></pre><p>x86_64 and ARM64, per-user, no admin rights. Current channel.</p></div>
-    <div class="get-panel" role="tabpanel" id="p-nix" aria-labelledby="t-nix" hidden><pre><code>nix run github:sheprd-labs/sheprd</code></pre><p>Builds from source on x86_64 and ARM64 Linux. Current channel.</p></div>
+      <div class="get-panel" role="tabpanel" id="p-mac" aria-labelledby="t-mac">
+        <p class="get-dl-row">
+          <a class="btn btn-cream ins-dl" href="/download/macos"><svg class="dl-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/></svg>Download for macOS <span class="dl-ext">.dmg</span></a>
+        </p>
+        <p>macOS 14.2 or newer, universal app (Apple silicon &amp; Intel). Current channel.</p>
+        <p class="get-or">Or install with Homebrew</p>
+        <pre><code>brew install sheprd-labs/tap/sheprd</code></pre>
+      </div>
+      <div class="get-panel" role="tabpanel" id="p-win" aria-labelledby="t-win" hidden>
+        <p class="get-dl-row">
+          <a class="btn btn-cream ins-dl" href="/download/windows"><svg class="dl-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M5 20h14"/></svg>Download for Windows <span class="dl-ext">.exe</span></a>
+          <a class="btn btn-line" href="/download/windows-arm64">ARM64 (.exe)</a>
+        </p>
+        <p>x86_64 and ARM64, per-user installer, no admin rights needed. Current channel.</p>
+        <p class="get-or">Or install with PowerShell</p>
+        <pre><code>irm https://sheprd.org/install.ps1 | iex</code></pre>
+      </div>
+      <div class="get-panel" role="tabpanel" id="p-linux" aria-labelledby="t-linux" hidden><pre><code>curl -fsSL https://sheprd.org/install.sh | sh</code></pre><p>x86_64 and ARM64; APT, DNF, zypper or pacman. Current channel.</p></div>
+      <div class="get-panel" role="tabpanel" id="p-nix" aria-labelledby="t-nix" hidden><pre><code>nix run github:sheprd-labs/sheprd</code></pre><p>Builds from source on x86_64 and ARM64 Linux. Current channel.</p></div>
     <div class="get-panel" role="tabpanel" id="p-phone" aria-labelledby="t-phone" hidden>
       <p class="big-p">Turn on remote control in Settings on your computer and scan the QR code. Use a mobile browser or install the app on iPhone, iPad (iOS or iPadOS 26+) or Android 10+.</p>
       <p>

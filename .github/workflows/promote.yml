@@ -262,3 +262,20 @@ jobs:
             exit 0
           fi
           python3 scripts/release/msstore.py submit "$VERSION" final/SHA256SUMS
+
+  # Keep these steps identical in release.yml and promote.yml. Betas never
+  # update sheprd.org/download/*: promote.yml refreshes the site on promotion.
+  website:
+    needs: [validate, promote]
+    if: >-
+      github.repository == 'sheprd-labs/sheprd' && github.ref == 'refs/heads/main' &&
+      github.actor == 'penso' && github.triggering_actor == 'penso'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Refresh website download redirects
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --ref main --repo "$GITHUB_REPOSITORY"

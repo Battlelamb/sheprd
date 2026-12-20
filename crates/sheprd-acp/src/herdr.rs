@@ -5,6 +5,7 @@
 //! keeps only the latest standing and prompt, so a slow daemon never holds up
 //! the chat.
 
+mod core;
 pub(crate) mod naming;
 #[cfg(feature = "tmux")]
 mod tmux;
@@ -108,6 +109,25 @@ pub(crate) struct Reporter {
 }
 
 impl Reporter {
+    /// Starts the appropriate pane reporter for this process: Herdr 1, tmux,
+    /// or `herdr-core` (which only needs the attach `endpoint` published).
+    pub(crate) fn for_pane(
+        target: Option<&Target>,
+        display: String,
+        endpoint: Option<String>,
+    ) -> Result<Option<Self>> {
+        if let Some(target) = target {
+            return Self::start(target.clone(), display, endpoint).map(Some);
+        }
+        #[cfg(feature = "tmux")]
+        if let Some(reporter) = Self::on_tmux(display, endpoint.clone())? {
+            return Ok(Some(reporter));
+        }
+        #[cfg(not(feature = "tmux"))]
+        let _ = display;
+        Self::on_core(endpoint)
+    }
+
     /// Starts reporting for `target`; `endpoint` is the token Sheprd finds the
     /// chat by, absent when the chat does not listen.
     pub(crate) fn start(target: Target, display: String, endpoint: Option<String>) -> Result<Self> {

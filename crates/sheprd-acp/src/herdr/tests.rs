@@ -3,6 +3,7 @@
 use super::*;
 
 mod claims;
+mod core;
 mod naming;
 #[cfg(unix)]
 mod retries;

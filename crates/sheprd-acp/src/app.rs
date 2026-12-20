@@ -586,17 +586,11 @@ pub(crate) fn run_owned(
             format!("This chat cannot be restored if it is lost: {error:#}"),
         ));
     }
-    let reporter = match &target {
-        Some(target) => Some(Reporter::start(
-            target.clone(),
-            agent.display.clone(),
-            endpoint.map(|id| id.to_string()),
-        )?),
-        #[cfg(feature = "tmux")]
-        None => Reporter::on_tmux(agent.display.clone(), endpoint.map(|id| id.to_string()))?,
-        #[cfg(not(feature = "tmux"))]
-        None => None,
-    };
+    let reporter = Reporter::for_pane(
+        target.as_ref(),
+        agent.display.clone(),
+        endpoint.map(|id| id.to_string()),
+    )?;
     let report = reporter.as_ref().map(Reporter::handle);
     let lock_releaser = crate::locks::TurnLockReleaser::start(sheprd_bin.clone());
     let lock_release = lock_releaser

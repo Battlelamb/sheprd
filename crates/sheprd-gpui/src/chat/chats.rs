@@ -910,7 +910,7 @@ impl Chats {
         self.is_foreground_target(&pane.target)
     }
 
-    pub(in crate::chat) fn all_panes(&self) -> impl Iterator<Item = &ChatPane> {
+    pub(crate) fn all_panes(&self) -> impl Iterator<Item = &ChatPane> {
         self.panes.iter()
     }
 

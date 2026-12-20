@@ -8,7 +8,8 @@
 //!
 //! Guest prompts and read-only chats are decided in the chat itself, so they
 //! make no request. A question taking several choices makes one without
-//! answers, to say what is asked.
+//! answers, to say what is asked. So does one that cannot be shown whole:
+//! nobody should allow a command whose end they were not shown.
 // i18n: migrated
 
 use crate::{
@@ -20,8 +21,9 @@ use gpui::Context;
 use sheprd_chat_protocol::{Command, Permission, PermissionId, PermissionKind};
 use uuid::Uuid;
 
-/// Characters shown of what an agent asks.
+/// Characters and lines shown of what an agent asks.
 const TEXT_LIMIT: usize = 400;
+const TEXT_LINES: usize = 6;
 /// Characters shown of one answer, which agents name themselves.
 const LABEL_LIMIT: usize = 80;
 
@@ -41,6 +43,7 @@ pub(crate) struct Request {
     pub target: Target,
     pub epoch: Uuid,
     pub permission: PermissionId,
+    /// What is asked, in its own lines.
     pub text: String,
     pub answers: Vec<Answer>,
 }
@@ -58,19 +61,24 @@ impl Request {
             .map(|question| question.text.as_str())
             .filter(|text| !text.trim().is_empty())
             .unwrap_or(&permission.title);
+        let (text, whole) = shown(text);
+        let answers = Some(answers(permission))
+            .filter(|answers| whole && answers.iter().all(|(_, whole)| *whole))
+            .unwrap_or_default();
         Some(Self {
             chat: pane.target.pane_id.clone(),
             target: pane.target.clone(),
             epoch: pane.session.since()?.epoch,
             permission: permission.id,
-            text: one_line(text, TEXT_LIMIT),
-            answers: answers(permission),
+            text,
+            answers: answers.into_iter().map(|(answer, _)| answer).collect(),
         })
     }
 }
 
-/// Every answer the agent offers, in its order.
-fn answers(permission: &Permission) -> Vec<Answer> {
+/// Every answer the agent offers, in its order, and whether its label shows
+/// its whole name.
+fn answers(permission: &Permission) -> Vec<(Answer, bool)> {
     if let Some(question) = &permission.question {
         if question.multiple {
             return Vec::new();
@@ -78,40 +86,69 @@ fn answers(permission: &Permission) -> Vec<Answer> {
         return question
             .options
             .iter()
-            .map(|option| Answer {
-                label: one_line(&option.label, LABEL_LIMIT),
-                command: Command::AnswerQuestion {
-                    answers: vec![option.label.clone()],
-                    permission: permission.id,
-                },
-                allows: None,
+            .map(|option| {
+                let (label, whole) = one_line(&option.label, LABEL_LIMIT);
+                let answer = Answer {
+                    label,
+                    command: Command::AnswerQuestion {
+                        answers: vec![option.label.clone()],
+                        permission: permission.id,
+                    },
+                    allows: None,
+                };
+                (answer, whole)
             })
             .collect();
     }
     permission
         .options
         .iter()
-        .map(|option| Answer {
-            label: one_line(&option.name, LABEL_LIMIT),
-            command: Command::Answer {
-                option: option.id.clone(),
-                permission: permission.id,
-            },
-            allows: match option.kind {
-                kind if kind.allows() => Some(true),
-                PermissionKind::RejectOnce | PermissionKind::RejectAlways => Some(false),
-                _ => None,
-            },
+        .map(|option| {
+            let (label, whole) = one_line(&option.name, LABEL_LIMIT);
+            let answer = Answer {
+                label,
+                command: Command::Answer {
+                    option: option.id.clone(),
+                    permission: permission.id,
+                },
+                allows: match option.kind {
+                    kind if kind.allows() => Some(true),
+                    PermissionKind::RejectOnce | PermissionKind::RejectAlways => Some(false),
+                    _ => None,
+                },
+            };
+            (answer, whole)
         })
         .collect()
 }
 
-/// Agent text as one bounded line.
-fn one_line(text: &str, limit: usize) -> String {
-    safe_text(text, limit)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+/// What an agent asks as it is shown, and whether that is all of it: not cut
+/// short, and with no character left out for being unsafe to show.
+fn shown(text: &str) -> (String, bool) {
+    let text = text.trim();
+    let mut left = TEXT_LIMIT;
+    let mut whole = text.lines().count() <= TEXT_LINES;
+    let lines: Vec<String> = text
+        .lines()
+        .take(TEXT_LINES)
+        .map(|line| {
+            let (line, all) = one_line(line, left);
+            left = left.saturating_sub(line.chars().count());
+            whole &= all;
+            line
+        })
+        .collect();
+    (lines.join("\n"), whole)
+}
+
+/// Agent text as one line of at most `limit` characters, and whether that is
+/// all of it. Runs of spaces show as one.
+fn one_line(text: &str, limit: usize) -> (String, bool) {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = words(text);
+    let line = words(&safe_text(&text, limit));
+    let whole = line == text;
+    (line, whole)
 }
 
 impl SheprdWindow {
@@ -124,8 +161,8 @@ impl SheprdWindow {
         epoch: Uuid,
         permission: PermissionId,
     ) -> bool {
-        self.chats.pane(chat).is_some_and(|pane| {
-            pane.target == *target
+        self.chats.at(target).is_some_and(|pane| {
+            pane.target.pane_id == chat
                 && pane.session.since().map(|cursor| cursor.epoch) == Some(epoch)
                 && pane
                     .session

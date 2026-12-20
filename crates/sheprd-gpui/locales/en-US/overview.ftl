@@ -41,7 +41,8 @@ overview-inline-when-free = Send when it is free…
 overview-inline-queue = Queue
 # In place of a question's answers once one was picked; $answer is its label.
 overview-answer-sent = Sent: { $answer }
-# In place of the answers of a question that takes several.
+# In place of the answers of a question that takes several, or of a request too
+# long to show whole.
 overview-answer-in-chat = Open the chat to answer
 overview-inline-reply-send = Send
 overview-no-matches = No agents match this filter

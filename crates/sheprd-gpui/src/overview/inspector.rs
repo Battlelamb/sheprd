@@ -163,7 +163,9 @@ impl SheprdWindow {
             "up" => self.step_overview_inspector(false, false, cx),
             "j" => self.step_overview_inspector(true, true, cx),
             "k" => self.step_overview_inspector(false, true, cx),
-            key if self.overview.inspector.is_open()
+            // A held key repeats: it must not answer what comes up next.
+            key if !event.is_held
+                && self.overview.inspector.is_open()
                 && self.answer_inspected_row(key, window, cx) => {}
             "enter" if self.overview.inspector.is_open() => {
                 let sections = self.overview_page_sections(cx);

@@ -7,7 +7,8 @@ use crate::{
     chat::{Error as ChatError, Route, Surface, Target},
     core_terminals::panes::Panes,
     overview::{Open, State},
-    sidebar::ActivityPanel,
+    sidebar::{ActivityPanel, layout_tests::fixture_remote},
+    state::ConnectionStatus,
 };
 use gpui::{Entity, VisualTestContext};
 use sheprd_backend::{AgentStatus, Process, RunState, TerminalId, TerminalInfo};
@@ -15,7 +16,7 @@ use sheprd_chat_protocol::{
     ClientMessage, Command, Cursor, EndpointId, Guest, GuestPrompt, Permission, PermissionId,
     PermissionKind, PermissionOption, Question, QuestionOption, ServerMessage, Transcript,
 };
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 const PANE: &str = "p0";
 
@@ -66,6 +67,11 @@ fn attach(view: &mut SheprdWindow, pane: &str, surface: Surface, asked: Vec<Perm
         route: Route::Local,
         surface,
     };
+    attach_at(view, target, asked);
+}
+
+fn attach_at(view: &mut SheprdWindow, target: Target, asked: Vec<Permission>) {
+    let pane = target.pane_id.as_str();
     let mut refuse =
         |_: &Target, _: Option<Cursor>, _: Vec<ClientMessage>| Err(ChatError::Handshake);
     view.chats.reconcile_within(
@@ -285,4 +291,137 @@ fn a_herdr_2_chat_is_answered_from_its_row(cx: &mut gpui::TestAppContext) {
             permission: PermissionId(4),
         }]
     );
+}
+
+#[gpui::test]
+fn a_press_meant_for_the_request_before_answers_nothing(cx: &mut gpui::TestAppContext) {
+    let (view, cx, pick) = waiting(cx, permission(4));
+    let blocked = row(&view, cx, State::Blocked);
+    click(cx, format!("overview-row-{blocked}"));
+    // A held key repeats into whatever is asked next.
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("1").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert!(sent(&view, cx, PANE).is_empty());
+    // A request that just took the first one's place is drawn, but takes no
+    // answer yet, by key or by click.
+    view.update(cx, |view, _| {
+        ask(view, PANE, Cursor::new_epoch(), vec![permission(5)]);
+    });
+    tick(&view, cx);
+    cx.simulate_keystrokes("1");
+    click(cx, format!("overview-answer-row-0-{pick}"));
+    assert!(sent(&view, cx, PANE).is_empty());
+}
+
+#[gpui::test]
+fn a_request_not_shown_whole_is_answered_in_its_chat(cx: &mut gpui::TestAppContext) {
+    let asks = |title: String| Permission {
+        title,
+        ..permission(4)
+    };
+    // Lines stay apart, so a second command is not read as the first's words.
+    let (view, cx, pick) = waiting(cx, asks("git status\ngit push".into()));
+    let text = view.update(cx, |view, cx| {
+        let rows = view.overview_rows(cx);
+        let row = rows.iter().find(|row| row.state == State::Blocked).unwrap();
+        view.overview_request(row).unwrap().text.clone()
+    });
+    assert_eq!(text, "git status\ngit push");
+    assert!(bounds(cx, format!("overview-answer-row-0-{pick}")).is_some());
+    for hidden in [
+        format!("echo {} && rm -rf ~", "x".repeat(500)),
+        "echo\n".repeat(20),
+        "git push \u{202e}nigiro".into(),
+    ] {
+        view.update(cx, |view, _| {
+            ask(view, PANE, Cursor::new_epoch(), vec![asks(hidden)]);
+        });
+        tick(&view, cx);
+        assert!(bounds(cx, format!("overview-asks-{pick}")).is_some());
+        assert!(bounds(cx, format!("overview-answer-row-0-{pick}")).is_none());
+    }
+}
+
+#[gpui::test]
+fn another_hosts_chat_is_answered_from_its_row(cx: &mut gpui::TestAppContext) {
+    const REMOTE: &str = "fedcba9876543210fedcba9876543210";
+    let (view, cx) = fixture(cx);
+    let remote = Target {
+        endpoint: REMOTE.parse().unwrap(),
+        existing: None,
+        // The selected host has a pane of this id too.
+        pane_id: PANE.into(),
+        route: Route::Ssh("unused".into()),
+        surface: Surface::Herdr,
+    };
+    view.update(cx, |view, _| {
+        let mut host = fixture_remote();
+        let mut shown = (**view.live.snapshot.as_ref().unwrap()).clone();
+        shown
+            .agents
+            .retain(|agent| agent.agent_status == AgentStatus::Blocked);
+        shown.agents[0].tokens = vec![(sheprd_chat_protocol::TOKEN.into(), REMOTE.into())];
+        host.live.snapshot = Some(Arc::new(shown));
+        host.live.status = ConnectionStatus::Connected;
+        view.endpoints.push(host);
+        // Attached as the selected host's, then left in the background.
+        view.chats.set_selected_route(Some(remote.route.clone()));
+        attach_at(view, remote.clone(), vec![permission(4)]);
+        view.chats.set_selected_route(Some(Route::Local));
+        assert!(view.chats.pane(PANE).is_none());
+    });
+    tick(&view, cx);
+    let pick = |endpoint: &str| format!("{endpoint}/{PANE}");
+    let local = view.update(cx, |view, _| view.endpoints[0].id.clone());
+    let button = format!("overview-answer-row-2-{}", pick("ssh:test"));
+    // The local agent with the same pane id did not ask this.
+    assert!(bounds(cx, format!("overview-asks-{}", pick(&local))).is_none());
+    click(cx, button.clone());
+    let sent = view.update(cx, |view, _| {
+        view.chats.set_selected_route(Some(remote.route.clone()));
+        let sent = view.chats.pane_mut(PANE).unwrap().session.resend();
+        view.chats.set_selected_route(Some(Route::Local));
+        sent
+    });
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [ClientMessage::Command {
+                command: Command::Answer { option, .. },
+                ..
+            }] if option == "no"
+        ),
+        "{sent:?}"
+    );
+    // Another session of that host reports another chat in the pane: the one
+    // attached is not its agent's.
+    view.update(cx, |view, _| {
+        let live = &mut view.endpoints.last_mut().unwrap().live;
+        let mut shown = (**live.snapshot.as_ref().unwrap()).clone();
+        let other = REMOTE.replace("fe", "ab");
+        shown.agents[0].tokens = vec![(sheprd_chat_protocol::TOKEN.into(), other)];
+        live.snapshot = Some(Arc::new(shown));
+    });
+    tick(&view, cx);
+    assert!(bounds(cx, format!("overview-asks-{}", pick("ssh:test"))).is_none());
+}
+
+#[gpui::test]
+fn a_long_answer_is_shown_whole(cx: &mut gpui::TestAppContext) {
+    let mut asked = permission(4);
+    asked.options[0].name = "Always allow commands that start with git push origin in here".into();
+    let (view, cx, pick) = waiting(cx, asked);
+    let blocked = row(&view, cx, State::Blocked);
+    click(cx, format!("overview-title-{blocked}"));
+    // Where it does not fit it wraps, instead of ending in dots.
+    cx.simulate_resize(gpui::size(gpui::px(480.), gpui::px(800.)));
+    draw(cx);
+    let long = bounds(cx, format!("overview-answer-drawer-0-{pick}")).unwrap();
+    let short = bounds(cx, format!("overview-answer-drawer-2-{pick}")).unwrap();
+    assert!(long.size.height > short.size.height, "{long:?} {short:?}");
+    let drawer = cx.debug_bounds("overview-inspector").unwrap();
+    assert!(long.right() <= drawer.right(), "{long:?} {drawer:?}");
 }

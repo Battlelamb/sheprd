@@ -28,6 +28,9 @@ use uuid::Uuid;
 
 /// How long a sent answer may go without its chat moving on.
 const UNTAKEN: Duration = Duration::from_secs(5);
+/// How long a request that took another's place under the same row takes no
+/// answer: a press already on its way was meant for the one before.
+const REPLACED: Duration = Duration::from_millis(600);
 /// The answers number keys reach.
 const NUMBERED: usize = 9;
 
@@ -54,6 +57,8 @@ impl Sent {
 pub(super) struct Answers {
     requests: Vec<(Pick, Request)>,
     sent: Vec<Sent>,
+    /// Rows whose request took another's place, and when.
+    replaced: Vec<(Pick, Instant)>,
 }
 
 impl Answers {
@@ -91,7 +96,7 @@ impl Answers {
         };
         Self {
             requests: vec![(pick, request)],
-            sent: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -100,6 +105,13 @@ impl Answers {
             .iter()
             .find(|(waiting, _)| waiting == pick)
             .map(|(_, request)| request)
+    }
+
+    /// Whether `pick`'s request only just took another's place.
+    fn fresh(&self, pick: &Pick, now: Instant) -> bool {
+        self.replaced
+            .iter()
+            .any(|(row, at)| row == pick && now.saturating_duration_since(*at) < REPLACED)
     }
 
     fn sent(&self, request: &Request) -> Option<&Sent> {
@@ -114,6 +126,14 @@ impl Answers {
                 && requests.iter().any(|(_, request)| sent.answers(request))
         });
         let changed = self.sent.len() != before || self.requests != requests;
+        self.replaced
+            .retain(|(_, at)| now.saturating_duration_since(*at) < REPLACED);
+        for (pick, request) in &requests {
+            if self.of(pick).is_some_and(|before| before != request) {
+                self.replaced.retain(|(row, _)| row != pick);
+                self.replaced.push((pick.clone(), now));
+            }
+        }
         self.requests = requests;
         changed
     }
@@ -124,14 +144,11 @@ impl SheprdWindow {
     fn overview_chat(&self, row: &Row) -> Option<&ChatPane> {
         match &row.open {
             Open::Pane { endpoint, pane, .. } => {
-                // Herdr 1 chats belong to the selected device; another one's
-                // pane of the same id is another agent.
-                if self.endpoints.get(self.selected_endpoint)?.id != *endpoint {
-                    return None;
-                }
-                self.chats
-                    .pane(pane)
-                    .filter(|chat| chat.target.surface == Surface::Herdr)
+                let index = self
+                    .endpoints
+                    .iter()
+                    .position(|host| host.id == *endpoint)?;
+                self.host_chat(index, pane)
             }
             Open::Core { tab, terminal } => self
                 .chats
@@ -145,7 +162,7 @@ impl SheprdWindow {
         let waits = self.overview_shown()
             && self
                 .chats
-                .panes()
+                .all_panes()
                 .any(|chat| !chat.session.transcript().permissions.is_empty());
         if !waits && self.overview.answers.requests.is_empty() {
             return;
@@ -181,7 +198,9 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.overview.answers.sent(request).is_some() {
+        if self.overview.answers.sent(request).is_some()
+            || self.overview.answers.fresh(&row.pick(), Instant::now())
+        {
             return;
         }
         match self.answer_request(request, index, cx) {
@@ -247,7 +266,12 @@ impl SheprdWindow {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(div().min_w_0().truncate().child(request.text.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(request.text.clone()),
+                )
                 .child(self.request_answers(look, row, request, false, cx)),
         )
     }
@@ -340,8 +364,8 @@ fn answer_button(look: &Look, id: String, number: Option<usize>, answer: &Answer
         .debug_selector(move || selector.clone())
         .role(Role::Button)
         .aria_label(answer.label.clone())
-        .h(px(24.))
-        .max_w(px(320.))
+        .min_h(px(24.))
+        .max_w_full()
         .min_w_0()
         .px_2()
         .flex()
@@ -360,5 +384,11 @@ fn answer_button(look: &Look, id: String, number: Option<usize>, answer: &Answer
                 .filter(|index| *index < NUMBERED)
                 .map(|index| look.mono((index + 1).to_string()).flex_none()),
         )
-        .child(div().min_w_0().truncate().child(answer.label.clone()))
+        // Whole: two long answers may differ only at their end.
+        .child(
+            div()
+                .min_w_0()
+                .whitespace_normal()
+                .child(answer.label.clone()),
+        )
 }

@@ -6,7 +6,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn shared_phone_routes_edit_saved_tabs_with_a_stale_desktop_heartbeat() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("browser-tabs.json");
@@ -49,9 +49,12 @@ async fn shared_phone_routes_edit_saved_tabs_with_a_stale_desktop_heartbeat() {
             .header("Content-Type", "application/json")
             .body(Body::from(body.to_string()))
             .unwrap();
-        let (status, _, body) = tokio::time::timeout(Duration::from_secs(1), send(&state, request))
-            .await
-            .unwrap();
+        let (status, _, body) = tokio::time::timeout(
+            crate::native::changes::LAYOUT_WAIT / 2,
+            send(&state, request),
+        )
+        .await
+        .unwrap();
         assert_eq!(status, StatusCode::OK, "{route}: {body}");
     }
     let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();

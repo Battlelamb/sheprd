@@ -31,9 +31,11 @@ This skips Netlify's build pipeline; production uploads are serialized.
 
 To deploy by hand, run `just site-deploy` from a clean checkout of a commit on
 `origin/main`. It does what the workflow's `deploy` job does: generates the
-docs in a throwaway venv, then runs the command above against the sheprd.org
-project. Never run that `netlify deploy` alone: without the generated
-`site/docs/`, production loses <https://sheprd.org/docs/>. The recipe needs OpenSSL 3 on PATH to verify both signed
+docs in a throwaway venv, resolves `/download/*` redirects into
+`site/_redirects` via `website/tools/download_redirects.py`, then runs the
+command above against the sheprd.org project. Never run that `netlify deploy`
+alone: without the generated `site/docs/` and `site/_redirects`, production
+loses <https://sheprd.org/docs/> and the direct installer links. The recipe needs OpenSSL 3 on PATH to verify both signed
 mobile feeds from production and the `netlify` CLI, logged in with
 `netlify login` or given `NETLIFY_AUTH_TOKEN`
 (`NETLIFY_SITE_ID` overrides the project). `--dry-run` does everything but the

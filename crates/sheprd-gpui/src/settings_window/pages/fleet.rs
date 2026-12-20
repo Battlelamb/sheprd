@@ -25,6 +25,7 @@ mod banner;
 mod joins;
 mod restart;
 mod scrub;
+mod stuck;
 pub(in crate::settings_window) mod updates;
 pub(in crate::settings_window) use restart::fleet_needs_remote_description;
 
@@ -262,6 +263,7 @@ impl SettingsWindow {
                             .last(),
                     ),
                 )
+                .children(self.fleet_stuck_card(&view, cx))
                 .child(ui::section(theme, &fl!("settings-fleet-members"), None))
                 .child(ui::rows_card(theme, self.fleet_member_names(&view)))
                 .children(self.fleet_scrub_only(cx));
@@ -286,6 +288,7 @@ impl SettingsWindow {
                 .children(self.fleet_scrub_only(cx));
         }
         page = page
+            .children(self.fleet_stuck_card(&view, cx))
             .children(self.fleet_invite_card(cx))
             .children(self.fleet_share_plain_card(&view, cx))
             .children(self.fleet_updates(&view, cx));

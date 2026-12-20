@@ -379,6 +379,7 @@ impl Fleet {
             return Err(error);
         }
         drop(inner);
+        self.full.clear();
         self.bump();
         Ok(true)
     }
@@ -410,6 +411,7 @@ impl Fleet {
                 retain_before_prune(inner, &before, &draft, self.me);
                 inner.log = Some(draft);
                 inner.last_seq = next_seq;
+                self.full.clear();
                 true
             }
             Ok(false) => false,

@@ -68,7 +68,7 @@ pub use vault_key::{
     VAULT_KEY_LEN, VAULT_KEY_LEVEL, VAULT_MLKEM_KEY_LEN, VAULT_X25519_KEY_LEN, VaultKey,
     check_key as check_vault_key,
 };
-pub use view::{HostView, MemberView, View};
+pub use view::{FullView, HostView, MemberView, View};
 
 use sha2::{Digest, Sha256};
 

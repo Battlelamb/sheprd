@@ -1,46 +1,28 @@
-//! The sidebar's New menu shares the tab menu's popover and keyboard handling.
-use super::{Action, Backend, GroupMenu, Target};
+//! Shared space-creation helpers used by the New Space launchpad modal and
+//! CLI/shortcut commands.
+use super::{Action, Backend, Target};
 use crate::{
     SheprdWindow, browser,
     core_terminals::{Host, Purpose},
     i18n::{Localize, fl},
     window::Flash,
 };
-use gpui::{App, Context, Pixels, Point, ScrollHandle, Window};
+use gpui::{App, Context, Window};
 use sheprd_backend::{Spawn, TerminalBackend};
 
 impl SheprdWindow {
-    pub(crate) fn open_space_menu(
-        &mut self,
-        anchor: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.space_actions(cx).is_empty() {
-            self.show_flash(Flash::warning(fl!("workspace-dialog-no-backend")), cx);
-            return;
-        }
-        if self.open_menu(window, cx) {
-            self.menu.anchor = anchor;
-            self.menu.page = Some(crate::menu::Page::Group);
-            self.menu.group = Some(GroupMenu {
-                target: Target::NewSpace,
-                selected: None,
-                scroll: ScrollHandle::new(),
-            });
-        }
-    }
-
     pub(super) fn menu_actions_for(&self, target: Target, cx: &App) -> Vec<Action> {
         match target {
             Target::Tabs(group) => self.group_actions(group, cx),
-            Target::NewSpace => self.space_actions(cx),
         }
     }
 
-    fn space_actions(&self, cx: &App) -> Vec<Action> {
-        let available = self.space_backend_availability(self.selected_endpoint, cx);
-        let mut actions = Vec::new();
+    pub(crate) fn space_backends_for(&self, index: usize, cx: &App) -> Vec<Backend> {
+        let Some(endpoint) = self.endpoints.get(index) else {
+            return Vec::new();
+        };
+        let available = self.space_backend_availability(index, cx);
+        let mut backends = Vec::new();
         for backend in [
             Backend::HERDR,
             Backend::CORE,
@@ -49,9 +31,7 @@ impl SheprdWindow {
             Backend::TMUX,
         ] {
             let offered = match backend {
-                Backend::HERDR => {
-                    available.herdr && self.endpoints[self.selected_endpoint].surface_requested()
-                }
+                Backend::HERDR => available.herdr && endpoint.surface_requested(),
                 Backend::Terminal(provider) => available.supports_explicit(provider),
                 Backend::T3 => {
                     self.config.features.acp_chats
@@ -59,28 +39,32 @@ impl SheprdWindow {
                 }
             };
             if offered {
-                actions.push(Action::Space(backend));
+                backends.push(backend);
             }
         }
-        if available.supports_explicit(self.kept_space_provider()) {
-            actions.extend(self.chat_agents().into_iter().map(Action::Chat));
-        }
-        actions
+        backends
     }
 
-    pub(super) fn activate_space_menu(
+    pub(crate) fn space_backend_label(backend: Backend) -> gpui::SharedString {
+        Action::Space(backend).label()
+    }
+
+    pub(crate) fn launch_space_backend(
         &mut self,
-        action: Action,
+        backend: Backend,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = self.menu_target_current() && self.space_actions(cx).contains(&action);
-        self.dismiss_menu(window, cx);
-        if !current {
-            self.show_flash(Flash::warning(fl!("pr-menu-workspace-changed")), cx);
-            return;
-        }
-        self.create_space(action, window, cx);
+        self.create_space(Action::Space(backend), window, cx);
+    }
+
+    pub(crate) fn launch_space_chat(
+        &mut self,
+        agent: sheprd_chat_protocol::Agent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.create_space(Action::Chat(agent), window, cx);
     }
 
     pub(crate) fn new_space_on(

@@ -151,6 +151,21 @@ pub fn delete(image: &Name) -> Result<()> {
     store::delete_folder(&root()?.join(image.as_str()))
 }
 
+/// Clones stopped machine `source` into a new machine `name` with a fresh
+/// identity, leaving `source` untouched.
+pub fn fork(source: &Name, name: &Name) -> Result<()> {
+    let source_folder = store::folder(source)?;
+    if !source_folder.join(DISK).is_file() {
+        return Err(Error::NotInstalled(source_folder));
+    }
+    let guest = metadata::read_in(&source_folder)?;
+    if guest.capabilities().save_restore && source_folder.join(STATE).is_file() {
+        return Err(Error::Suspended(source.clone()));
+    }
+    let identity = new_identity_for(&guest.boot);
+    create_in(&source_folder, source, &store::root()?, name, &identity)
+}
+
 /// Clones what machines and images share into `root/name`, which appears
 /// whole or not at all: it is built under a name no listing reads.
 fn clone_as(

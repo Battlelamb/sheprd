@@ -59,6 +59,57 @@ impl SheprdWindow {
         )
     }
 
+    /// App-menu button shown in the heading whenever the device footer (which
+    /// otherwise hosts `sidebar-menu`) is hidden.
+    fn header_menu_button(
+        &self,
+        size: f32,
+        icon: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        if self.device_footer_shown() {
+            return None;
+        }
+        let theme = &self.theme;
+        let (foreground, surface) = (theme.foreground, theme.surface);
+        let label: SharedString = fl!("sidebar-menu-label").into();
+        let hint = label.clone();
+        let button = div()
+            .id("sidebar-menu")
+            .debug_selector(|| "sidebar-menu".into());
+        Some(
+            self.sidebar_button(button, label)
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::usage::Hint {
+                        text: hint.clone(),
+                        foreground,
+                        surface,
+                    })
+                    .into()
+                })
+                .flex_none()
+                .size(px(size))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(corners::SMALL))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme.active)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.menu.anchor = event.position();
+                    this.open_menu(window, cx);
+                }))
+                .child(
+                    svg()
+                        .path("icons/more.svg")
+                        .size(px(icon))
+                        .text_color(rgb(theme.muted)),
+                ),
+        )
+    }
+
     /// Keep the actions together wherever the current layout places them.
     pub(in crate::sidebar) fn sidebar_heading_buttons(
         &self,
@@ -73,7 +124,9 @@ impl SheprdWindow {
         let icon = scaled(font, 12.);
         let sweep = self.merged_sweep_button(size, icon, cx);
         let merge = self.merge_hosts_button(look, cx);
-        if sweep.is_none() && fold.is_none() && pause.is_none() && merge.is_none() {
+        let menu = self.header_menu_button(size, icon, cx);
+        if sweep.is_none() && fold.is_none() && pause.is_none() && merge.is_none() && menu.is_none()
+        {
             return None;
         }
         Some(
@@ -87,7 +140,8 @@ impl SheprdWindow {
                 .children(sweep)
                 .children(fold)
                 .children(pause)
-                .children(merge),
+                .children(merge)
+                .children(menu),
         )
     }
 

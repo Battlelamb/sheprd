@@ -188,6 +188,7 @@ pub(crate) struct MenuState {
     pub(crate) tab: Option<crate::tab_menu::TabMenu>,
     pub(crate) group: Option<crate::group_menu::GroupMenu>,
     pub(crate) history: Option<crate::window::history::HistoryMenu>,
+    pub(crate) new_space: Option<super::new_space::NewSpaceState>,
     pub(crate) host: Option<super::devices::HostMenu>,
     pub(crate) pane: Option<crate::pane_menu::PaneMenu>,
     /// The standalone window owns this draft. Resetting a popup leaves it alone.
@@ -540,6 +541,7 @@ impl MenuState {
             core: None,
             group: None,
             history: None,
+            new_space: None,
             host: None,
             pane: None,
             draft: None,
@@ -590,6 +592,7 @@ impl MenuState {
         self.core = None;
         self.group = None;
         self.history = None;
+        self.new_space = None;
         self.host = None;
         self.pane = None;
         self.github_selected = None;

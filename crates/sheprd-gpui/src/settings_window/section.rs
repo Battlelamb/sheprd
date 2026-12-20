@@ -17,6 +17,7 @@ pub(super) enum Pane {
     Providers,
     Notifications,
     Sound,
+    Voice,
     #[cfg(feature = "cloud")]
     Cloud,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -43,6 +44,7 @@ impl Pane {
         Self::Providers,
         Self::Notifications,
         Self::Sound,
+        Self::Voice,
         #[cfg(feature = "cloud")]
         Self::Cloud,
         #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -68,6 +70,7 @@ impl Pane {
             Self::Providers => Section::Providers,
             Self::Notifications => Section::Notifications,
             Self::Sound => Section::Sound,
+            Self::Voice => Section::Voice,
             #[cfg(feature = "cloud")]
             Self::Cloud => Section::CloudDevices,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -92,7 +95,8 @@ impl Pane {
             | Self::Browser
             | Self::Providers
             | Self::Notifications
-            | Self::Sound => 1,
+            | Self::Sound
+            | Self::Voice => 1,
             #[cfg(feature = "cloud")]
             Self::Cloud => 2,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -119,6 +123,7 @@ impl Pane {
             Self::Providers => "settings-section-providers",
             Self::Notifications => "settings-section-notifications",
             Self::Sound => "settings-section-sound",
+            Self::Voice => "settings-section-voice",
             #[cfg(feature = "cloud")]
             Self::Cloud => "settings-section-cloud-devices",
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -144,6 +149,7 @@ impl Pane {
             Self::Providers => "icons/plug.svg",
             Self::Notifications => "icons/bell.svg",
             Self::Sound => "icons/waveform.svg",
+            Self::Voice => "icons/mic.svg",
             #[cfg(feature = "cloud")]
             Self::Cloud => "icons/globe.svg",
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -170,6 +176,7 @@ impl Pane {
             Self::Providers => 0x059669,
             Self::Notifications => 0xe11d48,
             Self::Sound => 0x0d9488,
+            Self::Voice => 0xdb2777,
             #[cfg(feature = "cloud")]
             Self::Cloud => 0xea580c,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -221,7 +228,6 @@ pub(super) enum Section {
     StatusBar,
     Indicators,
     Chat,
-    Voice,
     TextShortcuts,
     Code,
     Browser,
@@ -232,6 +238,7 @@ pub(super) enum Section {
     Providers,
     Notifications,
     Sound,
+    Voice,
     #[cfg(feature = "cloud")]
     CloudDevices,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -270,7 +277,6 @@ impl Section {
         Self::StatusBar,
         Self::Indicators,
         Self::Chat,
-        Self::Voice,
         Self::TextShortcuts,
         Self::Code,
         Self::Browser,
@@ -281,6 +287,7 @@ impl Section {
         Self::Providers,
         Self::Notifications,
         Self::Sound,
+        Self::Voice,
         #[cfg(feature = "cloud")]
         Self::CloudDevices,
         #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -299,7 +306,7 @@ impl Section {
             Self::General => Pane::General,
             Self::Theme | Self::Fonts => Pane::Appearance,
             Self::Sidebar | Self::Tabs | Self::StatusBar | Self::Indicators => Pane::Workspace,
-            Self::Chat | Self::Voice | Self::TextShortcuts => Pane::Agents,
+            Self::Chat | Self::TextShortcuts => Pane::Agents,
             Self::Code | Self::Integrations | Self::Plugins => Pane::Code,
             Self::Browser => Pane::Browser,
             #[cfg(feature = "mcp")]
@@ -307,6 +314,7 @@ impl Section {
             Self::Providers => Pane::Providers,
             Self::Notifications => Pane::Notifications,
             Self::Sound => Pane::Sound,
+            Self::Voice => Pane::Voice,
             #[cfg(feature = "cloud")]
             Self::CloudDevices => Pane::Cloud,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -411,7 +419,7 @@ impl Section {
             Self::Browser => "icons/globe.svg",
             Self::Notifications => "icons/bell.svg",
             Self::Sound => "icons/waveform.svg",
-            Self::Voice => "icons/pulse.svg",
+            Self::Voice => "icons/mic.svg",
             Self::TextShortcuts => "icons/note.svg",
             Self::Integrations => "icons/agent-generic.svg",
             Self::Plugins => "icons/plug.svg",

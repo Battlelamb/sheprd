@@ -436,6 +436,15 @@ final class ShortcutStore {
     /// reserved entries included.
     var isFull: Bool { shortcuts.count >= TextShortcuts.maxCount }
 
+    /// How many built-in starter shortcuts are not currently in the list.
+    var missingDefaultsCount: Int { TextShortcuts.missingDefaults(in: shortcuts).count }
+
+    /// Appends any missing built-in starter shortcuts without altering
+    /// existing entries.
+    func addDefaults() {
+        edit(TextShortcuts.addingDefaults(to: shortcuts))
+    }
+
     /// The shortcuts the composer and the shortcut settings show: all but
     /// reserved entries such as the issue prompt template.
     var visible: [TextShortcut] { TextShortcuts.visible(shortcuts) }

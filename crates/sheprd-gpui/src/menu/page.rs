@@ -93,6 +93,8 @@ pub(crate) enum Page {
     MoveTab,
     /// Back or Forward history dropdown opened from the title bar navigation buttons.
     NavigationHistory,
+    /// Centered launchpad modal for starting a chat, worktree, or terminal space.
+    NewSpace,
     /// Asks before opening a workspace for a checkout a link named.
     OpenCheckout,
     /// Asks before opening a terminal hyperlink with an unlisted scheme.

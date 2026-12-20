@@ -58,11 +58,34 @@ struct TextShortcutsView: View {
                     Text("Shortcuts appear under + in a chat. One sends at once when the message is empty, or is added to what you are writing. Swipe right to pin or unpin. Your computers keep the same list, so Sheprd and your other devices share it.")
                 }
             }
+            if !store.visible.isEmpty && store.missingDefaultsCount > 0 {
+                Section {
+                    Button {
+                        store.addDefaults()
+                    } label: {
+                        Label("Add Defaults", systemImage: "sparkles")
+                    }
+                    .disabled(store.isFull)
+                } footer: {
+                    Text("Add \(store.missingDefaultsCount) built-in Sheprd prompts without changing your existing shortcuts.")
+                }
+            }
         }
         .overlay {
             if store.visible.isEmpty {
-                ContentUnavailableView("No shortcuts", systemImage: "text.bubble",
-                                       description: Text("Add text you send often, such as asking the agent to carry on."))
+                ContentUnavailableView {
+                    Label("No shortcuts", systemImage: "text.bubble")
+                } description: {
+                    Text("Add text you send often, such as asking the agent to carry on.")
+                } actions: {
+                    if store.missingDefaultsCount > 0 {
+                        Button("Add Defaults") {
+                            store.addDefaults()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(store.isFull)
+                    }
+                }
             }
         }
         .navigationTitle("Text Shortcuts")

@@ -54,6 +54,35 @@ struct AccountStatusTests {
         #expect(AccountSummary.computerLine(status: online, needsUpdate: false, home: nil) == "Idle")
     }
 
+    @Test func workspaceComputersShowCurrentCPUAndRunningAgentsEvenWhenOthersAreWaiting() {
+        var home = Home(api: 1, computer: "studio", fingerprint: "", connected: true, waiting: 4,
+                        load: Home.Load(cpu: 38, memory: 50), working: 2, workspaces: [])
+        func reading() -> AccountSummary.WorkspaceComputer {
+            AccountSummary.WorkspaceComputer(status: online, stale: false, home: home)
+        }
+        #expect(reading() == .online(load: home.load, working: 2))
+        home.load?.cpu = 0
+        home.working = 0
+        #expect(reading() == .online(load: home.load, working: 0))
+        home.connected = false
+        #expect(reading() == .online(load: home.load, working: nil))
+        home.connected = true
+        home.load = nil
+        home.working = 1
+        #expect(reading() == .online(load: nil, working: 1))
+        home.api = nil
+        #expect(reading() == .unavailable("Needs an update"))
+    }
+
+    @Test func workspaceComputersNeverPresentCachedActivityAsLive() {
+        let home = Home(api: 1, computer: "studio", fingerprint: "", connected: true, waiting: 0,
+                        load: Home.Load(cpu: 38, memory: 50), working: 2, workspaces: [])
+        #expect(AccountSummary.WorkspaceComputer(status: online, stale: true, home: home) == .unavailable("Updating…"))
+        #expect(AccountSummary.WorkspaceComputer(status: online, stale: false, home: nil) == .unavailable("Updating…"))
+        #expect(AccountSummary.WorkspaceComputer(status: .connecting, stale: false, home: home) == .unavailable("Connecting"))
+        #expect(AccountSummary.WorkspaceComputer(status: .offline(reason: ""), stale: false, home: home) == .unavailable("Offline"))
+    }
+
     @Test func usageListsEveryAccountWithALimitTightestFirstOneOnTwoComputersOnce() {
         func reading(_ id: String, _ used: Double) -> ProviderReading {
             ProviderReading(id: id, name: id, email: "\(id)@example.org",

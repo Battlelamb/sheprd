@@ -238,11 +238,34 @@ impl Client {
         owner: Owner,
         ttl_seconds: Option<u64>,
     ) -> Result<LeaseInfo> {
+        self.take_over_with_options(machine, owner, ttl_seconds, false)
+    }
+
+    /// Preempts any active driver on `machine` as a human caller and promotes
+    /// any broker-created disposable clone to persistent so lease expiry or
+    /// release will never delete its disk or saved state.
+    pub fn take_over_preserving(
+        &mut self,
+        machine: impl Into<String>,
+        owner: Owner,
+        ttl_seconds: Option<u64>,
+    ) -> Result<LeaseInfo> {
+        self.take_over_with_options(machine, owner, ttl_seconds, true)
+    }
+
+    fn take_over_with_options(
+        &mut self,
+        machine: impl Into<String>,
+        owner: Owner,
+        ttl_seconds: Option<u64>,
+        keep_machine: bool,
+    ) -> Result<LeaseInfo> {
         owner.validate()?;
         match self.call(&Request::TakeOver {
             machine: machine.into(),
             owner,
             ttl_seconds,
+            keep_machine,
         })? {
             Reply::Claimed { lease } => Ok(lease),
             _ => Err(Error::Protocol("expected claimed reply")),

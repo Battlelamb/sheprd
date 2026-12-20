@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 mod guest_metadata;
+mod locking;
 mod reservation_names;
 
 use super::*;

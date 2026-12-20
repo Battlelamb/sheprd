@@ -270,7 +270,7 @@ jobs:
       - name: Require Rosetta for the x86_64 executable
         if: matrix.arch == 'x86_64'
         run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
-      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-vm --target "$TARGET"
+      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-vm -p sheprd-machine-broker -p sheprd-vm-menubar --target "$TARGET"
       # Nearby pairing's Bluetooth side, in Swift; the app starts it beside
       # its executable while the pairing dialog is open.
       - run: bash scripts/release/build-nearby.sh "$TARGET"
@@ -294,6 +294,9 @@ jobs:
       - run: '"target/$TARGET/release/sheprd-notify" --version'
       # Virtual machines run in the sheprd-vm service.
       - run: '"target/$TARGET/release/sheprd-vm" --version'
+      # Optional external MCP broker and macOS menu bar helper.
+      - run: '"target/$TARGET/release/sheprd-machine-broker" --version'
+      - run: '"target/$TARGET/release/sheprd-vm-menubar" --version'
       - run: '"target/$TARGET/release/herdr-core" --version'
       # Sheprd installs this thin sheprd-relay-agent on Macs of this
       # architecture it shares as a fleet's plain host. The sign job signs
@@ -317,6 +320,8 @@ jobs:
             target/${{ matrix.target }}/release/sheprd-automate
             target/${{ matrix.target }}/release/sheprd-notify
             target/${{ matrix.target }}/release/sheprd-vm
+            target/${{ matrix.target }}/release/sheprd-machine-broker
+            target/${{ matrix.target }}/release/sheprd-vm-menubar
             target/${{ matrix.target }}/release/sheprd-nearby
             target/${{ matrix.target }}/release/herdr-core
             target/${{ matrix.target }}/release/herdr-core-licenses.txt
@@ -767,7 +772,7 @@ jobs:
       - name: Assemble without executing the downloaded binaries
         run: |
           mkdir dist
-          chmod +x binaries/arm64/sheprd binaries/x86_64/sheprd binaries/arm64/sheprd-acp binaries/x86_64/sheprd-acp binaries/arm64/sheprd-remote-control binaries/x86_64/sheprd-remote-control binaries/arm64/sheprd-automate binaries/x86_64/sheprd-automate binaries/arm64/herdr-core binaries/x86_64/herdr-core binaries/arm64/sheprd-nearby binaries/x86_64/sheprd-nearby binaries/arm64/sheprd-notify binaries/x86_64/sheprd-notify binaries/arm64/sheprd-vm binaries/x86_64/sheprd-vm
+          chmod +x binaries/arm64/sheprd binaries/x86_64/sheprd binaries/arm64/sheprd-acp binaries/x86_64/sheprd-acp binaries/arm64/sheprd-remote-control binaries/x86_64/sheprd-remote-control binaries/arm64/sheprd-automate binaries/x86_64/sheprd-automate binaries/arm64/herdr-core binaries/x86_64/herdr-core binaries/arm64/sheprd-nearby binaries/x86_64/sheprd-nearby binaries/arm64/sheprd-notify binaries/x86_64/sheprd-notify binaries/arm64/sheprd-vm binaries/x86_64/sheprd-vm binaries/arm64/sheprd-machine-broker binaries/x86_64/sheprd-machine-broker binaries/arm64/sheprd-vm-menubar binaries/x86_64/sheprd-vm-menubar
           # sheprd-relay-agent ships outside the app, one thin build each,
           # signed below with the app and packed with the Linux builds.
           mkdir host-agents

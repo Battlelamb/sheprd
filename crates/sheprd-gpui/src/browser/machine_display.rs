@@ -113,6 +113,8 @@ impl SheprdWindow {
         let s_keydown = session.clone();
         let s_keyup = session.clone();
         let s_blur = session.clone();
+        let name_keydown = name.clone();
+        let name_scroll = name.clone();
 
         let badge_label = if capture_keys {
             fl!(
@@ -173,6 +175,7 @@ impl SheprdWindow {
                     mapped
                 };
                 if let Some((keysym, scancode)) = mapped {
+                    crate::machine::broker::notify_human_interaction(&name_keydown);
                     cx.stop_propagation();
                     s_keydown.send_input(RfbInput::Key {
                         keysym,
@@ -225,6 +228,7 @@ impl SheprdWindow {
                 } else {
                     return;
                 };
+                crate::machine::broker::notify_human_interaction(&name_scroll);
                 s_scroll.send_input(RfbInput::Pointer {
                     x,
                     y,

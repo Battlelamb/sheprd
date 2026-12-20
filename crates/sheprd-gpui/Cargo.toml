@@ -210,6 +210,7 @@ integration-test = [
 ]
 
 [target.'cfg(unix)'.dependencies]
+sheprd-machine-broker-client.workspace = true
 sheprd-terminal.workspace = true
 listeners.workspace = true
 # `system`: nearby pairing host name; `fs`: FICLONE reflinks; `process`: PDEATHSIG.
@@ -285,7 +286,7 @@ foreign-types                = { optional = true, workspace = true }
 nix                          = { features = ["signal"], workspace = true }
 objc                         = { optional = true, workspace = true }
 objc2.workspace              = true
-objc2-app-kit.workspace      = true
+objc2-app-kit                = { features = ["NSRunningApplication"], workspace = true }
 objc2-foundation.workspace   = true
 raw-window-handle            = { optional = true, workspace = true }
 

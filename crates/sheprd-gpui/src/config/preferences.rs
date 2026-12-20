@@ -172,6 +172,12 @@ pub(crate) enum Preference {
     SidebarAgentTabNames(bool),
     /// `[sidebar] change_counts`: whose line counts a worktree row shows.
     SidebarChangeCounts(ChangeCounts),
+    /// `[machine] vm_menubar`: whether to launch `SheprdVMMenuBar.app` on macOS.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MachineVmMenubar(bool),
+    /// `[machine] mcp_broker`: whether the local `sheprd-machine-broker` user service is enabled.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    MachineMcpBroker(bool),
     /// `None` removes the host's colour.
     HostColor {
         host: String,
@@ -591,6 +597,12 @@ impl Config {
                         return Err(Error::InvalidSoundVolume.into());
                     }
                     (Some("sound"), "volume", Some(i64::from(value).into()))
+                }
+                Preference::MachineVmMenubar(value) => {
+                    (Some("machine"), "vm_menubar", Some(value.into()))
+                }
+                Preference::MachineMcpBroker(value) => {
+                    (Some("machine"), "mcp_broker", Some(value.into()))
                 }
                 Preference::UsageInline(value) => (Some("usage"), "inline", Some(value.into())),
                 Preference::Suggestions(switch, value) => {

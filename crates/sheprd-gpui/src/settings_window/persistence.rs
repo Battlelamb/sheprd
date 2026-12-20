@@ -476,6 +476,8 @@ impl SettingsWindow {
                 let sidebar_saved = this.finish_sidebar_save(sidebar_save, saved.is_ok(), cx);
                 this.finish_px0_save(saved.is_ok(), cx);
                 this.finish_chat_env_save(saved.is_ok(), cx);
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                this.finish_external_mcp_save(saved.is_ok(), cx);
                 this.apply_loaded(loaded, cx);
                 if sidebar_saved {
                     this.broadcast_sidebar(cx);

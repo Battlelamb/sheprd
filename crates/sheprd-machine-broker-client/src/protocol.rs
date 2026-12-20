@@ -424,11 +424,17 @@ pub enum Request {
     /// Release an active lease (and delete its clone if disposable).
     Release { lease_id: LeaseId },
     /// Immediately preempt the current driver (human callers only).
+    ///
+    /// When `keep_machine` is `true`, a disposable clone is promoted to a
+    /// persistent machine so lease expiry or release will not delete its disk
+    /// or saved state.
     TakeOver {
         machine: String,
         owner: Owner,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ttl_seconds: Option<u64>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        keep_machine: bool,
     },
     /// Mark a lease as waiting on human intervention (e.g. sign-in or 2FA).
     PauseForHuman { lease_id: LeaseId, reason: String },
@@ -488,6 +494,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Successful broker replies.

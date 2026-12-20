@@ -1003,6 +1003,10 @@ message_effects = true
 # lend = true
 # Hosts, by ID or label, to borrow from without asking each time.
 # borrow_from = []
+# Launch the macOS VM menu bar helper (`SheprdVMMenuBar.app`) when Sheprd starts.
+# vm_menubar = false
+# Run the local `sheprd-machine-broker` user service for external MCP clients.
+# mcp_broker = false
 
 # Zen mode (View > Toggle Zen Mode, or `toggle_zen_mode`) hides the
 # header, sidebar, tab strips, status bar, and notices, and every group but

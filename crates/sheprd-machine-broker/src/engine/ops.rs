@@ -423,7 +423,9 @@ impl<B: Backend> BrokerEngine<B> {
             if let Some(lease) = guard.drivers.remove(&machine) {
                 guard.by_id.remove(&lease.id);
                 guard.record_preempted(lease.id, reason_text.clone());
-                if lease.disposable {
+                // Defense in depth: only broker-created disposable clones are
+                // ever deleted on EmergencyDisconnect, never user VMs or images.
+                if lease.disposable && guard.disposable_machines.contains_key(&machine) {
                     guard.pending_deletes.insert(machine.clone());
                     queued_deletes = true;
                 }

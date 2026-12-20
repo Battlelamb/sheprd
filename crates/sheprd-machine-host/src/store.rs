@@ -41,6 +41,10 @@ pub const SEED_ISO: &str = "seed.iso";
 pub const SERIAL_LOG: &str = "serial.log";
 /// What the user chose, for the next boot.
 pub const SETTINGS: &str = "machine.json";
+/// Cross-process advisory lock protecting read-modify-write updates to
+/// `machine.json` (and sibling boot/profile JSON) between `Sheprd.app` and
+/// `sheprd-machine-broker`.
+pub const SETTINGS_LOCK_FILE: &str = "machine.json.lock";
 /// What the machine last booted with, which a saved state needs again.
 const BOOTED: &str = "booted.json";
 /// The saved state. It exists only while the machine is suspended: a state
@@ -48,8 +52,71 @@ const BOOTED: &str = "booted.json";
 pub const STATE: &str = "state.vzsave";
 
 /// Held across a change to a machine's settings, so that a read and the write
-/// it leads to are one step: the page and the command line both change them.
+/// it leads to are one step: the page, the command line, and the external
+/// broker all change them. Paired with an advisory `flock` on
+/// `<machine>/machine.json.lock` for cross-process exclusion.
 static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+
+/// Intra-process mutex + cross-process advisory `flock` guard.
+struct SettingsGuard {
+    _thread: MutexGuard<'static, ()>,
+    _file: Option<fs::File>,
+}
+
+/// Acquires both the in-process settings mutex and an exclusive cross-process
+/// advisory lock on `<folder>/machine.json.lock`.
+fn lock_settings_exclusive(folder: &Path) -> Result<SettingsGuard> {
+    let thread = SETTINGS_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let lock_path = folder.join(SETTINGS_LOCK_FILE);
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|source| write_error(&lock_path, source))?;
+    file.lock()
+        .map_err(|source| write_error(&lock_path, source))?;
+    Ok(SettingsGuard {
+        _thread: thread,
+        _file: Some(file),
+    })
+}
+
+/// Acquires both the in-process settings mutex and an exclusive advisory lock
+/// on `<folder>/machine.json.lock`, verifying first (and again under the lock)
+/// that the machine is installed so a missing folder never gets a lock file.
+fn lock_installed_settings_exclusive(folder: &Path) -> Result<SettingsGuard> {
+    let thread = SETTINGS_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    if !folder.join(DISK).is_file() {
+        return Err(Error::NotInstalled(folder.to_owned()));
+    }
+    let lock_path = folder.join(SETTINGS_LOCK_FILE);
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|source| write_error(&lock_path, source))?;
+    file.lock()
+        .map_err(|source| write_error(&lock_path, source))?;
+    if !folder.join(DISK).is_file() {
+        return Err(Error::NotInstalled(folder.to_owned()));
+    }
+    Ok(SettingsGuard {
+        _thread: thread,
+        _file: Some(file),
+    })
+}
+
+/// Acquires a shared advisory lock if `<folder>/machine.json.lock` already
+/// exists, without creating one during read-only listings.
+fn lock_settings_shared_if_present(folder: &Path) -> Option<fs::File> {
+    let file = fs::File::open(folder.join(SETTINGS_LOCK_FILE)).ok()?;
+    file.lock_shared().ok()?;
+    Some(file)
+}
 
 /// `stat` counts blocks of this size.
 const BLOCK_BYTES: u64 = 512;
@@ -193,6 +260,7 @@ fn listing(name: Name, folder: &Path) -> Option<Listing> {
     };
     #[cfg(not(target_os = "linux"))]
     let custom_iso = None;
+    let _shared_lock = lock_settings_shared_if_present(folder);
     Some(Listing {
         name,
         guest,
@@ -216,10 +284,7 @@ pub fn disk_is_empty(folder: &Path) -> bool {
 #[cfg(target_os = "linux")]
 pub fn attach_custom_iso(name: &Name, iso: &Path) -> Result<()> {
     let folder = folder(name)?;
-    let _held = SETTINGS_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    if !folder.join(DISK).is_file() {
-        return Err(Error::NotInstalled(folder));
-    }
+    let _held = lock_installed_settings_exclusive(&folder)?;
     super::backend::kvm::custom::attach_iso_in(&folder, iso).map(|_| ())
 }
 
@@ -228,10 +293,7 @@ pub fn attach_custom_iso(name: &Name, iso: &Path) -> Result<()> {
 #[cfg(target_os = "linux")]
 pub fn eject_custom_iso(name: &Name) -> Result<()> {
     let folder = folder(name)?;
-    let _held = SETTINGS_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    if !folder.join(DISK).is_file() {
-        return Err(Error::NotInstalled(folder));
-    }
+    let _held = lock_installed_settings_exclusive(&folder)?;
     super::backend::kvm::custom::eject_iso_in(&folder).map(|_| ())
 }
 
@@ -364,10 +426,7 @@ pub fn update_settings_with_guest(
     change: impl FnOnce(metadata::GuestOs, Settings) -> Result<Settings>,
 ) -> Result<Settings> {
     let folder = folder(name)?;
-    let _held = SETTINGS_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    if !folder.join(DISK).is_file() {
-        return Err(Error::NotInstalled(folder));
-    }
+    let _held = lock_installed_settings_exclusive(&folder)?;
     let guest = metadata::read_in(&folder)?;
     let path = folder.join(SETTINGS);
     let settings = change(guest.os, read_json(&path).unwrap_or_default())?;
@@ -376,10 +435,7 @@ pub fn update_settings_with_guest(
 }
 
 fn update_in(folder: &Path, change: impl FnOnce(Settings) -> Result<Settings>) -> Result<Settings> {
-    let _held = SETTINGS_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    if !folder.join(DISK).is_file() {
-        return Err(Error::NotInstalled(folder.to_owned()));
-    }
+    let _held = lock_installed_settings_exclusive(folder)?;
     let path = folder.join(SETTINGS);
     let settings = change(read_json(&path).unwrap_or_default())?;
     write_json(&path, &settings)?;
@@ -390,6 +446,7 @@ fn update_in(folder: &Path, change: impl FnOnce(Settings) -> Result<Settings>) -
 /// was saved, so it keeps the settings it booted with until it next shuts
 /// down. Otherwise the user's choice, recorded for a later save.
 pub fn boot_settings(folder: &Path, supports_save_restore: bool) -> Result<Settings> {
+    let _held = lock_settings_exclusive(folder)?;
     let booted = folder.join(BOOTED);
     if supports_save_restore
         && folder.join(STATE).is_file()
@@ -404,6 +461,7 @@ pub fn boot_settings(folder: &Path, supports_save_restore: bool) -> Result<Setti
 
 /// Records what a machine in `folder` boots with, as when it is made.
 pub fn write_settings(folder: &Path, settings: &Settings) -> Result<()> {
+    let _held = lock_settings_exclusive(folder)?;
     write_json(&folder.join(SETTINGS), settings)
 }
 

@@ -685,6 +685,8 @@ pub(crate) fn suspend(name: &Name, cx: &mut App) -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     {
+        // Best-effort advisory preemption of any external MCP client before saving state.
+        super::broker::notify_lifecycle(name);
         // What becomes of it arrives through `heard`.
         let name = name.clone();
         live.vm.suspend(cx.to_async(), move |error, _| {
@@ -764,6 +766,7 @@ pub(crate) fn shut_down(name: &Name, cx: &mut App) -> Result<()> {
     let Some(live) = live else {
         return Ok(());
     };
+    super::broker::notify_lifecycle(name);
     #[cfg(target_os = "macos")]
     {
         live.vm.request_stop(cx.to_async());
@@ -784,6 +787,13 @@ pub(crate) fn delete(name: &Name, cx: &mut App, done: impl FnOnce(Result<()>, &m
     }
     let name = name.clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
+        // Hold a preserving human lease across stop + folder deletion so
+        // external MCP clients cannot reclaim or restart the VM mid-delete.
+        let preempt_name = name.clone();
+        let delete_hold = cx
+            .background_executor()
+            .spawn(async move { super::broker::preempt_for_delete(&preempt_name) })
+            .await;
         let removed = match stop_for_delete(&name, cx).await {
             Ok(()) => {
                 let name = name.clone();
@@ -793,6 +803,10 @@ pub(crate) fn delete(name: &Name, cx: &mut App, done: impl FnOnce(Result<()>, &m
             }
             Err(error) => Err(error),
         };
+        let deleted_ok = removed.is_ok();
+        cx.background_executor()
+            .spawn(async move { super::broker::release_delete_hold(delete_hold, deleted_ok) })
+            .await;
         cx.update(|cx| {
             if removed.is_ok() {
                 // Tabs still naming it keep their views, so a machine made

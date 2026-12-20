@@ -415,6 +415,32 @@ fn an_answer_goes_out_though_the_panel_closed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_reopened_panel_stops_offering_undo_once_it_went_out(cx: &mut TestAppContext) {
+    let (window, view, _) = holding(cx);
+    let panel = shown(cx).unwrap();
+    VisualTestContext::from_window(panel.into(), cx).simulate_keystrokes("1");
+    cx.update(super::toggle);
+    cx.run_until_parked();
+    // Opened again, it holds no answer of its own: the outbox does. It
+    // comes up on the next agent, so go back to the answered one.
+    let panel = open(cx);
+    let mut keys = VisualTestContext::from_window(panel.into(), cx);
+    keys.simulate_keystrokes("up");
+    keys.run_until_parked();
+    assert_eq!(pane(&panel, cx), "p0");
+    let mut keys = VisualTestContext::from_window(panel.into(), cx);
+    assert!(keys.debug_bounds("inbox-undo").is_some());
+    // Past the moment, and the panel's next read after it.
+    wait(cx, 1800);
+    assert_eq!(answers(window, &view, cx), 1);
+    // The chat has not taken it yet, so nothing else changed.
+    let mut keys = VisualTestContext::from_window(panel.into(), cx);
+    keys.run_until_parked();
+    assert!(keys.debug_bounds("inbox-undo").is_none());
+    assert!(keys.debug_bounds("inbox-sent").is_some());
+}
+
+#[gpui::test]
 fn closing_its_window_or_quitting_sends_nothing(cx: &mut TestAppContext) {
     let (window, view, panel) = holding(cx);
     VisualTestContext::from_window(panel.into(), cx).simulate_keystrokes("1");

@@ -659,6 +659,25 @@ fn escape_takes_an_answer_back_before_it_closes_the_drawer(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn a_held_escape_neither_takes_back_nor_closes(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _) = holding(cx);
+    let blocked = row(&view, cx, State::Blocked);
+    click(cx, format!("overview-title-{blocked}"));
+    cx.simulate_keystrokes("1");
+    for _ in 0..3 {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("escape").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+    }
+    draw(cx);
+    assert!(cx.debug_bounds("overview-inspector").is_some());
+    wait(&view, cx, 1600);
+    assert_eq!(sent(&view, cx, PANE).len(), 1);
+}
+
+#[gpui::test]
 fn a_held_answer_is_dropped_when_its_request_changes(cx: &mut gpui::TestAppContext) {
     let (view, cx, pick) = holding(cx);
     let changed = Permission {

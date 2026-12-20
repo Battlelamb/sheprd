@@ -101,7 +101,12 @@ impl Request {
 fn detail(permission: &Permission, transcript: &Transcript) -> Option<String> {
     let title = permission.title.trim();
     // `command_title` in sheprd-acp: "`first line` (+2 more lines)".
-    let cut = title.ends_with("more line)") || title.ends_with("more lines)");
+    let cut = [
+        "more line)",  // i18n: data
+        "more lines)", // i18n: data
+    ]
+    .iter()
+    .any(|end| title.ends_with(end));
     let Some(call) = &permission.call_id else {
         return (!cut).then(String::new);
     };

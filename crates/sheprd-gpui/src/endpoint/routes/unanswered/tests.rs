@@ -78,3 +78,18 @@ fn an_unproven_fleet_route_waits_too() {
     let later = request(&routes, now + PROBE_INTERVAL * 2);
     assert_eq!(later.pending_fleet_targets, [RELAY]);
 }
+
+#[test]
+fn a_round_that_skipped_the_relay_does_not_make_its_reading_fresh() {
+    let mut routes = with_relay();
+    let age = Duration::from_secs(10);
+    let start = Instant::now();
+    check(&mut routes, RouteProbe::Unreachable, start);
+    assert!(routes.freshly_checked(start, age));
+    let skipped = start + PROBE_INTERVAL;
+    check(&mut routes, RouteProbe::Unreachable, skipped);
+    assert!(!routes.freshly_checked(skipped, age));
+    routes.unanswered.clear();
+    check(&mut routes, RouteProbe::Unreachable, skipped);
+    assert!(routes.freshly_checked(skipped, age));
+}

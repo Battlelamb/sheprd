@@ -142,9 +142,9 @@ fn changed_target_and_manual_reconnect_reset_retry_history(cx: &mut gpui::TestAp
     });
 }
 
-#[test]
-fn failing_over_to_another_route_keeps_the_failed_attempts() {
-    let relay = "user@r-0123456789abcdef.sheprd.invalid";
+const RELAY: &str = "user@r-0123456789abcdef.sheprd.invalid";
+
+fn failing_endpoint_with_relay() -> Endpoint {
     let mut endpoint = Endpoint::new(
         "ssh:test".into(),
         "Test".into(),
@@ -155,15 +155,41 @@ fn failing_over_to_another_route_keeps_the_failed_attempts() {
         true,
     );
     let mut routes = routes::HostRoutes::new("user@devbox");
-    routes.sync_fleet_candidates(&[relay.to_owned()]);
-    assert!(routes.add_verified_fleet_route(relay.to_owned()));
+    routes.sync_fleet_candidates(&[RELAY.to_owned()]);
+    assert!(routes.add_verified_fleet_route(RELAY.to_owned()));
     endpoint.routes = Some(routes);
     endpoint.attempts = 8;
+    endpoint
+}
+
+#[test]
+fn failing_over_to_another_route_keeps_the_failed_attempts() {
+    let mut endpoint = failing_endpoint_with_relay();
     endpoint.handle_route_failure(Instant::now());
     assert_eq!(
         endpoint.saved_ssh().map(|(target, _)| target),
-        Some(relay),
+        Some(RELAY),
         "the live connection moved to the relay"
     );
     assert_eq!(endpoint.attempts, 8);
+}
+
+#[test]
+fn only_a_route_that_answered_makes_an_unasked_switch_a_fresh_start() {
+    for (probe, attempts) in [
+        (routes::RouteProbe::Unreachable, 8),
+        (routes::RouteProbe::Unknown, 8),
+        (routes::RouteProbe::Reachable { rtt_ms: 20 }, 0),
+    ] {
+        let mut endpoint = failing_endpoint_with_relay();
+        let result = routes::ProbeResult {
+            target: RELAY.into(),
+            probe,
+            detail: None,
+        };
+        let routes = endpoint.routes.as_mut().unwrap();
+        routes.apply_probe(vec![result], Instant::now());
+        assert!(endpoint.switch_route_unasked(RELAY.into()));
+        assert_eq!(endpoint.attempts, attempts, "{probe:?}");
+    }
 }

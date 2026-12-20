@@ -2,7 +2,7 @@
 //! check is a dial, and a relay allows only so many per network address, so
 //! hosts that are off would otherwise use up what reachable hosts need.
 
-use super::probe::PROBE_INTERVAL;
+use super::{HostRoutes, probe::PROBE_INTERVAL};
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -18,6 +18,7 @@ pub(crate) struct Unanswered(HashMap<String, Miss>);
 #[derive(Clone, Copy, Debug)]
 struct Miss {
     in_a_row: u32,
+    checked: Instant,
     due: Instant,
 }
 
@@ -37,7 +38,14 @@ impl Unanswered {
             .saturating_mul(1 << in_a_row.min(16))
             .min(MAX_WAIT);
         let due = now + wait;
-        self.0.insert(target.to_owned(), Miss { in_a_row, due });
+        self.0.insert(
+            target.to_owned(),
+            Miss {
+                in_a_row,
+                checked: now,
+                due,
+            },
+        );
     }
 
     pub(super) fn due(&self, target: &str, now: Instant) -> bool {
@@ -48,6 +56,16 @@ impl Unanswered {
     /// asked.
     pub(crate) fn clear(&mut self) {
         self.0.clear();
+    }
+}
+
+impl HostRoutes {
+    /// Whether every route was checked within `age`. A round leaves out relay
+    /// routes that are waiting, so its own time does not speak for them.
+    pub(super) fn freshly_checked(&self, now: Instant, age: Duration) -> bool {
+        let recent = |at: Instant| now.saturating_duration_since(at) < age;
+        self.last_probed.is_some_and(recent)
+            && self.unanswered.0.values().all(|miss| recent(miss.checked))
     }
 }
 

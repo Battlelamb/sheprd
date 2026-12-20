@@ -41,6 +41,24 @@ impl Endpoint {
         true
     }
 
+    /// [`Self::switch_route`] for a switch nobody asked for. Only a route whose
+    /// last check answered is a fresh start; moving between routes that do not
+    /// answer keeps the failed attempts, and so the relay's backoff.
+    pub(in crate::endpoint) fn switch_route_unasked(&mut self, target: String) -> bool {
+        let answers = self.routes.as_ref().is_some_and(|routes| {
+            routes
+                .candidates
+                .iter()
+                .any(|entry| entry.target == target && entry.probe.rtt_ms().is_some())
+        });
+        let attempts = self.attempts;
+        let switched = self.switch_route(target);
+        if switched && !answers {
+            self.attempts = attempts;
+        }
+        switched
+    }
+
     /// Called when an SSH connection drops or fails: marks the active route's
     /// cooldown and immediately fails over to the next fastest route when
     /// running in Auto mode.
@@ -143,7 +161,7 @@ impl SheprdWindow {
             if endpoint.enabled
                 && !endpoint.detached
                 && let Some(next) = routes.choose_route(connected, now)
-                && endpoint.switch_route(next)
+                && endpoint.switch_route_unasked(next)
             {
                 changed = true;
             }
@@ -210,15 +228,15 @@ impl SheprdWindow {
         if force {
             routes.clear_failures();
         }
-        let fresh = !force
-            && routes
-                .last_probed
-                .is_some_and(|at| now.duration_since(at) < MENU_PROBE_AGE);
-        if fresh || routes.probing || !can_probe {
+        if !can_probe || (!force && routes.freshly_checked(now, MENU_PROBE_AGE)) {
             return;
         }
-        // The user is looking at the routes, so every one is checked.
+        // The user is looking at the routes, so every one is checked: now, or
+        // by the next round when one is already running.
         routes.unanswered.clear();
+        if routes.probing {
+            return;
+        }
         let request = build_probe_request(id, label, saved_target, routes, now);
         if self.route_prober.request_probe(request) {
             routes.mark_probing();
@@ -314,7 +332,7 @@ impl SheprdWindow {
                 })
             };
             if let Some(target) = fallback
-                && endpoint.switch_route(target)
+                && endpoint.switch_route_unasked(target)
             {
                 changed = true;
             }

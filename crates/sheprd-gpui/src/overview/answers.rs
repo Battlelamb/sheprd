@@ -28,9 +28,9 @@ use uuid::Uuid;
 
 /// How long a sent answer may go without its chat moving on.
 const UNTAKEN: Duration = Duration::from_secs(5);
-/// How long a request that took another's place under the same row takes no
-/// answer: a press already on its way was meant for the one before.
-const REPLACED: Duration = Duration::from_millis(600);
+/// How long a request that just came up under a row takes no answer: a press
+/// already on its way was meant for what the row showed before.
+const ARRIVING: Duration = Duration::from_millis(600);
 /// The answers number keys reach.
 const NUMBERED: usize = 9;
 
@@ -57,8 +57,8 @@ impl Sent {
 pub(super) struct Answers {
     requests: Vec<(Pick, Request)>,
     sent: Vec<Sent>,
-    /// Rows whose request took another's place, and when.
-    replaced: Vec<(Pick, Instant)>,
+    /// Rows whose request just came up, and when.
+    arrived: Vec<(Pick, Instant)>,
 }
 
 impl Answers {
@@ -88,6 +88,7 @@ impl Answers {
             epoch: Uuid::nil(),
             permission: PermissionId(1),
             text: "Where should the rate-limit counters live?".into(), // i18n: data
+            detail: None,
             answers: answers.into(),
         };
         let pick = Pick::Pane {
@@ -107,11 +108,17 @@ impl Answers {
             .map(|(_, request)| request)
     }
 
-    /// Whether `pick`'s request only just took another's place.
+    /// Whether `pick`'s request only just came up.
     fn fresh(&self, pick: &Pick, now: Instant) -> bool {
-        self.replaced
+        self.arrived
             .iter()
-            .any(|(row, at)| row == pick && now.saturating_duration_since(*at) < REPLACED)
+            .any(|(row, at)| row == pick && now.saturating_duration_since(*at) < ARRIVING)
+    }
+
+    /// As if every request had been up for a while.
+    #[cfg(test)]
+    pub(super) fn settle(&mut self) {
+        self.arrived.clear();
     }
 
     fn sent(&self, request: &Request) -> Option<&Sent> {
@@ -125,13 +132,16 @@ impl Answers {
             now.saturating_duration_since(sent.at) < UNTAKEN
                 && requests.iter().any(|(_, request)| sent.answers(request))
         });
-        let changed = self.sent.len() != before || self.requests != requests;
-        self.replaced
-            .retain(|(_, at)| now.saturating_duration_since(*at) < REPLACED);
+        let arriving = self.arrived.len();
+        self.arrived
+            .retain(|(_, at)| now.saturating_duration_since(*at) < ARRIVING);
+        let changed = self.sent.len() != before
+            || self.arrived.len() != arriving
+            || self.requests != requests;
         for (pick, request) in &requests {
-            if self.of(pick).is_some_and(|before| before != request) {
-                self.replaced.retain(|(row, _)| row != pick);
-                self.replaced.push((pick.clone(), now));
+            if self.of(pick) != Some(request) {
+                self.arrived.retain(|(row, _)| row != pick);
+                self.arrived.push((pick.clone(), now));
             }
         }
         self.requests = requests;
@@ -272,6 +282,7 @@ impl SheprdWindow {
                         .whitespace_normal()
                         .child(request.text.clone()),
                 )
+                .children(request_detail(look, request))
                 .child(self.request_answers(look, row, request, false, cx)),
         )
     }
@@ -303,6 +314,7 @@ impl SheprdWindow {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(request.text.clone()),
                 )
+                .children(request_detail(look, request))
                 .child(self.request_answers(look, row, request, true, cx)),
         )
     }
@@ -337,6 +349,9 @@ impl SheprdWindow {
                     .child(fl!("overview-answer-in-chat")),
             );
         }
+        // Dimmed while a press would go unheard.
+        let arriving = self.overview.answers.fresh(&row.pick(), Instant::now());
+        let line = line.when(arriving, |line| line.opacity(0.5));
         line.children(request.answers.iter().enumerate().map(|(index, answer)| {
             let id = format!("overview-answer-{place}-{index}-{pick}");
             let (row, request) = (row.clone(), request.clone());
@@ -348,6 +363,21 @@ impl SheprdWindow {
             ))
         }))
     }
+}
+
+/// What the call asked about would run, in the terminal face.
+fn request_detail(look: &Look, request: &Request) -> Option<Div> {
+    let detail = request.detail.clone()?;
+    Some(
+        look.mono(detail)
+            .whitespace_normal()
+            .min_w_0()
+            .px_2()
+            .py(px(4.))
+            .rounded(px(corners::SMALL))
+            .bg(rgb(look.theme.surface))
+            .text_color(rgb(look.theme.foreground)),
+    )
 }
 
 fn answer_button(look: &Look, id: String, number: Option<usize>, answer: &Answer) -> Stateful<Div> {

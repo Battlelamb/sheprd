@@ -95,13 +95,16 @@ impl Chats {
 impl SheprdWindow {
     /// The chat this window holds over the Herdr 1 pane `pane` of the host at
     /// `index`. Pane ids repeat across hosts, and across two sessions of one
-    /// host, so another host's chat must be the one its snapshot names.
+    /// host, so a chat must be the one its host's snapshot names.
     pub(crate) fn host_chat(&self, index: usize, pane: &str) -> Option<&ChatPane> {
         if index == self.selected_endpoint {
-            return self
-                .chats
-                .pane(pane)
-                .filter(|chat| chat.target.surface == Surface::Herdr);
+            let snapshot = self.live.snapshot.as_deref()?;
+            return self.chats.pane(pane).filter(|chat| {
+                let target = &chat.target;
+                target.surface == Surface::Herdr
+                    && (target.existing.is_some()
+                        || discovery::targets(snapshot, Some(&target.route)).contains(target))
+            });
         }
         let endpoint = self.endpoints.get(index).filter(|host| host.enabled)?;
         let route = discovery::route(&endpoint.connection.target, &endpoint.live)?;

@@ -3,6 +3,7 @@
 use super::page::{bounds, click, draw, fixture, row, window};
 use crate::{
     SheprdWindow,
+    agent_answers::Request,
     browser::TabId,
     chat::{Error as ChatError, Route, Surface, Target},
     core_terminals::panes::Panes,
@@ -13,8 +14,9 @@ use crate::{
 use gpui::{Entity, VisualTestContext};
 use sheprd_backend::{AgentStatus, Process, RunState, TerminalId, TerminalInfo};
 use sheprd_chat_protocol::{
-    ClientMessage, Command, Cursor, EndpointId, Guest, GuestPrompt, Permission, PermissionId,
-    PermissionKind, PermissionOption, Question, QuestionOption, ServerMessage, Transcript,
+    ClientMessage, Command, Cursor, EndpointId, Entry, EntryId, EntryKind, Guest, GuestPrompt,
+    Permission, PermissionId, PermissionKind, PermissionOption, Question, QuestionOption,
+    ServerMessage, Tool, ToolContent, ToolKind, ToolStatus, Transcript,
 };
 use std::{sync::Arc, time::Instant};
 
@@ -67,6 +69,15 @@ fn attach(view: &mut SheprdWindow, pane: &str, surface: Surface, asked: Vec<Perm
         route: Route::Local,
         surface,
     };
+    if target.surface == Surface::Herdr {
+        let mut shown = (**view.live.snapshot.as_ref().unwrap()).clone();
+        let agent = shown.agents.iter_mut().find(|agent| agent.pane_id == pane);
+        agent.unwrap().tokens = vec![(
+            sheprd_chat_protocol::TOKEN.into(),
+            target.endpoint.to_string(),
+        )];
+        view.live.snapshot = Some(Arc::new(shown));
+    }
     attach_at(view, target, asked);
 }
 
@@ -126,7 +137,14 @@ fn sent(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, pane: &str) -> 
     })
 }
 
+/// A tick, then time for what it brought up to take answers.
 fn tick(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
+    arrive(view, cx);
+    view.update(cx, |view, _| view.overview.answers.settle());
+}
+
+/// A tick whose new requests just came up.
+fn arrive(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
     view.update(cx, |view, cx| view.poll_overview(cx));
     draw(cx);
 }
@@ -310,10 +328,25 @@ fn a_press_meant_for_the_request_before_answers_nothing(cx: &mut gpui::TestAppCo
     view.update(cx, |view, _| {
         ask(view, PANE, Cursor::new_epoch(), vec![permission(5)]);
     });
-    tick(&view, cx);
+    arrive(&view, cx);
     cx.simulate_keystrokes("1");
     click(cx, format!("overview-answer-row-0-{pick}"));
     assert!(sent(&view, cx, PANE).is_empty());
+    // Nor does one that comes up after a tick with none.
+    view.update(cx, |view, _| {
+        ask(view, PANE, Cursor::new_epoch(), Vec::new())
+    });
+    tick(&view, cx);
+    view.update(cx, |view, _| {
+        ask(view, PANE, Cursor::new_epoch(), vec![permission(6)]);
+    });
+    arrive(&view, cx);
+    cx.simulate_keystrokes("1");
+    assert!(sent(&view, cx, PANE).is_empty());
+    // Once it has been up for a moment it does.
+    view.update(cx, |view, _| view.overview.answers.settle());
+    cx.simulate_keystrokes("1");
+    assert_eq!(sent(&view, cx, PANE).len(), 1);
 }
 
 #[gpui::test]
@@ -424,4 +457,91 @@ fn a_long_answer_is_shown_whole(cx: &mut gpui::TestAppContext) {
     assert!(long.size.height > short.size.height, "{long:?} {short:?}");
     let drawer = cx.debug_bounds("overview-inspector").unwrap();
     assert!(long.right() <= drawer.right(), "{long:?} {drawer:?}");
+}
+
+/// The request read from a chat whose call `kind` with `content` asks under
+/// `title`.
+fn asked_by_call(title: &str, kind: ToolKind, content: Vec<ToolContent>) -> Request {
+    let mut chats = crate::chat::Chats::default();
+    let target = Target {
+        endpoint: EndpointId::random(),
+        existing: None,
+        pane_id: PANE.into(),
+        route: Route::Local,
+        surface: Surface::Herdr,
+    };
+    let mut refuse =
+        |_: &Target, _: Option<Cursor>, _: Vec<ClientMessage>| Err(ChatError::Handshake);
+    chats.reconcile_within(
+        vec![target.clone()],
+        std::slice::from_ref(&target),
+        Instant::now(),
+        &mut refuse,
+    );
+    let session = &mut chats.pane_mut(PANE).unwrap().session;
+    session.begin();
+    session
+        .receive(ServerMessage::Welcome {
+            agent: "claude".into(),
+            pane: Some(PANE.into()),
+            version: sheprd_chat_protocol::VERSION,
+        })
+        .unwrap();
+    let tool = Tool {
+        call_id: "call".into(),
+        content,
+        kind,
+        locations: Vec::new(),
+        parent: None,
+        started_ms: None,
+        status: ToolStatus::Pending,
+        title: title.into(),
+    };
+    let transcript = Transcript {
+        entries: vec![Entry {
+            id: EntryId(1),
+            kind: EntryKind::Tool(tool),
+        }],
+        permissions: vec![Permission {
+            call_id: Some("call".into()),
+            title: title.into(),
+            ..permission(4)
+        }],
+        ..Transcript::default()
+    };
+    session
+        .receive(ServerMessage::Snapshot {
+            cursor: Cursor::new_epoch(),
+            transcript: Box::new(transcript),
+        })
+        .unwrap();
+    Request::of(chats.pane(PANE).unwrap()).unwrap()
+}
+
+#[test]
+fn what_a_title_leaves_out_is_shown_or_not_answered_here() {
+    let text = |text: &str| vec![ToolContent::Text { text: text.into() }];
+    let whole = asked_by_call("`git status`", ToolKind::Execute, text("git status"));
+    assert_eq!((whole.detail, whole.answers.len()), (None, 3));
+    // A command's other lines come from the call.
+    let command = "git status\nrm -rf build";
+    let title = "`git status` (+1 more line)";
+    let lines = asked_by_call(title, ToolKind::Execute, text(command));
+    assert_eq!(lines.detail.as_deref(), Some(command));
+    assert_eq!(lines.answers.len(), 3);
+    let diff = vec![ToolContent::Diff {
+        new: "b".into(),
+        old: Some("a".into()),
+        path: "/src/lib.rs".into(),
+    }];
+    for (title, kind, content) in [
+        (title, ToolKind::Execute, Vec::new()),
+        (title, ToolKind::Execute, text(&"line\n".repeat(30))),
+        ("Edit /src/lib.rs", ToolKind::Edit, diff),
+        ("Watch the logs", ToolKind::Other, Vec::new()),
+    ] {
+        let request = asked_by_call(title, kind, content);
+        assert!(request.answers.is_empty(), "{title}");
+        assert_eq!(request.detail, None);
+    }
 }

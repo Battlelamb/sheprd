@@ -9,7 +9,9 @@
 //! Guest prompts and read-only chats are decided in the chat itself, so they
 //! make no request. A question taking several choices makes one without
 //! answers, to say what is asked. So does one that cannot be shown whole:
-//! nobody should allow a command whose end they were not shown.
+//! nobody should allow a command whose end they were not shown. A title may
+//! say less than the call does (a command's first line, an edit's file), so
+//! what is allowed is read from the call itself ([`detail`]).
 // i18n: migrated
 
 use crate::{
@@ -18,7 +20,9 @@ use crate::{
     notifications::safe_text,
 };
 use gpui::Context;
-use sheprd_chat_protocol::{Command, Permission, PermissionId, PermissionKind};
+use sheprd_chat_protocol::{
+    Command, EntryKind, Permission, PermissionId, PermissionKind, ToolContent, ToolKind, Transcript,
+};
 use uuid::Uuid;
 
 /// Characters and lines shown of what an agent asks.
@@ -45,6 +49,8 @@ pub(crate) struct Request {
     pub permission: PermissionId,
     /// What is asked, in its own lines.
     pub text: String,
+    /// What the call it is about would run, when the text does not say it.
+    pub detail: Option<String>,
     pub answers: Vec<Answer>,
 }
 
@@ -61,7 +67,19 @@ impl Request {
             .map(|question| question.text.as_str())
             .filter(|text| !text.trim().is_empty())
             .unwrap_or(&permission.title);
-        let (text, whole) = shown(text);
+        let (text, mut whole) = shown(text);
+        let detail = if permission.question.is_some() {
+            None
+        } else if let Some(detail) = detail(permission, transcript) {
+            (!detail.is_empty()).then(|| {
+                let (detail, all) = shown(&detail);
+                whole &= all;
+                detail
+            })
+        } else {
+            whole = false;
+            None
+        };
         let answers = Some(answers(permission))
             .filter(|answers| whole && answers.iter().all(|(_, whole)| *whole))
             .unwrap_or_default();
@@ -71,9 +89,47 @@ impl Request {
             epoch: pane.session.since()?.epoch,
             permission: permission.id,
             text,
+            detail: detail.filter(|_| whole),
             answers: answers.into_iter().map(|(answer, _)| answer).collect(),
         })
     }
+}
+
+/// What allowing `permission` runs, beyond its title: empty when the title
+/// says it all, and None when neither does. The chat then shows more than a
+/// line can: an edit's diff, or a call it only names.
+fn detail(permission: &Permission, transcript: &Transcript) -> Option<String> {
+    let title = permission.title.trim();
+    // `command_title` in sheprd-acp: "`first line` (+2 more lines)".
+    let cut = title.ends_with("more line)") || title.ends_with("more lines)");
+    let Some(call) = &permission.call_id else {
+        return (!cut).then(String::new);
+    };
+    let tool = transcript
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.kind {
+            EntryKind::Tool(tool) if tool.call_id == *call => Some(tool),
+            _ => None,
+        })?;
+    let mut texts = Vec::new();
+    for content in &tool.content {
+        match content {
+            ToolContent::Text { text } => texts.push(text.trim()),
+            _ => return None,
+        }
+    }
+    texts.retain(|text| !text.is_empty() && *text != title.trim_matches('`'));
+    let said = match tool.kind {
+        ToolKind::Edit => false,
+        ToolKind::Execute | ToolKind::Fetch | ToolKind::Read | ToolKind::Search => {
+            !cut || !texts.is_empty()
+        }
+        // Named by the agent or by a tool whose input is not known here.
+        _ => !texts.is_empty(),
+    };
+    said.then(|| texts.join("\n"))
 }
 
 /// Every answer the agent offers, in its order, and whether its label shows

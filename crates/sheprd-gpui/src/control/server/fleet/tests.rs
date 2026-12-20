@@ -40,6 +40,7 @@ fn view() -> View {
         follow_parent: None,
         followers: Vec::new(),
         active_relays: Default::default(),
+        full: None,
         heads: Vec::new(),
         locators: Vec::new(),
         hosted: None,

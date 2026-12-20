@@ -141,6 +141,7 @@ fn seed_network_state(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
                     "h-studio".into(),
                     "https://us-west.sheprd.org".into(),
                 )]),
+                full: None,
             }),
         );
         view.update(cx, |view, _| {

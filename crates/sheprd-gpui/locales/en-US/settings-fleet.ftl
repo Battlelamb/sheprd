@@ -193,3 +193,28 @@ settings-fleet-update-row-description = { $count ->
 settings-fleet-update-row-ask = Check and update { $machines }? Each downloads the signed release, installs it, and restarts (this computer last). Terminals and agents keep running.
 settings-fleet-update-row-none = No fleet computers can update right now.
 settings-fleet-update-button = Update all…
+settings-fleet-stuck-title = { $count ->
+    [one] A computer stopped syncing the fleet
+   *[other] { $count } computers stopped syncing the fleet
+}
+settings-fleet-stuck-full-here = This computer's fleet log is full.
+settings-fleet-stuck-full = { $machine }'s fleet log is full.
+settings-fleet-stuck-behind = { $machine } has not taken the fleet's changes for { $duration }.
+settings-fleet-stuck-description = Until they catch up, they miss new computers and refuse their connections. Restarting a daemon loads its current build, which trims a full log; terminals and agents keep running.
+settings-fleet-stuck-restart = { $count ->
+    [1] Restart
+    [2] Restart both
+   *[other] Restart all { $count }
+}
+settings-fleet-stuck-minutes = { $count ->
+    [one] a minute
+   *[other] { $count } minutes
+}
+settings-fleet-stuck-hours = { $count ->
+    [one] an hour
+   *[other] { $count } hours
+}
+settings-fleet-stuck-days = { $count ->
+    [one] a day
+   *[other] { $count } days
+}

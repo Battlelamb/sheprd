@@ -13,6 +13,7 @@ fn view() -> View {
         follow_parent: None,
         followers: Vec::new(),
         active_relays: Default::default(),
+        full: None,
         fleet: OURS.into(),
         me: "me".into(),
         members: vec![MemberView {

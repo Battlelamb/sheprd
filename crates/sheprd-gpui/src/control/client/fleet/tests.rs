@@ -9,6 +9,7 @@ fn view() -> View {
         follow_parent: None,
         followers: Vec::new(),
         active_relays: Default::default(),
+        full: None,
         fleet: "ab".repeat(32),
         me: "a1".into(),
         members: vec![
@@ -65,6 +66,22 @@ fn status_names_members_and_hosts() {
     assert!(all.contains("h1  build-01  agent  added by studio  1 allowed  ssh deploy@r-0011223344556677.sheprd.invalid"), "{all}");
     assert!(!text(&view, Part::Members).contains("build-01"));
     assert!(!text(&view, Part::Hosts).contains("iPhone"));
+}
+
+#[test]
+fn status_says_when_the_log_is_full() {
+    let mut view = view();
+    assert!(!text(&view, Part::All).contains("is full"));
+    view.full = Some(sheprd_remote_control::control::fleet::FullView {
+        since_ms: 0,
+        last_ms: 1,
+        refusals: 12,
+    });
+    let all = text(&view, Part::All);
+    assert!(
+        all.contains("fleet log is full: 12 changes refused"),
+        "{all}"
+    );
 }
 
 #[test]

@@ -11,6 +11,7 @@ mod pairing_error;
 mod restart;
 mod scrub;
 mod settle;
+mod stuck;
 
 mod plain;
 
@@ -27,6 +28,8 @@ fn link(standing: Standing, ago: Duration, synced: &[&str]) -> (Link, Instant) {
         standing,
         offer: None,
         failures: 0,
+        full: false,
+        behind_since: None,
     };
     (link, now)
 }
@@ -156,6 +159,7 @@ fn fleet_view(heads: &[&str]) -> View {
         follow_parent: None,
         followers: Vec::new(),
         active_relays: Default::default(),
+        full: None,
         fleet: "f".repeat(64),
         me: "a".into(),
         members: Vec::new(),

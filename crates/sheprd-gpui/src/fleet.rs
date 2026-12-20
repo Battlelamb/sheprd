@@ -31,6 +31,7 @@ pub(crate) mod plain;
 mod remote;
 pub(crate) mod restart;
 pub(crate) mod saved;
+pub(crate) mod stuck;
 
 pub use error::Error;
 
@@ -94,6 +95,10 @@ pub(crate) struct Link {
     pub(crate) offer: Option<join::Offer>,
     /// Syncs in a row that could not ask it, which space its retries.
     failures: u32,
+    /// It refused this computer's changes for a full log ([`stuck`]).
+    full: bool,
+    /// Since when each sync has left it behind this computer ([`stuck`]).
+    behind_since: Option<Instant>,
 }
 
 /// What a machine said about the fleet.

@@ -23,6 +23,7 @@ mod fleet_needs_remote;
 mod fleet_notice;
 mod fleet_plain;
 mod fleet_removal;
+mod fleet_stuck;
 mod fleet_unsaved;
 mod fleet_updates;
 mod gpu_settings;

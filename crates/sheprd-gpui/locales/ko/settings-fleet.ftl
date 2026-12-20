@@ -120,3 +120,19 @@ settings-fleet-share-plain-card-share = { $count ->
     [1] 공유
    *[other] { $count }대 모두 공유
 }
+settings-fleet-stuck-title = { $count ->
+    [1] 컴퓨터 1대가 플릿 동기화를 멈췄습니다
+   *[other] 컴퓨터 { $count }대가 플릿 동기화를 멈췄습니다
+}
+settings-fleet-stuck-full-here = 이 컴퓨터의 플릿 로그가 가득 찼습니다.
+settings-fleet-stuck-full = { $machine }의 플릿 로그가 가득 찼습니다.
+settings-fleet-stuck-behind = { $machine }이(가) { $duration } 동안 플릿 변경 사항을 받지 않았습니다.
+settings-fleet-stuck-description = 따라잡을 때까지 새 컴퓨터를 알지 못하고 그 연결을 거부합니다. 데몬을 다시 시작하면 현재 빌드를 불러와 가득 찬 로그를 정리하며, 터미널과 에이전트는 계속 실행됩니다.
+settings-fleet-stuck-restart = { $count ->
+    [1] 다시 시작
+    [2] 둘 다 다시 시작
+   *[other] { $count }대 모두 다시 시작
+}
+settings-fleet-stuck-minutes = { $count } 분
+settings-fleet-stuck-hours = { $count } 시간
+settings-fleet-stuck-days = { $count } 일

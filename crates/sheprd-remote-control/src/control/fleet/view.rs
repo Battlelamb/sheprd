@@ -61,6 +61,23 @@ pub struct View {
     /// each fleet host, keyed by host id (hex). Absent on older daemons.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub active_relays: std::collections::BTreeMap<String, String>,
+    /// This computer's log refuses changes because it is full, as its
+    /// daemon saw since it started. Absent when it is not, and on older
+    /// daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full: Option<FullView>,
+}
+
+/// Since when a log has refused changes for being full, and how often.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct FullView {
+    /// The first refusal since the log last took a change, in Unix
+    /// milliseconds.
+    pub since_ms: u64,
+    /// The latest refusal, in Unix milliseconds.
+    pub last_ms: u64,
+    /// Changes refused since `since_ms`.
+    pub refusals: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -159,6 +176,7 @@ impl View {
             follow_parent: None,
             followers: Vec::new(),
             active_relays: std::collections::BTreeMap::new(),
+            full: None,
         }
     }
 }

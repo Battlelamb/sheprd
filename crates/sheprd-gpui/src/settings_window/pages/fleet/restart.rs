@@ -146,7 +146,7 @@ impl SettingsWindow {
         )
     }
 
-    fn restart_fleet_machines(
+    pub(super) fn restart_fleet_machines(
         &mut self,
         targets: Vec<(String, Machine, fleet_restart::Service)>,
         cx: &mut Context<Self>,

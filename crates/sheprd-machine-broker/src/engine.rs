@@ -175,6 +175,9 @@ impl<B: Backend> BrokerEngine<B> {
                 ttl_seconds,
             } => self.fork(&lease_id, &name, owner, ttl_seconds, clock),
             Request::Agent { lease_id, request } => self.agent(&lease_id, request, clock),
+            Request::EmergencyDisconnect { owner, reason } => {
+                self.emergency_disconnect(owner, reason)
+            }
             Request::Audit { since, limit } => {
                 let entries = self.lock_state().audit.list(since, limit);
                 Ok(Reply::Audit { entries })

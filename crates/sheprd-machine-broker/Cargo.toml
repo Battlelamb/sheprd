@@ -15,12 +15,17 @@ name = "sheprd-machine-broker"
 path = "src/main.rs"
 
 [dependencies]
+base64.workspace = true
 getrandom.workspace = true
+httparse.workspace = true
+image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sheprd-machine-broker-client.workspace = true
 sheprd-machine-host.workspace = true
 sheprd-machine-protocol.workspace = true
+sheprd-mcp.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

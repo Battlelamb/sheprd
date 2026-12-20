@@ -1,0 +1,541 @@
+//! Background controller managing the broker connection (or embedded broker),
+//! Streamable HTTP MCP endpoint, bearer token store, human takeover leases,
+//! and periodic state polling — completely off the UI thread.
+
+use crate::model::{BrokerSnapshot, MenuAction, http_mcp_config, stdio_mcp_config};
+use sheprd_machine_broker::{
+    BrokerEngine, HostBackend, HttpMcpConfig, HttpMcpHandle, ServerHandle, TokenStore, mcp, server,
+};
+use sheprd_machine_broker_client::{
+    Client,
+    protocol::{ClaimTarget, LeaseId, LeasePolicy, Owner, OwnerKind, Reply, Request},
+};
+use std::{
+    collections::HashMap,
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+const POLL_INTERVAL: Duration = Duration::from_secs(2);
+const HUMAN_LEASE_TTL_SECONDS: u64 = 600;
+const DEFAULT_HTTP_PORT: u16 = 7475;
+
+/// Startup configuration for [`MenuController`].
+#[derive(Clone, Debug)]
+pub struct ControllerConfig {
+    pub socket_path: PathBuf,
+    pub tokens_path: PathBuf,
+    pub broker_bin_path: String,
+    pub embed_broker_if_offline: bool,
+    pub mcp_http_bind: Option<SocketAddr>,
+}
+
+impl ControllerConfig {
+    pub fn default_http_bind() -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], DEFAULT_HTTP_PORT))
+    }
+}
+
+/// Shared UI state read by the AppKit menu bar thread without blocking.
+#[derive(Default)]
+struct SharedState {
+    snapshot: BrokerSnapshot,
+    pending_clipboard: Option<String>,
+    quit_requested: bool,
+}
+
+/// Handle used by the UI thread to read state and send non-blocking actions.
+pub struct MenuController {
+    shared: Arc<Mutex<SharedState>>,
+    tx: Sender<MenuAction>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl MenuController {
+    /// Spawns the background worker thread and returns immediately.
+    pub fn start(config: ControllerConfig) -> Self {
+        let initial_snapshot = BrokerSnapshot {
+            socket_display: config.socket_path.display().to_string(),
+            broker_bin_path: config.broker_bin_path.clone(),
+            ..BrokerSnapshot::default()
+        };
+        let shared = Arc::new(Mutex::new(SharedState {
+            snapshot: initial_snapshot,
+            pending_clipboard: None,
+            quit_requested: false,
+        }));
+        let (tx, rx) = mpsc::channel();
+        let worker_shared = Arc::clone(&shared);
+        let worker = thread::Builder::new()
+            .name("vm-menubar-worker".into())
+            .spawn(move || run_worker(config, worker_shared, rx))
+            .ok();
+        Self { shared, tx, worker }
+    }
+
+    /// Returns the latest snapshot without performing any I/O.
+    pub fn snapshot(&self) -> BrokerSnapshot {
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .snapshot
+            .clone()
+    }
+
+    /// Takes any text queued for copying to the system pasteboard.
+    pub fn take_clipboard(&self) -> Option<String> {
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pending_clipboard
+            .take()
+    }
+
+    /// Whether the user requested application exit.
+    pub fn quit_requested(&self) -> bool {
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .quit_requested
+    }
+
+    /// Queues an action for background execution (non-blocking).
+    pub fn dispatch(&self, action: MenuAction) {
+        if matches!(action, MenuAction::Quit) {
+            self.shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .quit_requested = true;
+        }
+        let _ = self.tx.send(action);
+    }
+
+    /// Stops the background worker and embedded broker cleanly.
+    pub fn shutdown(mut self) {
+        let _ = self.tx.send(MenuAction::Quit);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for MenuController {
+    fn drop(&mut self) {
+        let _ = self.tx.send(MenuAction::Quit);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+struct WorkerRuntime {
+    config: ControllerConfig,
+    tokens: Arc<TokenStore>,
+    embedded_engine: Option<Arc<BrokerEngine<HostBackend>>>,
+    _embedded_socket: Option<ServerHandle>,
+    http_mcp: Option<HttpMcpHandle<HostBackend>>,
+    human_leases: HashMap<String, LeaseId>,
+    notice: Option<String>,
+    last_error: Option<String>,
+}
+
+impl WorkerRuntime {
+    fn new(config: ControllerConfig) -> Self {
+        let tokens = Arc::new(TokenStore::new(&config.tokens_path));
+        Self {
+            config,
+            tokens,
+            embedded_engine: None,
+            _embedded_socket: None,
+            http_mcp: None,
+            human_leases: HashMap::new(),
+            notice: None,
+            last_error: None,
+        }
+    }
+
+    fn human_owner(&self) -> Owner {
+        Owner::new("vm-menubar", "macOS Menu Bar", OwnerKind::Human).unwrap_or(Owner {
+            id: "vm-menubar".into(),
+            label: "macOS Menu Bar".into(),
+            kind: OwnerKind::Human,
+        })
+    }
+
+    fn ensure_broker(&mut self) {
+        if self.embedded_engine.is_some() {
+            return;
+        }
+        if Client::connect(&self.config.socket_path).is_ok() {
+            return;
+        }
+        if !self.config.embed_broker_if_offline {
+            return;
+        }
+        let engine = Arc::new(BrokerEngine::new(HostBackend::new()));
+        match server::serve_on(&self.config.socket_path, Arc::clone(&engine)) {
+            Ok(handle) => {
+                tracing::info!(
+                    socket = %handle.socket_path().display(),
+                    "Started embedded machine broker from menu bar"
+                );
+                self._embedded_socket = Some(handle);
+                self.embedded_engine = Some(Arc::clone(&engine));
+                if let Some(bind) = self.config.mcp_http_bind {
+                    self.start_http_mcp(bind);
+                }
+            }
+            Err(error) => {
+                self.last_error = Some(format!("could not start broker: {error}"));
+            }
+        }
+    }
+
+    fn start_http_mcp(&mut self, bind: SocketAddr) {
+        let Some(engine) = &self.embedded_engine else {
+            self.last_error = Some("HTTP MCP toggle requires embedded broker".into());
+            return;
+        };
+        let cfg = HttpMcpConfig {
+            bind,
+            allow_non_loopback: false,
+        };
+        match mcp::http::serve_http(cfg, Arc::clone(engine), Arc::clone(&self.tokens)) {
+            Ok(handle) => {
+                self.notice = Some(format!("HTTP MCP listening at {}", handle.url()));
+                self.last_error = None;
+                self.http_mcp = Some(handle);
+            }
+            Err(error) => {
+                self.last_error = Some(format!("failed to start HTTP MCP: {error}"));
+            }
+        }
+    }
+
+    fn call_broker(&self, request: Request) -> Result<Reply, String> {
+        if let Some(engine) = &self.embedded_engine {
+            return engine.handle(request).map_err(|error| error.to_string());
+        }
+        let mut client =
+            Client::connect(&self.config.socket_path).map_err(|error| error.to_string())?;
+        client.call(&request).map_err(|error| error.to_string())
+    }
+
+    fn refresh(&mut self, shared: &Arc<Mutex<SharedState>>) {
+        self.ensure_broker();
+
+        // Keep any active human takeover leases alive while the menu bar holds them.
+        let held: Vec<(String, LeaseId)> = self
+            .human_leases
+            .iter()
+            .map(|(name, id)| (name.clone(), id.clone()))
+            .collect();
+        for (name, lease_id) in held {
+            if self
+                .call_broker(Request::Renew {
+                    lease_id,
+                    ttl_seconds: Some(HUMAN_LEASE_TTL_SECONDS),
+                })
+                .is_err()
+            {
+                self.human_leases.remove(&name);
+            }
+        }
+
+        let active_tokens = self.tokens.active_count().unwrap_or(0);
+        let mcp_http_url = self.http_mcp.as_ref().map(HttpMcpHandle::url);
+        let mcp_http_sessions = self
+            .http_mcp
+            .as_ref()
+            .map_or(0, HttpMcpHandle::active_sessions);
+
+        let mut snapshot = BrokerSnapshot {
+            connected: false,
+            embedded_broker: self.embedded_engine.is_some(),
+            socket_display: self.config.socket_path.display().to_string(),
+            broker_bin_path: self.config.broker_bin_path.clone(),
+            mcp_http_url,
+            mcp_http_sessions,
+            active_tokens,
+            human_leases: self.human_leases.keys().cloned().collect(),
+            notice: self.notice.clone(),
+            last_error: self.last_error.clone(),
+            ..BrokerSnapshot::default()
+        };
+
+        match self.call_broker(Request::Status) {
+            Ok(Reply::Status {
+                machines,
+                images,
+                capacity,
+            }) => {
+                snapshot.connected = true;
+                snapshot.machines = machines;
+                snapshot.images = images;
+                snapshot.capacity = Some(capacity);
+                if let Ok(Reply::Audit { entries }) = self.call_broker(Request::Audit {
+                    since: None,
+                    limit: Some(25),
+                }) {
+                    snapshot.audit = entries;
+                }
+            }
+            Ok(_) => {
+                snapshot.last_error = Some("unexpected broker reply".into());
+            }
+            Err(error) => {
+                snapshot.connected = false;
+                if snapshot.last_error.is_none() {
+                    snapshot.last_error = Some(error);
+                }
+            }
+        }
+
+        shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .snapshot = snapshot;
+    }
+
+    fn execute(&mut self, action: MenuAction, shared: &Arc<Mutex<SharedState>>) {
+        self.last_error = None;
+        match action {
+            MenuAction::StartVm(name) => {
+                self.run_vm_op(&name, |lease_id| Request::Start { lease_id }, "Started")
+            }
+            MenuAction::SuspendVm(name) => {
+                self.run_vm_op(&name, |lease_id| Request::Suspend { lease_id }, "Suspended")
+            }
+            MenuAction::StopVm { name, force } => {
+                let verb = if force { "Forced off" } else { "Stopped" };
+                self.run_vm_op(&name, |lease_id| Request::Stop { lease_id, force }, verb);
+            }
+            MenuAction::TakeOverVm(name) => {
+                let owner = self.human_owner();
+                match self.call_broker(Request::TakeOver {
+                    machine: name.clone(),
+                    owner,
+                    ttl_seconds: Some(HUMAN_LEASE_TTL_SECONDS),
+                }) {
+                    Ok(Reply::Claimed { lease }) => {
+                        self.human_leases.insert(name.clone(), lease.lease_id);
+                        self.notice = Some(format!("Took over '{name}' for human control"));
+                    }
+                    Ok(_) => self.last_error = Some("unexpected reply to take_over".into()),
+                    Err(error) => self.last_error = Some(error),
+                }
+            }
+            MenuAction::ReleaseHumanLease(name) => {
+                if let Some(lease_id) = self.human_leases.remove(&name) {
+                    match self.call_broker(Request::Release { lease_id }) {
+                        Ok(_) => self.notice = Some(format!("Released human lease on '{name}'")),
+                        Err(error) => self.last_error = Some(error),
+                    }
+                }
+            }
+            MenuAction::LaunchDisposableClone(image) => {
+                let owner = self.human_owner();
+                let claim = self.call_broker(Request::Claim {
+                    target: ClaimTarget::Image {
+                        image: image.clone(),
+                        name_prefix: Some("menubar".into()),
+                    },
+                    owner,
+                    policy: LeasePolicy::disposable(HUMAN_LEASE_TTL_SECONDS),
+                });
+                match claim {
+                    Ok(Reply::Claimed { lease }) => {
+                        let machine = lease.machine.clone();
+                        let lease_id = lease.lease_id.clone();
+                        match self.call_broker(Request::Start {
+                            lease_id: lease_id.clone(),
+                        }) {
+                            Ok(_) => {
+                                self.human_leases.insert(machine.clone(), lease_id);
+                                self.notice = Some(format!(
+                                    "Launched disposable clone '{machine}' from '{image}'"
+                                ));
+                            }
+                            Err(error) => {
+                                let _ = self.call_broker(Request::Release { lease_id });
+                                self.last_error = Some(error);
+                            }
+                        }
+                    }
+                    Ok(_) => self.last_error = Some("unexpected reply to claim".into()),
+                    Err(error) => self.last_error = Some(error),
+                }
+            }
+            MenuAction::ToggleHttpMcp => {
+                if let Some(handle) = self.http_mcp.take() {
+                    handle.shutdown();
+                    self.notice = Some("Stopped HTTP MCP server".into());
+                } else {
+                    let bind = self
+                        .config
+                        .mcp_http_bind
+                        .unwrap_or_else(ControllerConfig::default_http_bind);
+                    self.start_http_mcp(bind);
+                }
+            }
+            MenuAction::CreateAndCopyBearerToken => {
+                match self.tokens.create("MCP Client", OwnerKind::Agent) {
+                    Ok((summary, raw_token)) => {
+                        set_clipboard(shared, raw_token);
+                        self.notice = Some(format!(
+                            "Created token {} and copied to clipboard",
+                            summary.id
+                        ));
+                    }
+                    Err(error) => self.last_error = Some(error.to_string()),
+                }
+            }
+            MenuAction::CopyStdioMcpConfig => {
+                let socket = self.config.socket_path.to_string_lossy().into_owned();
+                let config = stdio_mcp_config(&self.config.broker_bin_path, Some(&socket));
+                set_clipboard(shared, config);
+                self.notice = Some("Copied stdio MCP config JSON to clipboard".into());
+            }
+            MenuAction::CopyHttpMcpConfig => {
+                if self.http_mcp.is_none() && self.embedded_engine.is_some() {
+                    let bind = self
+                        .config
+                        .mcp_http_bind
+                        .unwrap_or_else(ControllerConfig::default_http_bind);
+                    self.start_http_mcp(bind);
+                }
+                let url = self.http_mcp.as_ref().map_or_else(
+                    || {
+                        format!(
+                            "http://{}/mcp",
+                            self.config
+                                .mcp_http_bind
+                                .unwrap_or_else(ControllerConfig::default_http_bind)
+                        )
+                    },
+                    HttpMcpHandle::url,
+                );
+                match self.tokens.create("HTTP MCP Client", OwnerKind::Agent) {
+                    Ok((summary, raw_token)) => {
+                        set_clipboard(shared, http_mcp_config(&url, &raw_token));
+                        self.notice = Some(format!(
+                            "Created token {} and copied HTTP MCP config JSON",
+                            summary.id
+                        ));
+                    }
+                    Err(error) => self.last_error = Some(error.to_string()),
+                }
+            }
+            MenuAction::RevokeAllTokens => match self.tokens.revoke_all() {
+                Ok(count) => {
+                    let dropped = self
+                        .http_mcp
+                        .as_ref()
+                        .map_or(0, HttpMcpHandle::disconnect_all);
+                    self.notice = Some(format!(
+                        "Revoked {count} token(s), closed {dropped} HTTP session(s)"
+                    ));
+                }
+                Err(error) => self.last_error = Some(error.to_string()),
+            },
+            MenuAction::EmergencyDisconnect => {
+                let revoked = self.tokens.revoke_all().unwrap_or(0);
+                let dropped = self
+                    .http_mcp
+                    .as_ref()
+                    .map_or(0, HttpMcpHandle::disconnect_all);
+                let owner = self.human_owner();
+                match self.call_broker(Request::EmergencyDisconnect {
+                    owner,
+                    reason: Some("triggered from macOS menu bar".into()),
+                }) {
+                    Ok(Reply::Disconnected { preempted }) => {
+                        self.notice = Some(format!(
+                            "Emergency Disconnect: preempted {} VM(s), revoked {revoked} token(s), closed {dropped} HTTP session(s)",
+                            preempted.len()
+                        ));
+                    }
+                    Ok(_) => self.last_error = Some("unexpected disconnect reply".into()),
+                    Err(error) => self.last_error = Some(error),
+                }
+            }
+            MenuAction::RefreshNow | MenuAction::Quit => {}
+        }
+    }
+
+    fn run_vm_op(&mut self, name: &str, make_req: impl FnOnce(LeaseId) -> Request, verb: &str) {
+        if let Some(existing) = self.human_leases.get(name).cloned() {
+            match self.call_broker(make_req(existing)) {
+                Ok(_) => self.notice = Some(format!("{verb} '{name}'")),
+                Err(error) => self.last_error = Some(error),
+            }
+            return;
+        }
+        // Temporarily take over as human, perform lifecycle action, then release.
+        let owner = self.human_owner();
+        let lease_id = match self.call_broker(Request::TakeOver {
+            machine: name.to_owned(),
+            owner,
+            ttl_seconds: Some(60),
+        }) {
+            Ok(Reply::Claimed { lease }) => lease.lease_id,
+            Ok(_) => {
+                self.last_error = Some("unexpected take_over reply".into());
+                return;
+            }
+            Err(error) => {
+                self.last_error = Some(error);
+                return;
+            }
+        };
+        let result = self.call_broker(make_req(lease_id.clone()));
+        let _ = self.call_broker(Request::Release { lease_id });
+        match result {
+            Ok(_) => self.notice = Some(format!("{verb} '{name}'")),
+            Err(error) => self.last_error = Some(error),
+        }
+    }
+}
+
+fn set_clipboard(shared: &Arc<Mutex<SharedState>>, text: String) {
+    shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .pending_clipboard = Some(text);
+}
+
+fn run_worker(config: ControllerConfig, shared: Arc<Mutex<SharedState>>, rx: Receiver<MenuAction>) {
+    let mut runtime = WorkerRuntime::new(config);
+    runtime.refresh(&shared);
+
+    loop {
+        match rx.recv_timeout(POLL_INTERVAL) {
+            Ok(MenuAction::Quit) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(action) => {
+                runtime.execute(action, &shared);
+                runtime.refresh(&shared);
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                runtime.refresh(&shared);
+            }
+        }
+    }
+
+    // Release any leases held by this menu bar process before exiting.
+    let leases: Vec<LeaseId> = runtime.human_leases.drain().map(|(_, id)| id).collect();
+    for lease_id in leases {
+        let _ = runtime.call_broker(Request::Release { lease_id });
+    }
+    if let Some(handle) = runtime.http_mcp.take() {
+        handle.shutdown();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests;

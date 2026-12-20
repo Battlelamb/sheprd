@@ -508,6 +508,20 @@ impl Client {
         Ok(())
     }
 
+    /// Preempts all active non-human driver leases and queued non-human
+    /// waiters (human callers only), returning the affected machine names.
+    pub fn emergency_disconnect(
+        &mut self,
+        owner: Owner,
+        reason: Option<String>,
+    ) -> Result<Vec<String>> {
+        owner.validate()?;
+        match self.call(&Request::EmergencyDisconnect { owner, reason })? {
+            Reply::Disconnected { preempted } => Ok(preempted),
+            _ => Err(Error::Protocol("expected disconnected reply")),
+        }
+    }
+
     pub fn audit(&mut self, since: Option<u64>, limit: Option<u32>) -> Result<Vec<AuditEntry>> {
         match self.call(&Request::Audit { since, limit })? {
             Reply::Audit { entries } => Ok(entries),

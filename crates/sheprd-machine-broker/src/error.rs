@@ -22,6 +22,8 @@ pub enum Error {
     Client(#[from] sheprd_machine_broker_client::Error),
     #[error("host machine error: {0}")]
     Host(#[from] sheprd_machine_host::Error),
+    #[error("internal broker error: {0}")]
+    Internal(String),
     #[error("invalid request: {0}")]
     InvalidRequest(String),
     #[error("broker I/O failed: {0}")]
@@ -67,7 +69,9 @@ impl Error {
                 _ => ErrorCode::Internal,
             },
             Self::InvalidRequest(_) => ErrorCode::InvalidRequest,
-            Self::Io(_) | Self::Randomness(_) | Self::SocketInUse { .. } => ErrorCode::Internal,
+            Self::Internal(_) | Self::Io(_) | Self::Randomness(_) | Self::SocketInUse { .. } => {
+                ErrorCode::Internal
+            }
             Self::LeaseExpired => ErrorCode::LeaseExpired,
             Self::MachineNotRunning(_) => ErrorCode::MachineNotRunning,
             Self::MachineRunning(_) => ErrorCode::MachineRunning,

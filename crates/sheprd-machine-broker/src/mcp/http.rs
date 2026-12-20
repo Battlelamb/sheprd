@@ -1,0 +1,786 @@
+//! Authenticated Streamable HTTP MCP endpoint for `sheprd-machine-broker`.
+//!
+//! Allows any MCP client that speaks Streamable HTTP (such as remote agents,
+//! Cursor, Moltis, or Claude clients) to drive VMs through the shared broker
+//! without `Sheprd.app`, guarded by:
+//! - Loopback-only binding by default (explicit opt-in required otherwise).
+//! - Constant-time SHA-256 `Authorization: Bearer <token>` authentication.
+//! - Strict loopback `Origin` validation to block browser CSRF / DNS rebinding.
+//! - Token-bound `Mcp-Session-Id` sessions whose VM leases are released on
+//!   `DELETE /mcp`, token revocation, idle expiry, or Emergency Disconnect.
+
+use super::{BrokerMcpHandler, InProcessTransport, server_info};
+use crate::{Error, Result, auth::TokenStore, backend::Backend, engine::BrokerEngine};
+use serde_json::{Value, json};
+use sheprd_mcp::Dispatcher;
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+const MAX_HTTP_CONNECTIONS: usize = 32;
+const MAX_HTTP_SESSIONS: usize = 16;
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_BODY_BYTES: usize = sheprd_mcp::MAX_MESSAGE;
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
+const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// Configuration for [`serve_http`].
+#[derive(Clone, Debug)]
+pub struct HttpMcpConfig {
+    pub bind: SocketAddr,
+    pub allow_non_loopback: bool,
+}
+
+impl HttpMcpConfig {
+    /// Loopback configuration on `127.0.0.1:<port>`.
+    pub fn loopback(port: u16) -> Self {
+        Self {
+            bind: SocketAddr::from(([127, 0, 0, 1], port)),
+            allow_non_loopback: false,
+        }
+    }
+}
+
+struct ActiveSession<B: Backend> {
+    token_id: String,
+    last_used: Instant,
+    dispatcher: Dispatcher,
+    handler: BrokerMcpHandler<InProcessTransport<B>>,
+}
+
+struct SessionTable<B: Backend> {
+    sessions: Mutex<HashMap<String, Arc<Mutex<ActiveSession<B>>>>>,
+}
+
+impl<B: Backend> Default for SessionTable<B> {
+    fn default() -> Self {
+        Self {
+            sessions: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl<B: Backend> SessionTable<B> {
+    fn prune(&self, tokens: &TokenStore, now: Instant) {
+        let candidates: Vec<(String, Arc<Mutex<ActiveSession<B>>>)> = {
+            let map = self
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            map.iter()
+                .map(|(id, session)| (id.clone(), Arc::clone(session)))
+                .collect()
+        };
+        let mut expired = Vec::new();
+        for (id, entry) in candidates {
+            if let Ok(session) = entry.try_lock() {
+                let stale =
+                    now.saturating_duration_since(session.last_used) >= SESSION_IDLE_TIMEOUT;
+                let active = tokens.is_active(&session.token_id).unwrap_or(false);
+                if stale || !active {
+                    expired.push(id);
+                }
+            }
+        }
+        if expired.is_empty() {
+            return;
+        }
+        let dropped: Vec<Arc<Mutex<ActiveSession<B>>>> = {
+            let mut map = self
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            expired
+                .into_iter()
+                .filter_map(|id| map.remove(&id))
+                .collect()
+        };
+        for entry in dropped {
+            if let Ok(mut session) = entry.lock() {
+                session.handler.release_all_leases();
+            }
+        }
+    }
+
+    fn disconnect_all(&self) -> usize {
+        let dropped: Vec<Arc<Mutex<ActiveSession<B>>>> = {
+            let mut map = self
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            map.drain().map(|(_, session)| session).collect()
+        };
+        let count = dropped.len();
+        for entry in dropped {
+            if let Ok(mut session) = entry.lock() {
+                session.handler.release_all_leases();
+            }
+        }
+        count
+    }
+
+    fn active_count(&self) -> usize {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+}
+
+/// Handle to a running Streamable HTTP MCP server.
+pub struct HttpMcpHandle<B: Backend> {
+    addr: SocketAddr,
+    shutdown: Arc<AtomicBool>,
+    sessions: Arc<SessionTable<B>>,
+    accept_thread: Option<JoinHandle<()>>,
+}
+
+impl<B: Backend> HttpMcpHandle<B> {
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub fn url(&self) -> String {
+        format!("http://{}/mcp", self.addr)
+    }
+
+    pub fn active_sessions(&self) -> usize {
+        self.sessions.active_count()
+    }
+
+    /// Immediately closes all active HTTP MCP sessions and releases their leases.
+    pub fn disconnect_all(&self) -> usize {
+        self.sessions.disconnect_all()
+    }
+
+    pub fn shutdown(mut self) {
+        self.stop_inner();
+    }
+
+    fn stop_inner(&mut self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(200));
+        if let Some(handle) = self.accept_thread.take() {
+            let _ = handle.join();
+        }
+        self.sessions.disconnect_all();
+    }
+}
+
+impl<B: Backend> Drop for HttpMcpHandle<B> {
+    fn drop(&mut self) {
+        self.stop_inner();
+    }
+}
+
+/// Starts the authenticated Streamable HTTP MCP server bound to `config.bind`.
+pub fn serve_http<B: Backend + 'static>(
+    config: HttpMcpConfig,
+    engine: Arc<BrokerEngine<B>>,
+    tokens: Arc<TokenStore>,
+) -> Result<HttpMcpHandle<B>> {
+    if !config.bind.ip().is_loopback() && !config.allow_non_loopback {
+        return Err(Error::InvalidRequest(format!(
+            "refusing non-loopback HTTP MCP bind {} without --allow-non-loopback",
+            config.bind
+        )));
+    }
+    let listener = TcpListener::bind(config.bind)?;
+    let addr = listener.local_addr()?;
+    let enforce_loopback_host = !config.allow_non_loopback;
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let sessions = Arc::new(SessionTable::default());
+
+    let accept_shutdown = Arc::clone(&shutdown);
+    let accept_sessions = Arc::clone(&sessions);
+    let accept_thread = thread::Builder::new()
+        .name("machine-broker-mcp-http".into())
+        .spawn(move || {
+            let open = Arc::new(AtomicUsize::new(0));
+            loop {
+                let (stream, _) = match listener.accept() {
+                    Ok(accepted) => accepted,
+                    Err(error) => {
+                        if accept_shutdown.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        tracing::debug!(%error, "HTTP MCP accept failed");
+                        continue;
+                    }
+                };
+                if accept_shutdown.load(Ordering::SeqCst) {
+                    break;
+                }
+                let prev = open.fetch_add(1, Ordering::AcqRel);
+                if prev >= MAX_HTTP_CONNECTIONS {
+                    open.fetch_sub(1, Ordering::AcqRel);
+                    let mut stream = stream;
+                    let _ = write_json_response(
+                        &mut stream,
+                        503,
+                        "Service Unavailable",
+                        None,
+                        &json!({ "error": "too many concurrent HTTP MCP connections" }),
+                    );
+                    continue;
+                }
+                let conn_engine = Arc::clone(&engine);
+                let conn_tokens = Arc::clone(&tokens);
+                let conn_sessions = Arc::clone(&accept_sessions);
+                let conn_open = Arc::clone(&open);
+                let spawned = thread::Builder::new()
+                    .name("machine-broker-mcp-http-conn".into())
+                    .spawn(move || {
+                        handle_connection(
+                            stream,
+                            &conn_engine,
+                            &conn_tokens,
+                            &conn_sessions,
+                            enforce_loopback_host,
+                        );
+                        conn_open.fetch_sub(1, Ordering::AcqRel);
+                    });
+                if spawned.is_err() {
+                    open.fetch_sub(1, Ordering::AcqRel);
+                }
+            }
+        })?;
+
+    Ok(HttpMcpHandle {
+        addr,
+        shutdown,
+        sessions,
+        accept_thread: Some(accept_thread),
+    })
+}
+
+struct ParsedHttpRequest {
+    method: String,
+    path: String,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+fn handle_connection<B: Backend + 'static>(
+    mut stream: TcpStream,
+    engine: &Arc<BrokerEngine<B>>,
+    tokens: &Arc<TokenStore>,
+    sessions: &Arc<SessionTable<B>>,
+    enforce_loopback_host: bool,
+) {
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+
+    let request = match read_http_request(&mut stream) {
+        Ok(request) => request,
+        Err((status, reason, message)) => {
+            let _ = write_json_response(
+                &mut stream,
+                status,
+                reason,
+                None,
+                &json!({ "error": message }),
+            );
+            return;
+        }
+    };
+
+    if enforce_loopback_host
+        && let Some(host) = request.headers.get("host")
+        && !is_loopback_host(host)
+    {
+        let _ = write_json_response(
+            &mut stream,
+            403,
+            "Forbidden",
+            None,
+            &json!({ "error": "non-loopback Host header rejected" }),
+        );
+        return;
+    }
+
+    if let Some(origin) = request.headers.get("origin")
+        && !is_loopback_origin(origin)
+    {
+        let _ = write_json_response(
+            &mut stream,
+            403,
+            "Forbidden",
+            None,
+            &json!({ "error": "non-loopback Origin header rejected" }),
+        );
+        return;
+    }
+
+    let path = request
+        .path
+        .split('?')
+        .next()
+        .unwrap_or(request.path.as_str());
+    match (request.method.as_str(), path) {
+        ("GET", "/health") => {
+            let _ = write_json_response(
+                &mut stream,
+                200,
+                "OK",
+                None,
+                &json!({ "ok": true, "host_control": "impossible" }),
+            );
+        }
+        ("POST", "/mcp") => {
+            handle_mcp_post(&mut stream, &request, engine, tokens, sessions);
+        }
+        ("DELETE", "/mcp") => {
+            handle_mcp_delete(&mut stream, &request, tokens, sessions);
+        }
+        (_, "/mcp") => {
+            let _ = write_json_response(
+                &mut stream,
+                405,
+                "Method Not Allowed",
+                None,
+                &json!({ "error": "use POST or DELETE on /mcp" }),
+            );
+        }
+        _ => {
+            let _ = write_json_response(
+                &mut stream,
+                404,
+                "Not Found",
+                None,
+                &json!({ "error": "not found" }),
+            );
+        }
+    }
+}
+
+fn handle_mcp_post<B: Backend + 'static>(
+    stream: &mut TcpStream,
+    request: &ParsedHttpRequest,
+    engine: &Arc<BrokerEngine<B>>,
+    tokens: &Arc<TokenStore>,
+    sessions: &Arc<SessionTable<B>>,
+) {
+    let Some(token) = authenticate(request, tokens) else {
+        let _ = write_unauthorized(stream);
+        return;
+    };
+    let now = Instant::now();
+    sessions.prune(tokens, now);
+
+    let session_header = request
+        .headers
+        .get("mcp-session-id")
+        .map(String::as_str)
+        .filter(|value| !value.is_empty());
+
+    let (session_id, session_arc, created_new) = if let Some(id) = session_header {
+        let entry = {
+            let map = sessions
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            map.get(id).cloned()
+        };
+        let Some(entry) = entry else {
+            let _ = write_json_response(
+                stream,
+                404,
+                "Not Found",
+                None,
+                &json!({ "error": "unknown or expired Mcp-Session-Id" }),
+            );
+            return;
+        };
+        (id.to_owned(), entry, false)
+    } else {
+        if !is_initialize_request(&request.body) {
+            let _ = write_json_response(
+                stream,
+                400,
+                "Bad Request",
+                None,
+                &json!({ "error": "Mcp-Session-Id header required after initialize" }),
+            );
+            return;
+        }
+        let owner = match token.to_owner() {
+            Ok(owner) => owner,
+            Err(error) => {
+                let _ = write_json_response(
+                    stream,
+                    500,
+                    "Internal Server Error",
+                    None,
+                    &json!({ "error": error.to_string() }),
+                );
+                return;
+            }
+        };
+        let session_id = match generate_session_id() {
+            Ok(id) => id,
+            Err(error) => {
+                let _ = write_json_response(
+                    stream,
+                    500,
+                    "Internal Server Error",
+                    None,
+                    &json!({ "error": error.to_string() }),
+                );
+                return;
+            }
+        };
+        let handler = BrokerMcpHandler::new(
+            InProcessTransport::new(Arc::clone(engine)),
+            owner,
+            false,
+            None,
+        );
+        let entry = Arc::new(Mutex::new(ActiveSession {
+            token_id: token.id.clone(),
+            last_used: now,
+            dispatcher: Dispatcher::new(server_info()),
+            handler,
+        }));
+        {
+            let mut map = sessions
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if map.len() >= MAX_HTTP_SESSIONS {
+                let _ = write_json_response(
+                    stream,
+                    503,
+                    "Service Unavailable",
+                    None,
+                    &json!({ "error": "maximum concurrent HTTP MCP sessions reached" }),
+                );
+                return;
+            }
+            map.insert(session_id.clone(), Arc::clone(&entry));
+        }
+        (session_id, entry, true)
+    };
+
+    let (reply, keep_session) = {
+        let mut guard = session_arc
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let active = &mut *guard;
+        if active.token_id != token.id {
+            let _ = write_json_response(
+                stream,
+                403,
+                "Forbidden",
+                None,
+                &json!({ "error": "session belongs to another token" }),
+            );
+            return;
+        }
+        let reply = active
+            .dispatcher
+            .handle_bytes(&request.body, &mut active.handler);
+        active.last_used = Instant::now();
+        let keep =
+            active.dispatcher.initialized() && tokens.is_active(&active.token_id).unwrap_or(false);
+        if !keep {
+            active.handler.release_all_leases();
+        }
+        (reply, keep)
+    };
+
+    if !keep_session {
+        sessions
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&session_id);
+    }
+
+    let response_session = (created_new || keep_session).then_some(session_id.as_str());
+    match reply {
+        Some(value) => {
+            let _ = write_json_response(stream, 200, "OK", response_session, &value);
+        }
+        None => {
+            let _ = write_empty_response(stream, 202, "Accepted", response_session);
+        }
+    }
+}
+
+fn handle_mcp_delete<B: Backend + 'static>(
+    stream: &mut TcpStream,
+    request: &ParsedHttpRequest,
+    tokens: &Arc<TokenStore>,
+    sessions: &Arc<SessionTable<B>>,
+) {
+    let Some(token) = authenticate(request, tokens) else {
+        let _ = write_unauthorized(stream);
+        return;
+    };
+    let Some(id) = request
+        .headers
+        .get("mcp-session-id")
+        .map(String::as_str)
+        .filter(|value| !value.is_empty())
+    else {
+        let _ = write_json_response(
+            stream,
+            400,
+            "Bad Request",
+            None,
+            &json!({ "error": "Mcp-Session-Id header required" }),
+        );
+        return;
+    };
+
+    let entry = {
+        let map = sessions
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.get(id).cloned()
+    };
+    let Some(entry) = entry else {
+        let _ = write_json_response(
+            stream,
+            404,
+            "Not Found",
+            None,
+            &json!({ "error": "unknown Mcp-Session-Id" }),
+        );
+        return;
+    };
+    {
+        let mut active = entry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if active.token_id != token.id {
+            let _ = write_json_response(
+                stream,
+                403,
+                "Forbidden",
+                None,
+                &json!({ "error": "session belongs to another token" }),
+            );
+            return;
+        }
+        active.handler.release_all_leases();
+    }
+    sessions
+        .sessions
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(id);
+    let _ = write_empty_response(stream, 204, "No Content", None);
+}
+
+fn authenticate(
+    request: &ParsedHttpRequest,
+    tokens: &TokenStore,
+) -> Option<crate::auth::TokenSummary> {
+    let header = request.headers.get("authorization")?;
+    let raw = header
+        .strip_prefix("Bearer ")
+        .or_else(|| header.strip_prefix("bearer "))?
+        .trim();
+    tokens.verify(raw).ok().flatten()
+}
+
+fn is_initialize_request(body: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    value.get("method").and_then(Value::as_str) == Some("initialize")
+}
+
+fn is_loopback_origin(origin: &str) -> bool {
+    let trimmed = origin.trim();
+    let Some(rest) = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let host_port = rest.split('/').next().unwrap_or("");
+    is_loopback_host(host_port)
+}
+
+fn is_loopback_host(host_port: &str) -> bool {
+    let lower = host_port.trim().to_ascii_lowercase();
+    if lower == "localhost" || lower == "127.0.0.1" || lower == "[::1]" {
+        return true;
+    }
+    if let Some(port) = lower
+        .strip_prefix("localhost:")
+        .or_else(|| lower.strip_prefix("127.0.0.1:"))
+        .or_else(|| lower.strip_prefix("[::1]:"))
+    {
+        return !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
+    }
+    false
+}
+
+fn read_http_request(
+    stream: &mut TcpStream,
+) -> std::result::Result<ParsedHttpRequest, (u16, &'static str, &'static str)> {
+    let mut buffer = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
+    let header_end = loop {
+        if let Some(pos) = find_header_end(&buffer) {
+            break pos;
+        }
+        if buffer.len() >= MAX_HEADER_BYTES {
+            return Err((431, "Request Header Fields Too Large", "headers too large"));
+        }
+        let read = stream
+            .read(&mut chunk)
+            .map_err(|_| (408, "Request Timeout", "timed out reading request"))?;
+        if read == 0 {
+            return Err((400, "Bad Request", "unexpected EOF"));
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    };
+
+    let mut raw_headers = [httparse::EMPTY_HEADER; 64];
+    let mut parsed = httparse::Request::new(&mut raw_headers);
+    match parsed.parse(&buffer[..header_end]) {
+        Ok(httparse::Status::Complete(_)) => {}
+        _ => return Err((400, "Bad Request", "malformed HTTP request")),
+    }
+    let method = parsed
+        .method
+        .ok_or((400, "Bad Request", "missing HTTP method"))?
+        .to_owned();
+    let path = parsed
+        .path
+        .ok_or((400, "Bad Request", "missing HTTP path"))?
+        .to_owned();
+
+    let mut headers = HashMap::new();
+    for header in parsed.headers {
+        let name = header.name.to_ascii_lowercase();
+        let value = std::str::from_utf8(header.value)
+            .map_err(|_| (400, "Bad Request", "non-UTF8 header value"))?
+            .trim()
+            .to_owned();
+        headers.insert(name, value);
+    }
+
+    if headers.contains_key("transfer-encoding") {
+        return Err((
+            411,
+            "Length Required",
+            "chunked transfer-encoding is not supported; send Content-Length",
+        ));
+    }
+
+    let content_length = match headers.get("content-length") {
+        Some(raw) => raw
+            .parse::<usize>()
+            .map_err(|_| (400, "Bad Request", "invalid Content-Length"))?,
+        None => 0,
+    };
+    if content_length > MAX_BODY_BYTES {
+        return Err((413, "Payload Too Large", "request body exceeds limit"));
+    }
+
+    let mut body = Vec::with_capacity(content_length);
+    let already_read = &buffer[header_end..];
+    if already_read.len() > content_length {
+        body.extend_from_slice(&already_read[..content_length]);
+    } else {
+        body.extend_from_slice(already_read);
+        let remaining = content_length - body.len();
+        if remaining > 0 {
+            let start = body.len();
+            body.resize(content_length, 0);
+            stream
+                .read_exact(&mut body[start..])
+                .map_err(|_| (408, "Request Timeout", "timed out reading body"))?;
+        }
+    }
+
+    Ok(ParsedHttpRequest {
+        method,
+        path,
+        headers,
+        body,
+    })
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|pos| pos + 4)
+}
+
+fn write_unauthorized(stream: &mut TcpStream) -> std::io::Result<()> {
+    let body = br#"{"error":"valid Bearer token required"}"#;
+    let response = format!(
+        "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nWWW-Authenticate: Bearer realm=\"sheprd-machine-broker\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(response.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+fn write_json_response(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    session_id: Option<&str>,
+    body: &Value,
+) -> std::io::Result<()> {
+    let payload = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
+    let mut head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
+        payload.len()
+    );
+    if let Some(id) = session_id {
+        head.push_str(&format!("Mcp-Session-Id: {id}\r\n"));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(&payload)?;
+    stream.flush()
+}
+
+fn write_empty_response(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    session_id: Option<&str>,
+) -> std::io::Result<()> {
+    let mut head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n"
+    );
+    if let Some(id) = session_id {
+        head.push_str(&format!("Mcp-Session-Id: {id}\r\n"));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes())?;
+    stream.flush()
+}
+
+fn generate_session_id() -> Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| Error::Internal(format!("system RNG unavailable: {error}")))?;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(32);
+    for byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    Ok(out)
+}

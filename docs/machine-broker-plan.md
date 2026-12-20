@@ -3,8 +3,8 @@
 **Current status:**
 - **Step 0 (`sheprd-machine-host`, PR #2535)** is built: machine files, images, installers, and hypervisor configuration without GPUI.
 - **Out-of-process macOS VM service (`sheprd-vm`, PR #2532)** is built: a per-user `SheprdVM.app` LaunchAgent owns macOS/Linux Virtualization.framework VMs over XPC so they keep running while Sheprd restarts or updates.
-- **Shared broker and client crates (`sheprd-machine-broker-client`, `sheprd-machine-broker`)** are now implemented: wire protocol, blocking client for Moltis/ms-hub/Sheprd/menubar, exclusive driver leases, priority wait queue, human `take_over` preemption, `pause_for_human`, `handoff`, read-only watchers, disposable CoW image clones, `snapshot`/`fork`, capacity enforcement, secret-free audit log, private `0600` Unix socket server, and `HostBackend` bridged to `sheprd-vm` (macOS) and QEMU/KVM (Linux).
-- **Still ahead:** wiring `sheprd-gpui` tabs/CLI onto the broker, the standalone broker MCP endpoint with auth/pairing, and the macOS menu bar item.
+- **Shared broker, standalone MCP, and macOS menu bar (`sheprd-machine-broker-client`, `sheprd-machine-broker`, `sheprd-vm-menubar`)** are now implemented: wire protocol, blocking client for Moltis/ms-hub/Sheprd/menubar, exclusive driver leases, priority wait queue, human `take_over` preemption, `emergency_disconnect`, `pause_for_human`, `handoff`, read-only watchers, disposable CoW image clones, `snapshot`/`fork`, capacity enforcement, secret-free audit log, private `0600` Unix socket server, standalone stdio & authenticated Streamable HTTP MCP endpoints with SHA-256 bearer tokens, per-user LaunchAgent/systemd service management, `HostBackend` bridged to `sheprd-vm` (macOS) and QEMU/KVM (Linux), and the native macOS menu bar app (`SheprdVMMenuBar.app`, `LSUIElement = true`, zero host privacy permissions).
+- **Still ahead:** wiring `sheprd-gpui` tabs/CLI onto the broker and retiring the in-process path.
 
 ## Where things stand
 

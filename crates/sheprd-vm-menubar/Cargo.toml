@@ -1,0 +1,56 @@
+[package]
+description = "macOS menu bar app for managing up to 2 VMs and authenticated MCP access through sheprd-machine-broker"
+edition.workspace = true
+license.workspace = true
+name = "sheprd-vm-menubar"
+publish.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "sheprd-vm-menubar"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+sheprd-machine-broker.workspace = true
+sheprd-machine-broker-client.workspace = true
+tracing.workspace = true
+tracing-subscriber = { features = ["fmt"], workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit = { features = [
+    "NSAppearance",
+    "NSApplication",
+    "NSButton",
+    "NSCell",
+    "NSControl",
+    "NSImage",
+    "NSMenu",
+    "NSMenuItem",
+    "NSPasteboard",
+    "NSRunningApplication",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSView",
+    "NSWindow",
+], workspace = true }
+objc2-foundation = { features = [
+    "NSArray",
+    "NSNotification",
+    "NSObject",
+    "NSRunLoop",
+    "NSString",
+    "NSTimer",
+], workspace = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+dispatch2.workspace = true

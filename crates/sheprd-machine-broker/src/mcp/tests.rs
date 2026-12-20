@@ -1,0 +1,491 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use super::{
+    BrokerMcpHandler, InProcessTransport,
+    http::{HttpMcpConfig, serve_http},
+    serve_stdio,
+};
+use crate::{
+    Error, Result,
+    auth::TokenStore,
+    backend::{Backend, BackendMachine},
+    engine::BrokerEngine,
+};
+use base64::Engine as _;
+use serde_json::{Value, json};
+use sheprd_machine_broker_client::protocol::{
+    CapacityInfo, GuestOs, ImageInfo, MachineState, Owner, OwnerKind, Request,
+};
+use sheprd_machine_host::Name;
+use sheprd_machine_protocol::Request as AgentRequest;
+use std::{
+    collections::BTreeMap,
+    io::{BufReader, Read, Write},
+    net::TcpStream,
+    sync::{Arc, Mutex},
+};
+use tempfile::TempDir;
+
+struct MockBackend {
+    machines: Mutex<BTreeMap<String, BackendMachine>>,
+    images: Mutex<BTreeMap<String, ImageInfo>>,
+    agent_calls: Mutex<Vec<(String, AgentRequest)>>,
+    png_b64: String,
+    limit: u32,
+}
+
+impl MockBackend {
+    fn new(limit: u32) -> Self {
+        let mut img = image::RgbImage::new(2560, 1440);
+        for (x, y, pixel) in img.enumerate_pixels_mut() {
+            *pixel = image::Rgb([(x % 256) as u8, (y % 256) as u8, 64]);
+        }
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let png_b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+
+        let mut machines = BTreeMap::new();
+        machines.insert(
+            "dev-mac".into(),
+            BackendMachine {
+                name: "dev-mac".into(),
+                guest_os: GuestOs::Macos,
+                state: MachineState::Stopped,
+                saved: false,
+                ready: true,
+                disk_bytes: 20_000_000_000,
+            },
+        );
+        let mut images = BTreeMap::new();
+        images.insert(
+            "macos-base".into(),
+            ImageInfo {
+                name: "macos-base".into(),
+                guest_os: GuestOs::Macos,
+                disk_bytes: 15_000_000_000,
+            },
+        );
+        Self {
+            machines: Mutex::new(machines),
+            images: Mutex::new(images),
+            agent_calls: Mutex::new(Vec::new()),
+            png_b64,
+            limit,
+        }
+    }
+
+    fn recorded_calls(&self) -> Vec<(String, AgentRequest)> {
+        self.agent_calls.lock().unwrap().clone()
+    }
+}
+
+impl Backend for MockBackend {
+    fn list_machines(&self) -> Result<Vec<BackendMachine>> {
+        Ok(self.machines.lock().unwrap().values().cloned().collect())
+    }
+
+    fn list_images(&self) -> Result<Vec<ImageInfo>> {
+        Ok(self.images.lock().unwrap().values().cloned().collect())
+    }
+
+    fn capacity(&self) -> Result<CapacityInfo> {
+        let in_use = self
+            .machines
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|m| m.state.is_live())
+            .count() as u32;
+        Ok(CapacityInfo {
+            in_use,
+            other_vms: 0,
+            available: self.limit.saturating_sub(in_use),
+            limit: self.limit,
+        })
+    }
+
+    fn start(&self, name: &Name) -> Result<MachineState> {
+        let mut map = self.machines.lock().unwrap();
+        let machine = map
+            .get_mut(name.as_str())
+            .ok_or_else(|| Error::NotFound(name.as_str().into()))?;
+        machine.state = MachineState::Running;
+        machine.saved = false;
+        Ok(machine.state.clone())
+    }
+
+    fn suspend(&self, name: &Name) -> Result<MachineState> {
+        let mut map = self.machines.lock().unwrap();
+        let machine = map
+            .get_mut(name.as_str())
+            .ok_or_else(|| Error::NotFound(name.as_str().into()))?;
+        machine.state = MachineState::Stopped;
+        machine.saved = true;
+        Ok(machine.state.clone())
+    }
+
+    fn stop(&self, name: &Name, _force: bool) -> Result<MachineState> {
+        let mut map = self.machines.lock().unwrap();
+        let machine = map
+            .get_mut(name.as_str())
+            .ok_or_else(|| Error::NotFound(name.as_str().into()))?;
+        machine.state = MachineState::Stopped;
+        Ok(machine.state.clone())
+    }
+
+    fn create_from_image(&self, name: &Name, image: &Name) -> Result<()> {
+        if !self.images.lock().unwrap().contains_key(image.as_str()) {
+            return Err(Error::NotFound(image.as_str().into()));
+        }
+        let machine = BackendMachine {
+            name: name.as_str().into(),
+            guest_os: GuestOs::Macos,
+            state: MachineState::Stopped,
+            saved: false,
+            ready: true,
+            disk_bytes: 15_000_000_000,
+        };
+        self.machines
+            .lock()
+            .unwrap()
+            .insert(name.as_str().into(), machine);
+        Ok(())
+    }
+
+    fn delete_machine(&self, name: &Name) -> Result<()> {
+        self.machines.lock().unwrap().remove(name.as_str());
+        Ok(())
+    }
+
+    fn save_image(&self, name: &Name, image: &Name) -> Result<ImageInfo> {
+        if !self.machines.lock().unwrap().contains_key(name.as_str()) {
+            return Err(Error::NotFound(name.as_str().into()));
+        }
+        let info = ImageInfo {
+            name: image.as_str().into(),
+            guest_os: GuestOs::Macos,
+            disk_bytes: 15_000_000_000,
+        };
+        self.images
+            .lock()
+            .unwrap()
+            .insert(image.as_str().into(), info.clone());
+        Ok(info)
+    }
+
+    fn fork_machine(&self, source: &Name, destination: &Name) -> Result<()> {
+        let mut map = self.machines.lock().unwrap();
+        let mut cloned = map
+            .get(source.as_str())
+            .ok_or_else(|| Error::NotFound(source.as_str().into()))?
+            .clone();
+        cloned.name = destination.as_str().into();
+        map.insert(destination.as_str().into(), cloned);
+        Ok(())
+    }
+
+    fn agent_request(&self, name: &Name, request: &AgentRequest) -> Result<Value> {
+        self.agent_calls
+            .lock()
+            .unwrap()
+            .push((name.as_str().into(), request.clone()));
+        let reply = match request {
+            AgentRequest::Hello => json!({
+                "ok": true,
+                "version": 1,
+                "width": 2560,
+                "height": 1440,
+                "scale": 2.0,
+                "accessibility": true,
+                "screen_recording": true
+            }),
+            AgentRequest::Screenshot => json!({
+                "ok": true,
+                "png": self.png_b64,
+                "width": 2560,
+                "height": 1440
+            }),
+            AgentRequest::Frame { .. } => json!({
+                "ok": true,
+                "hash": "stable-hash-1",
+                "width": 320,
+                "height": 180
+            }),
+            AgentRequest::Exec { .. } => json!({
+                "ok": true,
+                "status": 0,
+                "stdout": "hello-from-vm\n",
+                "stderr": "",
+                "truncated": false,
+                "timed_out": false
+            }),
+            _ => json!({ "ok": true }),
+        };
+        Ok(reply)
+    }
+}
+
+#[test]
+fn stdio_mcp_claims_scales_clicks_and_releases_on_disconnect() {
+    let engine = Arc::new(BrokerEngine::new(MockBackend::new(2)));
+    let owner = Owner::new("mcp-test", "Test Agent", OwnerKind::Agent).unwrap();
+    let handler = BrokerMcpHandler::new(
+        InProcessTransport::new(Arc::clone(&engine)),
+        owner,
+        true,
+        None,
+    );
+
+    let input_lines = [
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-11-25", "clientInfo": { "name": "Cursor" } }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "vm_claim", "arguments": { "name": "dev-mac" } }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "vm_start", "arguments": { "name": "dev-mac" } }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": { "name": "vm_screenshot", "arguments": { "name": "dev-mac" } }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": { "name": "vm_click", "arguments": { "name": "dev-mac", "x": 100, "y": 50 } }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": { "name": "vm_exec", "arguments": { "name": "dev-mac", "command": ["/bin/echo", "hi"] } }
+        }),
+    ];
+    let mut raw_input = String::new();
+    for line in &input_lines {
+        raw_input.push_str(&serde_json::to_string(line).unwrap());
+        raw_input.push('\n');
+    }
+
+    struct SharedWriter(Arc<Mutex<Vec<u8>>>);
+    impl Write for SharedWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let raw_output = Arc::new(Mutex::new(Vec::new()));
+    serve_stdio(
+        BufReader::new(std::io::Cursor::new(raw_input.into_bytes())),
+        SharedWriter(Arc::clone(&raw_output)),
+        handler,
+    )
+    .unwrap();
+
+    let output_bytes = raw_output.lock().unwrap().clone();
+    let responses: Vec<Value> = String::from_utf8(output_bytes)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(responses.len(), 6);
+    assert_eq!(
+        responses[0]["result"]["serverInfo"]["name"],
+        "sheprd-machine-broker"
+    );
+    assert!(!responses[1]["result"]["isError"].as_bool().unwrap_or(false));
+    assert_eq!(
+        responses[1]["result"]["structuredContent"]["machine"],
+        "dev-mac"
+    );
+    assert_eq!(
+        responses[3]["result"]["structuredContent"]["screen_width"],
+        2560
+    );
+    assert_eq!(responses[3]["result"]["structuredContent"]["width"], 1280);
+    assert_eq!(
+        responses[3]["result"]["structuredContent"]["click_scale"],
+        2.0
+    );
+    // Click at (100, 50) in 1280x720 screenshot scales 2x to (200, 100).
+    assert_eq!(responses[4]["result"]["structuredContent"]["x"], 200);
+    assert_eq!(responses[4]["result"]["structuredContent"]["y"], 100);
+    assert_eq!(
+        responses[5]["result"]["structuredContent"]["stdout"],
+        "hello-from-vm\n"
+    );
+
+    // Verify click reached backend with scaled guest coordinates.
+    let calls = engine.backend().recorded_calls();
+    assert!(calls.iter().any(|(name, req)| {
+        name == "dev-mac" && matches!(req, AgentRequest::Click { x: 200, y: 100, .. })
+    }));
+
+    // After serve_stdio returns, handler was dropped and lease was auto-released.
+    let status = engine.handle(Request::ListMachines).unwrap();
+    let sheprd_machine_broker_client::protocol::Reply::Machines { machines } = status else {
+        panic!("expected machines reply");
+    };
+    assert!(machines[0].driver.is_none());
+}
+
+fn send_http(addr: std::net::SocketAddr, raw: &str) -> (u16, Vec<(String, String)>, String) {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.write_all(raw.as_bytes()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let (head, body) = response.split_once("\r\n\r\n").unwrap();
+    let mut lines = head.lines();
+    let status_line = lines.next().unwrap();
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let headers = lines
+        .filter_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            Some((k.trim().to_ascii_lowercase(), v.trim().to_owned()))
+        })
+        .collect();
+    (status, headers, body.to_owned())
+}
+
+#[test]
+fn http_mcp_enforces_bearer_auth_origin_sessions_and_teardown() {
+    let dir = TempDir::new().unwrap();
+    let tokens = Arc::new(TokenStore::new(dir.path().join("tokens.json")));
+    let (summary, raw_token) = tokens.create("Remote Agent", OwnerKind::Agent).unwrap();
+
+    let engine = Arc::new(BrokerEngine::new(MockBackend::new(2)));
+    let handle = serve_http(
+        HttpMcpConfig::loopback(0),
+        Arc::clone(&engine),
+        Arc::clone(&tokens),
+    )
+    .unwrap();
+    let addr = handle.addr();
+
+    // Health works without auth.
+    let (status, _, body) = send_http(addr, "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert_eq!(status, 200);
+    assert!(body.contains("\"host_control\":\"impossible\""));
+
+    // Missing Bearer token -> 401.
+    let init_body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": { "protocolVersion": "2025-11-25" }
+    })
+    .to_string();
+    let (status, _, _) = send_http(
+        addr,
+        &format!(
+            "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{init_body}",
+            init_body.len()
+        ),
+    );
+    assert_eq!(status, 401);
+
+    // Non-loopback Origin -> 403.
+    let (status, _, _) = send_http(
+        addr,
+        &format!(
+            "POST /mcp HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\nAuthorization: Bearer {raw_token}\r\nContent-Length: {}\r\n\r\n{init_body}",
+            init_body.len()
+        ),
+    );
+    assert_eq!(status, 403);
+
+    // Non-loopback Host (DNS rebinding) -> 403.
+    let (status, _, _) = send_http(
+        addr,
+        &format!(
+            "POST /mcp HTTP/1.1\r\nHost: evil.example:7475\r\nAuthorization: Bearer {raw_token}\r\nContent-Length: {}\r\n\r\n{init_body}",
+            init_body.len()
+        ),
+    );
+    assert_eq!(status, 403);
+
+    // Valid initialize returns Mcp-Session-Id.
+    let (status, headers, body) = send_http(
+        addr,
+        &format!(
+            "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {raw_token}\r\nContent-Length: {}\r\n\r\n{init_body}",
+            init_body.len()
+        ),
+    );
+    assert_eq!(status, 200);
+    assert!(body.contains("sheprd-machine-broker"));
+    let session_id = headers
+        .iter()
+        .find(|(k, _)| k == "mcp-session-id")
+        .map(|(_, v)| v.clone())
+        .expect("Mcp-Session-Id header");
+    assert_eq!(handle.active_sessions(), 1);
+
+    // Claim a disposable image clone over HTTP MCP.
+    let claim_body = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": { "name": "vm_claim", "arguments": { "image": "macos-base", "name_prefix": "ci" } }
+    })
+    .to_string();
+    let (status, _, body) = send_http(
+        addr,
+        &format!(
+            "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {raw_token}\r\nMcp-Session-Id: {session_id}\r\nContent-Length: {}\r\n\r\n{claim_body}",
+            claim_body.len()
+        ),
+    );
+    assert_eq!(status, 200);
+    let reply: Value = serde_json::from_str(&body).unwrap();
+    let clone_name = reply["result"]["structuredContent"]["machine"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(clone_name.starts_with("ci-"));
+
+    // Revoking the token rejects the next call and releases/deletes the disposable clone.
+    assert!(tokens.revoke(&summary.id).unwrap());
+    let (status, _, _) = send_http(
+        addr,
+        &format!(
+            "POST /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {raw_token}\r\nMcp-Session-Id: {session_id}\r\nContent-Length: {}\r\n\r\n{claim_body}",
+            claim_body.len()
+        ),
+    );
+    assert_eq!(status, 401);
+
+    // Emergency disconnect drops all sessions and frees the disposable clone.
+    handle.disconnect_all();
+    assert_eq!(handle.active_sessions(), 0);
+    let list = engine.handle(Request::ListMachines).unwrap();
+    let sheprd_machine_broker_client::protocol::Reply::Machines { machines } = list else {
+        panic!("expected machines");
+    };
+    assert!(!machines.iter().any(|m| m.name == clone_name));
+    handle.shutdown();
+}

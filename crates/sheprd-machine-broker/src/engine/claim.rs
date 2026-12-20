@@ -117,6 +117,11 @@ impl<B: Backend> BrokerEngine<B> {
                 if guard.prune_expired(tick) {
                     queued_cleanup = true;
                 }
+                if let Some(waiter) = waiter.as_ref()
+                    && let Some(reason) = guard.waiter_preempted(waiter.seq())
+                {
+                    break Err(Error::Preempted(reason.to_owned()));
+                }
                 if guard.pending_deletes.contains(&canonical) {
                     break Err(Error::NotFound(format!("machine {canonical}")));
                 }
@@ -254,6 +259,11 @@ impl<B: Backend> BrokerEngine<B> {
             let _cap_guard = self.lock_capacity();
             let cap = self.backend.capacity()?;
             let mut guard = self.lock_state();
+            if let Some(waiter) = waiter.as_ref()
+                && let Some(reason) = guard.waiter_preempted(waiter.seq())
+            {
+                break Err(Error::Preempted(reason.to_owned()));
+            }
             let our_turn = match waiter.as_ref() {
                 Some(waiter) => guard.is_front_waiter(waiter.seq(), &WaitTarget::Capacity),
                 None => !guard.has_waiter_with_at_least_priority(

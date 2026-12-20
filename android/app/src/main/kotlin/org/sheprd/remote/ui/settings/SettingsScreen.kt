@@ -109,6 +109,7 @@ fun SettingsScreen(
     scrollToTopTrigger: Int = 0,
     onOpenPair: () -> Unit,
     onOpenDeployServer: () -> Unit = {},
+    onOpenSshInstall: () -> Unit = {},
     onOpenComputer: (String) -> Unit,
     onPageChange: (SettingsPage) -> Unit = {},
     onBack: (() -> Unit)? = null,
@@ -221,6 +222,7 @@ fun SettingsScreen(
                     machines = state.machines,
                     onOpenPair = onOpenPair,
                     onOpenDeployServer = onOpenDeployServer,
+                    onOpenSshInstall = onOpenSshInstall,
                     onOpenComputer = onOpenComputer,
                 )
 

@@ -1,10 +1,13 @@
 package org.sheprd.deploy
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.sheprd.model.SheprdJson
+import org.sheprd.vault.VaultEntry
+import org.sheprd.vault.VaultScope
 import java.util.Base64
 
 class ServerDeployTest {
@@ -58,6 +61,20 @@ class ServerDeployTest {
                 agents = listOf(CodingAgentChoice.CLAUDE, CodingAgentChoice.CODEX, CodingAgentChoice.OPENCODE, CodingAgentChoice.KIMI),
             ),
         )
+        val entry = VaultEntry(
+            id = "vault-canary-id", name = "VAULT_CANARY_KEY", scope = VaultScope(anyComputer = true),
+            created = 1, updated = 1, sealed = "vault-canary-sealed",
+        )
+        assertTrue(entry.deployable)
+        val files = rendered.lines().map(String::trim).filter { it.startsWith("content: ") }.mapNotNull {
+            runCatching { Base64.getDecoder().decode(it.removePrefix("content: ")).decodeToString() }.getOrNull()
+        }
+        assertTrue(files.isNotEmpty())
+        for (part in files + rendered) {
+            for (marker in listOf(entry.name, entry.id, entry.sealed, "/api/v2/vault/", "vault.deploy")) {
+                assertFalse(part.contains(marker))
+            }
+        }
         assertTrue(rendered.startsWith("#cloud-config\n"))
         assertTrue(rendered.contains("ssh_pwauth: false"))
         assertTrue(rendered.contains("ssh_pwauth: false\n"))
@@ -173,8 +190,24 @@ class ServerDeployTest {
         assertEquals(sizes, DropletSizing.search(sizes, "  "))
         assertEquals(listOf("c-8"), DropletSizing.search(sizes, "Fast").map { it.slug })
         assertEquals(listOf("c-60"), DropletSizing.search(sizes, "120 GB").map { it.slug })
-        assertEquals(listOf("s-4vcpu-8gb"), DropletSizing.search(sizes, "basic").map { it.slug })
+        assertEquals(
+            listOf("s-1vcpu-2gb", "s-2vcpu-4gb", "s-4vcpu-8gb"),
+            DropletSizing.search(sizes, "basic").map { it.slug },
+        )
         assertEquals(emptyList<DropletSize>(), DropletSizing.search(sizes, "nothing"))
+    }
+
+    @Test
+    fun smallerPresetsAreAvailableBeforeSignInAndMatchRegionalSizes() {
+        val sizes = ServerPreset.entries.map { it.fallbackSize() }
+        val regional = DropletSizing.sizesForRegion(sizes, "nyc3")
+        assertEquals(sizes.take(2), regional.take(2))
+        val starter = DropletSizing.search(regional, "Starter").single()
+        assertEquals("1 vCPU · 2 GB · 50 GB SSD", starter.specs)
+        assertEquals("$12/mo", starter.monthlyPrice)
+        val small = DropletSizing.search(regional, "Small").single()
+        assertEquals("2 vCPU · 4 GB · 80 GB SSD", small.specs)
+        assertEquals("$24/mo", small.monthlyPrice)
     }
 
     @Test

@@ -1,4 +1,4 @@
--- Isolated modifier-key cue for Cmd-drag pane rearrangement.
+-- Isolated modifier-key cue for Ctrl+Option-drag pane rearrangement.
 -- Tells you when panes are ready to drag, or offers one-click Split Pane when
 -- zoomed into a single full-canvas overview pane.
 
@@ -20,7 +20,7 @@ return mod {
 
 	view = function(state, app)
 		local mods = app and app.modifiers
-		if not mods or not mods.secondary then
+		if not mods or not (mods.ctrl and mods.alt) then
 			return ui.row { height = 0 }
 		end
 		local theme = app.sheprd_theme or {}
@@ -44,8 +44,8 @@ return mod {
 				ui.icon { "layout-grid", size = "small", style = { color = theme.accent } },
 				ui.text {
 					if is_single
-						then "Full view (1 pane) · Click Split Pane first to rearrange with ⌘-drag"
-						else "⌘ Drag any pane to reorder or re-split",
+						then "Full view (1 pane) · Click Split Pane first to rearrange with ⌃⌥-drag"
+						else "⌃⌥ Drag any pane to reorder or re-split",
 					size = "small",
 					weight = "semibold",
 				},

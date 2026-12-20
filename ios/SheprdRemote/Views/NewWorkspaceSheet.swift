@@ -12,6 +12,8 @@ struct NewWorkspaceSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var device: String?
+    @State private var choosingComputer = false
+    @State private var loadHistory = FleetLoadHistory()
     /// The computer was chosen for its load. It stays the one chosen, as
     /// the desktop's ranking settles, so the form does not move under the
     /// person with every sample.
@@ -177,6 +179,16 @@ struct NewWorkspaceSheet: View {
                 device = [recent?.device, model.recentDevice].lazy
                     .compactMap { id in online.first { $0.id == id }?.id }.first ?? online.first?.id
             }
+            .task(id: historyDevices) {
+                let devices = historyDevices
+                guard !devices.isEmpty else {
+                    loadHistory.cancelAll()
+                    return
+                }
+                loadHistory.prune(keeping: Set(devices))
+                await loadHistory.follow(onlineDevices: devices, fleet: model.fleet)
+            }
+            .onDisappear { loadHistory.cancelAll() }
             .task(id: device) { await load() }
             .task(id: sourcesKey) { await loadSources() }
         }
@@ -193,17 +205,108 @@ struct NewWorkspaceSheet: View {
         }
     }
 
-    private var computerSection: some View {
-        Section {
-            Picker("Computer", selection: computerChoice) {
-                if offersLeastBusy {
-                    Text(leastBusyName).tag(String?.none)
+    private var historyDevices: [String] {
+        guard choosingComputer else { return [] }
+        return model.fleet.machines.compactMap { machine in
+            guard case .online = machine.status, !machine.stale, let home = machine.home,
+                  !home.needsUpdate else { return nil }
+            return machine.id
+        }
+    }
+
+    private func computerLabel(_ machine: Fleet.Machine, leastBusy: Bool = false) -> some View {
+        let name = model.displayName(machine.computer)
+        let identity = HStack(spacing: Tokens.Space.s) {
+            Image(systemName: machine.computer.via == nil ? "laptopcomputer" : "server.rack")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(leastBusy ? "Least busy: \(name)" : name)
+                .fontWeight(.semibold)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.subheadline)
+        let reading = AccountSummary.WorkspaceComputer(status: machine.status, stale: machine.stale, home: machine.home)
+        return VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            switch reading {
+            case .unavailable(let reason):
+                identity
+                Text(reason).font(.caption).foregroundStyle(.secondary)
+            case let .online(load, working):
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        identity
+                        Spacer(minLength: Tokens.Space.xs)
+                        agentActivity(working)
+                    }
+                    VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                        identity
+                        agentActivity(working)
+                    }
                 }
-                ForEach(model.fleet.machines) { machine in
-                    Text(model.displayName(machine.computer)).tag(Optional(machine.id))
+                if let load {
+                    LoadGauge.adaptiveGauges(load)
+                    if choosingComputer, let disk = load.disk {
+                        LoadGauge.diskUsage(disk)
+                    }
+                } else {
+                    Text("CPU and memory unavailable").font(.caption).foregroundStyle(.secondary)
+                }
+                if choosingComputer {
+                    if let history = loadHistory.history(for: machine.id) {
+                        CompactLoadHistory(history: history)
+                            .padding(.top, Tokens.Space.xs)
+                    } else if loadHistory.loading.contains(machine.id) {
+                        Text("Loading usage history…").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
-            .pickerStyle(.menu)
+        }
+        .padding(.vertical, Tokens.Space.xxs)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func agentActivity(_ count: Int?) -> some View {
+        if let count {
+            let active = count > 0
+            Pill(
+                text: count == 1 ? "1 agent running" : "\(count) agents running",
+                color: active ? Tokens.Status.working : Tokens.Status.idle,
+                ink: active ? Tokens.StatusInk.working : Tokens.StatusInk.idle,
+                monospacedDigits: true
+            )
+        } else {
+            Text("Agents unavailable").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var computerSection: some View {
+        let devices = historyDevices
+        let selected = model.fleet.machines.first { $0.id == device }
+        return Section {
+            DisclosureGroup(isExpanded: $choosingComputer) {
+                Picker("Computer", selection: computerChoice) {
+                    if offersLeastBusy {
+                        Text(leastBusyName).tag(String?.none)
+                    }
+                    ForEach(model.fleet.machines) { machine in
+                        computerLabel(machine).tag(Optional(machine.id))
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                if choosingComputer || selected == nil {
+                    VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+                        Text("Choose a computer")
+                        if choosingComputer, loadHistory.hasAnyHistory(for: Set(devices)) {
+                            Text("Charts show the last 24 hours").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } else if let selected {
+                    computerLabel(selected, leastBusy: automatic && offersLeastBusy)
+                }
+            }
             if let backend, let options {
                 Picker("Backend", selection: Binding(
                     get: { backend }, set: { preferredBackend = $0.rawValue }
@@ -225,7 +328,7 @@ struct NewWorkspaceSheet: View {
             } else if options != nil, backend == nil {
                 Text("Update Sheprd on this computer to choose a backend.")
             }
-            if automatic, let load = model.fleet.machines.first(where: { $0.id == device })?.home?.load {
+            if automatic, let selected, case .online = selected.status, !selected.stale, let load = selected.home?.load {
                 Text("Chosen for its room: \(load.spareCores, format: .number.precision(.fractionLength(0...1))) cores spare, \(load.memory)% memory in use.")
             }
         }
@@ -325,7 +428,7 @@ struct NewWorkspaceSheet: View {
 
     private func ranked(for repository: String?) -> [Home.Candidate] {
         let candidates = model.fleet.machines.compactMap { machine -> Home.Candidate? in
-            guard case .online = machine.status, let home = machine.home else { return nil }
+            guard case .online = machine.status, !machine.stale, let home = machine.home else { return nil }
             return Home.Candidate(id: machine.id, label: model.displayName(machine.computer), home: home)
         }
         return Home.leastBusy(candidates, current: device, repository: repository)
@@ -356,6 +459,7 @@ struct NewWorkspaceSheet: View {
         } set: { choice in
             automatic = choice == nil
             if let chosen = choice ?? ranked.first?.id { device = chosen }
+            choosingComputer = false
         }
     }
 

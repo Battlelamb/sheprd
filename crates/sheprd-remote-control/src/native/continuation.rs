@@ -6,6 +6,7 @@ mod history;
 #[cfg(test)]
 mod tests;
 
+use super::chat_moves::workspace::{self, Files, ForkWorkspace, GitWorkspace};
 use crate::{
     control::DeviceId,
     hub::Continuation,
@@ -61,13 +62,46 @@ pub(crate) enum Request {
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Mode {
+    WorktreeTurn,
+    WorktreeCurrent,
     Provider,
     Context,
     Status,
     Resume,
 }
 
+impl Mode {
+    fn files(self, plan: &Plan) -> Result<Option<Files>, ApiError> {
+        match self {
+            Self::WorktreeTurn | Self::WorktreeCurrent => {
+                let parent = plan.parent.as_ref().ok_or(ApiError::NotFound)?;
+                if plan.checkout.is_none() || plan.source.is_none() {
+                    return Err(ApiError::Invalid(
+                        "This chat has no available Git checkout.",
+                    ));
+                }
+                if self == Self::WorktreeCurrent {
+                    return Ok(Some(Files::CurrentTracked));
+                }
+                let prompt = plan
+                    .context
+                    .prompt
+                    .ok_or(ApiError::Invalid("No saved prompt for this response."))?;
+                let chat = Uuid::parse_str(&parent.thread.to_string())
+                    .map_err(|_| ApiError::NotFound)?
+                    .as_u128();
+                Ok(Some(Files::After(sheprd_vcs::checkpoint::TurnKey {
+                    chat,
+                    entry: prompt.0,
+                })))
+            }
+            Self::Provider | Self::Context | Self::Status | Self::Resume => Ok(None),
+        }
+    }
+}
+
 struct Plan {
+    checkout: Option<sheprd_vcs::git::claim::Resolved>,
     fork: Option<CodexPoint>,
     workspace: String,
     folder: PathBuf,
@@ -116,7 +150,7 @@ impl Requests {
         }
         let ticket = Uuid::new_v4();
         let reply = json!({"ticket":ticket,"agent":plan.original,"agents":plan.agents,"text":plan.context.text,
-            "native":plan.fork.is_some(),"latest":plan.context.latest,
+            "worktrees":plan.checkout.is_some(),"native":plan.fork.is_some(),"latest":plan.context.latest,
             "latest_truncated":plan.context.latest_truncated,"omitted":plan.context.omitted,
             "folder":plan.folder.file_name().unwrap_or_default().to_string_lossy()});
         all.insert(
@@ -241,6 +275,7 @@ async fn prepare(state: &Shared, request: Request) -> Result<Plan, ApiError> {
             })
             .await?;
             Plan {
+                checkout: None,
                 workspace,
                 folder,
                 parent: None,
@@ -290,8 +325,21 @@ async fn prepare(state: &Shared, request: Request) -> Result<Plan, ApiError> {
                 .agent;
             let fork = provider_point(&thread, t.status, &session, through);
             let id = thread.id;
-            let context = blocking(move || context::load(id, through, ended)).await?;
+            let eligible =
+                !state.demo && !crate::hub::in_wsl(&workspace) && state.hub.fork_root().is_some();
+            let path = folder.clone();
+            let (context, checkout) = blocking(move || {
+                let context = context::load(id, through, ended)?;
+                let checkout = if eligible {
+                    workspace::resolve(&path, id)
+                } else {
+                    None
+                };
+                Ok((context, checkout))
+            })
+            .await?;
             Plan {
+                checkout,
                 workspace,
                 folder,
                 fork,
@@ -377,6 +425,7 @@ async fn execute(state: &Shared, plan: Plan, mode: Mode, agent: Agent) -> Result
             ));
         }
     }
+    let files = mode.files(&plan)?;
     let mut cleanup = None;
     let (start, cwd, agent) = if mode == Mode::Resume {
         let (session, path) = plan.resume.ok_or(ApiError::NotFound)?;
@@ -405,37 +454,57 @@ async fn execute(state: &Shared, plan: Plan, mode: Mode, agent: Agent) -> Result
         let id = ThreadId::random();
         let cwd = plan.folder.clone();
         let base = dir.clone();
-        blocking(move || {
+        let root = state.hub.fork_root();
+        let destination = blocking(move || {
             if !sheprd_client::agent_choice::offers(&program, thread::continuation::OPTION) {
                 return Err(ApiError::Invalid(
                     "Update sheprd-acp on this computer first.",
                 ));
             }
+            let cwd = if let Some(files) = files {
+                let source = plan.checkout.as_ref().ok_or(ApiError::Folder)?;
+                let parent = plan.parent.as_ref().ok_or(ApiError::NotFound)?;
+                if workspace::resolve(&cwd, parent.thread).as_ref() != Some(source) {
+                    return Err(ApiError::Invalid("Source changed. Preview again."));
+                }
+                GitWorkspace {
+                    root: root.ok_or(ApiError::Folder)?,
+                }
+                .materialize(source, files)?
+            } else {
+                cwd
+            };
             let cwd = cwd.canonicalize().map_err(|_| ApiError::Folder)?;
             Launch {
                 fork,
                 agent,
-                cwd,
+                cwd: cwd.clone(),
                 parent: plan.parent,
                 quote,
             }
             .write(&base, id)
-            .map_err(|_| ApiError::Invalid("Could not save private context."))
+            .map_err(|_| ApiError::Invalid("Could not save private context."))?;
+            Ok(cwd)
         })
         .await?;
         cleanup = Some((dir, id));
-        (Continuation::New(id), plan.folder, agent)
+        let cwd = if files.is_some() {
+            destination
+        } else {
+            plan.folder
+        };
+        (Continuation::New(id), cwd, agent)
     };
     let expected = start.clone();
-    let pane = state
-        .hub
-        .continue_chat(
-            &plan.workspace,
-            agent,
-            Some(cwd.to_str().ok_or(ApiError::Folder)?),
-            Some(start),
-        )
-        .await;
+    let cwd = cwd.to_str().ok_or(ApiError::Folder)?;
+    let pane = if files.is_some() {
+        state.hub.open_fork(cwd, agent, start).await
+    } else {
+        state
+            .hub
+            .continue_chat(&plan.workspace, agent, Some(cwd), Some(start))
+            .await
+    };
     let ready = match &pane {
         Ok(pane) => state.hub.chat_ready(pane, crate::web::NEW_CHAT_WAIT).await,
         Err(_) => false,

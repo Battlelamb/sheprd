@@ -6,13 +6,9 @@
 //! token-authenticated TCP guest-agent transport (`agent.sock`), requiring no
 //! root privileges or `libvirtd`.
 
-pub(crate) mod args;
-pub(crate) mod custom;
-pub(crate) mod probe;
-pub(crate) mod process;
-pub(crate) mod qmp;
 pub(crate) mod rfb;
-pub(crate) mod swtpm;
+
+pub(crate) use sheprd_machine_host::backend::kvm::{args, custom, probe, process, qmp};
 
 use super::StopReason;
 use crate::machine::{
@@ -24,7 +20,6 @@ use crate::machine::{
 use gpui::{App, AsyncApp, Task};
 use std::{
     net::TcpStream,
-    os::unix::fs::PermissionsExt,
     os::unix::net::UnixStream,
     path::Path,
     sync::{Arc, Mutex, mpsc},
@@ -371,14 +366,6 @@ impl KvmVm {
     }
 }
 
-/// Generates a fresh 16-byte random machine identity for deterministic MAC
-/// address and cloud-init `instance-id` derivation.
-pub(crate) fn new_identity() -> Vec<u8> {
-    let mut bytes = [0u8; 16];
-    let _ = getrandom::fill(&mut bytes);
-    bytes.to_vec()
-}
-
 fn exchange_tcp_once(
     port: u16,
     name: &Name,
@@ -429,27 +416,6 @@ fn verify_tcp_agent_enforces_auth(
         });
     }
     Ok(())
-}
-
-/// Copies the host OVMF/AAVMF NVRAM template into `efi_vars` so each VM gets
-/// its own writable UEFI variable store.
-pub(crate) fn create_efi_vars(efi_vars: &Path, secure_boot: bool) -> Result<()> {
-    let host = HostCapabilities::probe();
-    let pair = if secure_boot {
-        host.ovmf_secboot
-            .as_ref()
-            .ok_or_else(|| Error::Framework(host.missing_for_windows().join("; ")))?
-    } else {
-        host.ovmf
-            .as_ref()
-            .ok_or_else(|| Error::Framework(host.missing_for_linux().join("; ")))?
-    };
-    std::fs::copy(&pair.vars_template, efi_vars)
-        .map_err(|source| store::write_error(efi_vars, source))?;
-    // `copy` keeps the template's mode, and a template in a read-only store
-    // (Nix) would leave QEMU unable to write UEFI variables.
-    std::fs::set_permissions(efi_vars, std::fs::Permissions::from_mode(0o600))
-        .map_err(|source| store::write_error(efi_vars, source))
 }
 
 fn connect_agent_socket(agent_sock: &Path, name: &Name) -> agent::Result<UnixStream> {

@@ -410,20 +410,30 @@ impl SheprdWindow {
         }
     }
 
-    /// The backend of a terminal still queued to start in kept workspace
+    /// The backend of a terminal starting or queued in kept workspace
     /// `workspace` on `scope`, if any.
     pub(crate) fn pending_workspace_backend(
         &self,
         scope: &Scope,
         workspace: &str,
     ) -> Option<crate::config::TerminalBackend> {
-        self.core_terminals.wanted.iter().find_map(|wanted| {
+        let here = |purpose: &Purpose| {
             matches!(
-                &wanted.purpose,
-                Purpose::Tab { scope: s, workspace: w, .. } if s == scope && w == workspace
+                purpose, Purpose::Tab { scope: s, workspace: w, .. } if s == scope && w == workspace
             )
-            .then_some(wanted.backend)
-        })
+        };
+        self.core_terminals
+            .starting
+            .as_ref()
+            .filter(|start| here(&start.purpose))
+            .map(|start| start.backend)
+            .or_else(|| {
+                self.core_terminals
+                    .wanted
+                    .iter()
+                    .find(|wanted| here(&wanted.purpose))
+                    .map(|wanted| wanted.backend)
+            })
     }
 
     /// The kept workspace on the selected host whose folder is `cwd`.
@@ -674,13 +684,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let starting_here = self.core_terminals.starting.as_ref().is_some_and(|start| {
-            matches!(
-                &start.purpose,
-                Purpose::Tab { scope: s, workspace: w, .. } if s == scope && w == id
-            )
-        });
-        if starting_here || self.pending_workspace_backend(scope, id).is_some() {
+        if self.pending_workspace_backend(scope, id).is_some() {
             return;
         }
         let empty = cx.try_global::<Store>().is_some_and(|store| {

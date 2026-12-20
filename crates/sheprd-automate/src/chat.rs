@@ -3,6 +3,8 @@
 //! requests it tracks (with their `OWNER/REPO`), send follow-up prompts, and
 //! wait for a submitted prompt's own turn to finish.
 
+pub(crate) mod task;
+
 use sheprd_chat_protocol::{EndpointId, Rejection, Status, endpoint_address};
 use sheprd_client::login_env;
 use sheprd_core_client::agent::Until;
@@ -52,6 +54,10 @@ pub fn argv(acp_program: &Path, harness: &str, agent_args: &[String]) -> Vec<Str
 #[derive(Debug, thiserror::Error)]
 #[cfg_attr(not(unix), allow(dead_code))]
 pub enum Error {
+    #[error("could not verify the automation prompt and its turn summary")]
+    UnconfirmedTask,
+    #[error("automation turn ended with {0:?}")]
+    TaskEnded(sheprd_chat_protocol::TurnEnd),
     #[error("the chat agent is busy; skipped because idle_only is set")]
     Busy,
     #[error("the chat closed before finishing ({reason})")]

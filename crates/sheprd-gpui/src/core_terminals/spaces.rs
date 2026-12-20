@@ -160,12 +160,18 @@ impl CoreSync {
         }
     }
 
-    fn scope_view(&self, store: &Store, primary: bool, pending_sheprd: &HashSet<String>) -> View {
+    fn scope_view(
+        &self,
+        store: &Store,
+        primary: bool,
+        pending_sheprd: &HashSet<String>,
+        owned: Option<&View>,
+    ) -> View {
         filter_view(
             store.shared_view(&self.scope),
             self.kind,
             primary,
-            self.base.as_ref(),
+            owned,
             pending_sheprd,
         )
     }
@@ -212,7 +218,7 @@ impl CoreSync {
             return None;
         }
         let Some(base) = &self.base else {
-            let view = self.scope_view(store, primary, pending_sheprd);
+            let view = self.scope_view(store, primary, pending_sheprd, None);
             let synced = store
                 .synced_key(&self.synced_key())
                 .cloned()
@@ -227,7 +233,7 @@ impl CoreSync {
         }
         if (self.looked).is_none_or(|looked| now.saturating_duration_since(looked) >= LOOK_EVERY) {
             self.looked = Some(now);
-            let local = self.scope_view(store, primary, pending_sheprd);
+            let local = self.scope_view(store, primary, pending_sheprd, Some(base));
             let edits = diff::edits(base, &local);
             if !edits.is_empty() {
                 if !self.writable {
@@ -393,7 +399,10 @@ impl CoreSync {
                 (self.base.take().unwrap_or_default(), Default::default())
             }
         };
-        let local = self.scope_view(store, primary, pending_sheprd);
+        // A terminal may have started since the offer, clearing its pending
+        // marker before its tab gets a document ID. Keep the offered or
+        // previously synced workspace in this daemon's view across that gap.
+        let local = self.scope_view(store, primary, pending_sheprd, Some(&before));
         // After a refusal `before` is the view the refused edits made, so
         // only what changed here since stays pending.
         let pending = Pending::of(&diff::edits(&before, &local));
@@ -408,7 +417,7 @@ impl CoreSync {
         self.version = answer.version;
         // The document's records the store holds, and those removed here
         // and not written yet, so the next edits are told against it.
-        let holding = self.scope_view(store, primary, pending_sheprd);
+        let holding = self.scope_view(store, primary, pending_sheprd, Some(&document));
         let base = (document.clone()).only(|record| holding.has(record) || pending.removed(record));
         self.incomplete = (document.workspaces.iter())
             .map(|workspace| Record::Workspace(&workspace.id))
@@ -645,7 +654,7 @@ impl Shared {
 }
 
 impl SheprdWindow {
-    fn pending_sheprd_workspaces(&self) -> HashSet<String> {
+    fn pending_sheprd_workspaces(&self, host: &Host) -> HashSet<String> {
         let from_purpose = |purpose: &super::Purpose| match purpose {
             super::Purpose::Tab { workspace, .. } => Some(workspace.clone()),
             super::Purpose::Split { .. } => None,
@@ -654,13 +663,11 @@ impl SheprdWindow {
             .core_terminals
             .wanted
             .iter()
-            .filter(|w| {
-                w.host == Host::Local && w.backend == crate::config::TerminalBackend::Sheprd
-            })
+            .filter(|w| &w.host == host && w.backend == crate::config::TerminalBackend::Sheprd)
             .filter_map(|w| from_purpose(&w.purpose))
             .collect();
         if let Some(starting) = &self.core_terminals.starting
-            && starting.host == Host::Local
+            && &starting.host == host
             && starting.backend == crate::config::TerminalBackend::Sheprd
             && let Some(ws) = from_purpose(&starting.purpose)
         {
@@ -678,8 +685,7 @@ impl SheprdWindow {
             .core_host()
             .map(|index| crate::browser::scope(&self.endpoints[index]));
         let prefer_sheprd = self.config.terminal_backend == crate::config::TerminalBackend::Sheprd;
-        let pending_sheprd = self.pending_sheprd_workspaces();
-        let mut targets: Vec<(Host, Scope, SpacesTarget, bool)> = Vec::new();
+        let mut targets: Vec<(Host, Scope, SpacesTarget, bool, HashSet<String>)> = Vec::new();
         for host in self.core_terminals.hosts() {
             let Some(scope) = (match &host {
                 Host::Local => local.clone(),
@@ -689,13 +695,18 @@ impl SheprdWindow {
             };
             let core = self.core_terminals.backend_of(&host).cloned();
             let sheprd = self.core_terminals.sheprd_backend_of(&host).cloned();
+            if core.is_none() && sheprd.is_none() {
+                continue;
+            }
             let both = core.is_some() && sheprd.is_some();
+            let pending_sheprd = self.pending_sheprd_workspaces(&host);
             if let Some(backend) = core {
                 targets.push((
                     host.clone(),
                     scope.clone(),
                     SpacesTarget::Core(backend),
                     !both || !prefer_sheprd,
+                    pending_sheprd.clone(),
                 ));
             }
             if let Some(backend) = sheprd {
@@ -704,6 +715,7 @@ impl SheprdWindow {
                     scope,
                     SpacesTarget::Sheprd(backend),
                     !both || prefer_sheprd,
+                    pending_sheprd,
                 ));
             }
         }
@@ -715,7 +727,7 @@ impl SheprdWindow {
         }
         let now = Instant::now();
         let mut changed = false;
-        for (host, scope, backend, primary) in targets {
+        for (host, scope, backend, primary, pending_sheprd) in targets {
             let kind = backend.kind();
             let key = (host, kind);
             let (mut sync, mut pending) = cx

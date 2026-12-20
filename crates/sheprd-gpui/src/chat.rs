@@ -27,6 +27,7 @@ mod code_choices;
 mod convert;
 pub(crate) mod core_pane;
 pub(crate) mod diagram;
+mod dictation;
 mod discovery;
 pub(crate) mod drafts;
 mod earlier;
@@ -356,16 +357,17 @@ impl Route {
     }
 }
 
+fn remote_program_dirs(program: &str) -> String {
+    REMOTE_PROGRAM_DIRS
+        .iter()
+        .map(|dir| format!("\"{dir}/{program}\" "))
+        .collect()
+}
+
 fn remote_program_script_with(args: &str, missing: &str) -> String {
     let installed = crate::remote::links::install::chat_path(crate::APP_VERSION);
-    let dirs = |program: &str| -> String {
-        REMOTE_PROGRAM_DIRS
-            .iter()
-            .map(|dir| format!("\"{dir}/{program}\" "))
-            .collect()
-    };
-    let sheprd_dirs = dirs("sheprd-acp");
-    let herdr_dirs = dirs("herdr-acp");
+    let sheprd_dirs = remote_program_dirs("sheprd-acp");
+    let herdr_dirs = remote_program_dirs("herdr-acp");
     format!(
         // i18n: data
         "for p in {installed} {sheprd_dirs}; do [ -x \"$p\" ] && exec \"$p\" {args}; done; \
@@ -383,6 +385,47 @@ fn remote_program_script_with(args: &str, missing: &str) -> String {
 /// subshells.
 pub(crate) fn remote_program_script(args: &str) -> String {
     remote_program_script_with(args, "exit 127")
+}
+
+/// Read-only `/bin/sh` snippet that sets `sheprd_acp` to the first executable
+/// `sheprd-acp` found in the managed install path, standard user/bundle paths,
+/// or `PATH`, without executing it or starting any daemon.
+pub(crate) fn remote_sheprd_acp_locate_script() -> String {
+    let installed = crate::remote::links::install::chat_path(crate::APP_VERSION);
+    let sheprd_dirs = remote_program_dirs("sheprd-acp");
+    format!(
+        // i18n: data
+        "sheprd_acp=\"\"; \
+         for p in {installed} {sheprd_dirs}; do \
+           if [ -x \"$p\" ]; then sheprd_acp=\"$p\"; break; fi; \
+         done; \
+         if [ -z \"$sheprd_acp\" ]; then \
+           p=\"$(command -v sheprd-acp 2>/dev/null)\" && [ -x \"$p\" ] && sheprd_acp=\"$p\"; \
+         fi"
+    )
+}
+
+/// For host setup and native terminal launches only. Chat-only releases
+/// report the same --version as daemon builds. An old user install must
+/// not shadow a compatible bundle or PATH entry. Keep the first candidate
+/// for the real handshake if none advertises the command in its help.
+pub(crate) fn remote_daemon_probe_script() -> String {
+    let installed = crate::remote::links::install::chat_path(crate::APP_VERSION);
+    let sheprd_dirs = remote_program_dirs("sheprd-acp");
+    let herdr_dirs = remote_program_dirs("herdr-acp");
+    format!(
+        // i18n: data
+        r#"daemon_acp=
+first_acp=
+for p in {installed} {sheprd_dirs}"$(command -v sheprd-acp 2>/dev/null || :)" {herdr_dirs}"$(command -v herdr-acp 2>/dev/null || :)"; do
+  [ -x "$p" ] || continue
+  [ -n "$first_acp" ] || first_acp="$p"
+  if "$p" --help </dev/null 2>/dev/null | grep -Fq 'sheprd-acp daemon '; then
+    daemon_acp="$p"
+    break
+  fi
+done"#
+    )
 }
 
 /// [`remote_program_script`] for an interactive terminal tab (Herdr 2 or tmux)

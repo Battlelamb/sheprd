@@ -86,15 +86,13 @@ final class LuauAgents {
         if row.icon != "{symbol}" { face.symbol = row.icon }
         if !row.pull { face.pill = nil }
         if !row.labels { face.tags = [] }
-        // Filter the trailing host first. A host left on its own becomes
-        // the leading label, without a separator.
-        if !row.host, face.place.count == 2 { face.place.removeLast() }
-        if !row.workspace, !face.place.isEmpty { face.place.removeFirst() }
+        if !row.workspace { face.place = nil }
+        if !row.host { face.hostname = nil }
         rowsDrawn += 1
     }
 
     fileprivate nonisolated struct Layout: MoonLayout {
-        static let schema = "org.sheprd.agents.v1"
+        static let schema = "org.sheprd.agents.v3"
         let title, count: MoonText
         let chat, chatUnread, terminal, terminalUnread: Row
 

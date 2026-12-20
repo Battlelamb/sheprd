@@ -32,6 +32,21 @@ pub const AGENT_CHAT_ENV: &str = "SHEPRD_CHAT_ENDPOINT";
 pub struct EndpointId(String);
 
 impl EndpointId {
+    /// The immediate launching chat, independent of the turn that owns a Live Activity.
+    pub const CREATOR_ENV: &str = "SHEPRD_CHAT_CREATOR";
+
+    /// Opaque identity shared with remote-control's chat label targets. A
+    /// creator link must never resolve by a recycled pane number or title.
+    pub fn chat_target(&self) -> String {
+        use base64::Engine as _;
+        use sha2::{Digest as _, Sha256};
+        let digest = Sha256::new()
+            .chain_update(b"label-target:chat:")
+            .chain_update(self.as_str())
+            .finalize();
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+    }
+
     pub fn random() -> Self {
         Uuid::new_v4().into()
     }

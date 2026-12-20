@@ -47,6 +47,7 @@ data class ContinueReply(
     @kotlinx.serialization.SerialName("latest_truncated") val latestTruncated: Boolean = false,
     val omitted: Int = 0,
     val native: Boolean = false,
+    val worktrees: Boolean = false,
     @kotlinx.serialization.SerialName("has_parent") val hasParent: Boolean = false,
     val folder: String = "",
     val state: String? = null,

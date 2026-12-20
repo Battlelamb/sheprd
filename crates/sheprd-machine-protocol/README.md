@@ -46,9 +46,7 @@ fallback cache, file writes and localized errors. Another supervisor can
 own all of those decisions independently.
 
 The JSON stream handshake ends at `StreamReply`. Binary frame headers,
-rate limits and JPEG validation are shared with non-VM displays in
-[`sheprd_chat_protocol::screen`](../sheprd-chat-protocol/src/screen.rs).
-If another viewer needs that stream, extract the shared codec into a
-lower-level module first and keep a single implementation for all displays.
-A later headless host can share connection and retry policy separately from
-the signed host executable and its hypervisor bindings.
+rate limits and JPEG validation live in
+[`sheprd-machine-screen`](../sheprd-machine-screen/src/lib.rs).
+The chat protocol re-exports this codec alongside its own display routing
+and handshake. A frame carries no authentication or session identity.

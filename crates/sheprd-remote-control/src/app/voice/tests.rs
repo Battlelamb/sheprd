@@ -7,6 +7,7 @@ fn account(provider: TranscriptionProvider) -> TranscriptionAccount {
         model: provider.default_model().into(),
         key: SecretString::from("sk-1").into(),
         address: None,
+        language: None,
     }
 }
 
@@ -27,7 +28,7 @@ fn an_invalid_transcription_account_is_not_saved() {
     let dir = tempfile::tempdir().unwrap();
     let store = Transcriptions::isolated(dir.path().into());
     let mut compatible = account(TranscriptionProvider::Compatible);
-    compatible.address = Some("http://box.local/v1".into());
+    compatible.address = Some("http://box.example/v1".into());
     assert!(store.save(Some(&compatible)).is_err());
     assert_eq!(store.load().unwrap(), None);
 }

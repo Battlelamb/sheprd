@@ -67,6 +67,7 @@ impl SheprdWindow {
             let tags = this.device_tags.clone();
             this.device_tag_folds
                 .retain(|fold| fold.as_deref().is_none_or(|tag| in_use(&tags, tag)));
+            this.refresh_sidebar_trace_search(cx);
             cx.notify();
         })
     }
@@ -147,6 +148,7 @@ impl SheprdWindow {
             revealed.set(None);
         }
         self.sidebar_pin_reveal.set(None);
+        self.refresh_sidebar_trace_search(cx);
         cx.notify();
     }
 

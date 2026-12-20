@@ -39,6 +39,9 @@ pub(super) fn describe(chat: &ChatInfo) -> String {
     if chat.queued > 0 {
         let _ = write!(line, "  {} queued", chat.queued);
     }
+    if let Some(parent) = &chat.creator_pane_id {
+        let _ = write!(line, "  created by {parent}");
+    }
     line
 }
 
@@ -54,18 +57,26 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             action,
             until_ms,
         },
-        ChatCommand::New { agent, pane, brief } => ChatOp::New {
+        ChatCommand::New {
+            agent,
+            pane,
+            brief,
+            no_push,
+        } => ChatOp::New {
             agent: agent.map(|agent| agent.name().to_owned()),
             pane,
+            no_push,
             prompt: brief.map(crate::control::brief::read).transpose()?,
         },
         ChatCommand::NewSpace {
             agent,
             label,
             brief,
+            no_push,
         } => ChatOp::NewSpace {
             agent: agent.map(|agent| agent.name().to_owned()),
             label,
+            no_push,
             prompt: brief.map(crate::control::brief::read).transpose()?,
         },
         ChatCommand::Convert { pane } => ChatOp::Convert { pane },
@@ -106,6 +117,13 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
         ChatCommand::Rail(command) => return super::rail::rail(command, context.json),
     };
+    let failover = match &op {
+        ChatOp::Inbox {
+            action: Some(sheprd_chat_protocol::inbox::Action::RequestFailover(agent)),
+            ..
+        } => Some(*agent),
+        _ => None,
+    };
     match context.call(Request::Chat, op)? {
         Response::Chat {
             reply: Reply::Inbox { pane_id, state },
@@ -126,7 +144,17 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             } else if state.limited {
                 text.push_str("  usage limited");
             }
-            Output::data(text, &serde_json::json!({"pane_id":pane_id,"inbox":state}))
+            text.push_str(match state.push_enabled {
+                Some(true) => "  push on",
+                Some(false) => "  push off",
+                None => "  push setting unavailable",
+            });
+            let mut data = serde_json::json!({"pane_id":pane_id,"inbox":state});
+            if let Some(agent) = failover {
+                let _ = write!(text, "  Confirm context sharing with {agent} in the chat.");
+                data["failover_requested"] = serde_json::json!(agent);
+            }
+            Output::data(text, &data)
         }
 
         Response::Chat {

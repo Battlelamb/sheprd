@@ -848,3 +848,70 @@ fn attach_times_out_on_stalled_holder_hello() {
     );
     let _ = holder.join();
 }
+
+#[test]
+fn mux_v3_rejects_older_multiplex_version_cleanly() {
+    use sheprd_chat_protocol::mux::{Error as MuxError, MAGIC};
+
+    // Encode a valid Hello frame advertising multiplex v2 (as an older remote
+    // `sheprd-acp` would send when it does not know `SHEPRD_CHAT_MUX_VERSION=3`).
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&MAGIC);
+    payload.extend_from_slice(&2u32.to_le_bytes());
+    payload.extend_from_slice(&64u32.to_le_bytes());
+    payload.extend_from_slice(&0u32.to_le_bytes());
+
+    let mut frame = Vec::new();
+    frame.push(1u8); // HELLO_KIND
+    frame.extend_from_slice(&0u32.to_le_bytes()); // stream 0
+    frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    frame.extend_from_slice(&payload);
+
+    let started = Instant::now();
+    let err = super::MuxV3Client::connect_io(
+        std::io::Cursor::new(frame),
+        std::io::sink(),
+        Duration::from_secs(2),
+    )
+    .err()
+    .expect("multiplex v2 hello must be rejected cleanly");
+    assert!(
+        matches!(err, crate::Error::Mux(MuxError::Version(2))),
+        "expected Mux(Version(2)), got {err:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "version mismatch must fail immediately without waiting for timeout"
+    );
+}
+
+#[test]
+fn mux_v3_rejects_non_multiplexer_and_eof_cleanly() {
+    use sheprd_chat_protocol::mux::Error as MuxError;
+
+    // Immediate EOF (e.g. remote `sheprd-acp` missing or exited 2/127).
+    let err = super::MuxV3Client::connect_io(
+        std::io::Cursor::new(Vec::<u8>::new()),
+        std::io::sink(),
+        Duration::from_secs(2),
+    )
+    .err()
+    .expect("immediate EOF must fail cleanly");
+    assert!(
+        matches!(err, crate::Error::Mux(MuxError::NotMultiplexer)),
+        "expected Mux(NotMultiplexer) on EOF, got {err:?}"
+    );
+
+    // Non-multiplexer stdout (e.g. login banner or legacy binary error).
+    let err = super::MuxV3Client::connect_io(
+        std::io::Cursor::new(b"Welcome to Ubuntu 24.04 LTS\n".to_vec()),
+        std::io::sink(),
+        Duration::from_secs(2),
+    )
+    .err()
+    .expect("non-multiplexer stdout must fail cleanly");
+    assert!(
+        matches!(err, crate::Error::Mux(_)),
+        "expected Mux error on banner output, got {err:?}"
+    );
+}

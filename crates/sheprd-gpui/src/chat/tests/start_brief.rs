@@ -19,6 +19,7 @@ fn brief() -> Brief {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
         find: false,
+        no_push: false,
         copy: None,
         file: PathBuf::from("/tmp/sheprd-brief-1.md"),
         from: Some(Agent::Claude),
@@ -41,6 +42,7 @@ fn a_brief_rides_in_the_tab_and_its_line(cx: &mut gpui::TestAppContext) {
                 view,
                 r#"{"id":"sheprd","result":{"type":"ok"}}"#,
             );
+            view.chats.creator = Some("1234567890abcdef1234567890abcdef".parse().unwrap());
             view.chats.brief = Some(Brief {
                 parent: Some(parent.clone()),
                 find: false,
@@ -58,6 +60,7 @@ fn a_brief_rides_in_the_tab_and_its_line(cx: &mut gpui::TestAppContext) {
         tab["params"]["env"],
         json!({"HERDR_ACP": "/opt/herdr-acp", "SHEPRD_PI_PROGRAM": "pi",
                 FILE_ENV: "/tmp/sheprd-brief-1.md",
+                (EndpointId::CREATOR_ENV): "1234567890abcdef1234567890abcdef",
                 (Delegation::ENV): serde_json::to_string(&parent).unwrap(),
                 (sheprd_chat_protocol::ENDPOINT_ENV): brief().endpoint.as_str()})
     );

@@ -123,9 +123,7 @@ impl SheprdWindow {
                 Fallback::Off | Fallback::Retry(_)
             )
         {
-            self.core_terminals
-                .sheprd_hub
-                .ensure_connected(self.config.herdr_2_scrollback);
+            self.ensure_sheprd_connected(&Host::Local);
         }
         // The shell belongs to the default workspace: once the user closes
         // it, the shell ends with it and none starts again until the app

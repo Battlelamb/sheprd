@@ -20,6 +20,23 @@ const ORIGIN_TITLE_MIN_WIDTH: f32 = 720.;
 const ORIGIN_TITLE_MAX_WIDTH: f32 = 180.;
 
 impl SheprdWindow {
+    fn chat_creator_origin(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<crate::space_origin::SpaceOrigin> {
+        use crate::space_origin::{OriginKind, OriginTarget, SpaceOrigin};
+        let key = self.focused_chat_pane_id(window, cx)?;
+        let child = self.chats.pane(&key)?;
+        let parent = self.chats.creator_of(child)?;
+        Some(SpaceOrigin {
+            kind: OriginKind::Chat,
+            identifier: crate::notifications::safe_text(parent.session.agent(), 24),
+            title: self.creator_title(parent, cx),
+            target: OriginTarget::Chat(Box::new(parent.target.clone())),
+        })
+    }
+
     /// Clickable pill for the active tab or workspace's creation origin, placed
     /// in `titlebar_end` (which renders inside the tab strip when tabs live in
     /// the title bar, and in the title bar otherwise).
@@ -31,7 +48,9 @@ impl SheprdWindow {
         if self.activity_section().is_some() {
             return None;
         }
-        let origin = self.active_origin(cx)?;
+        let origin = self
+            .chat_creator_origin(window, cx)
+            .or_else(|| self.active_origin(cx))?;
         let theme = &self.theme;
         let font = &self.config.ui;
         let accent = origin.kind.color(theme);

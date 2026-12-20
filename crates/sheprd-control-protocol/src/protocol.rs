@@ -16,6 +16,7 @@ pub mod modal;
 pub mod mods;
 pub mod phone;
 pub mod remote;
+pub mod secret;
 pub mod settings;
 pub mod share;
 pub mod suggest;
@@ -66,7 +67,11 @@ pub enum Placement {
 /// 34: `suggest` (`list`, `add`, `dismiss`, `show`).
 /// 35: `chat` `new_space` (a space with a chat as its only tab).
 /// 36: `chat` `suggestions` (previous suggested prompts).
-pub const PROTOCOL_VERSION: u32 = 36;
+/// 37: `via` `mcp` `session`, owning the virtual machines an MCP client
+/// reserves.
+/// 38: `machine` `scroll`, `drag`, `move`, and `wait`.
+/// 39: `secret` (held copies, vault metadata, Settings, audit, removal status).
+pub const PROTOCOL_VERSION: u32 = 39;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {
@@ -103,6 +108,7 @@ macro_rules! relay {
             Request::Cloud(call) => $($borrow)+ call.caller.via,
             Request::Remote(call) => $($borrow)+ call.caller.via,
             Request::Fleet(call) => $($borrow)+ call.caller.via,
+            Request::Secret(call) => $($borrow)+ call.caller.via,
             Request::Phone(call) => $($borrow)+ call.caller.via,
             Request::Mod(call) => $($borrow)+ call.caller.via,
             Request::Modal(call) => $($borrow)+ call.caller.via,
@@ -161,6 +167,8 @@ pub enum Request {
     Modal(Call<modal::ModalOp>),
     #[serde(rename = "fleet")]
     Fleet(Call<fleet::FleetOp>),
+    #[serde(rename = "secret")]
+    Secret(Call<secret::SecretOp>),
     #[serde(rename = "phone")]
     Phone(Call<phone::Ask>),
     #[serde(rename = "demo")]
@@ -204,6 +212,7 @@ impl Request {
             Self::Cloud(call) => call.op.wait_seconds(),
             Self::Remote(call) => call.op.wait_seconds(),
             Self::Fleet(call) => call.op.wait_seconds(),
+            Self::Secret(call) => call.op.wait_seconds(),
             Self::Phone(_) => phone::WAIT_SECONDS,
             Self::Share(call) => call.op.wait_seconds(),
             Self::Work(call) => call.op.wait_seconds(),
@@ -276,6 +285,11 @@ pub enum Via {
         /// [`MAX_CLIENT_NAME`] bytes, for dialogs to say who asks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client: Option<String>,
+        /// The `sheprd mcp` process's own id, [`MAX_MCP_SESSION`] bytes of
+        /// ASCII letters, digits, and `-` at most. It owns the virtual
+        /// machines the client reserves, apart from any pane's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
     },
     /// `sheprd machine lend`, run over SSH by another computer's Sheprd
     /// that borrows a virtual Mac here. `borrower` names that computer and
@@ -288,6 +302,8 @@ pub enum Via {
 
 /// The longest MCP client name a request carries.
 pub const MAX_CLIENT_NAME: usize = 64;
+/// The longest MCP session id a request carries.
+pub const MAX_MCP_SESSION: usize = 64;
 /// The longest borrower or owner name a lent request carries.
 pub const MAX_LEND_NAME: usize = 128;
 
@@ -303,9 +319,15 @@ impl Via {
     /// Whether the relay respects the bounds above.
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::Mcp { client } => client.as_deref().is_none_or(|name| {
-                name.len() <= MAX_CLIENT_NAME && !name.chars().any(char::is_control)
-            }),
+            Self::Mcp { client, session } => {
+                client.as_deref().is_none_or(|name| {
+                    name.len() <= MAX_CLIENT_NAME && !name.chars().any(char::is_control)
+                }) && session.as_deref().is_none_or(|id| {
+                    !id.is_empty()
+                        && id.len() <= MAX_MCP_SESSION
+                        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+            }
             Self::Lend { borrower, owner } => [borrower, owner].iter().all(|name| {
                 !name.is_empty()
                     && name.len() <= MAX_LEND_NAME
@@ -463,6 +485,9 @@ pub enum Response {
     },
     Fleet {
         reply: fleet::Reply,
+    },
+    Secret {
+        reply: secret::Reply,
     },
     Phone {
         answer: phone::Answer,

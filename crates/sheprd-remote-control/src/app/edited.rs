@@ -10,8 +10,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// The copy saved in `file`, bounded; the default when it is missing or
-/// unreadable, as a damaged file costs only a setting. Blocking.
+/// The copy saved in `file`, bounded; the initial unedited value when it is
+/// missing or unreadable, as a damaged file costs only a setting. Blocking.
 pub fn load<T: Edited>(file: &Path) -> T {
     fs::read(file)
         .ok()
@@ -20,7 +20,7 @@ pub fn load<T: Edited>(file: &Path) -> T {
             let updated_ms = saved.updated_ms();
             saved.bounded(updated_ms)
         })
-        .unwrap_or_default()
+        .unwrap_or_else(T::initial)
 }
 
 /// Replaces `file` whole, so a crash leaves the old copy or the new one.

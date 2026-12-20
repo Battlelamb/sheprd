@@ -58,6 +58,7 @@ mod screen;
 mod selection;
 mod settings;
 mod shared_names;
+mod sheprd_remote;
 mod shortcuts;
 mod shown_checkout;
 mod slide;

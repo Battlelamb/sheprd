@@ -5,6 +5,8 @@ import SwiftUI
 /// wrong, at the top of the Deploy Server form.
 struct ServerDeployStatus: View {
     let deploy: ServerDeployModel
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         if let error = deploy.accountErrorMessage {
@@ -28,11 +30,46 @@ struct ServerDeployStatus: View {
                 )
             }
         }
+        if !deploy.secrets.ids.isEmpty {
+            deliveryStatus
+        } else if !deploy.isDeploying {
+            ServerDeploySecrets(deploy: deploy)
+        }
         if let step = deploy.activeStep {
             ServerDeployProgress(step: step, elapsedSeconds: deploy.elapsedSeconds) {
                 deploy.cancelDeploy()
             }
         }
+    }
+
+    private var deliveryStatus: some View {
+        let batch = deploy.secrets
+        let online = app.fleet.machines.contains {
+            $0.id == batch.device && $0.computer.fingerprint.hex == batch.pin && Fleet.isOnline($0.status)
+        }
+        let ready = online && phase == .active && app.vault.phase == .ready
+        return Section("Delivering secrets") {
+            Text(app.computers.displayName(forDevice: batch.device) ?? batch.device)
+            ForEach(batch.ids, id: \.self) { id in
+                LabeledContent(app.vault.vault.entry(id)?.name ?? "Unavailable") {
+                    Text((batch.results[id] ?? .waiting).title)
+                }
+            }
+            if batch.busy {
+                ProgressView("Delivering secrets…")
+            } else if batch.hasPending {
+                if !online { Text("Waiting for the pinned computer to connect.") }
+                Button("Retry") { batch.start(app) }.disabled(!ready)
+                Button("Skip remaining secrets", role: .destructive) { batch.clear() }
+            } else {
+                Button("Done") { batch.clear() }
+            }
+        }
+        .task { await app.vault.load() }
+        .onChange(of: ready, initial: true) { _, ready in
+            if ready && batch.automatic { batch.start(app) }
+        }
+        .vaultShielded()
     }
 
     private func banner(id: String, @ViewBuilder _ content: () -> some View) -> some View {

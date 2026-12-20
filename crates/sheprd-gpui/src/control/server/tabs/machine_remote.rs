@@ -4,16 +4,16 @@
 //! from that host. The request runs on a worker; a caller that hangs up,
 //! or a request that runs out of time, stops it.
 
-use super::{App, Caller, ErrorCode, Response, TabOp, Watches, socket};
+use super::{App, Caller, ErrorCode, Response, TabOp, Watches, machine_claims, socket};
 use crate::{
     automations::Machine,
     control::{
         protocol::{
-            MAX_WAIT_SECONDS,
+            MAX_CLIENT_NAME, MAX_WAIT_SECONDS, Via,
             lend::{LendAnswer, LendCall, LendRequest},
             tabs::{MAX_MACHINE_HOST, Reply},
         },
-        server::{hosts::named, window_for},
+        server::{hosts::named, relay, window_for},
     },
     i18n::Localize as _,
     machine::{
@@ -24,13 +24,14 @@ use crate::{
     window::main_window::MainWindow,
 };
 use base64::Engine as _;
+use sha2::{Digest as _, Sha256};
 use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Where the request is going.
@@ -53,7 +54,7 @@ pub(super) fn serve(
         return incoming.respond(Response::error(
             ErrorCode::InvalidRequest,
             "--host takes work on a virtual machine there: open, start, claim, release, list, \
-             suspend, agent, exec, screenshot, click, type, or key",
+             suspend, agent, exec, screenshot, click, scroll, drag, move, wait, type, or key",
         ));
     }
     if let TabOp::MachineScreenshot { path, .. } = &request
@@ -103,6 +104,12 @@ pub(super) fn serve(
         endpoint: id.clone(),
     };
     let name = machine_name(&request);
+    if !name.is_empty()
+        && drives_machine(&request)
+        && let Some(refusal) = machine_claims::require_remote(&caller, &id, &label, name, cx)
+    {
+        return incoming.respond(refusal);
+    }
     let mut notify_action_done: Option<(String, String)> = None;
     if !name.is_empty() {
         let pane = crate::control::origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())
@@ -132,7 +139,7 @@ pub(super) fn serve(
     }
     let wait = Duration::from_secs(
         TabOp::MachineOn {
-            host,
+            host: host.clone(),
             request: Box::new(request.clone()),
         }
         .wait_seconds(),
@@ -145,11 +152,20 @@ pub(super) fn serve(
     } else {
         None
     };
+    let mcp_client = match &caller.via {
+        Some(Via::Mcp { client, .. }) => Some(client.clone()),
+        _ => None,
+    };
+    let remote_owner = owner(&caller);
     let mut job = Job {
         workspace,
         stage: Stage::Ready,
         request,
-        owner: owner(&caller),
+        caller,
+        endpoint_id: id.clone(),
+        requested_host: host,
+        owner: remote_owner,
+        dispatched_at: Instant::now(),
         target: Some(target),
         handle,
         running: None,
@@ -158,10 +174,15 @@ pub(super) fn serve(
     if job.request.takes_slot() && !always {
         let machine = machine_name(&job.request).to_owned();
         let key = id;
+        let caller = job.caller.clone();
         let asked = job
             .handle
             .update(cx, |view, window, cx| {
-                view.ask_to_borrow(label, key, machine, window, cx)
+                let asked = view.ask_to_borrow(label, key, machine, mcp_client, window, cx);
+                if asked.is_some() {
+                    relay::announce(view, &caller, cx);
+                }
+                asked
             })
             .ok()
             .flatten();
@@ -190,13 +211,68 @@ pub(super) fn serve(
     );
 }
 
-/// Who asks, as the lending computer shows it.
+/// Who asks, as the lending computer shows it. MCP sessions get a stable,
+/// non-reversible tag derived solely from their session ID so two MCP clients
+/// never share a remote reservation, disconnect cleanup (which has no client
+/// name) always matches the original claim owner, and the raw session ID never
+/// crosses SSH.
 fn owner(caller: &Caller) -> String {
+    if let Some(Via::Mcp { client, session }) = &caller.via {
+        if let Some(session) = session.as_deref() {
+            return format!("mcp #{}", session_tag(session));
+        }
+        return match client
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            Some(client) => {
+                let max_client = MAX_CLIENT_NAME.saturating_sub(6);
+                format!("mcp ({})", truncate_bytes(client, max_client))
+            }
+            None => "mcp".to_owned(),
+        };
+    }
     match (&caller.pane_id, &caller.terminal_id) {
         (_, Some(terminal)) => format!("terminal {terminal}"),
         (Some(pane), None) => format!("pane {pane}"),
         (None, None) => "command line".to_owned(), // i18n: data
     }
+}
+
+fn session_tag(session: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"sheprd-lend-owner:");
+    digest.update(session.as_bytes());
+    let hash = digest.finalize();
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}",
+        hash[0], hash[1], hash[2], hash[3]
+    )
+}
+
+fn truncate_bytes(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+fn drives_machine(op: &TabOp) -> bool {
+    matches!(
+        op,
+        TabOp::MachineExec { .. }
+            | TabOp::MachineClick { .. }
+            | TabOp::MachineScroll { .. }
+            | TabOp::MachineDrag { .. }
+            | TabOp::MachineMove { .. }
+            | TabOp::MachineType { .. }
+            | TabOp::MachineKey { .. }
+    )
 }
 
 fn machine_name(op: &TabOp) -> &str {
@@ -205,14 +281,18 @@ fn machine_name(op: &TabOp) -> &str {
         | TabOp::MachineAgent { name }
         | TabOp::MachineClaim { name }
         | TabOp::MachineClick { name, .. }
+        | TabOp::MachineDrag { name, .. }
         | TabOp::MachineExec { name, .. }
         | TabOp::MachineKey { name, .. }
+        | TabOp::MachineMove { name, .. }
         | TabOp::MachineRelease { name }
         | TabOp::MachinePeek { name, .. }
         | TabOp::MachineScreenshot { name, .. }
+        | TabOp::MachineScroll { name, .. }
         | TabOp::MachineStart { name }
         | TabOp::MachineSuspend { name }
-        | TabOp::MachineType { name, .. } => name,
+        | TabOp::MachineType { name, .. }
+        | TabOp::MachineWait { name, .. } => name,
         _ => "",
     }
 }
@@ -230,7 +310,11 @@ struct Job {
     workspace: Option<(crate::browser::Scope, String)>,
     stage: Stage,
     request: TabOp,
+    caller: Caller,
+    endpoint_id: String,
+    requested_host: String,
     owner: String,
+    dispatched_at: Instant,
     target: Option<Target>,
     handle: MainWindow,
     running: Option<Running>,
@@ -282,6 +366,7 @@ impl Job {
         }
         if matches!(self.stage, Stage::Ready) {
             self.stage = Stage::Running;
+            self.dispatched_at = Instant::now();
             match self.start() {
                 Ok(running) => self.running = Some(running),
                 Err(response) => return Some(response),
@@ -295,6 +380,35 @@ impl Job {
             .take()?;
         if let Some((machine_name, host_id)) = self.notify_action_done.take() {
             crate::machine::live::note_action_finished(machine_name, Some(host_id), cx);
+        }
+        if !matches!(response, Response::Error { .. }) {
+            match &self.request {
+                TabOp::MachineClaim { name } if matches!(response, Response::Done { .. }) => {
+                    machine_claims::record_remote(
+                        &self.caller,
+                        &self.endpoint_id,
+                        &self.requested_host,
+                        name,
+                        self.dispatched_at,
+                        cx,
+                    );
+                }
+                TabOp::MachineRelease { name } if matches!(response, Response::Done { .. }) => {
+                    machine_claims::release_remote(&self.caller, &self.endpoint_id, name, cx);
+                }
+                op => {
+                    let name = machine_name(op);
+                    if !name.is_empty() {
+                        machine_claims::renew_remote(
+                            &self.caller,
+                            &self.endpoint_id,
+                            name,
+                            self.dispatched_at,
+                            cx,
+                        );
+                    }
+                }
+            }
         }
         if let (Response::Done { .. }, Some((endpoint, name))) = (&response, &running.open) {
             let location = crate::browser::Location::RemoteMachine {

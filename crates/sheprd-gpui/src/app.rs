@@ -202,6 +202,9 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         }
         crate::library::service::Service::install(cx);
         crate::text_shortcuts::Store::install(cx);
+        if !demo && primary {
+            crate::text_shortcuts::ensure_prompt_files(cx);
+        }
         #[cfg(feature = "cloud")]
         if !demo && primary {
             crate::cloud::install_idle_checks(cx);
@@ -213,6 +216,11 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         {
             let machine = cx.global::<InitialAppearance>().config.machine.clone();
             crate::machine::install_config(&machine, cx);
+        }
+        #[cfg(target_os = "macos")]
+        if !demo && primary {
+            let vm_menubar = cx.global::<InitialAppearance>().config.machine.vm_menubar;
+            crate::machine::broker::ensure_menubar_at_startup(vm_menubar, cx);
         }
     }
     let language = cx.global::<InitialAppearance>().config.language.clone();

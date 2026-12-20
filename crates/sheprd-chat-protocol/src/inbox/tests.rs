@@ -56,3 +56,16 @@ fn a_crashed_owner_does_not_block_other_recoveries() -> io::Result<()> {
     drop(next);
     fs::remove_dir_all(dir)
 }
+
+#[test]
+fn old_inboxes_do_not_advertise_push_controls() -> serde_json::Result<()> {
+    let mut wire = serde_json::to_value(State::new())?;
+    assert_eq!(wire["push_enabled"], true);
+    if let Some(fields) = wire.as_object_mut() {
+        fields.remove("push_enabled");
+    }
+    let old = State::deserialize(&wire)?;
+    assert_eq!(old.push_enabled, None);
+    assert_eq!(serde_json::to_value(old)?, wire);
+    Ok(())
+}

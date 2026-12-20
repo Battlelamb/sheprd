@@ -84,7 +84,7 @@ internal fun Flow<MachineLinkState?>.losses(): Flow<Unit> = flow {
 
 /** Nothing is open over Home. */
 internal val RootNavigation.restsOnHome: Boolean
-    get() = tab == RootTab.HOME && entries.isEmpty() && !showPair && !showDeployServer && !showVoice &&
+    get() = tab == RootTab.HOME && entries.isEmpty() && !showPair && !showDeployServer && !showSshInstall && !showVoice &&
         !showAccount && newWorkspaceTarget == null && newProjectDevice == null
 
 /**

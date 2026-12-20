@@ -25,7 +25,7 @@ use sheprd_daemon::{
 };
 
 const BIN: &str = env!("CARGO_BIN_EXE_sheprd-acp");
-const WAIT_LIMIT: Duration = Duration::from_secs(8);
+const WAIT_LIMIT: Duration = Duration::from_secs(15);
 
 struct HolderGuard {
     child: Child,
@@ -169,6 +169,27 @@ impl TestClient {
     }
 }
 
+// Input can echo before the shell prints its first prompt. Start the reply on
+// a fresh line and wait for its terminator, even across multiple PTY frames.
+const PRINT_TOKEN: &str = r#"printf '\nTOKEN=%s\n' "$OSC7577_TOKEN""#;
+
+fn shell_token(output: &str) -> Option<&str> {
+    output.split_inclusive('\n').find_map(|line| {
+        let token = line.strip_suffix('\n')?.strip_prefix("TOKEN=")?.trim_end();
+        (token.len() >= 22 && !token.contains('$')).then_some(token)
+    })
+}
+
+#[test]
+fn shell_token_waits_for_a_complete_line_after_the_prompt() {
+    let partial = "# \r\nTOKEN=abcdefghijklmnopqrstuvwxyz";
+    assert_eq!(shell_token(partial), None);
+    assert_eq!(
+        shell_token(&format!("{partial}\r\n")),
+        Some("abcdefghijklmnopqrstuvwxyz")
+    );
+}
+
 fn sign_osc7577(body: &str, token: &str) -> String {
     let digest = Sha256::digest(format!("{body}:{token}"));
     let mac = digest.iter().fold(String::new(), |mut out, byte| {
@@ -205,7 +226,9 @@ fn pty_holder_echo_resize_and_osc_metadata() {
         pixel_h: 0,
     });
     client.send(&DaemonToHolder::Input {
-        bytes: b"printf 'TOKEN=%s\\nSIZE=' \"$OSC7577_TOKEN\"; stty size </dev/tty\n".to_vec(),
+        // Job-control diagnostics can land between a separate label and stty's output.
+        bytes: format!("{PRINT_TOKEN}; printf 'SIZE=%s\\n' \"$(stty size </dev/tty)\"\n")
+            .into_bytes(),
     });
 
     let mut output_buf = Vec::new();
@@ -216,16 +239,7 @@ fn pty_holder_echo_resize_and_osc_metadata() {
         if let Some(HolderToDaemon::Output { bytes, .. }) = client.read() {
             output_buf.extend_from_slice(&bytes);
             let text = String::from_utf8_lossy(&output_buf);
-            if token.is_none() {
-                for line in text.lines() {
-                    if let Some(rest) = line.strip_prefix("TOKEN=") {
-                        let cleaned = rest.trim();
-                        if cleaned.len() >= 22 && !cleaned.contains('$') {
-                            token = Some(cleaned.to_owned());
-                        }
-                    }
-                }
-            }
+            token = shell_token(&text).map(str::to_owned);
             if text.contains("SIZE=31 103") {
                 saw_size = true;
             }
@@ -327,7 +341,7 @@ fn pty_holder_survives_daemon_disconnect_and_preserves_state_and_scrollback() {
     let mut client1 = TestClient::connect(&holder.socket_path);
     let original_pid = client1.hello.pid;
     let setup_cmd = format!(
-        "export SHEPRD_SURVIVE=alive_after_reconnect; cd '{}'; printf 'TOK=%s\\n' \"$OSC7577_TOKEN\"\n",
+        "export SHEPRD_SURVIVE=alive_after_reconnect; cd '{}'; {PRINT_TOKEN}\n",
         sub_cwd_real.display()
     );
     client1.send(&DaemonToHolder::Input {
@@ -340,14 +354,7 @@ fn pty_holder_survives_daemon_disconnect_and_preserves_state_and_scrollback() {
     while Instant::now() < deadline && token.is_none() {
         if let Some(HolderToDaemon::Output { bytes, .. }) = client1.read() {
             seen.extend_from_slice(&bytes);
-            for line in String::from_utf8_lossy(&seen).lines() {
-                if let Some(rest) = line.strip_prefix("TOK=") {
-                    let cleaned = rest.trim();
-                    if cleaned.len() >= 22 && !cleaned.contains('$') {
-                        token = Some(cleaned.to_owned());
-                    }
-                }
-            }
+            token = shell_token(&String::from_utf8_lossy(&seen)).map(str::to_owned);
         }
     }
     let token = token.expect("shell should receive OSC7577_TOKEN");

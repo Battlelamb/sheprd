@@ -144,6 +144,8 @@ pub(crate) struct MenuState {
     pub(crate) opened_without_user_gesture: bool,
     pub(super) selected: Option<usize>,
     pub(super) workspace_selected: Option<WorkspaceMenuAction>,
+    /// A rename started from the tile stays at the popover's anchor.
+    pub(super) inline_rename: bool,
     pub(super) git_selected: Option<git::Row>,
     pub(super) git_create_target: Option<git::CreateTarget>,
     /// The merge dialog's method, and the pull request (with its head) it
@@ -186,6 +188,7 @@ pub(crate) struct MenuState {
     pub(crate) tab: Option<crate::tab_menu::TabMenu>,
     pub(crate) group: Option<crate::group_menu::GroupMenu>,
     pub(crate) history: Option<crate::window::history::HistoryMenu>,
+    pub(crate) new_space: Option<super::new_space::NewSpaceState>,
     pub(crate) host: Option<super::devices::HostMenu>,
     pub(crate) pane: Option<crate::pane_menu::PaneMenu>,
     /// The standalone window owns this draft. Resetting a popup leaves it alone.
@@ -481,6 +484,7 @@ impl MenuState {
             opened_without_user_gesture: false,
             selected: None,
             workspace_selected: None,
+            inline_rename: false,
             git_selected: None,
             git_create_target: None,
             merge_method: None,
@@ -537,6 +541,7 @@ impl MenuState {
             core: None,
             group: None,
             history: None,
+            new_space: None,
             host: None,
             pane: None,
             draft: None,
@@ -587,6 +592,7 @@ impl MenuState {
         self.core = None;
         self.group = None;
         self.history = None;
+        self.new_space = None;
         self.host = None;
         self.pane = None;
         self.github_selected = None;
@@ -619,6 +625,7 @@ impl MenuState {
         self.shortcut_editor = None;
         self.selected = None;
         self.workspace_selected = None;
+        self.inline_rename = false;
         self.git_selected = None;
         self.git_create_target = None;
         self.opened_without_user_gesture = false;

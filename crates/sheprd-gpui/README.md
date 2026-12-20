@@ -273,8 +273,12 @@ height, Settings and Sessions keep their shortcuts and palette entries, and
 
 The current session has an accent highlight; status dots and delete icons stay
 aligned across rows. The **Add session…** row has no status dot.
-Session and worktree context-menu actions share right-aligned 14-pixel icons
-in 24-pixel slots. Trash buttons have a separate high-contrast hover background,
+Right-click a worktree to copy its branch name or choose **New**, **Delete**,
+**Rename**, or **Close** in one fixed row. Delete opens the checkout removal
+confirmation and is disabled on main checkouts. Close keeps the checkout.
+Rename edits the name at the menu anchor. The pull request card follows the
+shortcuts, above secondary actions including chat, fan-out, folder reveal,
+scripts and Teleport when available. Trash buttons have a separate high-contrast hover background,
 including on highlighted session rows.
 
 Each section offers **Add session…**, opening a centered modal. Enter a name and choose **Create and connect**
@@ -1331,7 +1335,9 @@ Custom agent row templates continue to control their own text.
 sidebars or with the activity bar off, the header actions sit in a separate
 row above search. The field follows macOS, Windows, or Linux styling (Breeze
 on KDE Plasma, Adwaita elsewhere on Linux). It finds devices, worktrees,
-branches, pull requests, and notes. While it holds text, results grouped by
+branches, pull requests, notes, live agent sessions, and synced trace history
+(both session metadata and full-text transcript events from all replicated
+hosts, narrowed to the active device tag tab and device scope). While it holds text, results grouped by
 kind replace the spaces list. Type a pull request's number (`2206`, `#2206`, or `PR 2206`)
 to find the space that holds it: the one on its branch, a closed one that was,
 or one whose chat worked on it. The command palette's rows and the Overview's
@@ -2591,6 +2597,8 @@ only after a host is chosen, on the background worker.
    worktree goes there: the checkout it once left (see below), else the
    repository if it is open, matched by normalized Git remote (`origin` first,
    then any remote) or, only when this repository has no remotes, by name.
+   Multiple matching projects prompt for a choice by Git directory. Changing
+   hosts discards the previous review and its file selections.
    Otherwise Teleport sets it up: a checkout of the same repository at the same
    place under the home directory (`~/code/app`) is opened as a space; failing
    that, the repository is cloned there from `origin` without prompting, or,
@@ -2610,8 +2618,18 @@ index so the source checkout, index and branch are not modified. The branch is
 set to the source's commit, fast-forwarding a branch already there but never
 overwriting one that diverged. The destination's `herdr worktree create` checks
 it out under the same name, then the staged index and working tree are restored exactly, binary files
-included. Ignored files such as `.env` and build output stay behind, and so do
-submodule contents.
+included. Submodule contents and ignored files stay behind by default.
+
+**Choose ignored files to copy…** runs an optional Python 3 helper on the
+hosts. The review lists paths and sizes only, all unchecked. It skips whole
+ignored folders, linked files, nested repositories, the root `.envrc` managed
+by Teleport, and files over 1 MiB. Up to 64 entries are offered, with 8 MiB
+allowed per move. File identity and ignore rules are checked again at capture.
+Selected bytes travel outside Git through the script pipes. After restore,
+before programs launch, the helper checks destination ignore rules and creates
+private files exclusively (0600). A conflict stops the move before source
+retirement. The destination checkout may remain. Moves opened by command or
+including ignored files need a click or F6 then Enter to confirm.
 
 When `origin` is on GitHub and the destination cannot reach it by itself (no
 SSH key there, or an unknown host key), the review says so and the move lends

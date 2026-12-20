@@ -12,6 +12,7 @@ fn account(provider: TranscriptionProvider, key: &str) -> TranscriptionAccount {
         model: provider.default_model().into(),
         key: SecretString::from(key).into(),
         address: None,
+        language: None,
     }
 }
 
@@ -25,6 +26,15 @@ fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
 
 fn body(request: &Request) -> String {
     String::from_utf8_lossy(&request.body).into_owned()
+}
+
+fn request(
+    account: &TranscriptionAccount,
+    audio: &Wav,
+    language: Option<&str>,
+    boundary: &str,
+) -> Result<Request, Error> {
+    request_with_prompt(account, audio, language, None, boundary)
 }
 
 #[test]
@@ -108,6 +118,18 @@ fn each_provider_authenticates_its_own_way() {
     assert_eq!(header(&deepgram, "Content-Type"), Some("audio/wav"));
     assert_eq!(deepgram.body, audio().to_bytes());
 
+    let deepgram_auto = request(
+        &account(TranscriptionProvider::Deepgram, "k"),
+        &audio(),
+        None,
+        "b",
+    )
+    .unwrap();
+    assert_eq!(
+        deepgram_auto.url,
+        "https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&detect_language=true"
+    );
+
     let google = request(
         &account(TranscriptionProvider::Google, "k"),
         &audio(),
@@ -131,19 +153,48 @@ fn each_provider_authenticates_its_own_way() {
 }
 
 #[test]
-fn a_compatible_service_needs_an_https_address() {
+fn a_compatible_service_allows_local_http_and_optional_key() {
     let mut compatible = account(TranscriptionProvider::Compatible, "k");
-    compatible.address = Some("http://box.local/v1".into());
+    compatible.address = Some("http://box.example/v1".into());
     assert!(matches!(
         request(&compatible, &audio(), None, "b"),
         Err(Error::TranscriptionInvalid)
     ));
-    for address in ["https://box.example/v1", "https://box.example/v1/"] {
+    for address in [
+        "https://box.example/v1",
+        "https://box.example/v1/",
+        "http://localhost:8000/v1",
+        "http://box.local/v1",
+    ] {
         compatible.address = Some(address.into());
-        let request = request(&compatible, &audio(), None, "b").unwrap();
-        assert_eq!(request.url, "https://box.example/v1/audio/transcriptions");
-        assert!(!body(&request).contains("name=\"language\""));
+        let req = request(&compatible, &audio(), None, "b").unwrap();
+        let expected = format!("{}/audio/transcriptions", address.trim_end_matches('/'));
+        assert_eq!(req.url, expected);
+        assert!(!body(&req).contains("name=\"language\""));
+        assert_eq!(header(&req, "Authorization"), Some("Bearer k"));
     }
+    let mut keyless = account(TranscriptionProvider::Compatible, "");
+    keyless.address = Some("http://localhost:8000/v1".into());
+    let req = request(&keyless, &audio(), None, "b").unwrap();
+    assert_eq!(header(&req, "Authorization"), None);
+}
+
+#[test]
+fn effective_language_defaults_to_auto_detect_and_prompt_is_forwarded() {
+    let mut openai = account(TranscriptionProvider::OpenAI, "sk-1");
+    assert_eq!(effective_language(&openai), None);
+    openai.language = Some("fr".into());
+    assert_eq!(effective_language(&openai), Some("fr".into()));
+
+    let req = request_with_prompt(
+        &openai,
+        &audio(),
+        Some("fr"),
+        Some("Sheprd, GPUI, herdr-acp"),
+        "b",
+    )
+    .unwrap();
+    assert!(body(&req).contains("name=\"prompt\"\r\n\r\nSheprd, GPUI, herdr-acp\r\n"));
 }
 
 #[test]

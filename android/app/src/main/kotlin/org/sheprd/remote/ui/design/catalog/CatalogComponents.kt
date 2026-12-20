@@ -96,7 +96,6 @@ import org.sheprd.remote.ui.design.CompactSwitch
 import org.sheprd.remote.ui.design.FloatingTab
 import org.sheprd.remote.ui.design.FloatingTabBar
 import org.sheprd.remote.ui.design.IconCircleButton
-import org.sheprd.remote.ui.design.InlineUnreadDot
 import org.sheprd.remote.ui.design.LibraryCard
 import org.sheprd.remote.ui.design.LibraryRow
 import org.sheprd.remote.ui.design.LibraryTile
@@ -159,7 +158,7 @@ internal fun StatusPage() {
             WorkingOrbit(color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    CatalogSection("Status rail · color, then Color Correction") {
+    CatalogSection("Unread rail · color, then Color Correction") {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xl), verticalAlignment = Alignment.CenterVertically) {
             statuses.forEach { StatusRail(it, Modifier.height(36.dp), differentiateWithoutColor = false) }
             StatusRail(Home.AgentStatus.WORKING, Modifier.height(36.dp), dashed = true, differentiateWithoutColor = false)
@@ -207,7 +206,6 @@ internal fun StatusPage() {
             UncommittedMark()
             RepositoryAvatar("sheprd")
             RepositoryAvatar("moonframe", size = Tokens.Size.agentIconLarge)
-            InlineUnreadDot()
         }
     }
 }

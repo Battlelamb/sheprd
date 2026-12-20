@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 #[derive(Default)]
 pub(super) struct Context {
+    pub prompt: Option<EntryId>,
     pub text: String,
     pub latest: String,
     pub latest_truncated: bool,
@@ -75,6 +76,7 @@ pub(super) fn prefix(entries: &[Entry], through: EntryId, ended: u64) -> Result<
                     }
                     break;
                 }
+                out.prompt = None;
                 answer = false;
             }
             EntryKind::Agent { text } => {
@@ -93,6 +95,8 @@ pub(super) fn prefix(entries: &[Entry], through: EntryId, ended: u64) -> Result<
                 for _ in 0..*files {
                     body = body.rsplit_once('\n').map_or("", |(rest, _)| rest);
                 }
+                // A steer belongs to the active prompt, not a new turn.
+                out.prompt.get_or_insert(entry.id);
                 out.add(false, body, &redact);
             }
             _ => {}

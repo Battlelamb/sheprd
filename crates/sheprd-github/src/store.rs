@@ -370,16 +370,43 @@ pub(super) fn save(token: Option<&SecretString>, store: Store, account: &Account
 }
 
 fn save_unlocked(token: Option<&SecretString>, store: Store, account: &Account) -> Result<()> {
-    let name = account.file_name();
     match store {
         Store::Keyring => keyring_save_token(token, account),
-        // Removal stays allowed without an opt-in, so a file written under an
-        // earlier policy is still cleaned up by an explicit sign-out.
-        Store::Environment => {
-            credentials::store(&credential_directory_for(&name)?, &name, token, false)
-        }
-        Store::File => credentials::store(&credential_directory_for(&name)?, &name, token, true),
+        Store::Environment | Store::File => save_file(
+            &credential_directory_for(&account.file_name())?,
+            token,
+            store,
+            account,
+        ),
     }
+}
+
+// The main sign-in's file, under the keyring service and account its
+// Keychain entry uses, so a registered vault sink captures both stores'
+// saves under one name and class. Additional accounts' file names are
+// built at run time, and the shared entry takes only static names.
+const MAIN_FILE: sheprd_credentials::Entry<Error> = sheprd_credentials::Entry {
+    service: "dev.herdr.gpui.github",
+    account: "github.com",
+    label: "Sheprd GitHub sign-in",
+    file: c"github-credentials",
+    validate: credentials::github_record,
+};
+
+/// Writes or removes `account`'s private file in `directory`. Removal stays
+/// allowed without an opt-in (`Store::Environment`), so a file written under
+/// an earlier policy is still cleaned up by an explicit sign-out.
+fn save_file(
+    directory: &std::path::Path,
+    token: Option<&SecretString>,
+    store: Store,
+    account: &Account,
+) -> Result<()> {
+    if *account == Account::Main {
+        return sheprd_credentials::save_entry(store, &MAIN_FILE, directory, token);
+    }
+    let plaintext = store == Store::File;
+    credentials::store(directory, &account.file_name(), token, plaintext)
 }
 
 #[cfg(test)]

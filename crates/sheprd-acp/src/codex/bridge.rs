@@ -546,7 +546,7 @@ impl Bridge {
             "item/started" => self.item_started(params),
             "item/completed" => self.item_completed(params),
             "turn/started" => self.turn_started(params.pointer("/turn/id")),
-            "turn/completed" if self.ends_turn(params) => self.turn_completed(params.get("turn")),
+            "turn/completed" if self.ends_turn(params) => self.turn_completed(params),
             "turn/diff/updated" => {
                 // Each update replaces the entire patch. An oversized replacement
                 // must invalidate the previous one instead of showing a stale diff.
@@ -580,6 +580,8 @@ impl Bridge {
                 .into_iter()
                 .collect(),
             "error" if unauthorized(params.get("error")) => Vec::new(),
+            // The prompt reply owns recovery and any final error notice.
+            "error" if self.prompt.is_some() && network_error(&params["error"]) => Vec::new(),
             "error" if params.get("willRetry") != Some(&Value::Bool(true)) => params
                 .pointer("/error/message")
                 .and_then(Value::as_str)
@@ -728,7 +730,18 @@ impl Bridge {
         )]
     }
 
-    fn turn_completed(&mut self, turn: Option<&Value>) -> Vec<Out> {
+    fn turn_completed(&mut self, params: &Value) -> Vec<Out> {
+        let turn = params.get("turn");
+        // Legacy completions may omit ids. Keep their reset information,
+        // but require positive correlation before offering another provider.
+        let matched = self
+            .thread
+            .as_deref()
+            .is_some_and(|thread| !thread.is_empty() && params["threadId"] == thread)
+            && self
+                .turn
+                .as_deref()
+                .is_some_and(|id| !id.is_empty() && params["turn"]["id"] == id);
         let mut outs = self.tick();
         let backgrounded = self.background.turn_ended();
         outs.extend(
@@ -779,8 +792,13 @@ impl Bridge {
         };
         let result = result.map_err(|mut failure| {
             if error.is_some_and(|e| e["codexErrorInfo"] == "usageLimitExceeded") {
-                failure.data =
-                    Some(json!({"sheprd_codex_limit":true,"reset_ms":self.reset_ms.take()}));
+                failure.data = Some(json!({
+                    "sheprd_codex_limit": true,
+                    "matched_turn": matched,
+                    "reset_ms": self.reset_ms.take()
+                }));
+            } else if let Some(error) = error {
+                failure.data = Some(json!({"sheprd_network": network_error(error)}));
             }
             failure
         });
@@ -822,6 +840,29 @@ fn quota_reset(limits: &Value) -> Option<u64> {
 
 /// What the model's server answers a request without a valid login.
 const UNAUTHORIZED: &str = "401 Unauthorized";
+
+fn network_error(error: &Value) -> bool {
+    // A server that returned an HTTP status was reachable. Keep login,
+    // rate limits and other server refusals on their normal paths.
+    let info = &error["codexErrorInfo"];
+    if info == "usageLimitExceeded" || unauthorized(Some(error)) {
+        return false;
+    }
+    for kind in [
+        "httpConnectionFailed",
+        "responseStreamConnectionFailed",
+        "responseStreamDisconnected",
+    ] {
+        if let Some(details) = info[kind].as_object() {
+            return details.get("httpStatusCode").is_none_or(Value::is_null);
+        }
+    }
+    ["message", "additionalDetails"].iter().any(|key| {
+        error[key]
+            .as_str()
+            .is_some_and(crate::session::network::disconnected)
+    })
+}
 
 /// Whether Codex's `error` is the model's server refusing its credentials:
 /// none signed in, or a login that expired or was revoked.

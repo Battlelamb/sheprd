@@ -13,19 +13,41 @@ private func trusted() throws {
     try require(\.accessibility, refusal: .accessibility, ask: askForAccessibility)
 }
 
+/// Bounds scroll deltas to keep synthetic input bounded.
+private let maxScrollDelta = 100
+/// Intermediate steps posted between drag endpoints so macOS recognizes drags.
+private let dragSteps = 10
+
 private func number(_ value: Any?) -> Double? {
-    (value as? NSNumber)?.doubleValue
+    guard let value = value as? NSNumber else { return nil }
+    // NSNumber bridges JSON booleans; reject them for numeric coordinates/deltas.
+    if CFGetTypeID(value) == CFBooleanGetTypeID() { return nil }
+    let double = value.doubleValue
+    return double.isFinite ? double : nil
+}
+
+private func integer(_ value: Any?) -> Int? {
+    guard let value = value as? NSNumber else { return nil }
+    if CFGetTypeID(value) == CFBooleanGetTypeID() { return nil }
+    let double = value.doubleValue
+    guard double.isFinite, double.rounded(.towardZero) == double,
+          double >= Double(Int.min), double < Double(Int.max) else { return nil }
+    return Int(double)
+}
+
+private func screenPoint(_ rawX: Any?, _ rawY: Any?, op: String) throws -> CGPoint {
+    guard let x = number(rawX), let y = number(rawY), x >= 0, y >= 0 else {
+        throw Refusal.invalid("\(op) needs non-negative numeric coordinates")
+    }
+    let scale = display().scale
+    return CGPoint(x: x / scale, y: y / scale)
 }
 
 func click(_ request: [String: Any]) throws -> [String: Any] {
-    guard let x = number(request["x"]), let y = number(request["y"]) else {
-        throw Refusal.invalid("click needs x and y")
-    }
+    let point = try screenPoint(request["x"], request["y"], op: "click")
     try trusted()
-    let scale = display().scale
-    let point = CGPoint(x: x / scale, y: y / scale)
     let right = (request["button"] as? String) == "right"
-    let count = min(3, max(1, (request["count"] as? Int) ?? 1))
+    let count = min(3, max(1, integer(request["count"]) ?? 1))
     let (down, up, button): (CGEventType, CGEventType, CGMouseButton) = right
         ? (.rightMouseDown, .rightMouseUp, .right)
         : (.leftMouseDown, .leftMouseUp, .left)
@@ -40,6 +62,104 @@ func click(_ request: [String: Any]) throws -> [String: Any] {
             event?.post(tap: tap)
             usleep(gap)
         }
+    }
+    return [:]
+}
+
+/// Moves the pointer to a screen pixel coordinate without clicking.
+func move(_ request: [String: Any]) throws -> [String: Any] {
+    let point = try screenPoint(request["x"], request["y"], op: "move")
+    try trusted()
+    let source = CGEventSource(stateID: .hidSystemState)
+    CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
+        .post(tap: tap)
+    usleep(gap)
+    return [:]
+}
+
+/// Scrolls at a screen pixel coordinate. Positive delta_y scrolls down; positive
+/// delta_x scrolls right. CoreGraphics uses the opposite sign for line wheels.
+func scroll(_ request: [String: Any]) throws -> [String: Any] {
+    let point = try screenPoint(request["x"], request["y"], op: "scroll")
+    let deltaX: Int
+    if let raw = request["delta_x"] {
+        guard let parsed = integer(raw) else {
+            throw Refusal.invalid("scroll delta_x must be an integer")
+        }
+        deltaX = parsed
+    } else {
+        deltaX = 0
+    }
+    let deltaY: Int
+    if let raw = request["delta_y"] {
+        guard let parsed = integer(raw) else {
+            throw Refusal.invalid("scroll delta_y must be an integer")
+        }
+        deltaY = parsed
+    } else {
+        deltaY = 0
+    }
+    let scrollRange = -maxScrollDelta...maxScrollDelta
+    guard scrollRange.contains(deltaX), scrollRange.contains(deltaY) else {
+        throw Refusal.invalid("scroll delta must be between -\(maxScrollDelta) and \(maxScrollDelta)")
+    }
+    guard deltaX != 0 || deltaY != 0 else {
+        throw Refusal.invalid("scroll needs a non-zero delta_x or delta_y")
+    }
+    try trusted()
+    let source = CGEventSource(stateID: .hidSystemState)
+    CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
+        .post(tap: tap)
+    usleep(gap)
+    if let event = CGEvent(
+        scrollWheelEvent2Source: source,
+        units: .line,
+        wheelCount: 2,
+        wheel1: Int32(-deltaY),
+        wheel2: Int32(-deltaX),
+        wheel3: 0
+    ) {
+        event.location = point
+        event.post(tap: tap)
+        usleep(gap)
+    }
+    return [:]
+}
+
+/// Drags with a mouse button held from (from_x, from_y) to (to_x, to_y).
+func drag(_ request: [String: Any]) throws -> [String: Any] {
+    let start = try screenPoint(request["from_x"], request["from_y"], op: "drag")
+    let end = try screenPoint(request["to_x"], request["to_y"], op: "drag")
+    let rawButton = (request["button"] as? String) ?? "left"
+    guard rawButton == "left" || rawButton == "right" else {
+        throw Refusal.invalid("unknown button \(rawButton)")
+    }
+    try trusted()
+    let right = rawButton == "right"
+    let (down, dragged, up, button): (CGEventType, CGEventType, CGEventType, CGMouseButton) = right
+        ? (.rightMouseDown, .rightMouseDragged, .rightMouseUp, .right)
+        : (.leftMouseDown, .leftMouseDragged, .leftMouseUp, .left)
+    let source = CGEventSource(stateID: .hidSystemState)
+    CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: button)?
+        .post(tap: tap)
+    usleep(gap)
+    CGEvent(mouseEventSource: source, mouseType: down, mouseCursorPosition: start, mouseButton: button)?
+        .post(tap: tap)
+    usleep(gap)
+    defer {
+        CGEvent(mouseEventSource: source, mouseType: up, mouseCursorPosition: end, mouseButton: button)?
+            .post(tap: tap)
+        usleep(gap)
+    }
+    for step in 1...dragSteps {
+        let fraction = Double(step) / Double(dragSteps)
+        let current = CGPoint(
+            x: start.x + (end.x - start.x) * fraction,
+            y: start.y + (end.y - start.y) * fraction
+        )
+        CGEvent(mouseEventSource: source, mouseType: dragged, mouseCursorPosition: current, mouseButton: button)?
+            .post(tap: tap)
+        usleep(gap)
     }
     return [:]
 }
@@ -63,29 +183,49 @@ func type(_ request: [String: Any]) throws -> [String: Any] {
     return [:]
 }
 
+/// Modifier keys by name: their key codes and the flag each sets.
+private let modifierKeys: [String: (code: CGKeyCode, flag: CGEventFlags)] = [
+    "cmd": (55, .maskCommand),
+    "shift": (56, .maskShift),
+    "option": (58, .maskAlternate),
+    "control": (59, .maskControl),
+    "fn": (63, .maskSecondaryFn),
+]
+
 /// Presses one key, with modifiers held: `return`, `tab`, `a`, `cmd`+`q`.
+/// Each modifier goes down and comes back up as its own key, as on a real
+/// keyboard. Setting only the key's flags left the session believing a
+/// modifier was held when a shortcut (such as Window > Fill, `ctrl+fn+f`)
+/// swallowed the key's release, so later clicks opened context menus.
 func key(_ request: [String: Any]) throws -> [String: Any] {
     guard let name = (request["key"] as? String)?.lowercased(), let code = keyCodes[name] else {
         throw Refusal.invalid("unknown key")
     }
-    var flags = CGEventFlags()
+    var modifiers: [(code: CGKeyCode, flag: CGEventFlags)] = []
     for modifier in (request["modifiers"] as? [String]) ?? [] {
-        switch modifier {
-        case "cmd": flags.insert(.maskCommand)
-        case "shift": flags.insert(.maskShift)
-        case "option": flags.insert(.maskAlternate)
-        case "control": flags.insert(.maskControl)
-        case "fn": flags.insert(.maskSecondaryFn)
-        default: throw Refusal.invalid("unknown modifier \(modifier)")
+        guard let key = modifierKeys[modifier] else {
+            throw Refusal.invalid("unknown modifier \(modifier)")
         }
+        modifiers.append(key)
     }
     try trusted()
     let source = CGEventSource(stateID: .hidSystemState)
-    for down in [true, false] {
-        let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+    func post(_ virtualKey: CGKeyCode, down: Bool, flags: CGEventFlags) {
+        let event = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: down)
         event?.flags = flags
         event?.post(tap: tap)
         usleep(gap)
+    }
+    var flags = CGEventFlags()
+    for modifier in modifiers {
+        flags.insert(modifier.flag)
+        post(modifier.code, down: true, flags: flags)
+    }
+    post(code, down: true, flags: flags)
+    post(code, down: false, flags: flags)
+    for modifier in modifiers.reversed() {
+        flags.remove(modifier.flag)
+        post(modifier.code, down: false, flags: flags)
     }
     return [:]
 }

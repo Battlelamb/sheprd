@@ -22,10 +22,9 @@ internal object Noise {
     }
 
     internal class CipherState(
-        var key: ByteArray? = null,
-        var nonce: ULong = 0uL,
+        private var key: ByteArray? = null,
     ) {
-        fun copy(): CipherState = CipherState(key?.copyOf(), nonce)
+        private var nonce: ULong = 0uL
 
         fun encrypt(plaintext: ByteArray, ad: ByteArray): ByteArray {
             val k = key ?: return plaintext.copyOf()
@@ -90,9 +89,10 @@ internal object Noise {
     }
 
     internal class SymmetricState(protocolName: String = PROTOCOL_NAME) {
-        var chainingKey: ByteArray
+        private var chainingKey: ByteArray
         var hash: ByteArray
-        var cipher: CipherState = CipherState()
+            private set
+        private var cipher: CipherState = CipherState()
 
         init {
             val name = protocolName.toByteArray(Charsets.UTF_8)
@@ -102,14 +102,6 @@ internal object Noise {
                 sha256(name)
             }
             chainingKey = hash.copyOf()
-        }
-
-        fun copy(): SymmetricState {
-            val dup = SymmetricState()
-            dup.chainingKey = chainingKey.copyOf()
-            dup.hash = hash.copyOf()
-            dup.cipher = cipher.copy()
-            return dup
         }
 
         fun mixHash(data: ByteArray) {

@@ -26,18 +26,20 @@ fn every_slot_keeps_its_place_and_grays_what_is_unavailable() {
                 Label::NEW_WORKTREE,
                 false
             ),
-            tile(FanOut, Label::FAN_OUT, false),
             tile(Dialog(WorkspaceAction::Rename), Label::RENAME, true),
-            tile(Teleport, Label::TELEPORT, false),
-            tile(TeleportBack, Label::TELEPORT_BACK, false),
             tile(Dialog(WorkspaceAction::Close), Label::CLOSE, true),
+            tile(
+                Dialog(WorkspaceAction::DeleteWorktree),
+                Label::DELETE_WORKTREE,
+                false
+            ),
         ]
     );
     assert!(rest.is_empty());
 }
 
 #[test]
-fn rows_and_the_destructive_action_follow_the_grid_in_order() {
+fn delete_is_last_and_group_close_preserves_its_scope() {
     use WorkspaceMenuAction::*;
     let items = [
         (Dialog(WorkspaceAction::NewWorktree), Label::NEW_WORKTREE),
@@ -53,41 +55,34 @@ fn rows_and_the_destructive_action_follow_the_grid_in_order() {
         ),
     ];
     let (tiles, rest) = layout(&items);
-    assert!(tiles[3].enabled && tiles[4].enabled);
-    assert_eq!(tiles[4].action, TeleportBack);
-    assert_eq!(tiles[5].label, Label::CLOSE_GROUP);
+    assert!(tiles.iter().all(|tile| tile.enabled));
+    assert_eq!(tiles[0].action, Dialog(WorkspaceAction::NewWorktree));
+    assert_eq!(tiles[1].action, Dialog(WorkspaceAction::Rename));
+    assert_eq!(tiles[2].label, Label::CLOSE_GROUP);
+    assert_eq!(tiles[3].action, Dialog(WorkspaceAction::DeleteWorktree));
     assert_eq!(
         rest,
         [
+            (Teleport, Label::TELEPORT),
+            (TeleportBack, Label::TELEPORT_BACK),
             (Dialog(WorkspaceAction::OpenWorktree), Label::OPEN_WORKTREE),
             (Collapse, Label::COLLAPSE_GROUP),
-            (
-                Dialog(WorkspaceAction::DeleteWorktree),
-                Label::DELETE_WORKTREE
-            ),
         ]
     );
 }
 
 #[test]
-fn a_teleported_checkout_swaps_its_teleport_tiles_in_place() {
+fn fan_out_and_teleport_variants_are_secondary_rows() {
     use WorkspaceMenuAction::*;
     let items = [
         (Dialog(WorkspaceAction::Rename), Label::RENAME),
+        (FanOut, Label::FAN_OUT_COMPARISON),
         (GoToTeleported, Label::GO_TO_TELEPORTED),
         (ClearTeleported, Label::CLEAR_TELEPORTED),
         (Dialog(WorkspaceAction::Close), Label::CLOSE),
     ];
-    let (tiles, rest) = layout(&items);
-    assert_eq!(
-        tiles[3],
-        tile(GoToTeleported, Label::GO_TO_TELEPORTED, true)
-    );
-    assert_eq!(
-        tiles[4],
-        tile(ClearTeleported, Label::CLEAR_TELEPORTED, true)
-    );
-    assert!(rest.is_empty());
+    let (_, rest) = layout(&items);
+    assert_eq!(rest, items[1..4]);
 }
 
 #[gpui::test]
@@ -102,7 +97,7 @@ fn the_keyboard_walks_actions_in_the_order_they_are_drawn(cx: &mut gpui::TestApp
     let items = cx.update(|_, cx| view.read(cx).workspace_items());
     let (tiles, rest) = layout(&items);
     // The header's toggle, then the grid and the rows under it.
-    let drawn: Vec<_> = items
+    let mut drawn: Vec<_> = items
         .iter()
         .copied()
         .filter(|(action, _)| action.in_header())
@@ -113,8 +108,11 @@ fn the_keyboard_walks_actions_in_the_order_they_are_drawn(cx: &mut gpui::TestApp
                 .map(|tile| (tile.action, tile.label)),
         )
         .chain(rest)
+        .map(|item| item.0)
         .collect();
-    assert_eq!(drawn, items, "keyboard order must match the drawn order");
+    drawn.insert(1, WorkspaceMenuAction::CopyBranch);
+    let items = cx.update(|_, cx| view.read(cx).workspace_menu_actions());
+    assert_eq!(drawn, items);
     // Right walks forward and left walks back, like down and up.
     for (key, expected) in [
         ("right", 0),
@@ -126,7 +124,7 @@ fn the_keyboard_walks_actions_in_the_order_they_are_drawn(cx: &mut gpui::TestApp
         cx.update(|_, cx| {
             assert_eq!(
                 view.read(cx).menu.workspace_selected,
-                Some(items[expected].0),
+                Some(items[expected]),
                 "{key}"
             );
         });
@@ -134,7 +132,7 @@ fn the_keyboard_walks_actions_in_the_order_they_are_drawn(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
-fn rows_and_the_delete_strip_share_icon_and_label_columns(cx: &mut gpui::TestAppContext) {
+fn one_shortcut_row_above_aligned_secondary_actions(cx: &mut gpui::TestAppContext) {
     use gpui::{Bounds, Pixels, px};
     let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
     // One icon column and one label column, across popovers opened at the same anchor.
@@ -161,8 +159,21 @@ fn rows_and_the_delete_strip_share_icon_and_label_columns(cx: &mut gpui::TestApp
                 })
                 .collect()
         };
-    let mut measured = measure("w3", &["Open worktree...", "Collapse group"]);
-    measured.extend(measure("w4", &["Delete worktree checkout"]));
+    let measured = measure("w3", &["Open worktree...", "Collapse group"]);
+    let shortcuts = measure(
+        "w4",
+        &[
+            "New worktree",
+            "Rename",
+            "Close",
+            "Delete worktree checkout",
+        ],
+    );
+    for pair in shortcuts.windows(2) {
+        assert!(pair[0].0.right() < pair[1].0.left());
+        assert_eq!(pair[0].0.top(), pair[1].0.top());
+        assert_eq!(pair[0].1.top(), pair[1].1.top());
+    }
     let (icon, text) = measured[0];
     for (other_icon, other_text) in &measured[1..] {
         assert!((other_icon.center().x - icon.center().x).abs() <= px(0.5));
@@ -170,4 +181,53 @@ fn rows_and_the_delete_strip_share_icon_and_label_columns(cx: &mut gpui::TestApp
         assert!((other_icon.center().y - other_text.center().y).abs() <= px(1.));
     }
     assert!(icon.right() <= text.left());
+}
+
+#[gpui::test]
+fn branch_copy_and_delete_target_the_linked_checkout(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.status = crate::state::ConnectionStatus::Connected;
+            view.open_workspace_menu("w4", Default::default(), window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("down down enter");
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).menu.workspace_selected,
+            Some(WorkspaceMenuAction::CopyBranch)
+        );
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("worktree/sidebar-child")
+        );
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+    });
+    let branch = cx.debug_bounds("workspace-menu-branch").unwrap();
+    cx.simulate_click(branch.center(), Default::default());
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("worktree/sidebar-child")
+        );
+        assert_eq!(view.read(cx).menu.page, Some(crate::menu::Page::Workspace));
+    });
+    let delete = cx
+        .debug_bounds("workspace-menu-Delete worktree checkout")
+        .unwrap();
+    cx.simulate_click(delete.center(), Default::default());
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.menu.page,
+            Some(crate::menu::Page::Dialog(WorkspaceAction::DeleteWorktree))
+        );
+        assert_eq!(target_id(view), Some("w4"));
+    });
 }

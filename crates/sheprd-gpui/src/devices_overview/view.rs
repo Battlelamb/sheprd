@@ -152,8 +152,53 @@ impl SheprdWindow {
             .iter()
             .filter(|device| device.matches(&query))
             .collect();
+        let network_snapshot = self.network_snapshot(&devices, &query, cx);
+        let section = page.network.section;
         let focus = page.focus.clone();
         let search_focus = page.search.read(cx).focus.clone();
+        let section_tabs =
+            self.render_section_tabs(&look, &network_snapshot, section, slot, id, cx);
+        let content = match section {
+            super::network::Section::Overview => div()
+                .flex()
+                .flex_col()
+                .gap_5()
+                .child(chart::activity(
+                    &look,
+                    &self.devices_overview.history,
+                    &shown,
+                    Tally::sum(&devices),
+                    page.lanes,
+                    slot,
+                    id,
+                    cx,
+                ))
+                .child(totals(&look, &devices))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_3()
+                                .child(look.title(fl!("devices-overview-devices"), shown.len()))
+                                .child(div().flex_1())
+                                .child(look.legend())
+                                .children(view_switch(&look, page.map_shown, slot, id, cx)),
+                        )
+                        .child(self.devices_body(&look, &shown, page, slot, id, cx)),
+                ),
+            super::network::Section::Network => {
+                self.render_network_section(&look, &network_snapshot, &page.network, slot, id, cx)
+            }
+            super::network::Section::Pairing => {
+                self.render_pairing_section(&look, &network_snapshot, slot, cx)
+            }
+        };
         div()
             .id(SharedString::from(slot.selector("devices-tab")))
             .debug_selector(move || slot.selector("devices-tab"))
@@ -187,44 +232,8 @@ impl SheprdWindow {
                             .flex_col()
                             .gap_5()
                             .child(self.overview_header(&look, &devices, page, cx))
-                            .child(chart::activity(
-                                &look,
-                                &self.devices_overview.history,
-                                &shown,
-                                Tally::sum(&devices),
-                                page.lanes,
-                                slot,
-                                id,
-                                cx,
-                            ))
-                            .child(totals(&look, &devices))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .items_center()
-                                            .gap_3()
-                                            .child(look.title(
-                                                fl!("devices-overview-devices"),
-                                                shown.len(),
-                                            ))
-                                            .child(div().flex_1())
-                                            .child(look.legend())
-                                            .children(view_switch(
-                                                &look,
-                                                page.map_shown,
-                                                slot,
-                                                id,
-                                                cx,
-                                            )),
-                                    )
-                                    .child(self.devices_body(&look, &shown, page, slot, id, cx)),
-                            ),
+                            .child(section_tabs)
+                            .child(content),
                     ),
             )
             .into_any_element()

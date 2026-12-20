@@ -36,16 +36,26 @@ impl SheprdWindow {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.sidebar_search.scroll);
+        let traces_loading = self.sidebar_search.traces.is_loading();
+        let show_traces_loading = self.sidebar_search.traces.show_loading();
+        let traces_failed = self.sidebar_search.traces.is_failed();
         if hits.is_empty() {
+            let empty_text = if traces_loading {
+                fl!("sidebar-search-traces-searching")
+            } else if traces_failed {
+                fl!("sidebar-search-traces-failed")
+            } else {
+                fl!("sidebar-search-no-matches")
+            };
             return list
                 .child(
                     div()
                         .px(px(content_x))
                         .text_color(rgb(theme.muted))
                         .truncate()
-                        .child(label_text(&fl!("sidebar-search-no-matches"))),
+                        .child(label_text(&empty_text)),
                 )
-                .when(self.can_ask_agent(), |list| {
+                .when(!traces_loading && self.can_ask_agent(), |list| {
                     list.child(self.ask_agent_row(look, cx))
                 });
         }
@@ -67,11 +77,13 @@ impl SheprdWindow {
                             Kind::Branch => fl!("sidebar-search-branches"),
                             Kind::PullRequest => fl!("sidebar-search-pull-requests"),
                             Kind::Note => fl!("sidebar-search-notes"),
+                            Kind::Session => fl!("sidebar-search-sessions"),
+                            Kind::Trace => fl!("sidebar-search-traces"),
                         })),
                 );
             }
             let lead = match (hit.kind, hit.status) {
-                (Kind::Worktree, Some(status)) => {
+                (Kind::Worktree | Kind::Session, Some(status)) => {
                     status_indicator(status, font, indicators).into_any_element()
                 }
                 (kind, _) => svg()
@@ -80,6 +92,7 @@ impl SheprdWindow {
                         Kind::Note => "icons/note.svg",
                         Kind::PullRequest => "icons/pull-request.svg",
                         Kind::Worktree | Kind::Branch => "icons/git-branch.svg",
+                        Kind::Session | Kind::Trace => "icons/sessions.svg",
                     })
                     .size(px(indicators.width(font).max(scaled(font, 12.))))
                     .flex_none()
@@ -129,6 +142,27 @@ impl SheprdWindow {
                                     .child(label_text(&hit.context)),
                             ),
                     ),
+            );
+        }
+        if show_traces_loading {
+            list = list.child(
+                div()
+                    .px(px(content_x))
+                    .pt(px(8.))
+                    .text_size(px((font.size * 0.85).round()))
+                    .text_color(rgb(theme.muted))
+                    .truncate()
+                    .child(label_text(&fl!("sidebar-search-traces-searching"))),
+            );
+        } else if traces_failed {
+            list = list.child(
+                div()
+                    .px(px(content_x))
+                    .pt(px(8.))
+                    .text_size(px((font.size * 0.85).round()))
+                    .text_color(rgb(theme.muted))
+                    .truncate()
+                    .child(label_text(&fl!("sidebar-search-traces-failed"))),
             );
         }
         list
@@ -183,8 +217,12 @@ impl SheprdWindow {
 
 /// The result's text with its matching part picked out in the accent wash.
 fn marked(hit: &Hit, theme: &Theme) -> StyledText {
+    let styled = StyledText::new(hit.text.clone());
+    if hit.range.is_empty() {
+        return styled;
+    }
     let wash = theme.primary_wash();
-    StyledText::new(hit.text.clone()).with_highlights([(
+    styled.with_highlights([(
         hit.range.clone(),
         HighlightStyle {
             color: Some(rgb(theme.text_on(wash)).into()),

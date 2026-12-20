@@ -270,7 +270,7 @@ jobs:
       - name: Require Rosetta for the x86_64 executable
         if: matrix.arch == 'x86_64'
         run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
-      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify --target "$TARGET"
+      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-vm -p sheprd-machine-broker -p sheprd-vm-menubar --target "$TARGET"
       # Nearby pairing's Bluetooth side, in Swift; the app starts it beside
       # its executable while the pairing dialog is open.
       - run: bash scripts/release/build-nearby.sh "$TARGET"
@@ -292,6 +292,11 @@ jobs:
       - run: '"target/$TARGET/release/sheprd-automate" --version'
       # Notifications post from the sheprd-notify beside it while it is closed.
       - run: '"target/$TARGET/release/sheprd-notify" --version'
+      # Virtual machines run in the sheprd-vm service.
+      - run: '"target/$TARGET/release/sheprd-vm" --version'
+      # Optional external MCP broker and macOS menu bar helper.
+      - run: '"target/$TARGET/release/sheprd-machine-broker" --version'
+      - run: '"target/$TARGET/release/sheprd-vm-menubar" --version'
       - run: '"target/$TARGET/release/herdr-core" --version'
       # Sheprd installs this thin sheprd-relay-agent on Macs of this
       # architecture it shares as a fleet's plain host. The sign job signs
@@ -314,6 +319,9 @@ jobs:
             target/${{ matrix.target }}/release/sheprd-remote-control
             target/${{ matrix.target }}/release/sheprd-automate
             target/${{ matrix.target }}/release/sheprd-notify
+            target/${{ matrix.target }}/release/sheprd-vm
+            target/${{ matrix.target }}/release/sheprd-machine-broker
+            target/${{ matrix.target }}/release/sheprd-vm-menubar
             target/${{ matrix.target }}/release/sheprd-nearby
             target/${{ matrix.target }}/release/herdr-core
             target/${{ matrix.target }}/release/herdr-core-licenses.txt
@@ -764,7 +772,7 @@ jobs:
       - name: Assemble without executing the downloaded binaries
         run: |
           mkdir dist
-          chmod +x binaries/arm64/sheprd binaries/x86_64/sheprd binaries/arm64/sheprd-acp binaries/x86_64/sheprd-acp binaries/arm64/sheprd-remote-control binaries/x86_64/sheprd-remote-control binaries/arm64/sheprd-automate binaries/x86_64/sheprd-automate binaries/arm64/herdr-core binaries/x86_64/herdr-core binaries/arm64/sheprd-nearby binaries/x86_64/sheprd-nearby binaries/arm64/sheprd-notify binaries/x86_64/sheprd-notify
+          chmod +x binaries/arm64/sheprd binaries/x86_64/sheprd binaries/arm64/sheprd-acp binaries/x86_64/sheprd-acp binaries/arm64/sheprd-remote-control binaries/x86_64/sheprd-remote-control binaries/arm64/sheprd-automate binaries/x86_64/sheprd-automate binaries/arm64/herdr-core binaries/x86_64/herdr-core binaries/arm64/sheprd-nearby binaries/x86_64/sheprd-nearby binaries/arm64/sheprd-notify binaries/x86_64/sheprd-notify binaries/arm64/sheprd-vm binaries/x86_64/sheprd-vm binaries/arm64/sheprd-machine-broker binaries/x86_64/sheprd-machine-broker binaries/arm64/sheprd-vm-menubar binaries/x86_64/sheprd-vm-menubar
           # sheprd-relay-agent ships outside the app, one thin build each,
           # signed below with the app and packed with the Linux builds.
           mkdir host-agents
@@ -1199,3 +1207,68 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
         run: python3 scripts/release/winget.py submit "$VERSION" final/SHA256SUMS "$(cat "$RUNNER_TEMP/komac-path")" "$RUNNER_TEMP/winget"
+
+  # Keep these steps identical in release.yml and promote.yml. Betas never
+  # reach the Microsoft Store: promote.yml submits one when it is promoted.
+  # Neither do unsigned releases.
+  msstore:
+    needs: [validate, publish]
+    if: >-
+      github.repository == 'sheprd-labs/sheprd' && startsWith(github.ref, 'refs/heads/release/') &&
+      github.actor == 'penso' && github.triggering_actor == 'penso' &&
+      needs.validate.outputs.windows_signed == 'true' &&
+      needs.validate.outputs.channel == 'stable'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: msstore
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      GH_REPO: sheprd-labs/sheprd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - name: Download the published checksums of the final installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.validate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gh release view "v$VERSION" --json isDraft,isPrerelease | jq -e '.isDraft == false and .isPrerelease == false'
+          [[ "$(gh api "repos/sheprd-labs/sheprd/git/ref/tags/v$VERSION" --jq .object.sha)" == "$RELEASE_SHA" ]]
+          gh release download "v$VERSION" --dir final --pattern SHA256SUMS
+      - name: Submit the published Windows installers to the Microsoft Store
+        env:
+          MSSTORE_TENANT_ID: ${{ vars.MSSTORE_TENANT_ID }}
+          MSSTORE_CLIENT_ID: ${{ vars.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+          MSSTORE_SELLER_ID: ${{ vars.MSSTORE_SELLER_ID }}
+          MSSTORE_PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f scripts/release/msstore.py ]]; then
+            echo "::warning::Release v$VERSION predates scripts/release/msstore.py; skipping Store submission"
+            exit 0
+          fi
+          python3 scripts/release/msstore.py submit "$VERSION" final/SHA256SUMS
+
+  # Keep these steps identical in release.yml and promote.yml. Betas never
+  # update sheprd.org/download/*: promote.yml refreshes the site on promotion.
+  website:
+    needs: [validate, publish]
+    if: >-
+      github.repository == 'sheprd-labs/sheprd' && startsWith(github.ref, 'refs/heads/release/') &&
+      github.actor == 'penso' && github.triggering_actor == 'penso' &&
+      needs.validate.outputs.channel == 'stable'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Refresh website download redirects
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --ref main --repo "$GITHUB_REPOSITORY"

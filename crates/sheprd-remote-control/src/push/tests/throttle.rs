@@ -188,3 +188,14 @@ fn the_clear_cap_frees_up_after_an_hour() {
     assert!(throttle.offer(clear("more"), HOUR_MS - 1).is_none());
     assert!(throttle.offer(clear("more"), HOUR_MS).is_some());
 }
+
+#[test]
+fn push_mute_drops_only_the_workers_delayed_alert() {
+    let mut throttle = Throttle::default();
+    for pane in ["worker", "parent"] {
+        throttle.offer(notification(pane, Kind::TurnEnded, "first"), 0);
+        throttle.offer(notification(pane, Kind::TurnEnded, pane), 1);
+    }
+    throttle.discard("worker");
+    assert_eq!(bodies(&throttle.due(CHAT_INTERVAL_MS)), ["parent"]);
+}

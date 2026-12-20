@@ -32,6 +32,7 @@ impl Localize for checkpoint::Error {
             Self::Claimed => fl!("error-vcs-checkpoint-claimed"),
             Self::Missing => fl!("error-vcs-checkpoint-missing"),
             Self::Output => fl!("error-vcs-checkpoint-output"),
+            Self::Rewind => fl!("error-vcs-checkpoint-rewind"),
             Self::Script(_) => fl!("error-vcs-checkpoint-script"),
             Self::Thread(_) => fl!("error-vcs-checkpoint-thread"),
             Self::Unborn => fl!("error-vcs-checkpoint-unborn"),

@@ -368,6 +368,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.pending.clear();
         self.pictures = super::pictures::Pictures::default();
         self.ready = false;
+        self.recovery.clear();
         self.turn = None;
         self.watchdog.clear();
         // The agent started again keeps its name and launch settings.
@@ -383,12 +384,19 @@ impl<R: FnMut(Update)> Session<R> {
         // Guarded delivery belongs to the chat program, not the agent process.
         transcript.prompt_delivery_v1 = self.transcript.prompt_delivery_v1;
         self.inbox = super::inbox::Local::default();
-        transcript.inbox = Some(sheprd_chat_protocol::inbox::State::new());
+        transcript.inbox = Some(
+            self.transcript
+                .inbox
+                .unwrap_or_default()
+                .reset(uuid::Uuid::new_v4(), 0),
+        );
         transcript.auto_accept = self.transcript.auto_accept;
         transcript.clients = self.transcript.clients;
         // What the person is typing stays in their composers.
         transcript.draft = self.transcript.draft.take();
         // The conversation stays; what the old agent alone held does not.
+        transcript.creator = self.transcript.creator.take();
+        transcript.briefs = std::mem::take(&mut self.transcript.briefs);
         transcript.entries = std::mem::take(&mut self.transcript.entries);
         transcript.truncated = self.transcript.truncated;
         transcript.thread = self.transcript.thread.take();

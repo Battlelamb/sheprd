@@ -123,10 +123,17 @@ impl SheprdWindow {
         } else {
             shown
         };
-        let selected = page
-            .selected
-            .as_deref()
-            .and_then(|selected| shown.iter().copied().find(|session| session.id == selected));
+        let selected = page.selected.as_deref().and_then(|selected| {
+            shown
+                .iter()
+                .copied()
+                .find(|session| session.id == selected)
+                .or_else(|| {
+                    page.selected_session
+                        .as_ref()
+                        .filter(|session| session.id == selected)
+                })
+        });
         div()
             .flex()
             .flex_col()
@@ -509,7 +516,7 @@ pub(super) fn agent_color(look: &Look, agent: AgentKind) -> u32 {
     look.hue(index)
 }
 
-pub(super) fn agent_label(agent: AgentKind) -> String {
+pub(crate) fn agent_label(agent: AgentKind) -> String {
     match agent {
         AgentKind::Claude => fl!("traces-agent-claude"),
         AgentKind::Codex => fl!("traces-agent-codex"),

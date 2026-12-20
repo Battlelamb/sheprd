@@ -3,6 +3,7 @@
 mod error;
 mod git;
 mod peer;
+pub(super) use git::workspace;
 pub(crate) use peer::{PURPOSE, serve};
 #[cfg(test)]
 mod tests;

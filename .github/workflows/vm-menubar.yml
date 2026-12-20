@@ -1,0 +1,239 @@
+name: VM Menu Bar
+
+# Standalone macOS menu bar app (SheprdVMMenuBar.app) and MCP broker for driving
+# up to 2 isolated Apple Virtualization macOS VMs without installing Sheprd.app.
+# Pull requests build, smoke-test, package, and upload an ad-hoc-signed archive;
+# merges to main (and manual dispatches on main) sign, notarize, attest, and
+# publish a standalone GitHub release tagged `vm-menubar-vYYYYMMDD.RUN`.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/sheprd-vm-menubar/**'
+      - 'crates/sheprd-machine-broker/**'
+      - 'crates/sheprd-machine-broker-client/**'
+      - 'crates/sheprd-mcp/**'
+      - 'crates/sheprd-vm/**'
+      - 'crates/sheprd-vm-protocol/**'
+      - 'assets/macos/SheprdVMMenuBar-Info.plist'
+      - 'assets/macos/SheprdVM-Info.plist'
+      - 'assets/macos/SheprdVM.entitlements'
+      - 'scripts/release/package-vm-menubar.sh'
+      - 'scripts/release/sign-vm-menubar.sh'
+      - 'scripts/release/tests/test_vm_menubar_packaging.py'
+      - 'website/site/vm/**'
+      - '.github/workflows/vm-menubar.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  pull_request:
+    # ready_for_review starts the run a draft skipped.
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'crates/sheprd-vm-menubar/**'
+      - 'crates/sheprd-machine-broker/**'
+      - 'crates/sheprd-machine-broker-client/**'
+      - 'crates/sheprd-mcp/**'
+      - 'crates/sheprd-vm/**'
+      - 'crates/sheprd-vm-protocol/**'
+      - 'assets/macos/SheprdVMMenuBar-Info.plist'
+      - 'assets/macos/SheprdVM-Info.plist'
+      - 'assets/macos/SheprdVM.entitlements'
+      - 'scripts/release/package-vm-menubar.sh'
+      - 'scripts/release/sign-vm-menubar.sh'
+      - 'scripts/release/tests/test_vm_menubar_packaging.py'
+      - 'website/site/vm/**'
+      - '.github/workflows/vm-menubar.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: vm-menubar-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: >-
+      github.event.pull_request.draft != true &&
+      (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui')
+    name: Build SheprdVMMenuBar.app (arm64)
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.2'
+      TARGET: aarch64-apple-darwin
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compute build version
+        id: meta
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          day=$(date -u +%Y%m%d)
+          version="${day}.${RUN_NUMBER}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "sha=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup show
+          rustup target add "$TARGET"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: vm-menubar-${{ env.TARGET }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build release binaries
+        run: |
+          cargo build --locked --release --target "$TARGET" \
+            -p sheprd-vm-menubar \
+            -p sheprd-machine-broker \
+            -p sheprd-vm
+      - name: Smoke-test standalone binaries
+        run: |
+          "target/$TARGET/release/sheprd-vm-menubar" --help >/dev/null
+          "target/$TARGET/release/sheprd-machine-broker" --version
+          "target/$TARGET/release/sheprd-vm" --version
+      - name: Package and verify ad-hoc bundle
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/preview
+          bash scripts/release/package-vm-menubar.sh --ad-hoc-sign "$VERSION" \
+            "target/$TARGET/release/sheprd-vm-menubar" \
+            "target/$TARGET/release/sheprd-machine-broker" \
+            "target/$TARGET/release/sheprd-vm" \
+            dist/preview
+          archive="dist/SheprdVMMenuBar-${VERSION}-arm64-apple-darwin.zip"
+          ditto -c -k --sequesterRsrc --keepParent dist/preview/SheprdVMMenuBar.app "$archive"
+          (cd dist && shasum -a 256 "$(basename "$archive")" > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - name: Upload standalone app artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sheprd-vm-menubar-macos-arm64
+          path: |
+            dist/SheprdVMMenuBar-*.zip
+            dist/SHA256SUMS
+          retention-days: 14
+          if-no-files-found: error
+      - name: Upload unsigned binaries for signing job
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sheprd-vm-menubar-unsigned
+          path: |
+            target/aarch64-apple-darwin/release/sheprd-vm-menubar
+            target/aarch64-apple-darwin/release/sheprd-machine-broker
+            target/aarch64-apple-darwin/release/sheprd-vm
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: >-
+      github.repository == 'sheprd-labs/sheprd' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.actor == 'penso' && github.triggering_actor == 'penso'
+    name: Sign, notarize, and publish SheprdVMMenuBar.app
+    runs-on: macos-15
+    timeout-minutes: 45
+    environment: release
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      TARGET_SHA: ${{ needs.build.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sheprd-vm-menubar-unsigned
+          path: binaries/arm64
+      - name: Assemble unsigned app without executing downloaded binaries
+        run: |
+          set -euo pipefail
+          mkdir -p unsigned dist
+          chmod 755 \
+            binaries/arm64/sheprd-vm-menubar \
+            binaries/arm64/sheprd-machine-broker \
+            binaries/arm64/sheprd-vm
+          bash scripts/release/package-vm-menubar.sh "$VERSION" \
+            binaries/arm64/sheprd-vm-menubar \
+            binaries/arm64/sheprd-machine-broker \
+            binaries/arm64/sheprd-vm \
+            unsigned
+      - name: Sign and notarize app, ZIP, and DMG
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          APPLE_API_KEY_ID: ${{ vars.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ vars.APPLE_API_ISSUER_ID }}
+          MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          bash scripts/release/sign-vm-menubar.sh "$VERSION" unsigned/SheprdVMMenuBar.app dist
+          (
+            cd dist
+            shasum -a 256 \
+              "SheprdVMMenuBar-${VERSION}-arm64-apple-darwin.dmg" \
+              "SheprdVMMenuBar-${VERSION}-arm64-apple-darwin.zip" > SHA256SUMS
+          )
+          cat dist/SHA256SUMS
+      - name: Attest signed standalone assets
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/SheprdVMMenuBar-${{ needs.build.outputs.version }}-arm64-apple-darwin.dmg
+            dist/SheprdVMMenuBar-${{ needs.build.outputs.version }}-arm64-apple-darwin.zip
+      - name: Publish standalone GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="vm-menubar-v${VERSION}"
+          short_sha="${TARGET_SHA:0:12}"
+          dmg="SheprdVMMenuBar-${VERSION}-arm64-apple-darwin.dmg"
+          zip="SheprdVMMenuBar-${VERSION}-arm64-apple-darwin.zip"
+          notes=$(mktemp)
+          trap 'rm -f "$notes"' EXIT
+          {
+            printf "Sheprd VM %s — standalone macOS menu bar app and MCP broker (\`%s\`).\n\n" "$VERSION" "$short_sha"
+            printf "Manage up to 2 isolated Apple Silicon macOS VMs and expose them over stdio or authenticated loopback HTTP MCP (\`http://127.0.0.1:7475/mcp\`) without installing Sheprd.app.\n\n"
+            printf -- "- **Install:** Open \`%s\` and drag \`SheprdVMMenuBar.app\` to Applications (or unzip \`%s\`).\n" "$dmg" "$zip"
+            printf -- "- **Requirements:** Apple Silicon Mac, macOS 14.2 or newer. No host Accessibility or Screen Recording permissions required.\n"
+            printf -- "- **Guide:** <https://sheprd.org/vm/>\n"
+            printf -- "- **Verify:** Check \`SHA256SUMS\` or run \`gh attestation verify\` against \`sheprd-labs/sheprd\`.\n"
+          } > "$notes"
+          gh release create "$tag" \
+            --target "$TARGET_SHA" \
+            --draft \
+            --prerelease \
+            --latest=false \
+            --title "Sheprd VM ${VERSION}" \
+            --notes-file "$notes" \
+            "dist/${dmg}" \
+            "dist/${zip}" \
+            dist/SHA256SUMS
+          gh release edit "$tag" --draft=false

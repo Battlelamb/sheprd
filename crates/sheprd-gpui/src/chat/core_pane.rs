@@ -16,7 +16,7 @@ use crate::{
     browser::TabId,
     core_terminals::{CoreTerminalView, Purpose},
 };
-use sheprd_backend::{Spawn, TerminalId, TerminalInfo};
+use sheprd_backend::{Spawn, TerminalBackend, TerminalId, TerminalInfo};
 use sheprd_chat_protocol::{Agent, ENDPOINT_ENV, EndpointId, Settings, TOKEN};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -273,12 +273,15 @@ impl SheprdWindow {
         let saved = store.get(tab).ok_or(super::StartError::NoWorkspace)?;
         let scope = saved.scope.clone();
         let workspace = saved.workspace_id.clone();
-        let cwd = self
+        let terminal = self
             .core_terminals
             .chat_split_at(tab)
-            .and_then(|terminal| self.core_terminals.info(tab, &terminal))
+            .ok_or(super::StartError::NoWorkspace)?;
+        let cwd = self
+            .core_terminals
+            .info(tab, &terminal)
             .and_then(|info| info.cwd.clone());
-        self.start_core_chat_tab(
+        self.start_chat_on_provider(
             agent,
             Purpose::Tab {
                 focus: true,
@@ -288,8 +291,10 @@ impl SheprdWindow {
             },
             cwd,
             carry,
+            Some(TerminalBackend::owner(&terminal)),
             cx,
         )
+        .map(|_| ())
     }
 
     /// Explicit CLI pane keys resolve against the owning core, including
@@ -317,7 +322,7 @@ impl SheprdWindow {
             if self.purpose_host(&purpose) != local {
                 return Err(super::StartError::NoWorkspace);
             }
-            let backend = crate::config::TerminalBackend::owner(id);
+            let backend = TerminalBackend::owner(id);
             let mut spawn = self.prepare_core_chat(agent, &local, carry)?;
             if self.chats.resume.is_none() {
                 spawn.cwd = self
@@ -380,7 +385,7 @@ impl SheprdWindow {
         if terminal.as_str().contains('/') {
             return Err(super::StartError::NotLocal);
         }
-        let backend = crate::config::TerminalBackend::owner(&terminal);
+        let backend = TerminalBackend::owner(&terminal);
         let mut spawn = self.prepare_core_chat(agent, &host, carry)?;
         if self.chats.resume.is_none() {
             spawn.cwd = self
@@ -422,7 +427,7 @@ impl SheprdWindow {
             .core_terminals
             .info(tab, &at)
             .and_then(|info| info.cwd.clone());
-        let backend = crate::config::TerminalBackend::owner(&at);
+        let backend = TerminalBackend::owner(&at);
         let purpose = Purpose::Tab {
             scope,
             workspace,
@@ -491,6 +496,19 @@ impl SheprdWindow {
         carry: Option<&Settings>,
         cx: &gpui::App,
     ) -> Result<EndpointId, super::StartError> {
+        let provider = self.chat_tab_provider(&purpose, cx);
+        self.start_chat_on_provider(agent, purpose, cwd, carry, provider, cx)
+    }
+
+    fn start_chat_on_provider(
+        &mut self,
+        agent: Agent,
+        purpose: Purpose,
+        cwd: Option<std::path::PathBuf>,
+        carry: Option<&Settings>,
+        provider: Option<TerminalBackend>,
+        cx: &gpui::App,
+    ) -> Result<EndpointId, super::StartError> {
         let host = self.purpose_host(&purpose);
         let mut spawn = self.prepare_core_chat(agent, &host, carry)?;
         let endpoint = spawn
@@ -502,11 +520,28 @@ impl SheprdWindow {
         if self.chats.resume.is_none() {
             spawn.cwd = cwd;
         }
-        if !self.start_core_program(purpose, spawn, cx) {
+        if !self.start_on_provider(purpose, spawn, None, provider, cx) {
             return Err(super::StartError::SlotBusy);
         }
         self.chats.last_started = Some(agent);
         Ok(endpoint)
+    }
+
+    /// Without a driven tab, follow the workspace's provider, including a
+    /// first shell still starting, before falling back to the global setting.
+    fn chat_tab_provider(&self, purpose: &Purpose, cx: &gpui::App) -> Option<TerminalBackend> {
+        let Purpose::Tab {
+            scope, workspace, ..
+        } = purpose
+        else {
+            return None;
+        };
+        let index = self
+            .endpoints
+            .iter()
+            .position(|endpoint| crate::browser::scope(endpoint) == *scope)?;
+        self.workspace_single_backend(index, sheprd_session::Keeper::App, workspace, cx)
+            .or_else(|| self.pending_workspace_backend(scope, workspace))
     }
 
     pub(crate) fn prepare_core_chat(

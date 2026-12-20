@@ -42,6 +42,7 @@ mod library;
 mod linked_pictures;
 mod media;
 mod muse;
+mod network;
 mod opencode;
 mod origin;
 mod permissions;

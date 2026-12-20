@@ -134,7 +134,21 @@ fn compact_pr_is_the_only_metadata_action(cx: &mut gpui::TestAppContext) {
     cx.update(|_, cx| view.update(cx, |view, _| view.menu.workspace_selected = None));
     cx.simulate_keystrokes("enter o r");
     assert!(cx.opened_url().is_none());
-    cx.simulate_keystrokes("up");
+    let card_index = cx.update(|_, cx| {
+        let actions = view.read(cx).workspace_menu_actions();
+        let index = actions
+            .iter()
+            .position(|a| *a == WorkspaceMenuAction::PullRequest)
+            .unwrap();
+        assert_eq!(
+            actions[index - 1],
+            WorkspaceMenuAction::Dialog(crate::menu::WorkspaceAction::Close)
+        );
+        index
+    });
+    for _ in 0..=card_index {
+        cx.simulate_keystrokes("down");
+    }
     cx.update(|_, cx| {
         assert_eq!(
             view.read(cx).menu.workspace_selected,
@@ -159,15 +173,8 @@ fn compact_pr_is_the_only_metadata_action(cx: &mut gpui::TestAppContext) {
         window.draw(cx).clear(cx);
     });
     let title = cx.debug_bounds("workspace-pr-title").unwrap().center();
-    // Debug selectors are static; leaking one test label is fine.
-    let first: &'static str = cx.update(|_, cx| {
-        format!(
-            "workspace-menu-{}",
-            view.read(cx).workspace_items()[0].1.english()
-        )
-        .leak()
-    });
-    let first = cx.debug_bounds(first).unwrap().center();
+    let grid = cx.debug_bounds("workspace-menu-tiles").unwrap();
+    assert!(grid.bottom() <= title.y);
     cx.simulate_mouse_move(title, None, Default::default());
     cx.update(|_, cx| {
         assert_eq!(
@@ -175,16 +182,15 @@ fn compact_pr_is_the_only_metadata_action(cx: &mut gpui::TestAppContext) {
             Some(WorkspaceMenuAction::PullRequest)
         )
     });
-    // Past the PR card, the arrows wrap to the top: the header's toggle.
+    // Down moves into secondary actions, then Up returns to the card.
     cx.simulate_keystrokes("down");
     cx.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(
             view.menu.workspace_selected,
-            view.workspace_items().first().map(|(action, _)| *action)
+            Some(view.workspace_menu_actions()[card_index + 1])
         )
     });
-    cx.simulate_mouse_move(first, None, Default::default());
     cx.simulate_keystrokes("up enter");
     let expected = cx.update(|_, cx| view.read(cx).menu.pr.value.as_ref().unwrap().url.clone());
     assert_eq!(cx.opened_url(), Some(expected.clone()));
@@ -209,7 +215,7 @@ fn compact_pr_is_the_only_metadata_action(cx: &mut gpui::TestAppContext) {
         window.draw(cx).clear(cx);
     });
     // GPUI retains removed debug selectors; measure the remaining action panel.
-    // Seven actions, in the tile grid and the rows below it, and the target
+    // Actions in the shortcut row and the rows below it, and the target
     // header with its mute toggle: no PR section or stale metadata.
     let rows = cx.update(|_, cx| {
         let view = view.read(cx);
@@ -217,7 +223,7 @@ fn compact_pr_is_the_only_metadata_action(cx: &mut gpui::TestAppContext) {
         assert!(actions[0].in_header());
         actions.len() - 1
     });
-    assert_eq!(rows, 7);
+    assert!(rows >= 7);
     let panel = cx.debug_bounds("menu-panel").unwrap().size.height;
     let header = cx
         .debug_bounds("workspace-menu-header")

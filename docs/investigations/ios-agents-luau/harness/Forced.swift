@@ -31,7 +31,7 @@ struct Handoff {
                 builder.luau = luau
                 func model() -> HomeListState {
                     let groups = HomeRow.sections(.priority, chats: chats, agents: terminals)
-                    return builder.state(groups, sort: .priority, folded: { _ in false }, showsComputer: true, unpaired: [], now: now, pullRequest: { _ in nil })
+                    return builder.state(groups, sort: .priority, folded: { _ in false }, unpaired: [], now: now, pullRequest: { _ in nil })
                 }
                 let a = wall(), b = cpu()
                 let native = model()

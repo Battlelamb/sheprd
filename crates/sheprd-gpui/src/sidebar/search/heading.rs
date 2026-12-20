@@ -202,6 +202,67 @@ impl SheprdWindow {
             ),
             _ => (look.field_frame(field, open, theme), look.inset(), 0.),
         };
+        let new_space = (heading == Heading::Spaces).then(|| {
+            let active = self.new_space_top_button_open();
+            let fill = if active {
+                theme.primary()
+            } else {
+                theme.foreground
+            };
+            let glyph = theme.text_on(fill);
+            let radius = match style {
+                Some(SearchStyle::Mac) => 8.,
+                Some(SearchStyle::Adwaita) => 9.,
+                Some(SearchStyle::Windows | SearchStyle::Breeze) => 4.,
+                None => corners::CONTROL,
+            };
+            let shortcut = self
+                .config
+                .keybindings
+                .primary(crate::controls::Command::Workspace);
+            let hint: SharedString = if shortcut.is_empty() {
+                fl!("sidebar-new-workspace")
+            } else {
+                format!("{} ({shortcut})", fl!("sidebar-new-workspace"))
+            }
+            .into();
+            let (foreground, surface) = (theme.foreground, theme.surface);
+            let button = div()
+                .id("sidebar-new-space")
+                .debug_selector(|| "sidebar-new-space".into());
+            let button_width = height.min(36.);
+            self.sidebar_button(button, fl!("sidebar-new-workspace"))
+                .flex_none()
+                .w(px(button_width))
+                .h(px(height))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius))
+                .bg(rgb(fill))
+                .cursor_pointer()
+                .hover(|style| style.opacity(0.86))
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::usage::Hint {
+                        text: hint.clone(),
+                        foreground,
+                        surface,
+                    })
+                    .into()
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.open_new_space_modal(None, window, cx);
+                }))
+                .child(
+                    svg()
+                        .path("icons/plus.svg")
+                        .size(px(icon))
+                        .flex_none()
+                        .text_color(rgb(glyph)),
+                )
+        });
         Some(
             div()
                 .debug_selector(move || format!("header-{}", heading.key()))
@@ -211,7 +272,9 @@ impl SheprdWindow {
                 .px(px(inset))
                 .flex()
                 .items_center()
-                .child(field),
+                .when(new_space.is_some(), |row| row.gap(px(6.)))
+                .child(field)
+                .children(new_space),
         )
     }
 

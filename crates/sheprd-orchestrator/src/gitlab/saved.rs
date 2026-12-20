@@ -498,3 +498,6 @@ fn write_in(store: Store, directory: &Path, host: &str, kept: Option<Kept>) -> R
     let record = (!saved.0.is_empty()).then(|| saved.record());
     sheprd_credentials::save_entry(store, &ENTRY, directory, record.as_ref())
 }
+
+#[cfg(all(test, unix))]
+mod vault_capture;

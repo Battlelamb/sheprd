@@ -490,3 +490,39 @@ fn a_sign_in_with_no_main_window_says_it_did_not_open(cx: &mut gpui::TestAppCont
         );
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn setup_offers_a_daemon_build_when_only_legacy_chat_helpers_are_installed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join(".herdr/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    // Keep the developer's system helpers and app bundles out of the survey.
+    for tool in ["uname", "grep"] {
+        std::os::unix::fs::symlink(format!("/usr/bin/{tool}"), bin.join(tool)).unwrap();
+    }
+    let script = survey::script(&[]).replace("\"/Applications/", "\"$HOME/Applications/");
+    let program = bin.join("sheprd-acp");
+    for (help, expected) in [
+        ("sheprd-acp multiplex", Cell::Install(Method::Bundled)),
+        ("sheprd-acp daemon [serve]", Cell::Have),
+    ] {
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\ncase $1 in --version) echo 0.1.0;; --help) echo '{help}';; *) exit 1;; esac\n"),
+        ).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let output = Command::new("/bin/sh")
+            .args(["-ec", &script])
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PATH", &bin)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let report = survey::parse(&String::from_utf8_lossy(&output.stdout));
+        assert!(plan::plan(&Wanted::default(), &report).contains(&(Item::Chats, expected)));
+    }
+}

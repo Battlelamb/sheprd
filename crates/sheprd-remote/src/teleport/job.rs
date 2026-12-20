@@ -33,7 +33,7 @@ pub(super) mod plan;
 // Only the live tests read a host's repositories outside discovery.
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 pub use discover::repositories_of;
-pub use discover::resolve;
+pub use discover::{destinations, resolve};
 pub use land::Landed;
 use land::{Landing, land, retire};
 pub use plan::{Action, GitHubAccess, PanePlan, Review, review};
@@ -265,6 +265,7 @@ pub fn run(
     }
 
     report(Step::Capture);
+    let ignored = review.ignored.capture(from, &review.checkout, cancelled)?;
     let dest = git::destination_branch(to, key, &review.branch, cancelled)?;
     // Coming back, the branch is checked out in the very checkout being
     // reclaimed, which is backed up rather than refused.
@@ -303,6 +304,10 @@ pub fn run(
             &mut report,
             cancelled,
         )?;
+        // Restore private files outside Git, before any moved program starts.
+        if let Some(files) = ignored {
+            files.install(to, &landing.checkout, cancelled)?;
+        }
         let rebuilt = rebuild_tabs(to, &landing, review, &mut spawned, &mut report, cancelled)?;
         Ok((landing, rebuilt))
     })();

@@ -11,9 +11,13 @@ impl Localize for Error {
             Self::Choice { name, choices } => {
                 fl!("error-mcp-choice", name = *name, choices = *choices)
             }
+            Self::Decode(error) => fl!("error-mcp-decode", error = error.to_string()),
             Self::Executable => fl!("error-mcp-executable"),
+            Self::MachinesOff => fl!("error-mcp-machines-off"),
             Self::Missing { name } => fl!("error-mcp-missing", name = *name),
             Self::Off => fl!("error-mcp-off"),
+            Self::Picture(error) => fl!("error-mcp-picture", error = error.to_string()),
+            Self::PictureTooLarge => fl!("error-mcp-picture-too-large"),
             Self::Range { name, min, max } => fl!(
                 "error-mcp-range",
                 name = *name,

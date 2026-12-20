@@ -19,11 +19,13 @@ pub enum ChatCommand {
         pane: Option<String>,
         /// A brief it starts with, as another agent's first prompt.
         brief: Option<BriefSource>,
+        no_push: bool,
     },
     NewSpace {
         agent: Option<sheprd_chat_protocol::Agent>,
         label: String,
         brief: Option<BriefSource>,
+        no_push: bool,
     },
     /// List the earlier sessions of a project a chat can continue, or
     /// continue one, by its session id, in a new chat tab.
@@ -128,6 +130,21 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
     };
     let switch = match verb.to_str() {
         Some("status" | "list") => return Ok(ChatCommand::Status),
+        Some("push") => {
+            use sheprd_chat_protocol::inbox::Action;
+            let pane = args.text_option("--pane")?;
+            let action = match args.optional_text()?.as_deref() {
+                None => None,
+                Some("on") => Some(Action::UnmutePush),
+                Some("off") => Some(Action::MutePush),
+                _ => return Err(CliError::InvalidValue("chat push")),
+            };
+            return Ok(ChatCommand::Inbox {
+                pane,
+                action,
+                until_ms: None,
+            });
+        }
         Some("inbox") => {
             use sheprd_chat_protocol::inbox::Action;
             let pane = args.text_option("--pane")?;
@@ -145,6 +162,15 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
                 Some("wake" | "reopen") => Some(Action::Wake),
                 Some("undo") => Some(Action::Undo),
                 Some("cancel") => Some(Action::Cancel),
+                Some("failover") => {
+                    let agent = args
+                        .optional_text()?
+                        .ok_or(CliError::InvalidValue("AGENT"))?
+                        .to_ascii_lowercase()
+                        .parse()
+                        .map_err(|_| CliError::InvalidValue("AGENT"))?;
+                    Some(Action::RequestFailover(agent))
+                }
                 _ => return Err(CliError::InvalidValue("chat inbox")),
             };
             if (action == Some(Action::Snooze)) != until_ms.is_some() {
@@ -172,7 +198,14 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         Some("new") => {
             let pane = args.text_option("--pane")?;
             let space = args.text_option("--new-space")?;
+            let no_push = args.flag("--no-push");
             let brief = brief(args)?;
+            if no_push && brief.is_none() {
+                return Err(CliError::MissingArgument {
+                    command: "chat new --no-push",
+                    what: "--prompt or --prompt-file",
+                });
+            }
             let agent = args
                 .optional_text()?
                 .map(|agent| agent.parse())
@@ -186,9 +219,15 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
                     agent,
                     label,
                     brief,
+                    no_push,
                 });
             }
-            return Ok(ChatCommand::New { agent, pane, brief });
+            return Ok(ChatCommand::New {
+                agent,
+                pane,
+                brief,
+                no_push,
+            });
         }
         Some("resume") => {
             let pane = args.text_option("--pane")?;

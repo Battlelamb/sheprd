@@ -15,7 +15,7 @@ use crate::{
 use gpui::{App, Context, Point, Window};
 use std::{
     sync::mpsc::{Receiver, TryRecvError, sync_channel},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 mod target;
@@ -122,10 +122,11 @@ fn checked<'a>(
     view: &SheprdWindow,
     caller: impl Into<Source<'a>>,
     dialog: &Dialog,
+    wait_for_git: bool,
 ) -> Result<String, Response> {
     let id = match dialog {
         Dialog::Create(Create { cwd: Some(cwd), .. }) => {
-            target::workspace_at(view, selected_workspace(view, caller)?, cwd)?
+            target::workspace_at(view, selected_workspace(view, caller)?, cwd, wait_for_git)?
         }
         _ => selected_workspace(view, caller)?,
     };
@@ -170,11 +171,19 @@ fn checked<'a>(
         ));
     }
     let sessions = view.sessions(view.selected_endpoint);
-    let tree = sessions
+    let workspace = sessions
         .workspace(&id)
-        .and_then(|workspace| workspace.worktree.as_ref());
+        .ok_or_else(|| not_found("The workspace closed"))?;
+    let scope = crate::browser::scope(&view.endpoints[view.selected_endpoint]);
+    if wait_for_git && target::discovering(view, &scope, workspace) {
+        return Ok(id);
+    }
+    let tree = workspace.worktree.as_ref();
     let delete = matches!(dialog, Dialog::Delete);
-    if tree.is_none() || (delete && tree.is_none_or(|tree| !tree.linked)) {
+    if tree.is_none() && !delete {
+        return Err(needs_checkout());
+    }
+    if delete && tree.is_none_or(|tree| !tree.linked) {
         return Err(Response::error(
             ErrorCode::InvalidRequest,
             "This operation needs a Git checkout; deletion requires a linked worktree",
@@ -183,9 +192,16 @@ fn checked<'a>(
     Ok(id)
 }
 
+fn needs_checkout() -> Response {
+    Response::error(
+        ErrorCode::InvalidRequest,
+        "This operation needs a Git checkout",
+    )
+}
+
 /// A creation without the dialog under way, possibly probing whether tmux is
 /// available on the host first, whose caller is answered once its workspace
-/// exists, or with the refusal.
+/// exists and any requested Sheprd shell starts, or with the refusal.
 #[derive(Debug)]
 pub(crate) struct Creating(Option<CreateNowStep>);
 
@@ -193,6 +209,7 @@ pub(crate) struct Creating(Option<CreateNowStep>);
 #[derive(Debug)]
 pub(super) struct Pending {
     chat: Option<(sheprd_chat_protocol::Agent, Option<String>)>,
+    creator: Option<sheprd_chat_protocol::EndpointId>,
     pub(super) endpoint_id: String,
     pub(super) id: String,
     pub(super) keeper: sheprd_session::Keeper,
@@ -207,8 +224,19 @@ struct Probe {
     pending: Pending,
 }
 
+/// Pin the source while Git inspects it. Never retarget a queued operation
+/// to another workspace or host if the folder disappears.
+#[derive(Debug)]
+struct Discovery {
+    pending: Pending,
+    target: sheprd_client::ConnectTarget,
+    folder: String,
+    deadline: Instant,
+}
+
 #[derive(Debug)]
 enum CreateNowStep {
+    Discovering(Box<Discovery>),
     Creating(KeptAnswer),
     /// Reading `--base` in the repository on its host.
     Resolving {
@@ -223,6 +251,7 @@ enum CreateNowStep {
 
 /// What a background step of a creation found.
 enum Advance {
+    Discover(Box<Discovery>),
     Resolved(Pending, target::Resolved),
     Probed(Probe, bool),
 }
@@ -266,6 +295,7 @@ impl Creating {
     ) -> Option<Response> {
         let current = self.0.take()?;
         match current {
+            CreateNowStep::Discovering(wait) => self.advance(start(Advance::Discover(wait))),
             CreateNowStep::Creating(answer) => match answer.take() {
                 Some(result) => Some(created(result)),
                 None => {
@@ -320,6 +350,7 @@ fn advance_creation(
     cx: &mut Context<SheprdWindow>,
 ) -> Result<CreateNowStep, Response> {
     let endpoint_id = match &advance {
+        Advance::Discover(wait) => &wait.pending.endpoint_id,
         Advance::Resolved(pending, _) => &pending.endpoint_id,
         Advance::Probed(probe, _) => &probe.pending.endpoint_id,
     };
@@ -334,6 +365,31 @@ fn advance_creation(
         return Err(not_found("The workspace's host is no longer selected"));
     }
     match advance {
+        Advance::Discover(wait) => {
+            let endpoint = &view.endpoints[view.selected_endpoint];
+            let sessions = view.sessions(view.selected_endpoint);
+            let workspace = sessions
+                .workspace(&wait.pending.id)
+                .filter(|workspace| {
+                    workspace.cwd == wait.folder
+                        && workspace.keeper == wait.pending.keeper
+                        && endpoint.connection.target == wait.target
+                })
+                .ok_or_else(|| not_found("The source workspace changed during Git discovery"))?;
+            if workspace.worktree.is_some() {
+                return resolve_or_prepare(view, wait.pending, cx);
+            }
+            if !target::discovering(view, &crate::browser::scope(endpoint), workspace) {
+                return Err(needs_checkout());
+            }
+            if Instant::now() >= wait.deadline {
+                return Err(Response::error(
+                    ErrorCode::Timeout,
+                    "Timed out checking the workspace for a Git checkout",
+                ));
+            }
+            Ok(CreateNowStep::Discovering(wait))
+        }
         Advance::Resolved(mut pending, resolved) => {
             pending.base = Some(resolved?);
             prepare(view, pending, cx)
@@ -388,37 +444,64 @@ pub(super) fn start_now<'a>(
     dialog: Dialog,
     cx: &mut Context<SheprdWindow>,
 ) -> Result<Creating, Response> {
-    let id = checked(view, caller, &dialog)?;
+    let caller = caller.into();
+    let id = checked(view, caller, &dialog, true)?;
     let Dialog::Create(create) = dialog else {
         return Err(Response::error(
             ErrorCode::InvalidRequest,
             "Only a creation runs at once",
         ));
     };
-    let keeper = view
-        .sessions(view.selected_endpoint)
+    let sessions = view.sessions(view.selected_endpoint);
+    let workspace = sessions
         .workspace(&id)
-        .map_or(sheprd_session::Keeper::App, |workspace| workspace.keeper);
+        .ok_or_else(|| not_found("The workspace closed"))?;
     let agent = create.chat(view)?;
     let pending = Pending {
         chat: agent.map(|agent| (agent, create.prompt)),
+        creator: match caller {
+            Source::Local(caller) => super::super::chat::callers_pane(caller)
+                .and_then(|key| view.chats.launching_chat(&key)),
+            Source::Remote { pane, .. } => view.chats.launching_chat(pane),
+        }
+        .map(|pane| pane.target.endpoint.clone()),
         endpoint_id: view.endpoints[view.selected_endpoint].id.clone(),
         id,
-        keeper,
+        keeper: workspace.keeper,
         branch: create.branch,
         backend: create.backend,
         base: create.base,
     };
-    // A base other than `HEAD` is read in the repository first, so a remote
-    // branch, tag, or commit works and a missing one is named clearly.
-    let step = match pending.base.as_deref() {
-        Some(base) if base != "HEAD" => {
-            let rx = target::resolve(view, &pending.id, base)?;
-            CreateNowStep::Resolving { rx, pending }
-        }
-        _ => prepare(view, pending, cx)?,
+    let step = if workspace.worktree.is_none() {
+        CreateNowStep::Discovering(Box::new(Discovery {
+            pending,
+            target: view.endpoints[view.selected_endpoint]
+                .connection
+                .target
+                .clone(),
+            folder: workspace.cwd.clone(),
+            deadline: Instant::now() + Duration::from_secs(10),
+        }))
+    } else {
+        resolve_or_prepare(view, pending, cx)?
     };
     Ok(Creating(Some(step)))
+}
+
+fn resolve_or_prepare(
+    view: &mut SheprdWindow,
+    pending: Pending,
+    cx: &mut Context<SheprdWindow>,
+) -> Result<CreateNowStep, Response> {
+    // A base other than `HEAD` is read in the repository first, so a remote
+    // branch, tag, or commit works and a missing one is named clearly.
+    match pending.base.as_deref() {
+        Some(base) if base != "HEAD" => {
+            let rx = target::resolve(view, &pending.id, base)?;
+            Ok(CreateNowStep::Resolving { rx, pending })
+        }
+        _ => prepare(view, pending, cx),
+    }
 }
 
 /// Starts `pending` on its backend, probing whether tmux is available on
@@ -436,6 +519,7 @@ fn prepare(
                 pending.base.as_deref(),
                 agent,
                 prompt,
+                pending.creator,
                 cx,
             )
             .map_err(|message| Response::error(ErrorCode::Failed, message))?;
@@ -483,7 +567,7 @@ fn prepare(
 /// Creates a worktree of the caller's workspace at once, without the
 /// dialog, on any backend: Herdr 1's daemon makes a Herdr 1 one, Git the
 /// others, which the app keeps a workspace for. Answers once its workspace
-/// exists, or with the refusal.
+/// exists and any requested Sheprd shell starts, or with the refusal.
 pub(super) fn create_now(
     caller: Caller,
     dialog: Dialog,
@@ -559,7 +643,7 @@ pub(super) fn dialog<'a>(
     window: &mut Window,
     cx: &mut Context<SheprdWindow>,
 ) -> Response {
-    let id = match checked(view, caller, &dialog) {
+    let id = match checked(view, caller, &dialog, false) {
         Ok(id) => id,
         Err(error) => return error,
     };

@@ -121,6 +121,30 @@ pub enum MachineCommand {
         button: super::MachineButton,
         count: u8,
     },
+    Scroll {
+        name: String,
+        x: u32,
+        y: u32,
+        delta_x: i32,
+        delta_y: i32,
+    },
+    Drag {
+        name: String,
+        from_x: u32,
+        from_y: u32,
+        to_x: u32,
+        to_y: u32,
+        button: super::MachineButton,
+    },
+    Move {
+        name: String,
+        x: u32,
+        y: u32,
+    },
+    Wait {
+        name: String,
+        timeout: u64,
+    },
     Type {
         name: String,
         text: String,
@@ -258,15 +282,19 @@ impl MachineCommand {
             Self::Agent { .. }
                 | Self::Claim { .. }
                 | Self::Click { .. }
+                | Self::Drag { .. }
                 | Self::Exec(_)
                 | Self::Key { .. }
                 | Self::List
+                | Self::Move { .. }
                 | Self::Open { .. }
                 | Self::Release { .. }
                 | Self::Screenshot { .. }
+                | Self::Scroll { .. }
                 | Self::Start { .. }
                 | Self::Suspend { .. }
                 | Self::Type { .. }
+                | Self::Wait { .. }
         )
     }
 }
@@ -334,9 +362,10 @@ fn machine_here(args: &mut Args) -> Result<MachineCommand, CliError> {
             }
         }
         Some("image") => machine_image(args)?,
-        Some(verb @ ("agent" | "exec" | "screenshot" | "click" | "type" | "key")) => {
-            super::machine_agent::parse(verb, args)?
-        }
+        Some(
+            verb @ ("agent" | "exec" | "screenshot" | "click" | "scroll" | "drag" | "move" | "wait"
+            | "type" | "key"),
+        ) => super::machine_agent::parse(verb, args)?,
         _ => return Err(unknown("machine", verb)),
     })
 }

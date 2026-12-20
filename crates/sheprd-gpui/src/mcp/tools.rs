@@ -4,6 +4,7 @@
 //! bounds, and dialogs, as the `sheprd` command it is named after.
 
 mod act;
+mod machine;
 mod read;
 
 use super::{Error, arguments::Arguments};
@@ -36,7 +37,13 @@ pub(super) struct Spec {
 
 /// Every tool, read-only ones first.
 pub(super) fn all() -> impl Iterator<Item = &'static Spec> {
-    read::TOOLS.iter().chain(act::TOOLS)
+    read::TOOLS.iter().chain(machine::TOOLS).chain(act::TOOLS)
+}
+
+/// The tools to offer: all of them, less the virtual machine ones while
+/// `[features] mcp_machines` is off.
+pub(super) fn offered(machines: bool) -> impl Iterator<Item = &'static Spec> {
+    all().filter(move |spec| machines || !spec.needs_machines())
 }
 
 pub(super) fn find(name: &str) -> Option<&'static Spec> {
@@ -44,6 +51,11 @@ pub(super) fn find(name: &str) -> Option<&'static Spec> {
 }
 
 impl Spec {
+    /// Whether it works on virtual machines, which `mcp_machines` gates.
+    pub(super) fn needs_machines(&self) -> bool {
+        machine::TOOLS.iter().any(|tool| std::ptr::eq(tool, self))
+    }
+
     pub(super) fn tool(&self) -> Tool {
         let mut properties = match (self.properties)() {
             Value::Object(properties) => properties,
@@ -84,6 +96,10 @@ fn none() -> Value {
 }
 
 fn integer(description: &str, min: u64, max: u64) -> Value {
+    json!({ "type": "integer", "minimum": min, "maximum": max, "description": description })
+}
+
+fn signed_integer(description: &str, min: i64, max: i64) -> Value {
     json!({ "type": "integer", "minimum": min, "maximum": max, "description": description })
 }
 

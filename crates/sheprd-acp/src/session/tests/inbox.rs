@@ -1,6 +1,8 @@
 use super::*;
 use sheprd_chat_protocol::inbox::{Action, Edit};
 
+mod failover;
+
 fn edit(h: &Harness, action: Action) -> Edit {
     let s = h.transcript().inbox.unwrap();
     Edit {
@@ -264,4 +266,33 @@ fn inbox_rejected_setting_does_not_cancel_a_valid_confirmation() {
     assert!(h.transcript().inbox.unwrap().scheduled);
     h.session.set_mode("plan".into()).unwrap();
     assert!(!h.transcript().inbox.unwrap().scheduled);
+}
+
+#[test]
+fn push_mute_survives_activity_and_requires_explicit_reversal() {
+    let mut h = ready();
+    let mute = edit(&h, Action::MutePush);
+    h.session.edit_inbox(mute).unwrap();
+    assert!(h.session.edit_inbox(mute).is_err());
+    assert_eq!(ready().transcript().inbox.unwrap().push_enabled, Some(true));
+    prompt(&mut h, 0, "task");
+    ask_permission(&mut h, 42);
+    assert_eq!(h.transcript().inbox.unwrap().push_enabled, Some(false));
+    let enable = edit(&h, Action::UnmutePush);
+    h.session.edit_inbox(enable).unwrap();
+    assert_eq!(h.transcript().inbox.unwrap().push_enabled, Some(true));
+    let undo = edit(&h, Action::Undo);
+    assert!(h.session.edit_inbox(undo).is_err());
+    assert_eq!(h.transcript().inbox.unwrap().push_enabled, Some(true));
+    let again = edit(&h, Action::MutePush);
+    h.session.edit_inbox(again).unwrap();
+    assert_eq!(h.transcript().inbox.unwrap().push_enabled, Some(false));
+}
+
+#[test]
+fn push_mute_is_set_before_the_first_prompt() {
+    let mut h = ready();
+    h.session.link_delegation("task", true);
+    prompt(&mut h, 0, "task");
+    assert_eq!(h.transcript().inbox.unwrap().push_enabled, Some(false));
 }

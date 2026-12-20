@@ -14,6 +14,7 @@ data class ChatInbox(
     val attempted: Boolean,
     val expired: Boolean,
     @SerialName("until_ms") val untilMs: Long? = null,
+    @SerialName("push_enabled") val pushEnabled: Boolean? = null,
     @SerialName("reset_ms") val resetMs: Long? = null,
 ) {
     val folder: InboxFolder get() = when {
@@ -41,6 +42,7 @@ val ChatItem.inboxFolder: InboxFolder get() =
     if (needsYou) InboxFolder.ACTIVE else chat.summary?.inbox?.folder ?: InboxFolder.ACTIVE
 
 enum class InboxAction(val wire: String) {
+    MUTE_PUSH("mute_push"), UNMUTE_PUSH("unmute_push"),
     SNOOZE("snooze"), SETTLE("settle"), WAKE("wake"), UNDO("undo"),
     READ("read"), UNREAD("unread"), FAVORITE("favorite"), UNFAVORITE("unfavorite")
 }
@@ -49,6 +51,8 @@ fun ChatItem.allowsInbox(action: InboxAction): Boolean {
     val summary = chat.summary
     val state = summary?.inbox
     return when (action) {
+        InboxAction.MUTE_PUSH -> state?.pushEnabled == true
+        InboxAction.UNMUTE_PUSH -> state?.pushEnabled == false
         InboxAction.READ -> unread
         InboxAction.UNREAD -> !unread
         InboxAction.FAVORITE -> !favorite

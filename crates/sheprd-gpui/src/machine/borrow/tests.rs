@@ -7,6 +7,7 @@ fn closing_unanswered_declines_and_the_first_answer_stays() {
         host: "mini-2".to_owned(),
         key: "mini-2".to_owned(),
         machine: "default".to_owned(),
+        mcp_client: None,
         answered: answered.clone(),
     };
     drop(ask);
@@ -36,10 +37,24 @@ fn a_borrow_request_waits_for_a_click_without_taking_focus(cx: &mut gpui::TestAp
         view.update(cx, |view, cx| {
             let original = cx.focus_handle();
             window.focus(&original, cx);
-            let ask = view.ask_to_borrow("mini".into(), "mini".into(), "work".into(), window, cx);
+            let ask = view.ask_to_borrow(
+                "mini".into(),
+                "mini".into(),
+                "work".into(),
+                Some(Some("Cursor".into())),
+                window,
+                cx,
+            );
             assert!(original.is_focused(window));
             assert!(view.menu.page.is_none());
             assert!(view.notice_shown(crate::window::NoticeCard::BorrowMachine));
+            assert_eq!(
+                view.menu
+                    .machine_borrow
+                    .as_ref()
+                    .and_then(|ask| ask.mcp_client.as_ref()),
+                Some(&Some("Cursor".to_owned()))
+            );
             let Some(ask) = ask else {
                 panic!("expected a borrow request")
             };

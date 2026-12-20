@@ -1,5 +1,58 @@
 # Tamarin model of the sheprd-tunnel version 2 handshake
 
+This directory contains two independent Tamarin theories:
+
+- [`admission.spthy`](admission.spthy) checks [draft 1 local admission](#draft-1-local-admission):
+  how one peer commits a pin and enforces its minimum version across concurrent connections.
+- [`tunnel_v2.spthy`](tunnel_v2.spthy) models the **draft 0** handshake and its variants.
+  The [summary](#summary) and [results](#results) below describe that theory only.
+
+## Draft 1 local admission
+
+Run the standalone theory directly, not through `prove.sh` or `expected.txt`:
+
+```sh
+cd crates/sheprd-tunnel/model
+tamarin-prover admission.spthy --prove +RTS -N4 -RTS
+```
+
+Tamarin 1.12.0 with Maude 3.5.1 reported all wellformedness checks successful and
+`verified` for each of the following on [draft 1](../SPEC.md). Check the summary for all
+11 names and their results, not just the command's exit status.
+
+| All-traces lemma | What holds in the model |
+| --- | --- |
+| `unique_identity` | A lookup slot is bound at most once, to one full identity. |
+| `commit_matches_pin_and_approval` | Every commit matches its exact prior approval and a binding in place by commit time. |
+| `offer_spent_once` | At most one candidate commits per offer, across all slots. |
+| `no_new_v1_after_upgrade` | Even a pending v1 handshake cannot be admitted after the local minimum becomes 2. |
+| `no_start_after_upgrade` | Neither role starts v1 after that change, on any route. |
+| `v2_commits_floor` | Both local v2 admission and successful v2 enrollment write minimum 2 in the same transaction. |
+
+| Exists-trace lemma | Reachable example, not a guarantee of progress |
+| --- | --- |
+| `both_roles_can_abandon_pending` | Pending dialer and listener operations on different routes are abandoned across an upgrade. |
+| `open_v1_can_finish` | An already admitted v1 session finishes after upgrade. |
+| `concurrent_approvals_can_commit_one` | Two different keys have approval before a fresh slot binds to one and admits v2. |
+| `repeat_pin_can_complete` | Two approvals of the identical pin commit and v2 can proceed. |
+| `pairing_upgrades_pending_peer_only` | Enrollment supersedes pending v1 work for that peer while another peer can still use v1. |
+
+**Mapping and limits.** For §§3 and 7, `x` denotes one stable local store slot for an X25519
+lookup key, and `(x,k)` identifies the pin including the ML-KEM key. The slot holds the minimum
+because the binding is immutable in this model. A linear `Empty` fact serializes first binding;
+`Unused` serializes offer consumption. For §§4.5 and 9, `Begin_V1` checks the floor at selection
+or first read. `Admit_V1` checks it again in the transaction that exposes the channel. The only
+restriction, `latest_write`, gives reads the most recent preceding write for the slot. It does
+not require writes to be monotonic. Atomic transactions and consistent slot resolution across
+roles and routes are **assumptions** an implementation must satisfy.
+
+A verified handshake, authentic legacy binding and approval are inputs. The theory does not
+model network messages, secrets, cryptographic checks, expiry, grants, revocation, rotation,
+process crashes or actual persistent storage. It checks safety, not prompt cancellation or
+liveness. It neither imports the handshake theory nor proves the two theories compose.
+
+## Draft 0 handshake
+
 A symbolic model of the **draft 0** specification of sheprd-tunnel version 2, for the
 [Tamarin prover](https://tamarin-prover.com). It covers sections 4 (handshake), 4.5 and 5
 (confirmation record, first records) and 9 (coexistence with version 1) of

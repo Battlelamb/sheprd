@@ -1,5 +1,6 @@
 """The iOS app's share link, privacy page, and support page."""
 from pathlib import Path
+import json
 import re
 import struct
 import unittest
@@ -22,6 +23,18 @@ class AppPagesTests(unittest.TestCase):
         self.assertEqual(struct.unpack(">II", png[16:24]), (1200, 600))
         self.assertIn('id="app-store" href="https://apps.apple.com/app/id6828536568"', html)
         self.assertIn('location.replace(document.getElementById("app-store").href)', html)
+
+    def test_homepage_advertises_ios_app_banner_and_structured_data(self):
+        html = (WEBSITE / "index.html").read_text()
+        self.assertIn('<meta name="apple-itunes-app" content="app-id=6828536568">', html)
+        match = re.search(
+            r'<script type="application/ld\+json">\s*(\{.*?\})\s*</script>', html, re.S
+        )
+        self.assertIsNotNone(match)
+        data = json.loads(match.group(1))
+        self.assertEqual(data["@type"], "SoftwareApplication")
+        self.assertEqual(data["downloadUrl"], "https://apps.apple.com/app/id6828536568")
+        self.assertIn("https://apps.apple.com/app/id6828536568", data["sameAs"])
 
     def test_pages_are_canonical_and_share_the_masthead(self):
         masthead = re.search(r"<header class=\"masthead\">.*?</header>",

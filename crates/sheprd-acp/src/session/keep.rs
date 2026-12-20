@@ -79,7 +79,6 @@ pub(super) struct Keep {
     recovery: Vec<Entry>,
     /// Display IDs stay in replay order; writes retain the saved identity.
     recovered: BTreeMap<EntryId, Entry>,
-    _lock: thread::Lock,
     title: String,
     /// Whether the record is on disk.
     written: bool,
@@ -88,6 +87,7 @@ pub(super) struct Keep {
 
 /// The thread a chat continues or starts, with what is kept of it.
 pub(super) struct Opened {
+    pub lock: thread::Lock,
     pub has_earlier: bool,
     pub keep: Keep,
     /// The newest entry id the thread's file knows, which new entries
@@ -159,7 +159,6 @@ impl Keep {
             marked: entries.iter().map(|entry| entry.id).collect(),
             recovered,
             recovery: if load.is_some() { recovery } else { Vec::new() },
-            _lock: lock,
             title: String::new(),
             written: record.is_some(),
             writer,
@@ -190,6 +189,7 @@ impl Keep {
             }
         };
         Opened {
+            lock,
             has_earlier,
             keep,
             last,
@@ -668,6 +668,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// The session continued or opened: entries from now on are new.
     pub(super) fn keep_opened(&mut self, session: &str) {
+        self.save_creator(session);
         self.keep_entries();
         if let Some(keep) = &mut self.keep {
             keep.recovery.clear();
@@ -703,7 +704,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.emit(Change::Thread { thread });
     }
 
-    /// Keeping failed: nothing more is kept, and the chat says so once.
+    /// Transcript writes stop independently of the turn journal.
     fn keep_failed(&mut self, error: &thread::Error) {
         if self.keep.take().is_some() {
             self.keep_failure = Some(format!(

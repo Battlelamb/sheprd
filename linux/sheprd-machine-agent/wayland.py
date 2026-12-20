@@ -25,9 +25,12 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_PNG_DIMENSION = 16_384
 MAX_REPLY_BYTES = 64 << 20
 MAX_TYPE_CHARS = 4096
+MAX_SCROLL_DELTA = 100
 DEFAULT_TYPE_DELAY_MS = 8
 CLICK_PRESS_GAP_S = 0.015
 CLICK_REPEAT_GAP_S = 0.020
+DRAG_STEPS = 10
+DRAG_STEP_GAP_S = 0.010
 TOOL_TIMEOUT_S = 15.0
 
 BUTTON_MAP: dict[str, str] = {
@@ -139,6 +142,26 @@ def png_dimensions(data: bytes) -> tuple[int, int] | None:
     if width == 0 or height == 0 or width > MAX_PNG_DIMENSION or height > MAX_PNG_DIMENSION:
         return None
     return width, height
+
+
+def grim_jpeg_argv(target_width: int, quality: int, display: DisplayInfo) -> list[str]:
+    """Builds the `grim` command to capture `display` at most `target_width`
+    physical pixels wide.
+
+    `grim -s` scales relative to logical coordinates (`display.width / display.scale`),
+    so HiDPI outputs multiply the target ratio by `display.scale`. When capturing at
+    native resolution (`target_width >= display.width`), omit `-s` so `grim` uses the
+    output's exact physical pixels without resampling or rounding overflow.
+    """
+    argv = ["grim", "-t", "jpeg", "-q", str(quality)]
+    if display.width > 0 and target_width < display.width:
+        output_scale = display.scale if math.isfinite(display.scale) and display.scale > 0 else 1.0
+        raw_scale = (target_width / display.width) * output_scale
+        floored = math.floor(raw_scale * 10_000) / 10_000
+        scale = min(output_scale, max(0.1, floored)) if output_scale >= 0.1 else output_scale
+        argv.extend(["-s", f"{scale:.4f}"])
+    argv.append("-")
+    return argv
 
 
 def parse_sway_outputs(raw_json: bytes) -> DisplayInfo | None:
@@ -414,11 +437,10 @@ class WaylandBackend:
             raise Refusal("unsupported", "screen capture is unavailable because grim is not installed")
         full_w = state.display.width
         full_h = state.display.height
-        scale = min(1.0, max(0.1, width / full_w)) if full_w > 0 else 1.0
         target_w = min(full_w, width) if full_w > 0 else width
         target_h = max(1, (full_h * target_w) // full_w) if full_w > 0 else 1
 
-        argv = ["grim", "-t", "jpeg", "-q", str(quality), "-s", f"{scale:.4f}", "-"]
+        argv = grim_jpeg_argv(width, quality, state.display)
         res = self._run_tool(argv, state.env)
         if res.returncode != 0:
             detail = res.stderr.decode("utf-8", errors="replace").strip() or "grim failed"
@@ -443,15 +465,40 @@ class WaylandBackend:
         reply["jpeg"] = encoded
         return reply
 
-    def click(self, request: dict[str, Any]) -> dict[str, Any]:
-        raw_x = request.get("x")
-        raw_y = request.get("y")
-        if isinstance(raw_x, bool) or isinstance(raw_y, bool) or not isinstance(raw_x, (int, float)) or not isinstance(raw_y, (int, float)):
-            raise Refusal("invalid", "click needs numeric x and y")
+    def _pointer_session(self) -> SessionState:
+        state = self.probe()
+        if not state.desktop_ready:
+            raise Refusal("not_ready", "Wayland desktop session is not ready yet")
+        if not state.has_swaymsg:
+            raise Refusal("unsupported", "pointer input is unavailable because swaymsg is not installed")
+        return state
+
+    @staticmethod
+    def _parse_point(raw_x: Any, raw_y: Any, op: str) -> tuple[float, float]:
+        if (
+            isinstance(raw_x, bool)
+            or isinstance(raw_y, bool)
+            or not isinstance(raw_x, (int, float))
+            or not isinstance(raw_y, (int, float))
+        ):
+            raise Refusal("invalid", f"{op} needs numeric coordinates")
         x = float(raw_x)
         y = float(raw_y)
         if not math.isfinite(x) or not math.isfinite(y) or x < 0 or y < 0:
-            raise Refusal("invalid", "click coordinates must be non-negative finite numbers")
+            raise Refusal("invalid", f"{op} coordinates must be non-negative finite numbers")
+        return x, y
+
+    @staticmethod
+    def _logical_point(x: float, y: float, display: DisplayInfo, op: str) -> tuple[float, float]:
+        if x >= display.width or y >= display.height:
+            raise Refusal(
+                "invalid",
+                f"{op} ({x:g}, {y:g}) is outside display bounds {display.width}x{display.height}",
+            )
+        return x / display.scale, y / display.scale
+
+    def click(self, request: dict[str, Any]) -> dict[str, Any]:
+        x, y = self._parse_point(request.get("x"), request.get("y"), "click")
         raw_button = request.get("button", "left")
         if not isinstance(raw_button, str) or raw_button not in BUTTON_MAP:
             raise Refusal("invalid", f"unknown button {raw_button}")
@@ -459,19 +506,8 @@ class WaylandBackend:
         if isinstance(raw_count, bool) or not isinstance(raw_count, int) or not (1 <= raw_count <= 3):
             raise Refusal("invalid", "click count must be 1, 2, or 3")
 
-        state = self.probe()
-        if not state.desktop_ready:
-            raise Refusal("not_ready", "Wayland desktop session is not ready yet")
-        if not state.has_swaymsg:
-            raise Refusal("unsupported", "pointer input is unavailable because swaymsg is not installed")
-        if x >= state.display.width or y >= state.display.height:
-            raise Refusal(
-                "invalid",
-                f"click ({x:g}, {y:g}) is outside display bounds {state.display.width}x{state.display.height}",
-            )
-
-        logical_x = x / state.display.scale
-        logical_y = y / state.display.scale
+        state = self._pointer_session()
+        logical_x, logical_y = self._logical_point(x, y, state.display, "click")
         button = BUTTON_MAP[raw_button]
         sock = state.env["SWAYSOCK"]
 
@@ -487,6 +523,83 @@ class WaylandBackend:
                     self._sway_cmd(sock, state.env, f"seat - cursor release {button}")
             if idx + 1 < raw_count:
                 time.sleep(CLICK_REPEAT_GAP_S)
+        return {}
+
+    def move(self, request: dict[str, Any]) -> dict[str, Any]:
+        x, y = self._parse_point(request.get("x"), request.get("y"), "move")
+        state = self._pointer_session()
+        logical_x, logical_y = self._logical_point(x, y, state.display, "move")
+        sock = state.env["SWAYSOCK"]
+        self._sway_cmd(sock, state.env, f"seat - cursor set {logical_x:.2f} {logical_y:.2f}")
+        return {}
+
+    def scroll(self, request: dict[str, Any]) -> dict[str, Any]:
+        x, y = self._parse_point(request.get("x"), request.get("y"), "scroll")
+        raw_dx = request.get("delta_x", 0)
+        raw_dy = request.get("delta_y", 0)
+        if isinstance(raw_dx, bool) or not isinstance(raw_dx, int):
+            raise Refusal("invalid", "scroll delta_x must be an integer")
+        if isinstance(raw_dy, bool) or not isinstance(raw_dy, int):
+            raise Refusal("invalid", "scroll delta_y must be an integer")
+        if abs(raw_dx) > MAX_SCROLL_DELTA or abs(raw_dy) > MAX_SCROLL_DELTA:
+            raise Refusal(
+                "invalid",
+                f"scroll delta must be between -{MAX_SCROLL_DELTA} and {MAX_SCROLL_DELTA}",
+            )
+        if raw_dx == 0 and raw_dy == 0:
+            raise Refusal("invalid", "scroll needs a non-zero delta_x or delta_y")
+
+        state = self._pointer_session()
+        logical_x, logical_y = self._logical_point(x, y, state.display, "scroll")
+        sock = state.env["SWAYSOCK"]
+        self._sway_cmd(sock, state.env, f"seat - cursor set {logical_x:.2f} {logical_y:.2f}")
+
+        # Sway maps scroll wheel axis notches to button4 (up), button5 (down),
+        # button6 (left), and button7 (right).
+        steps: list[tuple[str, int]] = []
+        if raw_dy != 0:
+            steps.append(("button5" if raw_dy > 0 else "button4", abs(raw_dy)))
+        if raw_dx != 0:
+            steps.append(("button7" if raw_dx > 0 else "button6", abs(raw_dx)))
+        for button, count in steps:
+            for _ in range(count):
+                pressed = False
+                try:
+                    self._sway_cmd(sock, state.env, f"seat - cursor press {button}")
+                    pressed = True
+                finally:
+                    if pressed:
+                        self._sway_cmd(sock, state.env, f"seat - cursor release {button}")
+        return {}
+
+    def drag(self, request: dict[str, Any]) -> dict[str, Any]:
+        from_x, from_y = self._parse_point(request.get("from_x"), request.get("from_y"), "drag")
+        to_x, to_y = self._parse_point(request.get("to_x"), request.get("to_y"), "drag")
+        raw_button = request.get("button", "left")
+        if not isinstance(raw_button, str) or raw_button not in BUTTON_MAP:
+            raise Refusal("invalid", f"unknown button {raw_button}")
+
+        state = self._pointer_session()
+        start_x, start_y = self._logical_point(from_x, from_y, state.display, "drag")
+        end_x, end_y = self._logical_point(to_x, to_y, state.display, "drag")
+        button = BUTTON_MAP[raw_button]
+        sock = state.env["SWAYSOCK"]
+
+        self._sway_cmd(sock, state.env, f"seat - cursor set {start_x:.2f} {start_y:.2f}")
+        pressed = False
+        try:
+            self._sway_cmd(sock, state.env, f"seat - cursor press {button}")
+            pressed = True
+            time.sleep(CLICK_PRESS_GAP_S)
+            for step in range(1, DRAG_STEPS + 1):
+                fraction = step / DRAG_STEPS
+                cur_x = start_x + (end_x - start_x) * fraction
+                cur_y = start_y + (end_y - start_y) * fraction
+                self._sway_cmd(sock, state.env, f"seat - cursor set {cur_x:.2f} {cur_y:.2f}")
+                time.sleep(DRAG_STEP_GAP_S)
+        finally:
+            if pressed:
+                self._sway_cmd(sock, state.env, f"seat - cursor release {button}")
         return {}
 
     def _sway_cmd(self, sock: str, env: dict[str, str], command: str) -> None:

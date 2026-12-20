@@ -4,6 +4,7 @@ use crate::protocol::settings::SettingsOp;
 fn mcp(client: Option<&str>) -> Via {
     Via::Mcp {
         client: client.map(str::to_owned),
+        session: None,
     }
 }
 
@@ -104,5 +105,28 @@ fn a_lent_caller_needs_short_printable_names() {
         ..Caller::default()
     };
     let text = serde_json::to_string(&caller).unwrap();
+    assert_eq!(serde_json::from_str::<Caller>(&text).unwrap(), caller);
+}
+
+#[test]
+fn an_mcp_session_is_a_short_plain_id_that_older_callers_omit() {
+    let session = |id: &str| Via::Mcp {
+        client: None,
+        session: Some(id.to_owned()),
+    };
+    assert!(session("3f2a-91c0").is_valid());
+    assert!(session(&"a".repeat(MAX_MCP_SESSION)).is_valid());
+    assert!(!session("").is_valid());
+    assert!(!session(&"a".repeat(MAX_MCP_SESSION + 1)).is_valid());
+    assert!(!session("pane:1").is_valid());
+    let caller = Caller {
+        via: Some(session("ab12")),
+        ..Caller::default()
+    };
+    let text = serde_json::to_string(&caller).unwrap();
+    assert!(
+        text.ends_with(r#""via":{"mcp":{"session":"ab12"}}}"#),
+        "{text}"
+    );
     assert_eq!(serde_json::from_str::<Caller>(&text).unwrap(), caller);
 }

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Terminal
@@ -77,8 +78,28 @@ internal fun DeployForm(
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
     ) {
         // Always there, so the status above the choices is what the list opens on.
-        item(key = "status") { DeployStatus(ui, onCancel = actions::cancelDeploy) }
+        item(key = "status") { DeployStatus(ui, actions) }
         if (!ui.isDeploying) {
+            if (ui.secrets.ids.isEmpty()) {
+                item(key = "secrets") { SectionHeader("Secrets") }
+                val entries = ui.secrets.options.entries.toList()
+                if (entries.isEmpty()) {
+                    item(key = "no-secrets") { Text("No secrets available for any computer.", style = MaterialTheme.typography.bodyMedium) }
+                }
+                itemsIndexed(entries, key = { _, entry -> "secret-" + entry.key }) { index, entry ->
+                    SettingsExpressiveGroup {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.Key,
+                            tint = MaterialTheme.colorScheme.primary,
+                            title = entry.value,
+                            subtitle = "env · sent after pairing",
+                            checked = entry.key in ui.secrets.selected,
+                            position = settingsPositionFor(index, entries.size),
+                            onCheckedChange = { actions.toggleSecret(entry.key, it) },
+                        )
+                    }
+                }
+            }
             item(key = "server") { ServerRows(ui, onPage) }
             item(key = "setup") { SetupRows(ui, actions, onPage) }
         }
@@ -268,6 +289,11 @@ internal fun DeployActionBar(ui: ServerDeployUiState, actions: ServerDeployActio
             !ui.tokenSaved -> {
                 SheprdButton("Sign in with DigitalOcean", onClick = actions::signIn, modifier = wide)
                 SheprdButton("Use an API token", onClick = onUseToken, modifier = wide, role = ButtonRole.QUIET)
+            }
+            ui.secrets.ids.isNotEmpty() -> {
+                if (ui.completedServerName != null) {
+                    SheprdButton("Open Workspaces", onClick = actions::openWorkspaces, modifier = wide)
+                }
             }
             ui.completedServerName != null -> {
                 SheprdButton("Open Workspaces", onClick = actions::openWorkspaces, modifier = wide)

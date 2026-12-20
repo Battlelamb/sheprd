@@ -1,6 +1,6 @@
 //! The calls the app makes, each on the log bytes it keeps.
 
-use crate::{Error, Result};
+use crate::{Error, Result, vault};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -24,10 +24,19 @@ pub const MAX_BODIES: usize = fleet::MAX_HOSTS;
 const MAX_HEADS: usize = 1024;
 
 /// One request. Ids are hex, operations and logs base64url, times
-/// milliseconds since the epoch.
+/// milliseconds since the epoch. Vault fields ending in `_b64` use
+/// standard padded base64, and `_secs` times are Unix seconds.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case", tag = "call")]
 pub enum Call {
+    /// Sign and apply this member's next vault key revision. Hardware
+    /// signers can request the two messages to sign separately.
+    FleetPublishVaultKey(vault::Publish),
+    #[serde(rename = "vault_xwing_generate")]
+    VaultXWingGenerate,
+    VaultSealUpdate(vault::Seal),
+    VaultOpenUpdate(vault::Open),
+    VaultMergeUpdates(vault::Merge),
     /// MP4 metadata for a locally recorded stream. No pixels or file paths.
     RecordingIndex {
         samples: Vec<(u32, u32)>,
@@ -105,7 +114,10 @@ pub enum Call {
     /// The operations `me` signed that a saved log holds, read for their
     /// shape alone from a log that no longer checks out, so a copy started
     /// again takes them back, checking each.
-    Salvage { me: String, log: String },
+    Salvage {
+        me: String,
+        log: String,
+    },
     /// Adds operations `me` just signed. Each must apply; otherwise none is
     /// kept and the log answered is the one given.
     Seal {
@@ -135,6 +147,47 @@ pub enum Call {
         #[serde(default)]
         dark: bool,
     },
+    /// Generates a fresh Ed25519 SSH keypair for saving in mobile Keychain/Keystore.
+    SshGenerateKey {
+        #[serde(default)]
+        comment: String,
+    },
+    /// Validates an OpenSSH/PEM private key and returns its public key and SHA-256 fingerprint.
+    SshInspectKey {
+        private_key: String,
+        #[serde(default)]
+        passphrase: Option<String>,
+    },
+    /// Probes an SSH server's host key for TOFU verification without authenticating.
+    SshProbeHostKey {
+        host: String,
+        #[serde(default = "default_ssh_port")]
+        port: u16,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
+    },
+    /// Starts an asynchronous SSH Sheprd installation job on a remote host.
+    SshStartInstall {
+        request: Box<sheprd_ssh::InstallRequest>,
+    },
+    /// Polls progress, log tail, preflight info, and enrollment result of an SSH install job.
+    SshPollInstall {
+        job_id: String,
+    },
+    /// Supplies the phone-signed `HostRelayRequest` JSON (or `null` to skip) to complete relay enrollment.
+    SshSubmitRelayEnroll {
+        job_id: String,
+        #[serde(default)]
+        signed_request: Option<String>,
+    },
+    /// Cancels a running SSH installation job and drops its SSH session.
+    SshCancelInstall {
+        job_id: String,
+    },
+}
+
+const fn default_ssh_port() -> u16 {
+    sheprd_ssh::DEFAULT_PORT
 }
 
 /// What a phone may ask to sign.
@@ -184,7 +237,7 @@ struct Replica {
 /// the app reads both the same way.
 #[derive(Debug, Serialize)]
 struct Status {
-    view: View,
+    view: Value,
     heads: Vec<String>,
     /// `member` while this phone is live in the log.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -216,8 +269,7 @@ pub fn respond(request: &[u8]) -> Vec<u8> {
     }))
     .unwrap_or(Err(Error::Panicked));
     match answer {
-        Ok(value) => serde_json::to_vec(&json!({ "ok": value }))
-            .unwrap_or_else(|_| refusal(&Error::Panicked)),
+        Ok(bytes) => bytes,
         Err(error) => refusal(&error),
     }
 }
@@ -269,8 +321,23 @@ pub(crate) fn refusal(error: &Error) -> Vec<u8> {
     serde_json::to_vec(&body).unwrap_or_else(|_| br#"{"error":{"kind":"panicked"}}"#.to_vec())
 }
 
-fn handle(call: Call) -> Result<Value> {
+// Serialize secret-bearing answers directly, without copying their fields
+// into an unprotected serde_json::Value.
+pub(super) fn answer(ok: impl Serialize) -> Result<Vec<u8>> {
+    #[derive(Serialize)]
+    struct Answer<T> {
+        ok: T,
+    }
+    Ok(serde_json::to_vec(&Answer { ok })?)
+}
+
+fn handle(call: Call) -> Result<Vec<u8>> {
     let value = match call {
+        Call::FleetPublishVaultKey(request) => request.publish()?,
+        Call::VaultXWingGenerate => return vault::generate(),
+        Call::VaultSealUpdate(request) => return request.seal(),
+        Call::VaultOpenUpdate(request) => return request.open(),
+        Call::VaultMergeUpdates(request) => return request.merge(),
         Call::RecordingIndex {
             samples,
             end,
@@ -319,6 +386,41 @@ fn handle(call: Call) -> Result<Value> {
             source,
             dark,
         } => crate::diagram::render(&language, &source, dark)?,
+        Call::SshGenerateKey { comment } => {
+            serde_json::to_value(sheprd_ssh::generate_ed25519(&comment)?)?
+        }
+        Call::SshInspectKey {
+            private_key,
+            passphrase,
+        } => serde_json::to_value(sheprd_ssh::inspect_private_key(
+            &private_key,
+            passphrase.as_deref(),
+        )?)?,
+        Call::SshProbeHostKey {
+            host,
+            port,
+            timeout_ms,
+        } => serde_json::to_value(sheprd_ssh::probe_host_key_blocking(
+            &host, port, timeout_ms,
+        )?)?,
+        Call::SshStartInstall { request } => {
+            let job_id = sheprd_ssh::start_install(*request)?;
+            json!({ "job_id": job_id })
+        }
+        Call::SshPollInstall { job_id } => {
+            serde_json::to_value(sheprd_ssh::poll_install(&job_id)?)?
+        }
+        Call::SshSubmitRelayEnroll {
+            job_id,
+            signed_request,
+        } => {
+            sheprd_ssh::submit_relay_enroll(&job_id, signed_request)?;
+            json!({ "submitted": true })
+        }
+        Call::SshCancelInstall { job_id } => {
+            sheprd_ssh::cancel_install(&job_id)?;
+            json!({ "cancelled": true })
+        }
         Call::VerifyRelayDirectory {
             directory,
             openpgp,
@@ -338,7 +440,8 @@ fn handle(call: Call) -> Result<Value> {
                 now,
                 kept,
             )?;
-            // The phone dials WebSockets over HTTPS, not QUIC.
+            // Include `quic_pin` (base64url) so SSH installs can pin relay
+            // certificates on newly configured hosts, matching desktop Settings.
             let relays: Vec<_> = list
                 .directory
                 .relays
@@ -347,6 +450,7 @@ fn handle(call: Call) -> Result<Value> {
                     json!({
                         "endpoint": relay.endpoint.to_string(),
                         "name": relay.name.or(relay.region),
+                        "quic_pin": relay.quic_pin.map(|pin| sync::text(&pin)),
                     })
                 })
                 .collect();
@@ -467,21 +571,7 @@ fn handle(call: Call) -> Result<Value> {
             let me = sync::member(&me)?;
             let log = open(&fleet, &log, now_ms)?;
             let bodies = bodies.into_iter().map(body).collect::<Result<_>>()?;
-            let drafts = log
-                .drafts(me, issued_ms, bodies, now_ms)?
-                .into_iter()
-                .map(|unsigned| {
-                    let signed = unsigned.encode()?;
-                    let id = Op::decode(&[signed.as_slice(), &[0; 64]].concat())?.id();
-                    Ok(Drafted {
-                        signed: sync::text(&signed),
-                        id: id.to_string(),
-                        seq: unsigned.seq,
-                        parents: unsigned.parents.iter().map(ToString::to_string).collect(),
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            json!({ "drafts": drafts })
+            drafted(log.drafts(me, issued_ms, bodies, now_ms)?)?
         }
         Call::Salvage { me, log } => {
             let me = sync::member(&me)?;
@@ -517,11 +607,28 @@ fn handle(call: Call) -> Result<Value> {
             serde_json::to_value(replica(&log, &me, Counts::of(&results, 0), now_ms)?)?
         }
     };
-    Ok(value)
+    answer(value)
+}
+
+pub(super) fn drafted(unsigned: Vec<fleet::Unsigned>) -> Result<Value> {
+    let drafts = unsigned
+        .into_iter()
+        .map(|unsigned| {
+            let signed = unsigned.encode()?;
+            let id = Op::decode(&[signed.as_slice(), &[0; 64]].concat())?.id();
+            Ok(Drafted {
+                signed: sync::text(&signed),
+                id: id.to_string(),
+                seq: unsigned.seq,
+                parents: unsigned.parents.iter().map(ToString::to_string).collect(),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(json!({ "drafts": drafts }))
 }
 
 /// The saved log `text`, checked again, which must be `fleet`'s.
-fn open(fleet: &str, text: &str, now_ms: u64) -> Result<Log> {
+pub(super) fn open(fleet: &str, text: &str, now_ms: u64) -> Result<Log> {
     let fleet = sync::fleet(fleet)?;
     let bytes = sync::bytes(text)?;
     if bytes.len() > saved::MAX_SAVED {
@@ -701,6 +808,32 @@ impl Counts {
     }
 }
 
+fn view(log: &Log, me: &MemberId) -> Result<Value> {
+    let mut view = serde_json::to_value(View::of(log, me, &[]))?;
+    if !log.state().vault_keys.is_empty()
+        && let Some(members) = view["members"].as_array_mut()
+    {
+        for member in members {
+            if let Some(id) = member["id"].as_str().and_then(MemberId::from_hex)
+                && let Some(key) = log.state().vault_keys.get(&id)
+            {
+                member["vault_key_b64"] = Value::String(STANDARD.encode(&key.key));
+            }
+        }
+    }
+    Ok(view)
+}
+
+pub(super) fn published(log: &Log, me: &MemberId, op: &Op, now_ms: u64) -> Result<Value> {
+    let counts = Counts {
+        applied: 1,
+        ..Counts::default()
+    };
+    let mut value = serde_json::to_value(replica(log, me, counts, now_ms)?)?;
+    value["ops"] = json!(sync::encode_ops([op]));
+    Ok(value)
+}
+
 fn replica(log: &Log, me: &MemberId, counts: Counts, now_ms: u64) -> Result<Replica> {
     let live = log.is_member(me);
     Ok(Replica {
@@ -711,7 +844,7 @@ fn replica(log: &Log, me: &MemberId, counts: Counts, now_ms: u64) -> Result<Repl
         refused: counts.refused,
         full: counts.full,
         status: Status {
-            view: View::of(log, me, &[]),
+            view: view(log, me)?,
             heads: log.heads().iter().map(ToString::to_string).collect(),
             join: live.then_some("member"),
             linked: Linked::of(log, Some(me), now_ms),

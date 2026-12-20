@@ -15,6 +15,7 @@ use std::collections::HashMap;
 mod create;
 #[cfg(target_os = "linux")]
 mod custom;
+mod external;
 mod images;
 
 /// What waits for a second press before it is deleted.
@@ -74,6 +75,8 @@ pub(in crate::settings_window) struct MachinesPage {
     /// What the next machine made from Apple's macOS is called, when the
     /// command line named it.
     create_name: Option<Name>,
+    /// External MCP broker & macOS menu bar UI state.
+    pub(super) external: external::ExternalMcpState,
 }
 
 /// `bytes` as the Finder counts them.
@@ -84,6 +87,7 @@ pub(in crate::settings_window) fn gigabytes(bytes: u64) -> String {
 impl SettingsWindow {
     /// Reads the machines' folders again, off the UI thread.
     pub(in crate::settings_window) fn open_machines(&mut self, cx: &mut Context<Self>) {
+        self.refresh_external_mcp(cx);
         self.machines.reads += 1;
         let read_number = self.machines.reads;
         let read = cx
@@ -397,7 +401,7 @@ impl SettingsWindow {
             "shut-down",
             fl!("settings-machines-shut-down"),
             |this, name, cx| {
-                this.machines.failure = machine::shut_down(name).err().map(|e| e.localize());
+                this.machines.failure = machine::shut_down(name, cx).err().map(|e| e.localize());
                 cx.notify();
             },
         );
@@ -544,6 +548,7 @@ impl SettingsWindow {
         page.when(!images.is_empty(), |page| {
             page.child(self.render_images(&images, cx))
         })
+        .child(self.render_external_mcp(cx))
         .when_some(self.machines.failure.clone(), |page, failure| {
             page.child(self.control_note(failure))
         })

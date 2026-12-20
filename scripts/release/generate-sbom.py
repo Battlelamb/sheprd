@@ -21,9 +21,12 @@ TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin",
 SHIPPED = (
     "sheprd-acp",
     "sheprd-automate",
+    "sheprd-machine-broker",
     "sheprd-nearby",
     "sheprd-notify",
     "sheprd-remote-control",
+    "sheprd-vm",
+    "sheprd-vm-menubar",
 )
 # keep-sorted end
 

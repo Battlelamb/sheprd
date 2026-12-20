@@ -360,6 +360,30 @@ impl Fleet {
             .and_then(|link| link.host.clone())
     }
 
+    /// Verified `endpoint_id -> fleet_host_id` mappings from cryptographically
+    /// proven sync links and SSH host-key-matched saved devices (`covered`).
+    pub(crate) fn proven_host_ids(cx: &App) -> BTreeMap<String, String> {
+        let Some(fleet) = cx.try_global::<Self>() else {
+            return BTreeMap::new();
+        };
+        let mut map = BTreeMap::new();
+        if let Some(view) = &fleet.view {
+            for host in &view.hosts {
+                if let Some(saved_id) = saved::device_id(&host.id)
+                    && let Some(endpoint_id) = fleet.covered.get(&saved_id)
+                {
+                    map.insert(endpoint_id.clone(), host.id.clone());
+                }
+            }
+        }
+        for (machine, link) in &fleet.links {
+            if let Some(host_id) = &link.host {
+                map.insert(machine.clone(), host_id.clone());
+            }
+        }
+        map
+    }
+
     /// Whether an invitation or share runs for `machine`.
     pub(crate) fn acting(cx: &App, machine: &str) -> bool {
         cx.try_global::<Self>()

@@ -85,12 +85,12 @@ jobs:
         run: |
           ./result/bin/sheprd --help >/dev/null
           ./result/bin/herdr-gpui --help >/dev/null
+          ./result/bin/herdr-core --version
           if [ "$(uname -s)" = "Darwin" ]; then
             test -d result/Applications/Sheprd.app
             test -x result/Applications/Sheprd.app/Contents/MacOS/sheprd
             test -f result/Applications/Sheprd.app/Contents/Info.plist
             test -x result/Applications/Sheprd.app/Contents/MacOS/herdr-core
-            ./result/bin/herdr-core --version
             # Require the native CoreBluetooth implementation, not the Rust
             # unsupported backend. EOF checks startup without a permission prompt.
             otool -L result/Applications/Sheprd.app/Contents/MacOS/sheprd-nearby | grep CoreBluetooth
@@ -105,6 +105,7 @@ jobs:
               test "$(readlink "result/bin/herdr-$helper")" = "sheprd-$helper"
               test -x "result/bin/herdr-$helper"
             done
+            test -s result/share/licenses/sheprd/HERDR-CORE-LICENSES.txt
             test -f result/share/applications/org.sheprd.Sheprd.desktop
             if ldd result/bin/sheprd | grep 'not found'; then exit 1; fi
           fi

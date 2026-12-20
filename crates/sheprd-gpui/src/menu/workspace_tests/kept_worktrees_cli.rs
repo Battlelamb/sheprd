@@ -260,3 +260,83 @@ fn a_remote_creation_replies_once_with_what_git_did(cx: &mut TestAppContext) {
         "{refused:?}"
     );
 }
+
+#[gpui::test]
+fn sheprd_worktree_answers_only_after_its_terminal_opens(cx: &mut TestAppContext) {
+    sheprd_start(cx, true);
+}
+
+#[gpui::test]
+fn sheprd_worktree_reports_the_checkout_and_helper_failure(cx: &mut TestAppContext) {
+    sheprd_start(cx, false);
+}
+
+fn sheprd_start(cx: &mut TestAppContext, succeeds: bool) {
+    let (view, cx, id) = window(cx, LINKED, Some(true));
+    let answer = KeptAnswer::default();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.focus_kept_workspace(&id, cx);
+            view.core_terminals.pause_spawns_for_test();
+            let landing = KeptLanding::in_background(
+                view.endpoints[0].connection.target.clone(),
+                answer.clone(),
+                "lane",
+            )
+            .with_backend(sheprd_backend::WorktreeBackend::SHEPRD);
+            view.kept_worktree_done.push(KeptDone::Checkout {
+                request: "kept-cli-shell".into(),
+                landing: Box::new(landing),
+                result: made("lane"),
+            });
+            view.poll_kept_worktree(window, cx);
+            let kept = view.kept_workspace_at(Path::new(NEW)).unwrap();
+            assert_eq!(answer.take(), None, "Git finishing is not terminal success");
+            let result = if succeeds {
+                Ok(sheprd_backend::TerminalInfo {
+                    id: sheprd_backend::TerminalId::new("sheprd-test").unwrap(),
+                    name: None,
+                    title: None,
+                    cwd: Some(NEW.into()),
+                    foreground: None,
+                    reporter: None,
+                    state: sheprd_backend::RunState::Running,
+                    agent: sheprd_client::protocol::AgentStatus::Unknown,
+                    labels: Default::default(),
+                })
+            } else {
+                Err(sheprd_core_client::Error::Refused {
+                    method: sheprd_core_client::Method::TerminalRun,
+                    kind: None,
+                    message: "Run `sheprd host setup`\u{1b}[31m\n".into(),
+                })
+            };
+            view.finish_wanted_for_test(result, window, cx);
+            let reply = answer.take().unwrap();
+            if succeeds {
+                let created = reply.unwrap();
+                assert_eq!(created.workspace, kept);
+                assert_eq!(created.path, NEW);
+                let scope = crate::browser::scope(&view.endpoints[0]);
+                assert_eq!(
+                    cx.global::<crate::browser::Store>()
+                        .in_workspace(&scope, &kept)
+                        .count(),
+                    1
+                );
+            } else {
+                let Err(KeptNotMade::Refused(message)) = reply else {
+                    panic!("{reply:?}")
+                };
+                assert!(
+                    message.contains(NEW) && message.contains("sheprd host setup"),
+                    "{message}"
+                );
+                assert!(!message.chars().any(char::is_control));
+                assert!(view.kept_workspace_at(Path::new(NEW)).is_none());
+            }
+            assert_eq!(answer.take(), None);
+            assert_eq!(view.kept_in_front(), Some(id.as_str()));
+        })
+    });
+}

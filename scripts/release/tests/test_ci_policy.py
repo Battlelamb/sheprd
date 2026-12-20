@@ -392,3 +392,29 @@ class CiPolicy(unittest.TestCase):
         ])
         self.assertEqual(re.findall(r"^          - runner: (.+)$", WORKFLOW, re.M),
                          ["ubuntu-24.04", "ubuntu-24.04-arm"])
+
+    def test_linux_checks_bound_cargo_memory_for_both_architectures(self):
+        checks = JOBS["checks"]
+        self.assertIn(
+            "timeout-minutes: ${{ matrix.runner == 'macos-15' && 120 || "
+            "(startsWith(matrix.runner, 'ubuntu-') && matrix.features == 'all') && 90 || 60 }}",
+            checks,
+        )
+        self.assertIn(
+            "- name: Bound Cargo memory on Linux builds\n        if: runner.os == 'Linux'\n",
+            checks,
+        )
+        self.assertIn(
+            "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld",
+            checks,
+        )
+        self.assertIn(
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld",
+            checks,
+        )
+        self.assertIn(
+            "- name: Limit build jobs on hosted Linux all-features\n"
+            "        if: runner.environment != 'self-hosted' && runner.os == 'Linux' && matrix.features == 'all'\n"
+            "        run: echo \"CARGO_BUILD_JOBS=1\" >> \"$GITHUB_ENV\"\n",
+            checks,
+        )

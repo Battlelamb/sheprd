@@ -93,6 +93,8 @@ import org.sheprd.model.matchesSearch
 import org.sheprd.model.sessionGroups
 import org.sheprd.remote.SheprdApp
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.FleetUiState
+import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.account.LocalTabChrome
 import org.sheprd.remote.ui.account.TabAccountButton
 import org.sheprd.remote.ui.components.jsonSaver
@@ -132,6 +134,12 @@ private data class RepoFilterChoice(
     val workspaces: List<Triple<String, String, String>>, // (device, wsId, title)
 )
 
+/** Limit Home's rows and unread actions without changing the paired fleet or its cached homes. */
+internal fun FleetUiState.agentListing(onlineOnly: Boolean): FleetUiState {
+    if (!onlineOnly || machines.all { it.status == MachineLinkState.ONLINE }) return this
+    return copy(machines = machines.filter { it.status == MachineLinkState.ONLINE })
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -146,6 +154,7 @@ fun HomeScreen(
     onOpenLibrary: (LibraryQuery) -> Unit,
     onOpenPair: () -> Unit,
     onOpenDeployServer: () -> Unit,
+    onOpenSshInstall: () -> Unit = {},
     onOpenVoice: () -> Unit,
     onNewWorkspace: () -> Unit,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
@@ -275,15 +284,16 @@ fun HomeScreen(
         }
     }
 
-    val scopedChats = remember(state.chatItems, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, query, agentLabel) {
-        state.chatItems.filter { item ->
+    val listing = remember(state, settings.onlineOnly) { state.agentListing(settings.onlineOnly) }
+    val scopedChats = remember(listing.chatItems, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, query, agentLabel) {
+        listing.chatItems.filter { item ->
             matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
                 item.workspace.matchesAgentLabel(agentLabel, item.chat.labels) && item.matchesSearch(query)
         }
     }
     val filteredChats = scopedChats.filter { it.inboxFolder == InboxFolder.ACTIVE && (!settings.unreadOnly || it.unread) }
-    val filteredAgents = remember(state.agentTerminals, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query, agentLabel) {
-        state.agentTerminals.filter { item ->
+    val filteredAgents = remember(listing.agentTerminals, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query, agentLabel) {
+        listing.agentTerminals.filter { item ->
             matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
                 (!settings.unreadOnly || item.unread) &&
                 item.workspace.matchesAgentLabel(agentLabel, item.agent?.labels) && item.matchesSearch(query)
@@ -294,8 +304,8 @@ fun HomeScreen(
         AgentSort.organize(settings.agentSort, filteredChats, filteredAgents)
     }
 
-    val unreadCount = remember(state.chatItems, state.agentTerminals) {
-        state.chatItems.count { it.unread && it.inboxFolder == InboxFolder.ACTIVE } + state.agentTerminals.count { it.unread }
+    val unreadCount = remember(listing.chatItems, listing.agentTerminals) {
+        listing.chatItems.count { it.unread && it.inboxFolder == InboxFolder.ACTIVE } + listing.agentTerminals.count { it.unread }
     }
 
     inbox?.let { request ->
@@ -307,7 +317,7 @@ fun HomeScreen(
         InboxList(fleet, request, groups, onOpenChat) { inbox = null }
     }
 
-    val hasActiveFilter = agentLabel != null || selectedTag != null || selectedDevice != null || selectedScope != null || settings.unreadOnly
+    val hasActiveFilter = agentLabel != null || selectedTag != null || selectedDevice != null || selectedScope != null || settings.unreadOnly || settings.onlineOnly
     val allCollapsed = sections.size > 1 && sections.all { "${settings.agentSort.name}/${it.id}" in collapsedSections }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -402,7 +412,18 @@ fun HomeScreen(
                                     selectedTag = null
                                     selectedDevice = null
                                     selectedScope = null
-                                    scope.launch { fleet.repository.updateSettings { it.copy(unreadOnly = false) } }
+                                    scope.launch { fleet.repository.updateSettings { it.copy(unreadOnly = false, onlineOnly = false) } }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Online Computers Only") },
+                                leadingIcon = { Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                trailingIcon = {
+                                    if (settings.onlineOnly) Icon(Icons.Default.Check, contentDescription = "Selected", modifier = Modifier.size(16.dp))
+                                },
+                                onClick = {
+                                    showFilterMenu = false
+                                    scope.launch { fleet.repository.updateSettings { it.copy(onlineOnly = !it.onlineOnly) } }
                                 },
                             )
                             DropdownMenuItem(
@@ -422,7 +443,7 @@ fun HomeScreen(
                                     leadingIcon = { Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     onClick = {
                                         showFilterMenu = false
-                                        state.chatItems.filter { it.unread && it.inboxFolder == InboxFolder.ACTIVE }.groupBy { it.computer.device }.forEach { (dev, list) ->
+                                        listing.chatItems.filter { it.unread && it.inboxFolder == InboxFolder.ACTIVE }.groupBy { it.computer.device }.forEach { (dev, list) ->
                                             fleet.setRead(dev, list.map { it.chat.pane }, true)
                                         }
                                     },
@@ -508,6 +529,7 @@ fun HomeScreen(
                 nearbyCount = nearbyComputers.count { it.pairing },
                 onPair = onOpenPair,
                 onDeployServer = onOpenDeployServer,
+                onSshInstall = onOpenSshInstall,
                 onExploreDemo = { fleet.startDemo() },
             )
             return
@@ -595,6 +617,16 @@ fun HomeScreen(
                                     )
                                 }
                             }
+                            if (settings.onlineOnly) {
+                                item(key = "chip-online") {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = { scope.launch { fleet.repository.updateSettings { it.copy(onlineOnly = false) } } },
+                                        label = { Text("Online Computers Only") },
+                                        trailingIcon = { Icon(Icons.Default.Close, "Clear online filter", Modifier.size(14.dp)) },
+                                    )
+                                }
+                            }
                             if (unreadCount > 0 || settings.unreadOnly) {
                                 item(key = "chip-unread") {
                                     FilterChip(
@@ -629,7 +661,7 @@ fun HomeScreen(
                                 }
                             }
                             if (state.machines.size > 1) {
-                                items(state.machines, key = { "host:${it.computer.device}" }) { m ->
+                                items(listing.machines, key = { "host:${it.computer.device}" }) { m ->
                                     FilterChip(
                                         selected = selectedDevice == m.computer.device,
                                         onClick = { selectedDevice = if (selectedDevice == m.computer.device) null else m.computer.device },
@@ -699,7 +731,7 @@ fun HomeScreen(
                                     selectedTag = null
                                     selectedDevice = null
                                     selectedScope = null
-                                    scope.launch { fleet.repository.updateSettings { it.copy(unreadOnly = false) } }
+                                    scope.launch { fleet.repository.updateSettings { it.copy(unreadOnly = false, onlineOnly = false) } }
                                 },
                             )
                         } else {

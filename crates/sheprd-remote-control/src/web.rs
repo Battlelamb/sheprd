@@ -54,6 +54,7 @@ mod usage_activity;
 mod usage_card;
 mod usage_you;
 mod vault;
+mod vault_sync;
 pub(crate) mod workspace;
 
 pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent, valid_branch};
@@ -218,6 +219,8 @@ pub(crate) struct State {
     pub(crate) usage: usage::Store,
     /// Agents' secret requests, and what phones answered them with.
     pub(crate) vault: crate::vault::Vault,
+    /// Sealed vault updates waiting for their recipients.
+    pub(crate) vault_sync: crate::vault_sync::Outbox,
 }
 
 impl State {
@@ -543,6 +546,7 @@ pub(crate) fn router(state: Shared) -> Router {
             post(vault::remove).layer(DefaultBodyLimit::max(crate::control::vault::MAX_BODY)),
         )
         .route("/api/v2/vault/requests", get(vault::requests))
+        .merge(vault_sync::routes())
         .route(
             "/api/v2/continuations",
             post(crate::native::continuation::handle).layer(DefaultBodyLimit::max(8192)),
@@ -868,6 +872,8 @@ pub(crate) enum ApiError {
     UsageYou(#[from] usage_you::Error),
     #[error(transparent)]
     Vault(#[from] crate::vault::Error),
+    #[error(transparent)]
+    VaultSync(#[from] crate::vault_sync::Error),
     // keep-sorted end
 }
 
@@ -929,6 +935,8 @@ impl IntoResponse for ApiError {
                 ),
             ) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Fleet(error) => fleet_status(error),
+            Self::VaultSync(error) if error.is_request() => StatusCode::BAD_REQUEST,
+            Self::VaultSync(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Update(update::Error::AppClosed) => StatusCode::CONFLICT,
             Self::App(crate::app::Error::Favorites(_)) => StatusCode::BAD_REQUEST,
             // An offer this computer cannot keep, such as a bad address or

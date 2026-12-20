@@ -159,3 +159,110 @@ fn a_missing_base_is_refused_after_reading_the_repository(cx: &mut gpui::TestApp
     assert!(message.contains("`upstream/main` in tools"), "{message}");
     assert!(message.contains("Did you mean `main`?"), "{message}");
 }
+
+#[gpui::test]
+fn immediate_create_waits_for_git_discovery(cx: &mut gpui::TestAppContext) {
+    discovery(cx, ProbeResult::Checkout);
+}
+
+#[gpui::test]
+fn git_discovery_rejects_a_plain_folder(cx: &mut gpui::TestAppContext) {
+    discovery(cx, ProbeResult::PlainFolder);
+}
+
+#[gpui::test]
+fn git_discovery_cannot_branch_a_replacement_host(cx: &mut gpui::TestAppContext) {
+    discovery(cx, ProbeResult::Replaced);
+}
+
+enum ProbeResult {
+    Checkout,
+    PlainFolder,
+    Replaced,
+}
+
+fn discovery(cx: &mut gpui::TestAppContext, result: ProbeResult) {
+    use super::super::{Create, CreateNowStep, Dialog, advance_creation, start_now};
+    use crate::control::protocol::Caller;
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.live.snapshot = None;
+            view.live.missing_installation = true;
+            view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Local;
+            let scope = crate::browser::scope(&view.endpoints[0]);
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().display().to_string();
+            let id = view
+                .keep_workspace_in(&scope, None, Some(dir.path()), cx)
+                .unwrap();
+            view.focus_kept_workspace(&id, cx);
+            let caller = Caller {
+                pane_id: None,
+                workspace_id: None,
+                daemon_socket: None,
+                window: None,
+                terminal_id: None,
+                via: None,
+            };
+            let request = || {
+                Dialog::Create(Create {
+                    cwd: Some(path.clone()),
+                    base: Some("main".into()),
+                    ..Default::default()
+                })
+            };
+            let mut creating = start_now(view, &caller, request(), cx).unwrap();
+            assert!(
+                creating
+                    .poll_with(|step| advance_creation(view, step, cx))
+                    .is_none()
+            );
+            assert!(matches!(creating.0, Some(CreateNowStep::Discovering(_))));
+            let identity =
+                (!matches!(result, ProbeResult::PlainFolder)).then(|| sheprd_vcs::git::Identity {
+                    branch: Some("main".into()),
+                    key: format!("{path}/.git"),
+                    label: "tools".into(),
+                    linked: false,
+                    root: path.clone(),
+                });
+            view.core_terminals.seed_checkout_for_test(&path, identity);
+            view.refresh_core_session(cx);
+            if matches!(result, ProbeResult::Replaced) {
+                view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Ssh {
+                    target: "replacement.invalid".into(),
+                    session: "default".into(),
+                };
+            }
+            let reply = creating.poll_with(|step| advance_creation(view, step, cx));
+            match result {
+                ProbeResult::Checkout => {
+                    assert!(reply.is_none());
+                    assert!(matches!(
+                        creating.0,
+                        Some(CreateNowStep::Resolving { pending, .. }) if pending.id == id
+                    ));
+                }
+                ProbeResult::PlainFolder => {
+                    let known = start_now(view, &caller, request(), cx).unwrap_err();
+                    assert!(matches!(
+                        known,
+                        Response::Error {
+                            code: ErrorCode::InvalidRequest,
+                            ..
+                        }
+                    ));
+                    assert_eq!(reply, Some(known));
+                }
+                ProbeResult::Replaced => assert!(matches!(
+                    reply,
+                    Some(Response::Error {
+                        code: ErrorCode::NotFound,
+                        ..
+                    })
+                )),
+            }
+        })
+    });
+}

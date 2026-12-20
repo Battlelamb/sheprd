@@ -48,8 +48,8 @@ impl Arguments {
     ) -> Result<Option<u64>, Error> {
         let out_of_range = || Error::Range {
             name,
-            min: *range.start(),
-            max: *range.end(),
+            min: i128::from(*range.start()),
+            max: i128::from(*range.end()),
         };
         match self.0.remove(name) {
             None | Some(Value::Null) => Ok(None),
@@ -75,6 +75,44 @@ impl Arguments {
         range: RangeInclusive<u64>,
     ) -> Result<u64, Error> {
         self.number(name, range)?.ok_or(Error::Missing { name })
+    }
+
+    /// A signed whole number within `range`, absent or null as `None`.
+    pub(super) fn signed_number(
+        &mut self,
+        name: &'static str,
+        range: RangeInclusive<i64>,
+    ) -> Result<Option<i64>, Error> {
+        let out_of_range = || Error::Range {
+            name,
+            min: i128::from(*range.start()),
+            max: i128::from(*range.end()),
+        };
+        match self.0.remove(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Number(number)) => match number.as_i64() {
+                Some(value) if range.contains(&value) => Ok(Some(value)),
+                Some(_) => Err(out_of_range()),
+                None if number.as_u64().is_some() => Err(out_of_range()),
+                None => Err(Error::Type {
+                    name,
+                    expected: "a whole number",
+                }),
+            },
+            Some(_) => Err(Error::Type {
+                name,
+                expected: "a whole number",
+            }),
+        }
+    }
+
+    pub(super) fn required_signed_number(
+        &mut self,
+        name: &'static str,
+        range: RangeInclusive<i64>,
+    ) -> Result<i64, Error> {
+        self.signed_number(name, range)?
+            .ok_or(Error::Missing { name })
     }
 
     /// A boolean, absent or null as `false`.
@@ -109,7 +147,7 @@ impl Arguments {
                 return Err(Error::Range {
                     name,
                     min: 0,
-                    max: MAX_AGENT_KINDS as u64,
+                    max: MAX_AGENT_KINDS as i128,
                 });
             }
             Some(_) => {
@@ -152,6 +190,46 @@ impl Arguments {
             name,
             choices: listed,
         })
+    }
+
+    /// A list of at most `items` non-empty strings of at most `max` bytes
+    /// each, which must be there.
+    pub(super) fn required_strings(
+        &mut self,
+        name: &'static str,
+        items: usize,
+        max: usize,
+    ) -> Result<Vec<String>, Error> {
+        let expected = Error::Type {
+            name,
+            expected: "a list of strings",
+        };
+        let entries = match self.0.remove(name) {
+            None | Some(Value::Null) => return Err(Error::Missing { name }),
+            Some(Value::Array(entries)) if entries.is_empty() => {
+                return Err(Error::Missing { name });
+            }
+            Some(Value::Array(entries)) if entries.len() > items => {
+                return Err(Error::Range {
+                    name,
+                    min: 1,
+                    max: items as i128,
+                });
+            }
+            Some(Value::Array(entries)) => entries,
+            Some(_) => return Err(expected),
+        };
+        entries
+            .into_iter()
+            .map(|entry| match entry {
+                Value::String(text) if text.len() > max => Err(Error::TooLong { name, max }),
+                Value::String(text) => Ok(text),
+                _ => Err(Error::Type {
+                    name,
+                    expected: "a list of strings",
+                }),
+            })
+            .collect()
     }
 
     /// Refuses any argument left unread, naming the first, cut short.

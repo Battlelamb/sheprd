@@ -1,0 +1,142 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use super::{
+    BrokerSnapshot, MenuAction, MenuEntry, build_menu, format_bytes, format_status_title,
+    format_vm_label, http_mcp_config, stdio_mcp_config,
+};
+use sheprd_machine_broker_client::protocol::{
+    CapacityInfo, GuestOs, ImageInfo, LeaseRole, LeaseSummary, MachineInfo, MachineState, Owner,
+    OwnerKind,
+};
+
+fn sample_machine(name: &str, state: MachineState, driver: Option<LeaseSummary>) -> MachineInfo {
+    MachineInfo {
+        name: name.into(),
+        guest_os: GuestOs::Macos,
+        state,
+        saved: false,
+        ready: true,
+        disk_bytes: 20 * 1024 * 1024 * 1024,
+        driver,
+        watchers: 0,
+        disposable: false,
+        source_image: None,
+    }
+}
+
+#[test]
+fn status_title_reflects_slots_external_vms_and_human_attention() {
+    let offline = BrokerSnapshot::default();
+    assert_eq!(format_status_title(&offline), "VM offline");
+
+    let mut snap = BrokerSnapshot {
+        connected: true,
+        capacity: Some(CapacityInfo {
+            in_use: 1,
+            other_vms: 0,
+            available: 1,
+            limit: 2,
+        }),
+        ..BrokerSnapshot::default()
+    };
+    assert_eq!(format_status_title(&snap), "VM 1/2");
+
+    snap.capacity = Some(CapacityInfo {
+        in_use: 1,
+        other_vms: 1,
+        available: 0,
+        limit: 2,
+    });
+    assert_eq!(format_status_title(&snap), "VM 2/2 (+1 ext)");
+
+    snap.machines.push(sample_machine(
+        "macos-15",
+        MachineState::Running,
+        Some(LeaseSummary {
+            owner: Owner::new("claude", "Claude Desktop", OwnerKind::Agent).unwrap(),
+            role: LeaseRole::Driver,
+            disposable: false,
+            source_image: None,
+            expires_in_seconds: 55,
+            paused_for_human: Some("Sign in to Apple Account".into()),
+        }),
+    ));
+    assert_eq!(format_status_title(&snap), "VM 2/2 !");
+}
+
+#[test]
+fn build_menu_includes_host_safety_banner_take_over_and_kill_switch() {
+    let snap = BrokerSnapshot {
+        connected: true,
+        embedded_broker: true,
+        socket_display: "/tmp/broker.sock".into(),
+        broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
+        machines: vec![sample_machine(
+            "dev-mac",
+            MachineState::Running,
+            Some(LeaseSummary {
+                owner: Owner::new("cursor", "Cursor", OwnerKind::Agent).unwrap(),
+                role: LeaseRole::Driver,
+                disposable: false,
+                source_image: None,
+                expires_in_seconds: 40,
+                paused_for_human: Some("Approve 2FA".into()),
+            }),
+        )],
+        images: vec![ImageInfo {
+            name: "macos-base".into(),
+            guest_os: GuestOs::Macos,
+            disk_bytes: 15 * 1024 * 1024 * 1024,
+        }],
+        capacity: Some(CapacityInfo {
+            in_use: 1,
+            other_vms: 0,
+            available: 1,
+            limit: 2,
+        }),
+        mcp_http_url: Some("http://127.0.0.1:7475/mcp".into()),
+        mcp_http_sessions: 1,
+        active_tokens: 2,
+        ..BrokerSnapshot::default()
+    };
+
+    let entries = build_menu(&snap);
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
+        MenuEntry::Header(text) if text.contains("Host control: impossible")
+    )));
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
+        MenuEntry::Action {
+            action: MenuAction::TakeOverVm(name),
+            ..
+        } if name == "dev-mac"
+    )));
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
+        MenuEntry::Action {
+            action: MenuAction::EmergencyDisconnect,
+            ..
+        }
+    )));
+    assert!(format_vm_label(&snap.machines[0]).contains("Needs Human"));
+    assert_eq!(format_bytes(20 * 1024 * 1024 * 1024), "20.0 GiB");
+}
+
+#[test]
+fn mcp_config_snippets_are_valid_json() {
+    let stdio = stdio_mcp_config("/usr/local/bin/sheprd-machine-broker", Some("/tmp/b.sock"));
+    let parsed: serde_json::Value = serde_json::from_str(&stdio).unwrap();
+    assert_eq!(
+        parsed["mcpServers"]["sheprd-vm"]["command"],
+        "/usr/local/bin/sheprd-machine-broker"
+    );
+    assert_eq!(parsed["mcpServers"]["sheprd-vm"]["args"][0], "mcp");
+
+    let http = http_mcp_config("http://127.0.0.1:7475/mcp", "shvm_secret");
+    let parsed: serde_json::Value = serde_json::from_str(&http).unwrap();
+    assert_eq!(
+        parsed["mcpServers"]["sheprd-vm"]["headers"]["Authorization"],
+        "Bearer shvm_secret"
+    );
+}

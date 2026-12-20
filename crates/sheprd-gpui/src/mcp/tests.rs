@@ -6,6 +6,8 @@ use std::{cell::RefCell, rc::Rc};
 mod arguments;
 mod config_snippets;
 mod handler;
+mod machine_input;
+mod machines;
 mod serve;
 mod tool_table;
 
@@ -17,13 +19,16 @@ type Ran = Rc<RefCell<Vec<(ControlCommand, Option<u64>)>>>;
 fn sheprd(on: bool, answer: impl Fn() -> crate::Result<Output> + 'static) -> (impl Handler, Ran) {
     let ran = Ran::default();
     let record = Rc::clone(&ran);
-    let handler = Sheprd {
-        enabled: move || on,
-        run: move |command: ControlCommand, context: &Context| {
+    let handler = Sheprd::new(
+        move || Switches {
+            mcp: on,
+            machines: on,
+        },
+        move |command: ControlCommand, context: &Context| {
             record.borrow_mut().push((command, context.window));
             answer()
         },
-    };
+    );
     (handler, ran)
 }
 

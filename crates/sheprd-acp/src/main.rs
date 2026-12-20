@@ -40,6 +40,7 @@ mod rail_mcp;
 mod relay;
 mod restore;
 mod resume;
+mod rewind;
 mod rpc;
 mod session;
 mod session_helpers;
@@ -148,6 +149,20 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Ok(cli::Parsed::Turns(id)) => match session::durable::inspect(id) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::Rewind(command)) => match rewind::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(cli::Parsed::Restore(id)) => match restore::core::run(id) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -166,6 +181,13 @@ fn main() -> ExitCode {
             }
         }
         Ok(cli::Parsed::Library(command)) => match library::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::Budget { thread, json }) => match session::budget::show(thread, json) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("sheprd-acp: {error:#}");
@@ -270,13 +292,16 @@ fn main() -> ExitCode {
         }
         #[cfg(feature = "integration-test")]
         Ok(cli::Parsed::MockupServe(path)) => mockup_result(mockup::serve(&path)),
-        Ok(cli::Parsed::Run(options)) => match app::run(options) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("sheprd-acp: {error:#}");
-                ExitCode::FAILURE
+        Ok(cli::Parsed::Run(options)) => {
+            let _ = sheprd_client::prompts::ensure_builtins_default();
+            match app::run(options) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("sheprd-acp: {error:#}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
         Err(error) => {
             eprintln!("sheprd-acp: {error}\n\nRun `sheprd-acp --help` for usage.");
             ExitCode::from(2)

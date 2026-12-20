@@ -7,8 +7,8 @@ use base64::Engine as _;
 use image::{ImageFormat, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use sha2::{Digest as _, Sha256};
 
-/// Good enough to read text on a scaled screen, a fraction of a PNG's size.
-const QUALITY: u8 = 70;
+/// High enough for crisp UI text on a scaled screen, a fraction of a PNG's size.
+const QUALITY: u8 = 82;
 
 /// A frame as the watcher receives it.
 #[derive(Debug, PartialEq, Eq)]
@@ -59,7 +59,7 @@ pub(crate) fn make_with_quality(
     let scaled = if size == (full_width, full_height) {
         screen
     } else {
-        image::imageops::resize(&screen, size.0, size.1, FilterType::Triangle)
+        image::imageops::resize(&screen, size.0, size.1, FilterType::CatmullRom)
     };
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, quality)
@@ -150,7 +150,7 @@ fn transcode_jpeg_sized(
     let scaled = if target == dims {
         decoded
     } else {
-        image::imageops::resize(&decoded, target.0, target.1, FilterType::Triangle)
+        image::imageops::resize(&decoded, target.0, target.1, FilterType::CatmullRom)
     };
     let mut out = Vec::new();
     JpegEncoder::new_with_quality(&mut out, quality)

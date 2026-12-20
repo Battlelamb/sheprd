@@ -26,6 +26,7 @@ const RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 fn main() -> ExitCode {
     let options = match server::parse(std::env::args_os()) {
         Ok(Invocation::Serve(options)) => *options,
+        Ok(Invocation::Secret(command)) => return command.run(),
         Ok(Invocation::Enroll { state_dir }) => return host(state_dir, run_enroll),
         Ok(Invocation::Call { name }) => return call(&name),
         Ok(Invocation::RelayEnroll { state_dir }) => {

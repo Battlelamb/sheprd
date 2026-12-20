@@ -7,8 +7,13 @@ use sheprd_chat_protocol::{
 };
 use std::time::{Duration, Instant};
 
+mod recovery;
+
 #[derive(Default)]
 pub(super) struct Local {
+    pub(super) stopping: bool,
+    failure: Option<recovery::QuotaFailure>,
+    confirmation: Option<recovery::Confirmation>,
     pub(super) next: Option<Instant>,
     ticket: Option<Ticket>,
     // An acknowledged release still consumes capacity while its prompt runs.
@@ -46,6 +51,10 @@ fn eligible(at: u64, now: u64) -> bool {
 
 impl<R: FnMut(Update)> Session<R> {
     fn publish_inbox(&mut self, mut state: State) {
+        self.dismiss_failover();
+        if !state.limited {
+            self.inbox.failure = None;
+        }
         if !state.scheduled {
             self.inbox.ticket = None;
         }
@@ -68,6 +77,23 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(super) fn observe_inbox(&mut self, change: &Change) {
+        if let Some(pending) = &self.inbox.confirmation {
+            // Our own question must leave the reset alternative intact.
+            if matches!(change, Change::PermissionAsked { permission } if permission.id == pending.id)
+            {
+                return;
+            }
+            if matches!(
+                change,
+                Change::Draft { .. }
+                    | Change::AutoAccept { .. }
+                    | Change::CurrentMode { .. }
+                    | Change::Options { .. }
+                    | Change::PermissionResolved { .. }
+            ) {
+                self.dismiss_failover();
+            }
+        }
         if matches!(
             change,
             Change::Turn { turn: None }
@@ -95,7 +121,7 @@ impl<R: FnMut(Update)> Session<R> {
                 self.inbox.continuing = false;
             }
             // A selection made before new input must not hide the new input.
-            state = State::empty(state.session, state.revision);
+            state = state.reset(state.session, state.revision);
             self.publish_inbox(state);
         }
     }
@@ -164,6 +190,16 @@ impl<R: FnMut(Update)> Session<R> {
             && !s.scheduled
             && !s.deferred();
         match edit.action {
+            Action::RequestFailover(target) if edit.until_ms.is_none() => {
+                return self.request_failover(s, target);
+            }
+            Action::MutePush | Action::UnmutePush => {
+                let enabled = Some(edit.action == Action::UnmutePush);
+                if s.push_enabled == enabled {
+                    return Ok(());
+                }
+                s.push_enabled = enabled;
+            }
             Action::Settle if can_defer && self.inbox_quiet() && !s.limited => s.settled = true,
             Action::Snooze if can_defer => {
                 s.until_ms = Some(
@@ -227,6 +263,8 @@ impl<R: FnMut(Update)> Session<R> {
             }
             _ => return Err(Rejection::NotReady),
         }
+        // A generic Undo from the control socket must never change delivery.
+        // Mobile bulk undo sends the explicit inverse with the new revision.
         self.inbox.undo = matches!(
             edit.action,
             Action::Settle | Action::Wake | Action::Snooze | Action::UntilReset

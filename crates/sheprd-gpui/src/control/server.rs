@@ -18,6 +18,7 @@ mod mods;
 mod phone;
 mod relay;
 mod remote;
+mod secret;
 mod settings;
 mod share;
 mod suggest;
@@ -304,6 +305,7 @@ fn named_window(request: &Request) -> Option<u64> {
         Request::Mod(call) => call.caller.window,
         Request::Modal(call) => call.caller.window,
         Request::Fleet(call) => call.caller.window,
+        Request::Secret(call) => call.caller.window,
         Request::Phone(call) => call.caller.window,
         Request::Demo(call) => call.caller.window,
         Request::Share(call) => call.caller.window,
@@ -324,6 +326,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
             | Request::Cloud(_)
             | Request::Remote(_)
             | Request::Fleet(_)
+            | Request::Secret(_)
             | Request::Phone(_)
             | Request::Share(_)
             | Request::Display(_)
@@ -349,11 +352,9 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         incoming.respond(not_found(format!("Sheprd has no window {id}")));
         return;
     }
-    if let Some(refusal) = incoming
-        .request
-        .via()
-        .and_then(|via| relay::refusal(via, cx))
+    if let Some(refusal) = relay::refusal(&incoming.request, cx)
         .or_else(|| relay::lent(&incoming.request, cx))
+        .or_else(|| relay::mcp_machines(&incoming.request, cx))
     {
         incoming.respond(refusal);
         return;
@@ -386,6 +387,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         Request::Cloud(call) => cloud::serve(call, incoming, &mut state.watches, cx),
         Request::Remote(call) => remote::serve(call, incoming, &mut state.watches, cx),
         Request::Fleet(call) => fleet::serve(call, incoming, &mut state.watches, cx),
+        Request::Secret(call) => secret::serve(call, incoming, &mut state.watches, cx),
         Request::Phone(call) => phone::serve(call, incoming, &mut state.watches, cx),
         Request::Share(call) => share::serve(call, incoming, &mut state.watches, cx),
         Request::Mod(call) => incoming.respond(mods::serve(call, cx)),

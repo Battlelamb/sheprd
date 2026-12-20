@@ -184,12 +184,9 @@ impl SheprdWindow {
             },
             Backend::CORE => core(),
             Backend::TMUX => tmux_host_ok(),
-            Backend::SHEPRD => {
-                cfg!(unix)
-                    && host
-                        .as_ref()
-                        .is_none_or(|host| *host == crate::core_terminals::Host::Local)
-            }
+            Backend::SHEPRD => host
+                .as_ref()
+                .is_none_or(|host| self.sheprd_supported_on(host)),
             Backend::T3 => {
                 self.config.features.acp_chats
                     && (matches!(
@@ -246,10 +243,17 @@ impl SheprdWindow {
         {
             return Backend::T3;
         }
+        let sheprd_state = self
+            .space_backend_availability(self.selected_endpoint, cx)
+            .sheprd;
         let auto_serves = |backend: Backend| match backend {
             Backend::TMUX => {
                 tmux_state == crate::core_terminals::TmuxState::Available
                     && self.worktree_backend_serves(Backend::TMUX, None)
+            }
+            Backend::SHEPRD => {
+                sheprd_state == crate::space_backend::SheprdState::Available
+                    && self.worktree_backend_serves(Backend::SHEPRD, None)
             }
             other => self.worktree_backend_serves(other, None),
         };
@@ -272,7 +276,11 @@ impl SheprdWindow {
             } else {
                 crate::core_terminals::TmuxState::Unsupported
             },
-            sheprd: self.worktree_backend_serves(Backend::SHEPRD, None),
+            sheprd: if self.worktree_backend_serves(Backend::SHEPRD, None) {
+                sheprd_state
+            } else {
+                crate::space_backend::SheprdState::Unsupported
+            },
         };
         let caller = match keeper {
             Keeper::App => Some(match self.kept_worktree_backend() {
@@ -287,7 +295,16 @@ impl SheprdWindow {
             return Backend::Terminal(most);
         }
         match keeper {
-            Keeper::App => self.kept_worktree_backend(),
+            Keeper::App => {
+                let kept = self.kept_worktree_backend();
+                if auto_serves(kept) {
+                    kept
+                } else if self.worktree_backend_serves(Backend::CORE, None) {
+                    Backend::CORE
+                } else {
+                    kept
+                }
+            }
             Keeper::Herdr1 => Backend::HERDR,
         }
     }

@@ -45,7 +45,13 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             agent,
             pane,
             prompt: None,
+            no_push: false,
         } => start_new(&caller, agent, Destination::Tab(pane), None, cx).answer(cx),
+        ChatOp::New {
+            prompt: None,
+            no_push: true,
+            ..
+        } => Response::error(ErrorCode::InvalidRequest, "A muted launch requires a brief"),
         ChatOp::NewSpace { .. } => Response::error(
             ErrorCode::Failed,
             "A new space is answered once its chat tab opens",
@@ -403,6 +409,10 @@ fn start_new(
             .as_ref()
             .filter(|(own, _)| *own == agent)
             .map(|(_, settings)| settings);
+        let creator = own
+            .as_deref()
+            .and_then(|key| view.chats.launching_chat(key))
+            .map(|pane| pane.target.endpoint.clone());
         let beside = match destination {
             Destination::Tab(pane) => pane.or(own),
             Destination::Space(label) => {
@@ -410,6 +420,7 @@ fn start_new(
                     Ok(space) => space,
                     Err(response) => return Started::Answered(response),
                 };
+                view.chats.creator = creator;
                 view.chats.brief = brief;
                 // Prepare before saving a space. A remote brief may need a copy
                 // and a retry, and neither attempt should leave a placeholder.
@@ -421,6 +432,7 @@ fn start_new(
                             .start(view, spawn, window, cx)
                             .map_err(Started::Answered)
                     });
+                view.chats.creator = None;
                 view.chats.brief = None;
                 let wait = match result {
                     Ok(wait) => wait,
@@ -439,6 +451,7 @@ fn start_new(
             .is_none()
             .then(|| view.core_chat_group_tab(None, cx))
             .flatten();
+        view.chats.creator = creator;
         view.chats.brief = brief;
         let started = if let Some(key) = beside
             .as_deref()
@@ -454,6 +467,7 @@ fn start_new(
                 None => view.start_chat_with_focus(agent, beside.as_deref(), carry, false),
             }
         };
+        view.chats.creator = None;
         view.chats.brief = None;
         match started {
             Ok(()) => {
@@ -521,30 +535,32 @@ pub(super) fn serve_parked(
         return switch::serve_parked(caller, agent, model, pane, incoming, watches, cx);
     }
     let timeout = Duration::from_secs(op.wait_seconds());
-    let (agent, destination, prompt) = match op {
+    let (agent, destination, prompt, no_push) = match op {
         ChatOp::New {
             agent,
             pane,
             prompt: Some(prompt),
-        } => (agent, Destination::Tab(pane), Some(prompt)),
+            no_push,
+        } => (agent, Destination::Tab(pane), Some(prompt), no_push),
         ChatOp::NewSpace {
             agent,
             label,
             prompt,
-        } => (agent, Destination::Space(label), prompt),
+            no_push,
+        } => (agent, Destination::Space(label), prompt, no_push),
         op => {
             incoming.respond(serve(Call { caller, op }, cx));
             return;
         }
     };
-    if prompt.as_deref().is_some_and(|text| !valid_brief(text)) {
+    if (no_push && prompt.is_none()) || prompt.as_deref().is_some_and(|text| !valid_brief(text)) {
         incoming.respond(Response::error(
             ErrorCode::InvalidRequest,
             format!("A brief is text of at most {MAX_BRIEF} bytes"),
         ));
         return;
     }
-    let written = prompt.map(|prompt| write_brief(&caller, prompt, cx));
+    let written = prompt.map(|prompt| write_brief(&caller, prompt, no_push, cx));
     let mut opening: Option<Box<Opening>> = None;
     let mut copied: Option<brief_copy::Slot> = None;
     let abandon = brief_copy::Abandon::default();
@@ -580,12 +596,12 @@ pub(super) fn serve_parked(
     );
 }
 
-fn write_brief(caller: &Caller, prompt: String, cx: &mut App) -> brief_copy::Slot {
+fn write_brief(caller: &Caller, prompt: String, no_push: bool, cx: &mut App) -> brief_copy::Slot {
     let parent = callers_pane(caller).and_then(|key| {
         let handle = window_for(caller, cx).ok()?;
         handle
             .read_with(cx, |view, _| {
-                let pane = view.chats.pane(&key)?;
+                let pane = view.chats.launching_chat(&key)?;
                 let transcript = pane.session.transcript();
                 let turn = transcript.turn?;
                 Some(transcript.delegated_brief().map_or_else(
@@ -607,6 +623,7 @@ fn write_brief(caller: &Caller, prompt: String, cx: &mut App) -> brief_copy::Slo
             // the host's before a copy goes there.
             let mut brief = Brief::write(&prompt, None)?;
             brief.parent = parent;
+            brief.no_push = no_push;
             if let Some(owner) = &brief.parent {
                 let task = sheprd_chat_protocol::brief::DelegatedTask::new(owner.clone(), &prompt);
                 brief.report_launch(Some(task.label));
@@ -621,7 +638,7 @@ fn write_brief(caller: &Caller, prompt: String, cx: &mut App) -> brief_copy::Slo
 /// The caller's own pane, as chats key it: its Herdr pane, or its
 /// herdr-core terminal as `core:t7`, so a caller in one moves its own
 /// terminal's agent rather than Herdr 1's focused pane.
-fn callers_pane(caller: &Caller) -> Option<String> {
+pub(super) fn callers_pane(caller: &Caller) -> Option<String> {
     crate::control::origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())
         .map(std::borrow::Cow::into_owned)
 }
@@ -736,6 +753,10 @@ mod info {
                     }
                 };
                 ChatInfo {
+                    creator_pane_id: view
+                        .chats
+                        .creator_of(chat)
+                        .map(|parent| parent.target.pane_id.clone()),
                     backend: Some(backend.name().into()),
                     service: match transcript.service {
                         Some(sheprd_chat_protocol::ChatService::T3Code) => Some("t3_code".into()),

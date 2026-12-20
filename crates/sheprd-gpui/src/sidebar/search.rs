@@ -1,10 +1,11 @@
 //! The search field at the top of the spaces list. While it holds a query,
 //! the list gives way to flat results grouped by what matched: device names,
-//! worktrees, branches, pull requests, then the notes kept on checkouts; a
-//! pull request's number finds its space first. Matching is a case-insensitive
-//! substring over the snapshots the sidebar already holds, so typing never asks
-//! a daemon. A search that finds nothing can go to an agent
-//! ([`crate::finder`]).
+//! worktrees, branches, pull requests, notes kept on checkouts, live agent
+//! sessions, and synced trace history (metadata and full-text events); a pull
+//! request's number finds its space first. Spaces, live sessions, and recent
+//! trace metadata match synchronously in memory, while full-text and older
+//! trace history runs against the local traces database off the UI thread. A
+//! search that finds nothing can go to an agent ([`crate::finder`]).
 
 use super::{
     workspace_label,
@@ -26,7 +27,9 @@ use unicode_segmentation::UnicodeSegmentation;
 mod heading;
 mod pulls;
 mod results;
+mod sessions;
 mod style;
+mod traces;
 
 pub(super) use heading::Heading;
 #[cfg(test)]
@@ -43,6 +46,7 @@ pub(crate) struct SidebarSearch {
     /// The highlighted result, which Enter opens.
     selected: usize,
     scroll: ScrollHandle,
+    pub(super) traces: traces::TraceSearchState,
     _changed: Subscription,
 }
 
@@ -59,6 +63,7 @@ impl SidebarSearch {
             search.selected = 0;
             // The first child is the section heading; the second is the first hit.
             search.scroll.scroll_to_item(1);
+            this.refresh_sidebar_trace_search(cx);
             cx.notify();
         });
         Self {
@@ -66,6 +71,7 @@ impl SidebarSearch {
             query: String::new(),
             selected: 0,
             scroll: ScrollHandle::new(),
+            traces: traces::TraceSearchState::default(),
             _changed: changed,
         }
     }
@@ -84,8 +90,18 @@ impl SidebarSearch {
 /// What a result opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Target {
-    Device { endpoint: String },
-    Workspace { endpoint: String, workspace: String },
+    Device {
+        endpoint: String,
+    },
+    Workspace {
+        endpoint: String,
+        workspace: String,
+    },
+    Session {
+        endpoint: String,
+        target: crate::sidebar::AgentTarget,
+    },
+    Trace(Box<sheprd_traces::Session>),
 }
 
 /// Which section a result is listed under, in display order.
@@ -96,6 +112,8 @@ pub(super) enum Kind {
     Branch,
     PullRequest,
     Note,
+    Session,
+    Trace,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,17 +345,29 @@ impl SheprdWindow {
                 pulls,
             })
             .collect();
-        search(query, &devices)
+        let multi = devices.len() > 1;
+        let mut hits = search(query, &devices);
+        if hits.len() < RESULT_LIMIT {
+            let remaining = RESULT_LIMIT - hits.len();
+            hits.extend(self.sidebar_search_session_hits(query, multi, remaining));
+        }
+        if hits.len() < RESULT_LIMIT {
+            let remaining = (RESULT_LIMIT - hits.len()).min(traces::TRACE_LIMIT);
+            hits.extend(self.sidebar_search_trace_hits(query, remaining));
+        }
+        hits.truncate(RESULT_LIMIT);
+        hits
     }
 
     /// Opens a result, clears the search, and gives the keyboard back to the
-    /// terminal.
+    /// opened view.
     pub(super) fn open_search_hit(
         &mut self,
         target: &Target,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.clear_heading_search(Heading::Spaces, window, cx);
         match target {
             Target::Device { endpoint } => {
                 self.select_endpoint(endpoint, cx);
@@ -348,8 +378,13 @@ impl SheprdWindow {
             } => {
                 self.activate_sidebar_workspace(endpoint, workspace, window, cx);
             }
+            Target::Session { endpoint, target } => {
+                self.open_listed_agent(endpoint, target, window, cx);
+            }
+            Target::Trace(session) => {
+                self.open_trace_session((**session).clone(), window, cx);
+            }
         }
-        self.clear_heading_search(Heading::Spaces, window, cx);
     }
 
     /// The keys the field leaves alone: arrows move through the results,
@@ -396,7 +431,7 @@ impl SheprdWindow {
             "enter" => {
                 if let Some(hit) = hits.get(selected) {
                     self.open_search_hit(&hit.target, window, cx);
-                } else {
+                } else if !self.sidebar_search.traces.is_loading() {
                     self.ask_agent_from_sidebar(window, cx);
                 }
             }

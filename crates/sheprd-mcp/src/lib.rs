@@ -10,6 +10,7 @@
 
 #[cfg(feature = "client")]
 pub mod client;
+mod dispatcher;
 mod error;
 #[cfg(feature = "gateway")]
 pub mod gateway;
@@ -19,6 +20,7 @@ mod server;
 mod session;
 mod tool;
 
+pub use dispatcher::Dispatcher;
 pub use error::{Error, Result};
 pub use server::serve;
 pub use tool::{

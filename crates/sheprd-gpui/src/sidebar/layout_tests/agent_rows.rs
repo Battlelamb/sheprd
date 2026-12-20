@@ -376,7 +376,11 @@ fn hiding_agents_reclaims_sidebar_height(cx: &mut gpui::TestAppContext) {
             } else {
                 assert!(spaces.size.height > visible_height + px(100.));
             }
-            assert!(cx.debug_bounds("sidebar-menu").is_some());
+            let menu = cx.debug_bounds("sidebar-menu").unwrap();
+            assert_eq!(
+                cx.update(|_, cx| cx.global::<SidebarMenuButton>().0),
+                Some(menu)
+            );
             assert!(cx.debug_bounds("sidebar-resize").is_some());
         }
     }

@@ -43,11 +43,11 @@ fn briefs_are_kept_per_session_privately_and_bounded() {
     for index in 0..MAX_BRIEFS + 2 {
         save(&dir, "s-1", Known::of(&format!("brief {index}"), None)).unwrap();
     }
-    let kept = load(&dir, "s-1");
+    let kept = load(&dir, "s-1").briefs;
     assert_eq!(kept.len(), MAX_BRIEFS);
     // The oldest went first.
     assert_eq!(kept[0], Known::of("brief 2", None));
-    assert!(load(&dir, "s-2").is_empty());
+    assert!(load(&dir, "s-2").briefs.is_empty());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -64,7 +64,7 @@ fn a_session_id_that_cannot_name_a_file_keeps_nothing() {
     let dir = tempfile::tempdir().unwrap();
     for session in ["", "../escape", "a/b", &"x".repeat(MAX_SESSION_ID + 1)] {
         save(dir.path(), session, Known::of("brief", None)).unwrap();
-        assert!(load(dir.path(), session).is_empty(), "{session}");
+        assert!(load(dir.path(), session).briefs.is_empty(), "{session}");
     }
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
@@ -73,17 +73,18 @@ fn a_session_id_that_cannot_name_a_file_keeps_nothing() {
 fn a_file_that_no_longer_decodes_or_is_too_large_marks_nothing() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("s.json"), "not json").unwrap();
-    assert!(load(dir.path(), "s").is_empty());
+    assert!(load(dir.path(), "s").briefs.is_empty());
     fs::write(dir.path().join("s.json"), vec![b' '; MAX_FILE as usize + 1]).unwrap();
-    assert!(load(dir.path(), "s").is_empty());
+    assert!(load(dir.path(), "s").briefs.is_empty());
     // Saving over it starts again.
     save(dir.path(), "s", Known::of("brief", None)).unwrap();
-    assert_eq!(load(dir.path(), "s").len(), 1);
+    assert_eq!(load(dir.path(), "s").briefs.len(), 1);
 }
 
 #[test]
 fn a_checksum_is_written_as_sixteen_hex_digits() {
     let file = File {
+        creator: None,
         briefs: vec![Known {
             from: Some(Agent::Claude),
             sum: 0xab,
@@ -104,5 +105,5 @@ fn the_oldest_session_files_go_past_the_limit() {
     save(dir.path(), "new", Known::of("brief", None)).unwrap();
     let count = fs::read_dir(dir.path()).unwrap().count();
     assert_eq!(count, MAX_FILES);
-    assert_eq!(load(dir.path(), "new").len(), 1);
+    assert_eq!(load(dir.path(), "new").briefs.len(), 1);
 }

@@ -32,15 +32,7 @@ const EVERY: Duration = Duration::from_secs(2);
 /// say whether it is needed before it shows anyway.
 const QUIET: Duration = Duration::from_secs(60);
 
-/// How a guide opens.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Opening {
-    /// At once: the user asked for it, or the machine was just installed.
-    Shown,
-    /// Out of sight until the agent answers: closed for good if the machine
-    /// is set up already, shown if it is not or does not answer in [`QUIET`].
-    Quiet,
-}
+pub(crate) use sheprd_machine_host::guide::Opening;
 
 /// Where a machine's setup stands. Declared in the order the steps come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

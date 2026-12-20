@@ -56,7 +56,7 @@ fn the_brief_waits_for_the_session_then_goes_first_and_is_marked() {
         }]
     );
     // Kept for the agent's session, so a continued chat marks it again.
-    let kept = crate::briefs::load(dir.path(), "s1");
+    let kept = crate::briefs::load(dir.path(), "s1").briefs;
     assert_eq!(kept, [crate::briefs::Known::of(BRIEF, Some(Agent::Codex))]);
 }
 
@@ -70,12 +70,10 @@ fn a_prompt_the_person_types_is_not_a_brief() {
 #[test]
 fn a_continued_session_marks_the_brief_its_log_replays() {
     let dir = tempfile::tempdir().unwrap();
-    crate::briefs::save(
-        dir.path(),
-        "s1",
-        crate::briefs::Known::of(BRIEF, Some(Agent::Claude)),
-    )
-    .unwrap();
+    let creator = sheprd_chat_protocol::EndpointId::random().chat_target();
+    crate::briefs::save_creator(dir.path(), "s1", &creator).unwrap();
+    let known = crate::briefs::Known::of(BRIEF, Some(Agent::Claude));
+    crate::briefs::save(dir.path(), "s1", known).unwrap();
     let mut history = Transcript::new("Claude");
     history.entries = vec![
         Entry {
@@ -105,6 +103,7 @@ fn a_continued_session_marks_the_brief_its_log_replays() {
     });
     harness.session.keep_briefs(dir.path().to_owned());
     let transcript = harness.transcript();
+    assert_eq!(transcript.creator.as_ref(), Some(&creator));
     // Shown without the envelope.
     assert_eq!(transcript.entries[0].kind.text(), Some(BRIEF));
     assert_eq!(
@@ -155,4 +154,30 @@ fn a_replayed_prompt_matching_a_kept_brief_is_marked_as_it_arrives() {
             from: None
         }]
     );
+}
+
+#[test]
+fn a_worker_resumes_with_its_creator_even_without_a_brief() {
+    let dir = tempfile::tempdir().unwrap();
+    let creator = sheprd_chat_protocol::EndpointId::random().chat_target();
+    let mut worker = harness_with(config());
+    worker.session.transcript.creator = Some(creator.clone());
+    worker.session.keep_briefs(dir.path().to_owned());
+    initialized(&mut worker);
+    open(&mut worker, "session/new");
+
+    // A bare chat can close before any prompt. A worktree worker gets an
+    // ordinary Command::Prompt after opening, without calling brief().
+    for send_prompt in [false, true] {
+        if send_prompt {
+            prompt(&mut worker, 0, "Run the widget tests");
+        }
+        let mut resumed = harness_with(Config {
+            load: Some("s1".to_owned()),
+            ..config()
+        });
+        resumed.session.keep_briefs(dir.path().to_owned());
+        assert_eq!(resumed.transcript().creator.as_ref(), Some(&creator));
+        assert!(resumed.transcript().briefs.is_empty());
+    }
 }

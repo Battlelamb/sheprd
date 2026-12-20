@@ -58,3 +58,95 @@ fn only_a_borrowers_peek_skips_the_claim() {
     };
     assert!(needs_claim(&lent, &shot));
 }
+
+#[test]
+fn scroll_bounds_reject_i32_min_without_overflow() {
+    for (delta_x, delta_y) in [(i32::MIN, 0), (0, i32::MIN), (101, 0), (0, 0)] {
+        let work = Work::Post(Request::Scroll {
+            x: 10,
+            y: 20,
+            delta_x,
+            delta_y,
+        });
+        assert!(work.check().is_err(), "{delta_x}, {delta_y}");
+    }
+    let valid = Work::Post(Request::Scroll {
+        x: 10,
+        y: 20,
+        delta_x: -100,
+        delta_y: 100,
+    });
+    assert!(valid.check().is_ok());
+}
+
+#[gpui::test]
+async fn wait_settles_on_matching_consecutive_frames(cx: &mut gpui::TestAppContext) {
+    let hashes = std::rc::Rc::new(std::cell::RefCell::new(
+        ["a", "b", "b"].into_iter().map(str::to_owned),
+    ));
+    let response = poll_until_settled(
+        Duration::from_secs(5),
+        Duration::from_millis(1),
+        5,
+        || true,
+        move |_, cx| {
+            let hash = hashes.borrow_mut().next().unwrap_or_else(|| "b".to_owned());
+            cx.background_executor().spawn(async move {
+                Ok(crate::machine::remote::frame::Frame {
+                    hash,
+                    width: 1280,
+                    height: 800,
+                    jpeg: None,
+                })
+            })
+        },
+        &mut cx.to_async(),
+    )
+    .await;
+    match response {
+        Some(Response::Tab {
+            reply:
+                Reply::MachineWait {
+                    hash,
+                    width,
+                    height,
+                    ..
+                },
+        }) => {
+            assert_eq!(hash, "b");
+            assert_eq!((width, height), (1280, 800));
+        }
+        other => panic!("expected MachineWait reply, got {other:?}"),
+    }
+}
+
+#[gpui::test]
+async fn wait_races_slow_capture_against_its_timeout(cx: &mut gpui::TestAppContext) {
+    let response = poll_until_settled(
+        Duration::from_millis(50),
+        Duration::from_millis(10),
+        1,
+        || true,
+        |_, cx| {
+            let timer = cx.background_executor().timer(Duration::from_secs(30));
+            cx.background_executor().spawn(async move {
+                timer.await;
+                Ok(crate::machine::remote::frame::Frame {
+                    hash: "late".to_owned(),
+                    width: 1280,
+                    height: 800,
+                    jpeg: None,
+                })
+            })
+        },
+        &mut cx.to_async(),
+    )
+    .await;
+    match response {
+        Some(Response::Error { code, message }) => {
+            assert_eq!(code, ErrorCode::Timeout);
+            assert!(message.contains("1 seconds"), "{message}");
+        }
+        other => panic!("expected Timeout error, got {other:?}"),
+    }
+}

@@ -197,6 +197,7 @@ pages! {
     code: Code, none;
     notifications: Notifications, none;
     sound: Sound, none;
+    voice: Voice, none;
     integrations: Integrations, none;
     plugins: Plugins, plugin_preview;
     #[cfg(feature = "cloud")]

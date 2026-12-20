@@ -11,6 +11,9 @@ See [the client quickstart](../crates/sheprd-relay/CLIENTS.md),
 and [architecture](relay-plan.md). The [push relay](apns-relay-plan.md) is a
 different service.
 
+Track [relay release readiness](relay-security-roadmap.md#standalone-relay-publication)
+separately from the [tunnel v2 review](relay-security-roadmap.md#tunnel-v2-design-and-review).
+
 ## Distribution contract
 
 | Artifact | Source and consumers |

@@ -16,6 +16,7 @@ use crate::{Error, Result};
 
 #[cfg(target_os = "linux")]
 mod idle;
+mod vault;
 
 /// Lines of the agent's standard error kept to explain a failure.
 const STDERR_LINES: usize = 20;
@@ -70,12 +71,17 @@ pub(crate) fn spawn(
     cwd: &Path,
 ) -> Result<Spawned> {
     let mut command = sheprd_client::new_command(program);
+    // Explicit launch settings and removals below take precedence.
+    if let Some(dir) = sheprd_client::local_path::state_dir() {
+        vault::inject(&mut command, &dir.join("remote"));
+    }
     command
         .args(args)
         .envs(env.iter().copied())
         // Meant for this program alone: a chat the agent starts gets its own.
         .env_remove(sheprd_chat_protocol::SETTINGS_ENV)
         .env_remove(sheprd_chat_protocol::brief::Delegation::ENV)
+        .env_remove(sheprd_chat_protocol::EndpointId::CREATOR_ENV)
         // The terminal's resume token is this chat's: an agent reporting its
         // own resume would replace the chat with its terminal interface.
         .env_remove(crate::resume::TOKEN_ENV)

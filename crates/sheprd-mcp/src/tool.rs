@@ -103,7 +103,17 @@ pub struct Annotations {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Content {
-    Text { text: String },
+    Text {
+        text: String,
+    },
+    /// A picture the model sees, such as a screenshot.
+    Image {
+        /// The encoded picture, in standard base64.
+        data: String,
+        /// Its media type, such as `image/jpeg`.
+        #[serde(rename = "mimeType")]
+        mime_type: String,
+    },
 }
 
 /// What a call returned, success or a failure the model should see.

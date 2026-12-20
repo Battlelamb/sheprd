@@ -13,6 +13,30 @@ fn machine_agent_operations_round_trip() {
             button: MachineButton::Right,
             count: 2,
         },
+        TabOp::MachineScroll {
+            name: "a".into(),
+            x: 10,
+            y: 20,
+            delta_x: -1,
+            delta_y: 4,
+        },
+        TabOp::MachineDrag {
+            name: "a".into(),
+            from_x: 10,
+            from_y: 20,
+            to_x: 30,
+            to_y: 40,
+            button: MachineButton::Left,
+        },
+        TabOp::MachineMove {
+            name: "a".into(),
+            x: 15,
+            y: 25,
+        },
+        TabOp::MachineWait {
+            name: "a".into(),
+            wait_seconds: 15,
+        },
         TabOp::MachineExec {
             name: "a".into(),
             command: vec!["ls".into(), "-la".into()],
@@ -106,6 +130,12 @@ fn agent_replies_round_trip() {
             path: "/tmp/a.png".into(),
             width: 2560,
             height: 1600,
+        },
+        Reply::MachineWait {
+            hash: "abc123".into(),
+            width: 2560,
+            height: 1600,
+            elapsed_ms: 420,
         },
         Reply::MachineExec(Box::new(ExecInfo {
             device: "a".into(),

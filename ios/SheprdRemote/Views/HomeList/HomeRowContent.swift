@@ -19,7 +19,7 @@ final class HomeRowContent {
         var title: String
         var unread: Bool
         var boldTitle: Bool? = nil
-        /// The leading status rail's status, none while idle or unknown.
+        /// The unread marker, colored by status.
         var rail: Home.AgentStatus?
         /// The rail is dashed: only background work goes on.
         var dashedRail = false
@@ -31,10 +31,9 @@ final class HomeRowContent {
         var symbol: String?
         /// The preview text shown below the title.
         var detail: String
-        /// The footer's visible worktree and/or host, empty when grouped.
-        var place: [Part]
-        /// A separate label so truncating the workspace keeps the host intact.
-        var host: String? { place.count == 2 ? " · " + place[1].text : nil }
+        /// The section already names the worktree when grouped.
+        var place: Part?
+        var hostname: String?
         /// The preview is in the text's own color, not dimmed.
         var detailPrimary = false
         var pill: Pill?
@@ -50,12 +49,19 @@ final class HomeRowContent {
         case none
         /// How long ago it last answered (`LastAnswer.label`).
         case time(String, unread: Bool)
+        case status(Home.AgentStatus)
     }
 
     struct Part: Equatable {
         var text: String
         /// A workspace whose pull request merged, in that state's color.
-        var merged = false
+        var merged: Bool
+
+        init?(_ workspace: Home.Workspace) {
+            guard RowText.showsWorktree(workspace) else { return nil }
+            text = workspace.label
+            merged = workspace.merged
+        }
     }
 
     enum Pill: Equatable {
@@ -137,13 +143,13 @@ final class HomeRowContent {
     /// `row` as Home lists it: `grouped` under its workspace's section,
     /// which names it, with `pullRequest` the badge GitHub gave its
     /// workspace, at `now`.
-    static func make(_ row: HomeRow, grouped: Bool, showsComputer: Bool, pullRequest: Home.PullRequest?, now: Date, luau: LuauAgents? = nil) -> HomeRowContent {
+    static func make(_ row: HomeRow, grouped: Bool, pullRequest: Home.PullRequest?, now: Date, luau: LuauAgents? = nil) -> HomeRowContent {
         let pill: Pill? = pullRequest.map { .pullRequest($0.number, $0.tone) } ?? unopened(row.workspace)
         switch row {
         case let .chat(item):
-            return chat(item, id: row.id, grouped: grouped, showsComputer: showsComputer, pill: pill, row: row, now: now, luau: luau)
+            return chat(item, id: row.id, grouped: grouped, pill: pill, row: row, now: now, luau: luau)
         case let .agent(item):
-            return agent(item, id: row.id, grouped: grouped, showsComputer: showsComputer, pill: pill, row: row, now: now, luau: luau)
+            return agent(item, id: row.id, grouped: grouped, pill: pill, row: row, now: now, luau: luau)
         }
     }
 
@@ -151,11 +157,11 @@ final class HomeRowContent {
         workspace.unopenedCommits != nil ? .unopened : nil
     }
 
-    private static func chat(_ item: ChatItem, id: String, grouped: Bool, showsComputer: Bool, pill: Pill?, row: HomeRow, now: Date, luau: LuauAgents?) -> HomeRowContent {
+    private static func chat(_ item: ChatItem, id: String, grouped: Bool, pill: Pill?, row: HomeRow, now: Date, luau: LuauAgents?) -> HomeRowContent {
         let title = RowText.title(of: item)
         let (symbol, said) = RowText.detail(of: item)
         let detail = said ?? RowText.emptyLine(item)
-        let place = Self.place(item.computer, item.workspace, shows: !grouped, showsComputer: showsComputer)
+        let place = grouped ? nil : Part(item.workspace)
         let line = item.statusLine
         var trailing = Trailing.none
         if !line.carriesTime, let date = item.lastAnswer {
@@ -163,9 +169,10 @@ final class HomeRowContent {
         }
         let tags = item.workspace.rowLabels(agent: item.chat.labels)
         var face = Face(
-            title: title, unread: item.unread, rail: line.rail, dashedRail: line.dashedRail, line: line,
+            title: title, unread: item.unread, rail: (line.rail ?? .idle).unreadRail(unread: item.unread),
+            dashedRail: item.unread && line.dashedRail, line: line,
             drafted: item.drafted, trailing: trailing, symbol: symbol, detail: detail, place: place,
-            detailPrimary: item.unread, pill: pill, tags: tags, markdown: true
+            hostname: item.computer.name, detailPrimary: item.unread, pill: pill, tags: tags, markdown: true
         )
         luau?.bind(&face, terminal: false)
         face.accessibility = spoken(face, status: line.spoken, lastAnswer: item.lastAnswer)
@@ -176,41 +183,28 @@ final class HomeRowContent {
         )
     }
 
-    private static func agent(_ item: TerminalItem, id: String, grouped: Bool, showsComputer: Bool, pill: Pill?, row: HomeRow, now: Date, luau: LuauAgents?) -> HomeRowContent {
+    private static func agent(_ item: TerminalItem, id: String, grouped: Bool, pill: Pill?, row: HomeRow, now: Date, luau: LuauAgents?) -> HomeRowContent {
         let detail = RowText.terminalPreview(of: item, showsWorkspace: !grouped)
-        let place = Self.place(item.computer, item.workspace, shows: !grouped, showsComputer: showsComputer)
-        let rail = Self.rail(item.agent?.status ?? .unknown)
+        let place = grouped ? nil : Part(item.workspace)
+        let status = item.agent?.status ?? .unknown
         var trailing = Trailing.none
-        if !item.needsYou, !item.working, let date = item.changed {
+        if item.needsYou || item.working {
+            trailing = .status(status)
+        } else if let date = item.changed {
             trailing = .time(LastAnswer.label(date, now: now), unread: item.unread)
         }
         let tags = item.workspace.rowLabels(agent: item.agent?.labels)
         var face = Face(
-            title: item.title, unread: item.unread, rail: rail,
+            title: item.title, unread: item.unread, rail: status.unreadRail(unread: item.unread),
             trailing: trailing, symbol: terminalSymbol, detail: detail, place: place,
-            detailPrimary: item.unread, pill: pill, tags: tags
+            hostname: item.computer.name, detailPrimary: item.unread, pill: pill, tags: tags
         )
         luau?.bind(&face, terminal: true)
-        face.accessibility = spoken(face, status: rail?.label, lastAnswer: item.changed)
+        face.accessibility = spoken(face, status: status == .idle || status == .unknown ? nil : status.label, lastAnswer: item.changed)
         return HomeRowContent(
             id: id, face: face, status: row.status, route: item.route, read: row.readTarget, favorite: row.favoriteTarget,
             close: item.closeTarget, summarize: nil, card: nil
         )
-    }
-
-    /// Where an agent runs: its worktree and host, unless its section names them.
-    private static func place(_ computer: Computer, _ workspace: Home.Workspace, shows: Bool, showsComputer: Bool) -> [Part] {
-        guard shows else { return [] }
-        let name = Part(text: workspace.label, merged: workspace.merged)
-        return showsComputer ? [name, Part(text: computer.name)] : [name]
-    }
-
-    /// The status `StatusRail` draws for `status`: none while idle or unknown.
-    private static func rail(_ status: Home.AgentStatus) -> Home.AgentStatus? {
-        switch status {
-        case .blocked, .working, .done: status
-        case .idle, .unknown: nil
-        }
     }
 
     /// Use the final layout so VoiceOver follows edited text and omitted footer slots.
@@ -220,11 +214,12 @@ final class HomeRowContent {
         words.append(face.markdown ? RowMarkdown.plain(face.title) : face.title)
         if let status { words.append(status) }
         if face.drafted { words.append(String(localized: "Draft not sent")) }
-        if face.trailing != .none, let lastAnswer {
+        if case .time = face.trailing, let lastAnswer {
             words.append(String(localized: "Last answered \(lastAnswer.formatted(.relative(presentation: .named)))"))
         }
         words.append(face.markdown ? RowMarkdown.plain(face.detail) : String(localized: "Terminal: \(face.detail)"))
-        if !face.place.isEmpty { words.append(face.place.map(\.text).joined(separator: ", ")) }
+        if let place = face.place { words.append(place.text) }
+        if let hostname = face.hostname { words.append(hostname) }
         switch face.pill {
         case let .pullRequest(number, tone)?: words.append(String(localized: "Pull request \(number), \(tone.label)"))
         case .unopened?: words.append(String(localized: "No pull request"))
@@ -255,18 +250,19 @@ final class HomeRowContent {
             ? RowMarkdownText.attributed(face.detail, font: style.detail, color: color)
             : NSAttributedString(string: face.detail, attributes: detailBase))
 
-        let workspace = face.place.first
+        let workspace = face.place
         let ink: UIColor = workspace?.merged == true ? UIColor(Home.PullRequest.Tone.merged.ink) : .secondaryLabel
         let place = NSAttributedString(string: workspace?.text ?? "", attributes: [.font: style.caption, .foregroundColor: ink])
         strings = (ObjectIdentifier(style), title, detail, place)
         return (title, detail, place)
     }
 
-    /// The text of the trailing time.
+    /// The last answer time or terminal status.
     var trailingText: String? {
         switch face.trailing {
         case .none: nil
         case let .time(text, _): text
+        case let .status(status): status.label
         }
     }
 
@@ -312,12 +308,12 @@ struct HomeRowLayout {
     var status = CGRect.zero
     var detail = CGRect.zero
     var place = CGRect.zero
-    var host = CGRect.zero
+    var hostname = CGRect.zero
     var pill = CGRect.zero
     var tags: [CGRect] = []
     /// The button last in the row, empty without one.
     var button = CGRect.zero
-    /// The centered unread dot or disclosure chevron.
+    /// The centered disclosure chevron.
     var accessory = CGRect.zero
     /// Where the separator under the row starts: under the text.
     var separator: CGFloat = 0
@@ -328,30 +324,23 @@ struct HomeRowLayout {
         let text = content.text(style)
         let textX = leading
         let chevronSize = style.chevron?.size ?? .zero
-        // Keep the same text width when the read state changes.
-        let dotSide = HomeRowStyle.dotSide
-        let accessoryWidth = max(chevronSize.width, dotSide)
-        let accessoryX = width - trailing - accessoryWidth
+        let accessoryX = width - trailing - chevronSize.width
         let right = accessoryX - HomeRowStyle.chevronGap
         let available = max(right - textX, 0)
         separator = textX
 
-        // Only the draft pencil and timestamp share the title’s line.
+        // Only a chat can show a separate last-answer time beside the title.
         var used: CGFloat = 0
-        var timeWidth: CGFloat = 0
         let timeFont = Self.timeFont(face, style)
-        switch face.trailing {
-        case .none: break
-        case let .time(text, _): timeWidth = TextMeasure.width(text, font: timeFont)
-        }
-        if timeWidth > 0 { used += timeWidth + HomeRowStyle.itemGap }
+        let timeWidth = content.trailingText.map { TextMeasure.width($0, font: timeFont) } ?? 0
+        if face.line != nil, timeWidth > 0 { used += timeWidth + HomeRowStyle.itemGap }
         let draftSize = face.drafted ? (style.art.symbol("pencil.circle.fill", font: style.footnote)?.size ?? .zero) : .zero
         if face.drafted { used += draftSize.width + HomeRowStyle.itemGap }
         let titleWidth = max(available - used, 0)
         let titleHeight = TextMeasure.height(text.title, width: titleWidth, lines: style.titleLines)
 
         let detailHeight = TextMeasure.height(text.detail, width: available, lines: style.detailLines)
-        let footer = HomeRowFooter(face, style: style, width: available)
+        let footer = HomeRowFooter(face, workspace: text.place, style: style, width: available, terminalWidth: face.line == nil ? timeWidth : 0)
 
         // Tags wrap under the footer (or preview when no footer shows).
         var tagFrames: [CGRect] = []
@@ -398,7 +387,7 @@ struct HomeRowLayout {
         title = CGRect(x: textX, y: top, width: titleWidth, height: titleHeight)
         var x = right
         let timeBaseline = top + style.title.ascender
-        if timeWidth > 0 {
+        if face.line != nil, timeWidth > 0 {
             x -= timeWidth
             let y = timeBaseline - timeFont.ascender
             time = CGRect(x: x, y: round(y), width: timeWidth, height: ceil(timeFont.lineHeight))
@@ -417,10 +406,14 @@ struct HomeRowLayout {
                 rect == .zero ? .zero : rect.offsetBy(dx: textX, dy: y)
             }
             place = position(footer.place)
-            host = position(footer.host)
+            hostname = position(footer.hostname)
             pill = position(footer.pill)
             glyph = position(footer.glyph)
-            status = position(footer.status)
+            if face.line == nil {
+                time = position(footer.status)
+            } else {
+                status = position(footer.status)
+            }
             cursorY = y + footer.height
         }
         let tagsY = cursorY + HomeRowStyle.lineGap + 2
@@ -431,11 +424,7 @@ struct HomeRowLayout {
                 x: textX, y: contentEnd + HomeRowStyle.buttonGap, width: min(buttonSize.width, available), height: buttonSize.height
             )
         }
-        let size = face.unread ? CGSize(width: dotSide, height: dotSide) : chevronSize
-        accessory = CGRect(
-            x: accessoryX + (accessoryWidth - size.width) / 2, y: (height - size.height) / 2,
-            width: size.width, height: size.height
-        )
+        accessory = CGRect(origin: CGPoint(x: accessoryX, y: (height - chevronSize.height) / 2), size: chevronSize)
     }
 
     static let pillVertical: CGFloat = 2
@@ -444,7 +433,7 @@ struct HomeRowLayout {
     static func timeFont(_ face: HomeRowContent.Face, _ style: HomeRowStyle) -> UIFont {
         switch face.trailing {
         case .time(_, unread: true): style.timeBold
-        case .time(_, unread: false), .none: style.time
+        case .time(_, unread: false), .status, .none: style.time
         }
     }
 
@@ -459,56 +448,61 @@ struct HomeRowLayout {
     }
 }
 
-/// The footer reserves the trailing status, any PR badge and the host before
-/// giving the workspace the remaining width. Let the status take a second
-/// line when those would crowd out even the start of the workspace name.
+/// The worktree shares its line only with the PR. Below, keep the host
+/// opposite the status, wrapping the status if the host would disappear.
 @MainActor
 private struct HomeRowFooter {
     var height: CGFloat
     var place = CGRect.zero
-    var host = CGRect.zero
+    var hostname = CGRect.zero
     var pill = CGRect.zero
     var glyph = CGRect.zero
     var status = CGRect.zero
 
-    init(_ face: HomeRowContent.Face, style: HomeRowStyle, width: CGFloat) {
+    init(_ face: HomeRowContent.Face, workspace: NSAttributedString, style: HomeRowStyle, width: CGFloat, terminalWidth: CGFloat) {
         let gap = HomeRowStyle.itemGap
         let caption = ceil(style.caption.lineHeight)
         let badge = face.pill.map { HomeRowLayout.pill($0, style).size } ?? .zero
-        let hasPlace = !face.place.isEmpty
-        let hostWidth = face.host.map { TextMeasure.width($0, font: style.caption) } ?? 0
-        let badgeSpace = badge.width + (hasPlace && badge.width > 0 ? gap : 0)
-        let metadataHeight = max(hasPlace ? caption : 0, badge.height)
-        let lineHeight = face.line == nil ? 0 : max(ceil(style.status.lineHeight), style.glyphSide)
+        let roomForName = badge.width > 0 ? max(0, width - badge.width - gap) : width
+        let stackBadge = face.place != nil && badge.width > 0 && roomForName < 4 * style.caption.pointSize
+        let nameWidth = stackBadge ? width : roomForName
+        let nameHeight = TextMeasure.height(workspace, width: nameWidth, lines: 0)
+        height = stackBadge ? nameHeight + HomeRowStyle.lineGap + badge.height : max(nameHeight, badge.height)
+        if badge.width > 0 {
+            let y = stackBadge ? height - badge.height : round((height - badge.height) / 2)
+            pill = CGRect(x: max(0, width - badge.width), y: y, width: min(width, badge.width), height: badge.height)
+        }
+        if nameHeight > 0 {
+            let y = stackBadge ? 0 : round((height - nameHeight) / 2)
+            place = CGRect(x: 0, y: y, width: nameWidth, height: nameHeight)
+        }
+
+        let hostWidth = face.hostname.map { TextMeasure.width($0, font: style.captionSemibold) } ?? 0
         let lineWidth = face.line.map {
             style.glyphSide + HomeRowStyle.glyphGap + Self.wordsWidth($0, style.status)
-        } ?? 0
-        let minimumPlace = hasPlace ? hostWidth + 3 * style.caption.pointSize : 0
-        let stacked = metadataHeight > 0 && lineHeight > 0 && minimumPlace + badgeSpace + gap + lineWidth > width
-        let rowHeight = stacked ? metadataHeight : max(metadataHeight, lineHeight)
-        height = rowHeight + (stacked ? HomeRowStyle.lineGap + lineHeight : 0)
-        let end = stacked || lineHeight == 0 ? width : max(0, width - lineWidth - gap)
-
-        if badge.width > 0 {
-            pill = CGRect(x: max(0, end - badge.width), y: round((rowHeight - badge.height) / 2),
-                          width: min(end, badge.width), height: badge.height)
+        } ?? terminalWidth
+        guard hostWidth > 0 || lineWidth > 0 else { return }
+        if height > 0 { height += HomeRowStyle.lineGap }
+        let lineHeight = face.line == nil ? ceil(HomeRowLayout.timeFont(face, style).lineHeight)
+            : max(ceil(style.status.lineHeight), style.glyphSide)
+        let room = lineWidth > 0 ? max(0, width - lineWidth - gap) : width
+        let wrap = lineWidth > 0 && room < hostWidth
+        let rowHeight = wrap || lineWidth == 0 ? caption : max(caption, lineHeight)
+        if hostWidth > 0 {
+            hostname = CGRect(x: 0, y: height + round((rowHeight - caption) / 2),
+                              width: min(hostWidth, wrap ? width : room), height: caption)
         }
-        if let name = face.place.first {
-            let room = max(0, end - badgeSpace)
-            let y = round((rowHeight - caption) / 2)
-            let nameWidth = min(TextMeasure.width(name.text, font: style.caption), max(0, room - hostWidth))
-            place = CGRect(x: 0, y: y, width: nameWidth, height: caption)
-            if hostWidth > 0 {
-                host = CGRect(x: nameWidth, y: y, width: min(room, hostWidth), height: caption)
-            }
+        height += rowHeight
+        guard lineWidth > 0 else { return }
+        if wrap { height += HomeRowStyle.lineGap + lineHeight }
+        let y = height - lineHeight
+        var x = max(0, width - lineWidth)
+        if face.line != nil {
+            let side = min(width, style.glyphSide)
+            glyph = CGRect(x: x, y: y + round((lineHeight - side) / 2), width: side, height: side)
+            x = min(width, glyph.maxX + HomeRowStyle.glyphGap)
         }
-        if lineHeight > 0 {
-            let y = stacked ? height - lineHeight : round((height - lineHeight) / 2)
-            let side = style.glyphSide
-            glyph = CGRect(x: max(0, width - lineWidth), y: y + round((lineHeight - side) / 2), width: side, height: side)
-            let x = glyph.maxX + HomeRowStyle.glyphGap
-            status = CGRect(x: x, y: y, width: max(0, width - x), height: lineHeight)
-        }
+        status = CGRect(x: x, y: y, width: width - x, height: lineHeight)
     }
 
     /// Reserve changes of unit so a ticking clock never changes row height.

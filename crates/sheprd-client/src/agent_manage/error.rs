@@ -10,10 +10,10 @@ pub enum Error {
     // keep-sorted start
     #[error("agent `{0}` cannot be installed automatically on this host")]
     CannotInstall(&'static str),
+    #[error("could not locate agent credentials directory: {0}")]
+    ConfigDir(#[from] crate::local_path::PathError),
     #[error("could not create agent credentials directory: {0}")]
     CreateEnvDir(#[source] io::Error),
-    #[error("could not locate home directory")]
-    HomeNotFound,
     #[error("installation failed: {0}")]
     InstallFailed(String),
     #[error("installation timed out after {0} seconds")]

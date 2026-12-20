@@ -7,6 +7,7 @@ fn account(provider: TranscriptionProvider, model: &str, key: &str) -> Transcrip
         model: model.into(),
         key: SecretString::from(key).into(),
         address: None,
+        language: None,
     }
 }
 
@@ -47,10 +48,39 @@ fn transcription_accounts_check_model_key_and_address() {
 
     let mut compatible = account(TranscriptionProvider::Compatible, "whisper-1", "k");
     assert!(!compatible.valid());
-    compatible.address = Some("http://box.local/v1".into());
+    // Plain HTTP works on local/private hosts, never on the public internet.
+    compatible.address = Some("http://box.example/v1".into());
     assert!(!compatible.valid());
+    compatible.address = Some("http://box.local/v1".into());
+    assert!(compatible.valid());
+    compatible.address = Some("http://localhost:8000/v1".into());
+    compatible.key = SecretString::from("").into();
+    assert!(compatible.valid());
     compatible.address = Some(" https://box.example/v1 ".into());
     assert!(compatible.valid());
+
+    // Language hints are optional; when given they must be a valid tag.
+    let mut with_lang = account(openai, "gpt-4o-mini-transcribe", "sk-1");
+    with_lang.language = Some("fr".into());
+    assert!(with_lang.valid());
+    assert_eq!(with_lang.language(), Some("fr"));
+    with_lang.language = Some("en-US".into());
+    assert!(with_lang.valid());
+    with_lang.language = Some(" ".into());
+    assert!(with_lang.valid());
+    assert_eq!(with_lang.language(), None);
+    with_lang.language = Some("bad lang!".into());
+    assert!(!with_lang.valid());
+
+    // Every provider's default model is its first suggested choice.
+    for provider in TranscriptionProvider::ALL {
+        assert_eq!(
+            provider.model_choices().first().copied(),
+            Some(provider.default_model())
+        );
+    }
+    assert!(!TranscriptionProvider::OpenAI.realtime_models().is_empty());
+    assert!(TranscriptionProvider::Groq.realtime_models().is_empty());
 }
 
 #[test]

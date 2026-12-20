@@ -73,6 +73,7 @@ pub struct Review {
     /// Why an open repository was chosen; `None` when it arrives fresh.
     pub reason: Option<MatchReason>,
     pub github: GitHubAccess,
+    pub ignored: crate::teleport::ignored::Files,
 }
 
 /// Whether the destination can pull and push to GitHub by itself.
@@ -321,6 +322,7 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
         branch,
         state,
         tabs: planned,
+        ignored: Default::default(),
         reason: match &destination.destination {
             Destination::Open { reason, .. } => Some(*reason),
             Destination::Arrive(_) | Destination::Reclaim { .. } => None,

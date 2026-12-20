@@ -429,15 +429,25 @@ class FleetController(
 
     fun addComputer(computer: Computer) {
         if (_state.value.demoMode) exitDemo()
-        val existing = repository.loadComputers()
-        // Never overwrite a directly paired computer with a vouched/fleet-linked copy of the same host.
-        if (computer.via != null && existing.any { it.fingerprint == computer.fingerprint && it.via == null }) {
+        val liveComputers = _state.value.machines.map { it.computer }.filterNot { DemoData.owns(it.device) }
+        var ignored = false
+        var replaced: List<Computer> = emptyList()
+        repository.mutateComputers(fallback = liveComputers) { existing ->
+            // Never overwrite a directly paired computer with a vouched/fleet-linked copy of the same host.
+            if (computer.via != null && existing.any { it.fingerprint == computer.fingerprint && it.via == null }) {
+                ignored = true
+                return@mutateComputers existing to Unit
+            }
+            replaced = existing.filter {
+                it.device == computer.device || (it.fingerprint == computer.fingerprint && it.via != null)
+            }
+            val updated = existing.filterNot { old -> replaced.any { it.device == old.device } } + computer
+            updated to Unit
+        }
+        if (ignored) {
             fleetMembership.onComputersChanged()
             hostLinks.onComputersChanged()
             return
-        }
-        val replaced = existing.filter {
-            it.device == computer.device || (it.fingerprint == computer.fingerprint && it.via != null)
         }
         replaced.forEach { old ->
             if (old.device != computer.device || old.fingerprint != computer.fingerprint) forgetChats(old.device)
@@ -446,12 +456,11 @@ class FleetController(
                 cachedSessions.remove(old.device)
             }
         }
-        val updated = existing.filterNot { old -> replaced.any { it.device == old.device } } + computer
-        repository.saveComputers(updated)
         _state.update { st ->
             st.copy(
-                machines = st.machines.filterNot { m -> replaced.any { it.device == m.computer.device } } +
-                    MachineState(computer),
+                machines = st.machines.filterNot { m ->
+                    m.computer.device == computer.device || replaced.any { it.device == m.computer.device }
+                } + MachineState(computer),
             )
         }
         startLink(computer)
@@ -478,8 +487,9 @@ class FleetController(
         shortcutSync.offline(computer.device)
         library.forget(computer.device)
         scope.launch { runCatching { FileDraftStore(context, computer.device).forget() } }
-        val remaining = repository.loadComputers().filterNot { it.device == computer.device }
-        repository.saveComputers(remaining)
+        repository.mutateComputers { current ->
+            current.filterNot { it.device == computer.device } to Unit
+        }
         if (repository.recentWorkspace?.device == computer.device) repository.recentWorkspace = null
         _state.update { st ->
             st.copy(
@@ -522,9 +532,9 @@ class FleetController(
     }
 
     fun updateComputer(device: String, transform: (Computer) -> Computer) {
-        val current = repository.loadComputers()
-        val updated = current.map { if (it.device == device) transform(it) else it }
-        repository.saveComputers(updated)
+        repository.mutateComputers { current ->
+            current.map { if (it.device == device) transform(it) else it } to Unit
+        }
         _state.update { st ->
             st.copy(machines = st.machines.map { m -> if (m.computer.device == device) m.copy(computer = transform(m.computer)) else m })
         }

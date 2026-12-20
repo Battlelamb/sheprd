@@ -41,6 +41,7 @@ mod options;
 pub mod private_endpoint;
 pub mod private_file;
 mod process;
+pub mod prompts;
 mod queue;
 pub mod relay_host;
 mod remote_host;
@@ -78,7 +79,7 @@ pub use catalog::{
     store_saved_host_selection, valid_profile_id,
 };
 pub use clipboard::{ClipboardImageCancellation, ClipboardImageUpload};
-pub use compat::{MIN_HERDR_VERSION, VersionMismatch};
+pub use compat::{MIN_HERDR_VERSION, VersionMismatch, parse_release_version};
 pub use connect::{Transport, connect, connect_with_connector, connect_with_surface_active};
 #[cfg(feature = "cloud")]
 pub use discovery::CloudProvider;

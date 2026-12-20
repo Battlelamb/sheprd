@@ -15,6 +15,9 @@ pub const MAX_DELAY_MS: u64 = 366 * 86_400_000;
 pub struct State {
     pub session: Uuid,
     pub revision: u64,
+    /// Push alerts for this live chat on all paired devices. Older hosts omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_enabled: Option<bool>,
     pub settled: bool,
     pub until_ms: Option<u64>,
     pub limited: bool,
@@ -38,6 +41,7 @@ impl State {
         Self {
             session,
             revision,
+            push_enabled: Some(true),
             settled: false,
             until_ms: None,
             limited: false,
@@ -46,6 +50,14 @@ impl State {
             changed: false,
             attempted: false,
             expired: false,
+        }
+    }
+
+    /// Reset transient inbox state without changing this chat's alert preference.
+    pub fn reset(self, session: Uuid, revision: u64) -> Self {
+        Self {
+            push_enabled: self.push_enabled,
+            ..Self::empty(session, revision)
         }
     }
 
@@ -60,6 +72,8 @@ impl State {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
+    MutePush,
+    UnmutePush,
     Snooze,
     Settle,
     Wake,
@@ -68,7 +82,25 @@ pub enum Action {
     Cancel,
     ResumeNow,
     UntilReset,
+    /// Request a live confirmation. This edit alone never switches providers.
+    RequestFailover(crate::Agent),
 }
+
+impl Action {
+    /// A change to notification delivery needs explicit consent on the control socket.
+    pub fn changes_push(self) -> bool {
+        matches!(self, Self::MutePush | Self::UnmutePush)
+    }
+
+    pub fn push(enabled: bool) -> Self {
+        if enabled {
+            Self::UnmutePush
+        } else {
+            Self::MutePush
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Edit {

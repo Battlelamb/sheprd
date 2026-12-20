@@ -1,7 +1,6 @@
 //! The workspace popover: a header naming the workspace, with the toggle
-//! that mutes its notifications, a fixed grid of large action tiles, plain
-//! rows for the rarer actions, the destructive action set apart, and the pull
-//! request section below.
+//! that mutes its notifications, four fixed shortcuts, the pull request
+//! card, then the remaining actions as rows.
 
 // i18n: migrated
 use crate::i18n::fl;
@@ -29,12 +28,18 @@ impl Label {
     pub(crate) const FAN_OUT_COMPARISON: Self = Self::new("worktree-popover-fan-out-comparison");
     pub(crate) const GO_TO_TELEPORTED: Self = Self::new("worktree-popover-go-to-teleported");
     pub(crate) const MUTE: Self = Self::new("worktree-popover-mute");
+    pub(crate) const NEW_CHAT: Self = Self::new("group-menu-new-chat");
     pub(crate) const NEW_WORKTREE: Self = Self::new("worktree-popover-new-worktree");
     pub(crate) const NOTE: Self = Self::new("worktree-popover-note");
     pub(crate) const OPEN_WORKTREE: Self = Self::new("worktree-popover-open-worktree");
     pub(crate) const ORCHESTRATOR: Self = Self::new("worktree-popover-orchestrator");
     pub(crate) const REMOVE_PROJECT: Self = Self::new("worktree-popover-remove-project");
     pub(crate) const RENAME: Self = Self::new("worktree-popover-rename");
+    pub(crate) const REVEAL_FOLDER: Self = if cfg!(target_os = "macos") {
+        Self::new("chat-file-reveal")
+    } else {
+        Self::new("chat-file-reveal-folder")
+    };
     pub(crate) const RUN_SCRIPT: Self = Self::new("worktree-popover-run-script");
     pub(crate) const RUN_SETUP_SCRIPT: Self = Self::new("worktree-popover-run-setup-script");
     pub(crate) const TELEPORT: Self = Self::new("worktree-popover-teleport");
@@ -75,31 +80,17 @@ impl Label {
     }
 }
 
-/// The grid's fixed slots, row by row: working on the checkout, then moving
-/// or leaving it. A slot lists the actions it can show, first available
-/// first, and the action it shows grayed when none is.
-const SLOTS: [(&[WorkspaceMenuAction], WorkspaceMenuAction, Label); 6] = {
+/// Unavailable shortcuts stay in place, including Delete on a main checkout.
+const SLOTS: [(WorkspaceMenuAction, Label); 4] = {
     use WorkspaceAction::*;
-    use WorkspaceMenuAction::*;
+    use WorkspaceMenuAction::Dialog;
     [
-        (
-            &[Dialog(NewWorktree)],
-            Dialog(NewWorktree),
-            Label::NEW_WORKTREE,
-        ),
-        (&[FanOut], FanOut, Label::FAN_OUT),
-        (&[Dialog(Rename)], Dialog(Rename), Label::RENAME),
-        (&[GoToTeleported, Teleport], Teleport, Label::TELEPORT),
-        (
-            &[ClearTeleported, TeleportBack],
-            TeleportBack,
-            Label::TELEPORT_BACK,
-        ),
-        (&[Dialog(Close)], Dialog(Close), Label::CLOSE),
+        (Dialog(NewWorktree), Label::NEW_WORKTREE),
+        (Dialog(Rename), Label::RENAME),
+        (Dialog(Close), Label::CLOSE),
+        (Dialog(DeleteWorktree), Label::DELETE_WORKTREE),
     ]
 };
-
-const COLUMNS: usize = 3;
 
 /// The rows under the grid share one icon column and one label column: the
 /// same inset, a fixed icon slot each icon centres in whatever its size, and
@@ -145,13 +136,8 @@ impl Tile {
     pub(in crate::menu) fn caption(self) -> String {
         match self.label {
             Label::NEW_WORKTREE => fl!("worktree-popover-tile-new-worktree"),
-            Label::FAN_OUT => fl!("worktree-popover-tile-fan-out"),
-            Label::FAN_OUT_COMPARISON => fl!("worktree-popover-tile-comparison"),
+            Label::DELETE_WORKTREE => fl!("worktree-popover-tile-delete-worktree"),
             Label::RENAME => fl!("worktree-popover-tile-rename"),
-            Label::GO_TO_TELEPORTED => fl!("worktree-popover-tile-go-to-teleported"),
-            Label::CLEAR_TELEPORTED => fl!("worktree-popover-tile-clear-teleported"),
-            Label::TELEPORT => fl!("worktree-popover-tile-teleport"),
-            Label::TELEPORT_BACK => fl!("worktree-popover-tile-teleport-back"),
             Label::CLOSE => fl!("worktree-popover-tile-close"),
             Label::CLOSE_GROUP => fl!("worktree-popover-tile-close-group"),
             label => label.spoken(),
@@ -159,29 +145,24 @@ impl Tile {
     }
 }
 
-/// Lays `items` into the grid. Items no slot takes are returned in order,
-/// for the rows beneath it, except what the header draws.
+fn shortcuts(items: &[(WorkspaceMenuAction, Label)]) -> [Tile; SLOTS.len()] {
+    SLOTS.map(|(action, fallback)| {
+        let offered = items.iter().find(|item| item.0 == action);
+        Tile {
+            action,
+            label: offered.map_or(fallback, |item| item.1),
+            enabled: offered.is_some(),
+        }
+    })
+}
+
+/// The same order drives painting and keyboard traversal. Launchers lead the
+/// secondary list; the other rows retain their order from the backend.
 pub(in crate::menu) fn layout(
     items: &[(WorkspaceMenuAction, Label)],
-) -> ([Tile; 6], Vec<(WorkspaceMenuAction, Label)>) {
-    let tiles = SLOTS.map(|(choices, fallback, label)| {
-        choices
-            .iter()
-            .find_map(|choice| items.iter().find(|(action, _)| action == choice))
-            .map_or(
-                Tile {
-                    action: fallback,
-                    label,
-                    enabled: false,
-                },
-                |&(action, label)| Tile {
-                    action,
-                    label,
-                    enabled: true,
-                },
-            )
-    });
-    let rest = items
+) -> ([Tile; SLOTS.len()], Vec<(WorkspaceMenuAction, Label)>) {
+    let tiles = shortcuts(items);
+    let mut rest: Vec<_> = items
         .iter()
         .filter(|(action, _)| {
             !action.in_header()
@@ -191,6 +172,12 @@ pub(in crate::menu) fn layout(
         })
         .copied()
         .collect();
+    rest.sort_by_key(|(action, _)| match action {
+        WorkspaceMenuAction::NewChat => 0,
+        WorkspaceMenuAction::FanOut => 1,
+        WorkspaceMenuAction::RevealFolder => 2,
+        _ => 3,
+    });
     (tiles, rest)
 }
 
@@ -204,7 +191,7 @@ const TILE_INSET: f32 = 8.;
 const TILE_GAP: f32 = 6.;
 
 impl SheprdWindow {
-    /// The popover's width: 340, or as wide as three of the longest caption
+    /// The popover's width: 340, or as wide as four of the longest caption
     /// need in a longer language, and never wider than `room`. Captions are
     /// short and few, and GPUI caches each shaped line, so measuring them as
     /// the popover draws costs no more than drawing them.
@@ -219,7 +206,7 @@ impl SheprdWindow {
         }
         let size = px((self.config.ui.size - 1.).max(8.));
         let font = self.config.ui.font();
-        let (tiles, _) = layout(&self.workspace_items());
+        let tiles = shortcuts(&self.workspace_items());
         let widest = tiles
             .iter()
             .map(|tile| {
@@ -233,10 +220,32 @@ impl SheprdWindow {
             })
             .max()
             .unwrap_or_default();
-        let columns = COLUMNS as f32;
+        let columns = SLOTS.len() as f32;
         let needed =
             (widest + px(TILE_INSET)) * columns + px(TILE_GAP * (columns - 1.) + PANEL_INSET);
         needed.max(px(WIDTH)).min(room)
+    }
+
+    pub(super) fn workspace_branch(&self) -> Option<&str> {
+        self.menu
+            .target
+            .as_ref()?
+            .branch
+            .as_deref()
+            .filter(|b| !b.trim().is_empty())
+    }
+
+    pub(super) fn copy_workspace_branch(&mut self, cx: &mut Context<Self>) {
+        if let Some(branch) = self.workspace_branch() {
+            crate::window::clipboard::write::write_item(
+                ClipboardItem::new_string(branch.to_owned()),
+                cx,
+            );
+            self.show_flash(
+                crate::window::Flash::success(fl!("worktree-popover-copied")),
+                cx,
+            );
+        }
     }
 
     pub(in crate::menu) fn render_workspace_popover(
@@ -268,18 +277,39 @@ impl SheprdWindow {
                 .when(!compact_details, |column| column.flex_col())
                 .text_color(rgb(theme.muted))
                 .text_size(px(font.size * 0.9))
-                .when_some(
-                    target.branch.as_deref().filter(|b| !b.trim().is_empty()),
-                    |row, branch| {
-                        row.child(
-                            div()
-                                .debug_selector(|| "workspace-menu-branch".into())
-                                .min_w_0()
-                                .truncate()
-                                .child(crate::sidebar::label_text(branch)),
-                        )
-                    },
-                )
+                .when_some(self.workspace_branch(), |row, branch| {
+                    let action = WorkspaceMenuAction::CopyBranch;
+                    row.child(
+                        div()
+                            .id("workspace-copy-branch")
+                            .role(Role::Button)
+                            .aria_label(fl!("worktree-popover-copy-branch"))
+                            .debug_selector(|| "workspace-menu-branch".into())
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .cursor_pointer()
+                            .on_hover(Self::workspace_hover(action, cx))
+                            .when(self.menu.workspace_selected == Some(action), |row| {
+                                row.aria_active_descendant()
+                                    .bg(rgb(theme.active))
+                                    .text_color(accent(theme))
+                            })
+                            .child(svg().path("icons/git-branch.svg").size(px(12.)).flex_none())
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(crate::sidebar::label_text(branch)),
+                            )
+                            .child(svg().path("icons/copy.svg").size(px(12.)).flex_none())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.activate_workspace_menu(action, window, cx);
+                            })),
+                    )
+                })
                 .when_some(
                     self.workspace_backend(self.selected_endpoint, target.keeper, &target.id, cx),
                     |row, backend| {
@@ -292,6 +322,56 @@ impl SheprdWindow {
                     },
                 );
             let names = names.child(details);
+            let names = if target.retained || compact_details {
+                names
+            } else {
+                let host = if self.selected_is_remote() {
+                    self.endpoints[self.selected_endpoint].label.clone()
+                } else {
+                    fl!("dispatch-local")
+                };
+                let agents = self
+                    .sessions(self.selected_endpoint)
+                    .agents()
+                    .filter(|agent| agent.workspace == target.id)
+                    .count();
+                let counts = (self.selected_endpoint == 0
+                    && !self.selected_is_remote()
+                    && (target.keeper == sheprd_session::Keeper::App
+                        || self.live.local_daemon_peer))
+                    .then(|| {
+                        self.menu_target_input(&crate::pull_request::Origin::Local)
+                            .ok()
+                    })
+                    .flatten()
+                    .and_then(|input| self.git.counts_for_input(&input))
+                    .filter(|status| status.additions > 0 || status.deletions > 0);
+                names.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .mt(px(3.))
+                        .text_size(px(font.size * 0.9))
+                        .text_color(rgb(theme.muted))
+                        .child(div().min_w_0().truncate().child(host))
+                        .when(agents > 0, |row| {
+                            row.child(fl!("automations-agents", count = agents))
+                        })
+                        .when_some(counts, |row, status| {
+                            row.child(
+                                div()
+                                    .text_color(rgb(theme.ink(theme.palette[2])))
+                                    .child(format!("+{}", status.additions)),
+                            )
+                            .child(
+                                div()
+                                    .text_color(danger(theme))
+                                    .child(format!("−{}", status.deletions)),
+                            )
+                        }),
+                )
+            };
             panel = panel.child(
                 div()
                     .debug_selector(|| "workspace-menu-header".into())
@@ -330,37 +410,28 @@ impl SheprdWindow {
             panel = panel.child(notice);
         }
         let (tiles, rest) = layout(&items);
-        let mut grid = div()
-            .debug_selector(|| "workspace-menu-tiles".into())
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .p(px(2.));
-        for row in tiles.chunks(COLUMNS) {
-            grid = grid.child(
-                div()
-                    .flex()
-                    .gap(px(6.))
-                    .children(row.iter().map(|tile| self.render_workspace_tile(*tile, cx))),
-            );
-        }
-        panel = panel.child(grid);
-        let delete = WorkspaceMenuAction::Dialog(WorkspaceAction::DeleteWorktree);
-        let (rows, destructive): (Vec<_>, Vec<_>) =
-            rest.into_iter().partition(|(action, _)| *action != delete);
-        if !rows.is_empty() {
-            panel = panel.child(div().h(px(6.)));
-        }
-        for (action, label) in rows {
-            panel = panel.child(self.render_workspace_row(action, label, cx));
-        }
-        for (action, label) in destructive {
-            panel = panel.child(self.render_workspace_danger(action, label, cx));
-        }
+        panel = panel.child(
+            div()
+                .debug_selector(|| "workspace-menu-tiles".into())
+                .flex()
+                .gap(px(TILE_GAP))
+                .p(px(2.))
+                .children(
+                    tiles
+                        .into_iter()
+                        .map(|tile| self.render_workspace_tile(tile, cx)),
+                ),
+        );
         if self.pr_signed_in() {
             panel = panel.child(self.render_workspace_pr(pr_width, cx));
         }
-        panel
+        if !rest.is_empty() {
+            panel = panel.child(div().h(px(6.)));
+        }
+        panel.children(
+            rest.into_iter()
+                .map(|(action, label)| self.render_workspace_row(action, label, cx)),
+        )
     }
 
     /// The header's toggle for the workspace's notifications, `action` with
@@ -449,12 +520,22 @@ impl SheprdWindow {
         let label = tile.label;
         let selected = tile.enabled && self.menu.workspace_selected == Some(tile.action);
         let primary = tile.action == WorkspaceMenuAction::Dialog(WorkspaceAction::NewWorktree);
-        let ink = if primary && tile.enabled {
+        let destructive = tile.enabled && label == Label::DELETE_WORKTREE;
+        let ink = if destructive {
+            danger(theme)
+        } else if primary && tile.enabled {
             accent(theme)
         } else {
             rgb(theme.foreground)
         };
-        let resting = if primary && tile.enabled {
+        let background = if destructive {
+            Rgba {
+                a: if selected { 0.26 } else { 0.12 },
+                ..ink
+            }
+        } else if selected {
+            rgb(theme.active)
+        } else if primary && tile.enabled {
             Rgba { a: 0.16, ..ink }
         } else {
             rgb(theme.surface).blend(rgba((theme.foreground << 8) | 0x0f))
@@ -470,16 +551,16 @@ impl SheprdWindow {
         .debug_selector(move || format!("workspace-menu-{}", label.english()))
         .flex_1()
         .min_w_0()
-        .min_h(px(64.))
+        .min_h(px(58.))
         .px(px(4.))
-        .py(px(10.))
+        .py(px(8.))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .gap(px(6.))
         .rounded(px(crate::config::corners::CONTROL))
-        .bg(if selected { rgb(theme.active) } else { resting })
+        .bg(background)
         .text_color(ink)
         .text_size(px((self.config.ui.size - 1.).max(8.)))
         .when_some(tile.action.icon(), |tile_div, icon| {
@@ -514,8 +595,7 @@ impl SheprdWindow {
         })
     }
 
-    /// A rarer action, as a plain row. Its icon leads, in the same column as
-    /// the destructive strip's, so the rows read as one list under the tiles.
+    /// A secondary action with a fixed leading icon column.
     fn render_workspace_row(
         &self,
         action: WorkspaceMenuAction,
@@ -549,53 +629,6 @@ impl SheprdWindow {
                     theme.muted
                 }),
             ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .debug_selector(move || format!("workspace-menu-label-{}", label.english()))
-                    .child(label.text()),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.activate_workspace_menu(action, window, cx);
-            }))
-    }
-
-    /// The destructive action, full width and red, apart from the tiles so it
-    /// never reads as one more of them.
-    fn render_workspace_danger(
-        &self,
-        action: WorkspaceMenuAction,
-        label: Label,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let theme = &self.theme;
-        let red = danger(theme);
-        let selected = Some(action) == self.menu.workspace_selected;
-        div()
-            .id(label.id())
-            .debug_selector(move || format!("workspace-menu-{}", label.english()))
-            .role(Role::MenuItem)
-            .aria_label(label.spoken())
-            .when(selected, |row| row.aria_active_descendant())
-            .mt(px(6.))
-            .mx(px(2.))
-            .min_h(px(self.config.ui.line_height() + 12.))
-            .px(px(ROW_INSET))
-            .flex()
-            .items_center()
-            .gap(px(ROW_GAP))
-            .cursor_pointer()
-            .rounded(px(crate::config::corners::CONTROL))
-            .bg(Rgba {
-                a: if selected { 0.26 } else { 0.12 },
-                ..red
-            })
-            .text_color(red)
-            .on_hover(Self::workspace_hover(action, cx))
-            .child(leading_icon(action, label, red))
             .child(
                 div()
                     .flex_1()

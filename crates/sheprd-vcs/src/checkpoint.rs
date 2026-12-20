@@ -11,6 +11,7 @@
 
 pub mod direct;
 mod error;
+pub mod rewind;
 mod script;
 #[cfg(test)]
 mod tests;

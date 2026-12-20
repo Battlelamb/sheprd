@@ -132,6 +132,11 @@ features! {
     #[cfg(feature = "mcp")]
     mcp: Mcp = false, "features-mcp",
         "features-mcp-description";
+    // The `machine_*` tools of `sheprd mcp`, which let an MCP client see and,
+    // later, drive a virtual machine. Needs `mcp` on too.
+    #[cfg(feature = "mcp")]
+    mcp_machines: McpMachines = false, "features-mcp-machines",
+        "features-mcp-machines-description";
     moonframe_layouts: MoonframeLayouts = false, "features-moonframe-layouts",
         "features-moonframe-layouts-description";
     moonframe_tools: MoonframeTools = false, "features-moonframe-tools",

@@ -24,6 +24,7 @@ import java.io.Closeable
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -49,6 +50,7 @@ class RelayProxy(
 ) : Closeable {
     private val serverSocket = ServerSocket(0, 8, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
     private val scope = CoroutineScope(Dispatchers.IO + Job())
+    private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private val pairingDialConsumed = AtomicBoolean(pairingSecret == null)
 
     val port: Int get() = serverSocket.localPort
@@ -65,27 +67,47 @@ class RelayProxy(
             } catch (_: Exception) {
                 break
             }
-            scope.launch { bridgeSocket(client) }
+            clients.add(client)
+            scope.launch { bridgeSocket(client) }.invokeOnCompletion {
+                clients.remove(client)
+                runCatching { client.close() }
+            }
         }
     }
 
     private class RelayRefusedException(val status: String) : IllegalStateException("Relay refused: $status")
 
+    private class Session(val socket: WebSocket, val transport: Tunnel.Transport) {
+        val peerClosed = CompletableDeferred<Unit>()
+    }
+
     private suspend fun openRelaySession(
         sock: Socket,
         secret: ByteArray?,
-    ): Pair<WebSocket, Tunnel.Transport> {
+    ): Session {
         val activeDialKey = if (secret != null) RelayProof.pairingDialKey(secret) else dialKey
         val wsUrl = buildDialUrl(relayEndpoint, routeBytes)
         val proofName = RelayProof.proofName(relayEndpoint)
-        val tunnelReady = CompletableDeferred<Pair<WebSocket, Tunnel.Transport>>()
+        val tunnelReady = CompletableDeferred<Session>()
         val frameDecoder = Tunnel.Frame.Decoder()
         var initiator: Tunnel.Initiator? = null
-        var activeTransport: Tunnel.Transport? = null
 
         val listener = object : WebSocketListener() {
+            @Volatile private var active: Session? = null
+
+            private fun fail(error: Throwable) {
+                tunnelReady.completeExceptionally(error)
+                val session = active ?: return // A refused pairing attempt can still retry.
+                if (session.peerClosed.completeExceptionally(error)) {
+                    // A dropped WebSocket is not authenticated EOF on the loopback stream.
+                    runCatching { sock.setSoLinger(true, 0) }
+                }
+                runCatching { sock.close() }
+            }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
+                    check(initiator == null && !tunnelReady.isCompleted) { "Unexpected relay control message" }
                     val msg = SheprdJson.decodeFromString<RelayControlMessage>(text)
                     when (msg.t) {
                         "challenge" -> {
@@ -135,56 +157,53 @@ class RelayProxy(
                         }
                     }
                 } catch (e: Exception) {
-                    if (!tunnelReady.isCompleted) tunnelReady.completeExceptionally(e)
+                    fail(e)
                     webSocket.close(1011, "protocol error")
                 }
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 try {
+                    if (active?.peerClosed?.isCompleted == true) return
                     frameDecoder.push(bytes.toByteArray())
                     while (true) {
-                        val frame = frameDecoder.next() ?: break
-                        val transport = activeTransport
-                        if (transport == null) {
+                        val session = active
+                        if (session == null) {
                             val init = initiator ?: throw IllegalStateException("Unexpected frame before ok")
-                            val (t, _) = init.finish(frame)
-                            activeTransport = t
-                            tunnelReady.complete(webSocket to t)
+                            val answer = frameDecoder.next(Tunnel.ANSWER_LENGTH..Tunnel.ANSWER_LENGTH) ?: break
+                            initiator = null
+                            val (transport, _) = init.finish(answer)
+                            val ready = Session(webSocket, transport)
+                            active = ready
+                            check(tunnelReady.complete(ready))
                         } else {
-                            when (val opened = transport.open(frame)) {
+                            val frame = frameDecoder.next(Tunnel.Transport.RECORD_LENGTHS) ?: break
+                            when (val opened = session.transport.open(frame)) {
                                 is Tunnel.Transport.Opened.Data -> {
                                     sock.getOutputStream().write(opened.bytes)
                                     sock.getOutputStream().flush()
                                 }
                                 Tunnel.Transport.Opened.Closed -> {
-                                    webSocket.close(1000, "closed")
-                                    sock.close()
+                                    sock.shutdownOutput()
+                                    session.peerClosed.complete(Unit)
+                                    return
                                 }
                             }
                         }
                     }
                 } catch (e: Exception) {
-                    if (!tunnelReady.isCompleted) tunnelReady.completeExceptionally(e)
+                    fail(e)
                     webSocket.close(1011, "tunnel error")
-                    try { sock.close() } catch (_: Exception) {}
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (!tunnelReady.isCompleted) tunnelReady.completeExceptionally(t)
-                if (activeTransport != null) {
-                    try { sock.close() } catch (_: Exception) {}
-                }
+                fail(t)
             }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (!tunnelReady.isCompleted) {
-                    tunnelReady.completeExceptionally(IllegalStateException("Relay closed before ready ($code)"))
-                }
-                if (activeTransport != null) {
-                    try { sock.close() } catch (_: Exception) {}
-                }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                fail(IllegalStateException("Relay closed ($code)"))
+                webSocket.close(1000, "done")
             }
         }
 
@@ -202,7 +221,7 @@ class RelayProxy(
             sock.tcpNoDelay = true
             val usePairing = pairingSecret != null && !pairingDialConsumed.get()
             val maxAttempts = if (usePairing) PAIRING_OFFLINE_RETRIES else 1
-            var session: Pair<WebSocket, Tunnel.Transport>? = null
+            var session: Session? = null
             for (attempt in 0 until maxAttempts) {
                 val secret = if (pairingSecret != null && !pairingDialConsumed.get()) pairingSecret else null
                 try {
@@ -218,23 +237,28 @@ class RelayProxy(
                     return
                 }
             }
-            val (ws, transport) = session ?: return
+            val ready = session ?: return
+            val ws = ready.socket
+            val transport = ready.transport
             try {
                 val buf = ByteArray(Tunnel.Transport.MAX_DATA)
                 val input = sock.getInputStream()
                 while (scope.isActive && !sock.isClosed) {
                     val read = input.read(buf)
-                    if (read <= 0) break
+                    if (read < 0) {
+                        // EOF ends only our writes. Keep forwarding the reply until peer close.
+                        check(ws.send(Tunnel.Frame.encode(transport.sealClose()).toByteString()))
+                        ready.peerClosed.await()
+                        ws.close(1000, "done")
+                        return
+                    }
                     val record = transport.seal(buf.copyOf(read))
-                    if (!ws.send(Tunnel.Frame.encode(record).toByteString())) break
+                    check(ws.send(Tunnel.Frame.encode(record).toByteString()))
                 }
-                try {
-                    ws.send(Tunnel.Frame.encode(transport.sealClose()).toByteString())
-                } catch (_: Exception) {}
+                ws.cancel()
             } catch (_: Exception) {
-                // Socket or tunnel closed.
-            } finally {
-                ws.close(1000, "done")
+                ws.cancel()
+                runCatching { sock.setSoLinger(true, 0) }
             }
         }
     }
@@ -242,6 +266,8 @@ class RelayProxy(
     override fun close() {
         scope.cancel()
         try { serverSocket.close() } catch (_: Exception) {}
+        // Cancellation alone cannot wake a blocking read after the peer half-closes.
+        clients.forEach { runCatching { it.close() } }
     }
 
     @Serializable

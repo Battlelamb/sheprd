@@ -116,23 +116,7 @@ pub fn approve(
             "herdr-ui"
         }
         Mode::Terminal => {
-            if !std::io::stdin().is_terminal() {
-                return Err(Error::NotTerminal.into());
-            }
-            if let Some(pane) = panes.herdr
-                && let Some(agent) = herdr.pane_agent(pane).ok().and_then(|pane| pane.agent)
-            {
-                return Err(Error::AgentPane { agent }.into());
-            }
-            if let Some(terminal) = panes.core {
-                let agent = core_agent(terminal).map_err(|source| Error::CoreUnknown {
-                    terminal: terminal.to_owned(),
-                    source,
-                })?;
-                if let Some(agent) = agent {
-                    return Err(Error::AgentPane { agent }.into());
-                }
-            }
+            check_terminal(herdr, panes, core_agent)?;
             let mut out = std::io::stdout().lock();
             let _ = write!(
                 out,
@@ -167,6 +151,31 @@ pub fn approve(
         name: source.name,
         hash: fingerprint.hash,
     })
+}
+
+pub(crate) fn check_terminal(
+    herdr: &Herdr,
+    panes: Panes<'_>,
+    core_agent: impl FnOnce(&str) -> crate::herdr_core::Result<Option<String>>,
+) -> Result<()> {
+    if !std::io::stdin().is_terminal() {
+        return Err(Error::NotTerminal.into());
+    }
+    if let Some(pane) = panes.herdr
+        && let Some(agent) = herdr.pane_agent(pane).ok().and_then(|pane| pane.agent)
+    {
+        return Err(Error::AgentPane { agent }.into());
+    }
+    if let Some(terminal) = panes.core {
+        let agent = core_agent(terminal).map_err(|source| Error::CoreUnknown {
+            terminal: terminal.to_owned(),
+            source,
+        })?;
+        if let Some(agent) = agent {
+            return Err(Error::AgentPane { agent }.into());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

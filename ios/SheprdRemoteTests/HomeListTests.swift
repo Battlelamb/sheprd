@@ -11,6 +11,36 @@ import XCTest
 final class HomeListTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+    func testOnlineOnlyTracksLinkChangesWithCachedAgents() throws {
+        let model = AppModel()
+        model.fleet.startDemo()
+        let store = model.agentScopeStore
+        let saved = (store.onlineOnly, store.scope, model.tagFilter.tag, model.tagFilter.device)
+        defer { (store.onlineOnly, store.scope, model.tagFilter.tag, model.tagFilter.device) = saved }
+        store.scope = nil
+        model.tagFilter.tag = nil
+        model.tagFilter.device = nil
+        store.onlineOnly = false
+        func rows() -> Set<String> {
+            Set(HomeTab.sections(model, sort: .priority, unreadOnly: false).0.flatMap(\.items).map(\.id))
+        }
+        let all = rows()
+        XCTAssertFalse(all.isEmpty)
+        let online = try XCTUnwrap(model.fleet.machines.first?.status)
+        model.fleet.updateDemo { $0[0].status = .offline(reason: "Disconnected") }
+        XCTAssertEqual(rows(), all)
+        store.onlineOnly = true
+        XCTAssertTrue(AgentScopeStore().onlineOnly)
+        let remaining = rows()
+        XCTAssertFalse(remaining.isEmpty)
+        XCTAssertTrue(remaining.isStrictSubset(of: all))
+        XCTAssertTrue(HomeTab.sections(model, sort: .priority, unreadOnly: true).1.isEmpty)
+        model.fleet.updateDemo { $0[0].status = .connecting }
+        XCTAssertEqual(rows(), remaining)
+        model.fleet.updateDemo { $0[0].status = online }
+        XCTAssertEqual(rows(), all)
+    }
+
     func testLabelTapsFollowReusedButtonsAndToggleOnlyThatFilter() throws {
         let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .large), titleLines: 1, detailLines: 1)
         let view = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
@@ -57,7 +87,7 @@ final class HomeListTests: XCTestCase {
 
     private func state(_ builder: HomeListBuilder, _ rows: [HomeRow], folded: Set<String> = [], at now: Date? = nil) -> HomeListState {
         builder.state(
-            sections(rows), sort: .recent, folded: { folded.contains($0) }, showsComputer: true, unpaired: [], now: now ?? self.now,
+            sections(rows), sort: .recent, folded: { folded.contains($0) }, unpaired: [], now: now ?? self.now,
             pullRequest: { _ in nil }
         )
     }
@@ -211,17 +241,12 @@ final class HomeListTests: XCTestCase {
                 if !showHost { script = script.replacingOccurrences(of: "{host}", with: "") }
                 let problem = await luau.preparation.reload(overlay: script)
                 XCTAssertNil(problem)
-                for multiple in [true, false] {
-                    let face = HomeRowContent.make(
-                        row, grouped: false, showsComputer: multiple, pullRequest: nil, now: now, luau: luau
-                    ).face
-                    let hostVisible = multiple && showHost
-                    let expected = (showWorkspace ? [workspace.label] : []) + (hostVisible ? [computer.name] : [])
-                    XCTAssertEqual(face.place.map(\.text), expected)
-                    XCTAssertEqual(face.host, showWorkspace && hostVisible ? " · ComputerName" : nil)
-                    XCTAssertEqual(face.accessibility.contains(workspace.label), showWorkspace)
-                    XCTAssertEqual(face.accessibility.contains(computer.name), hostVisible)
-                }
+                let face = HomeRowContent.make(row, grouped: false, pullRequest: nil, now: now, luau: luau).face
+                XCTAssertEqual(face.place?.text, showWorkspace ? workspace.label : nil)
+                XCTAssertEqual(face.hostname, showHost ? computer.name : nil)
+                XCTAssertEqual(face.accessibility.contains(workspace.label), showWorkspace)
+                XCTAssertEqual(face.accessibility.contains(computer.name), showHost)
+                XCTAssertFalse(face.accessibility.contains("Claude"))
             }
         }
     }
@@ -254,13 +279,13 @@ final class HomeListTests: XCTestCase {
         ]
         for row in sample {
             func label(_ engine: LuauAgents?) -> String {
-                HomeRowContent.make(row, grouped: false, showsComputer: true, pullRequest: nil, now: now, luau: engine).face.accessibility
+                HomeRowContent.make(row, grouped: false, pullRequest: nil, now: now, luau: engine).face.accessibility
             }
             let native = label(nil)
             let edited = label(luau)
             XCTAssertTrue(edited.contains("Edited "))
             XCTAssertTrue(edited.contains("Preview "))
-            for hidden in [workspace.label, computer.name, "HiddenTag", String(localized: "No pull request")] {
+            for hidden in [computer.name, workspace.label, "HiddenTag", String(localized: "No pull request")] {
                 XCTAssertTrue(native.contains(hidden), hidden)
                 XCTAssertFalse(edited.contains(hidden), hidden)
             }
@@ -321,7 +346,7 @@ final class HomeListTests: XCTestCase {
         let missingFooter = script.replacingOccurrences(of: #"key = "footer""#, with: #"key = "other""#)
         let rejected = await LuauLive.shared.apply(screen: screen, files: ["main.luau": missingFooter])
         XCTAssertTrue(rejected.shown)
-        XCTAssertTrue(rejected.problems.contains { $0.contains("org.sheprd.agents.v1") })
+        XCTAssertTrue(rejected.problems.contains { $0.contains("org.sheprd.agents.v3") })
         XCTAssertEqual(state(builder, sample).contents[item.id]?.face, item.face)
 
         let broken = await LuauLive.shared.apply(screen: screen, files: ["main.luau": "return mod {"])
@@ -460,15 +485,15 @@ final class HomeListTests: XCTestCase {
         chat.unread = nil
         change(&chat)
         let row = HomeRow.chat(ChatItem(computer: item.computer, workspace: item.workspace, chat: chat, lastAnswer: lastAnswer))
-        return HomeRowContent.make(row, grouped: false, showsComputer: true, pullRequest: nil, now: now)
+        return HomeRowContent.make(row, grouped: false, pullRequest: nil, now: now)
     }
 
-    func testFooterProtectsHostWhenSecondComputerAppears() throws {
+    func testFooterPairsWorktreeWithPullAndHostnameWithStatus() throws {
         let sample = try XCTUnwrap(rows().compactMap { row -> ChatItem? in
             if case let .chat(item) = row, item.question == nil { item } else { nil }
         }.first)
         var computer = sample.computer
-        computer.name = "framework"
+        computer.name = "Build Mac"
         var workspace = sample.workspace
         workspace.label = String(repeating: "long workspace ", count: 12)
         workspace.unopenedCommits = nil
@@ -476,44 +501,71 @@ final class HomeListTests: XCTestCase {
         chat.summary = nil
         chat.status = .idle
         chat.unread = false
+        chat.title = "Check the footer"
+        chat.agent = "codex"
         let row = HomeRow.chat(ChatItem(computer: computer, workspace: workspace, chat: chat, lastAnswer: .now))
-        let builder = HomeListBuilder()
-        func build(_ showsComputer: Bool) throws -> HomeRowContent {
-            let state = builder.state(
-                sections([row]), sort: .recent, folded: { _ in false }, showsComputer: showsComputer,
-                unpaired: [], now: now, pullRequest: { _ in nil }
-            )
-            return try XCTUnwrap(state.contents[row.id])
-        }
-        let single = try build(false)
-        let multi = try build(true)
-        XCTAssertNil(single.face.host)
-        XCTAssertEqual(multi.face.host, " · framework")
-        XCTAssertTrue(multi.face.accessibility.contains(computer.name))
-        XCTAssertNil(try build(false).face.host)
+        let pull = Home.PullRequest(number: 100, url: "https://example.org/100", tone: .merged)
+        let content = HomeRowContent.make(row, grouped: false, pullRequest: pull, now: now)
+        XCTAssertEqual(content.face.hostname, computer.name)
+        XCTAssertFalse(content.face.accessibility.contains("Codex"))
+        XCTAssertTrue(content.face.accessibility.contains(computer.name))
         let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .large), titleLines: 1, detailLines: 1)
-        let layout = multi.layout(style, width: 360, leading: 20, trailing: 20)
-        XCTAssertEqual(layout.status.maxX, layout.detail.maxX, accuracy: 0.5)
-        XCTAssertEqual(layout.status.midY, layout.place.midY, accuracy: 1)
+        let layout = content.layout(style, width: 360, leading: 20, trailing: 20)
         XCTAssertGreaterThan(layout.place.minY, layout.detail.maxY)
-        XCTAssertGreaterThan(layout.place.width, 0)
-        XCTAssertLessThanOrEqual(layout.place.maxX, layout.host.minX)
-        XCTAssertEqual(layout.host.width, TextMeasure.width(" · framework", font: style.caption))
-        XCTAssertLessThan(layout.host.maxX, layout.glyph.minX)
-        XCTAssertGreaterThan(single.layout(style, width: 360, leading: 20, trailing: 20).place.width, layout.place.width)
+        XCTAssertGreaterThan(layout.place.height, style.caption.lineHeight * 2)
+        XCTAssertEqual(layout.place.height, TextMeasure.height(content.text(style).place, width: layout.place.width, lines: 0))
+        XCTAssertGreaterThan(layout.hostname.minY, layout.place.maxY)
+        XCTAssertEqual(layout.place.midY, layout.pill.midY, accuracy: 1)
+        XCTAssertEqual(layout.place.maxX + HomeRowStyle.itemGap, layout.pill.minX, accuracy: 0.5)
+        XCTAssertEqual(layout.pill.maxX, layout.detail.maxX, accuracy: 0.5)
+        XCTAssertGreaterThan(layout.hostname.minY, layout.pill.maxY)
+        XCTAssertEqual(layout.hostname.minX, layout.place.minX)
+        XCTAssertEqual(layout.hostname.midY, layout.status.midY, accuracy: 1)
+        XCTAssertLessThan(layout.hostname.maxX, layout.glyph.minX)
+        XCTAssertEqual(layout.status.maxX, layout.detail.maxX, accuracy: 0.5)
 
-        let narrow = multi.layout(style, width: 210, leading: 20, trailing: 20)
-        XCTAssertGreaterThan(narrow.status.minY, narrow.host.maxY)
-        XCTAssertEqual(narrow.host.width, layout.host.width)
-        XCTAssertLessThanOrEqual(narrow.status.maxY, narrow.height)
-        let grouped = HomeRowContent.make(row, grouped: true, showsComputer: true, pullRequest: nil, now: now)
-        let statusOnly = grouped.layout(style, width: 360, leading: 20, trailing: 20)
-        XCTAssertEqual(statusOnly.host, .zero)
-        XCTAssertEqual(statusOnly.place, .zero)
-        XCTAssertEqual(statusOnly.status.maxX, layout.status.maxX)
+        let narrow = content.layout(style, width: 125, leading: 20, trailing: 20)
+        XCTAssertGreaterThan(narrow.pill.minY, narrow.place.maxY)
+        XCTAssertGreaterThan(narrow.hostname.minY, narrow.pill.maxY)
+        XCTAssertGreaterThan(narrow.status.minY, narrow.hostname.maxY)
+
+        let grouped = HomeRowContent.make(row, grouped: true, pullRequest: nil, now: now)
+        let compact = grouped.layout(style, width: 360, leading: 20, trailing: 20)
+        XCTAssertEqual(compact.place, .zero)
+        XCTAssertEqual(compact.hostname.width, layout.hostname.width)
+        XCTAssertLessThan(compact.hostname.minY, layout.hostname.minY)
+        XCTAssertEqual(compact.status.maxX, layout.status.maxX)
     }
 
-    func testAStoppedAgentsRowHasItsLineRailAndButton() throws {
+    func testFooterHidesOnlyGeneratedWorktreeLabels() throws {
+        var workspace = try XCTUnwrap(DemoData.home(of: DemoData.studio.device, now: now)?.workspaces.first {
+            $0.worktree?.linked == true
+        })
+        workspace.branch = "worktree/calm-river-0042"
+        for label in ["green-meadow-a5eb", "worktree-green-forest-0c5b", "worktree/calm-river-0042", "sheprd/calm-river-0042"] {
+            workspace.label = label
+            XCTAssertNil(HomeRowContent.Part(workspace), label)
+        }
+        workspace.worktree?.linked = false
+        XCTAssertNotNil(HomeRowContent.Part(workspace))
+        workspace.worktree?.linked = true
+        for label in ["Fix the iOS footer", "feat/ios-push", "green-meadow-123g", "Green-Meadow-a5eb"] {
+            workspace.label = label
+            XCTAssertEqual(HomeRowContent.Part(workspace)?.text, label)
+        }
+    }
+
+    func testFooterKeepsHostnameWithoutAgentAtLargeType() throws {
+        let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraLarge),
+                                 titleLines: 1, detailLines: 1)
+        let unnamed = try content { $0.agent = nil }
+        let layout = unnamed.layout(style, width: 180, leading: 20, trailing: 20)
+        XCTAssertGreaterThan(layout.hostname.width, 0)
+        XCTAssertGreaterThan(layout.status.minY, layout.hostname.maxY)
+        XCTAssertLessThanOrEqual(layout.status.maxY, layout.height)
+    }
+
+    func testReadFailureKeepsItsLineAndButtonWithoutARail() throws {
         let traits = UITraitCollection(preferredContentSizeCategory: .large)
         let style = HomeRowStyle(traits: traits, titleLines: 1, detailLines: 1)
         let layout = { (content: HomeRowContent) in content.layout(style, width: 360, leading: 20, trailing: 20) }
@@ -523,7 +575,7 @@ final class HomeListTests: XCTestCase {
             $0.summary?.status = .failed(message: "agent stopped answering", restarts: true)
         }
         XCTAssertEqual(failed.face.line?.words, "Failed · agent stopped answering")
-        XCTAssertEqual(failed.face.rail, .blocked)
+        XCTAssertNil(failed.face.rail)
         XCTAssertEqual(failed.face.trailing, .time("11m", unread: false))
         let shown = layout(failed)
         XCTAssertGreaterThanOrEqual(shown.status.minY, shown.detail.maxY)
@@ -536,15 +588,16 @@ final class HomeListTests: XCTestCase {
         XCTAssertLessThan(layout(older).height, shown.height)
     }
 
-    func testTheLineCarriesTheTimeAndBackgroundWorkDashesTheRail() throws {
+    func testReadBackgroundWorkKeepsItsStatusWithoutARail() throws {
         let answered = now.addingTimeInterval(-180)
         let finished = try content(lastAnswer: answered) { $0.unread = true }
         XCTAssertEqual(finished.face.line?.text(at: now), "Finished 3m ago")
         XCTAssertEqual(finished.face.trailing, .none)
         XCTAssertTrue(finished.face.unread)
         let background = try content(lastAnswer: answered) { $0.summary?.running = 1 }
-        XCTAssertEqual(background.face.rail, .working)
-        XCTAssertTrue(background.face.dashedRail)
+        XCTAssertNil(background.face.rail)
+        XCTAssertFalse(background.face.dashedRail)
+        XCTAssertEqual(background.face.line?.glyph, .background)
         XCTAssertEqual(background.face.trailing, .time("3m", unread: false))
     }
 
@@ -567,7 +620,7 @@ final class HomeListTests: XCTestCase {
             }
             XCTAssertGreaterThan(short.title.minX, short.rail.maxX)
             XCTAssertLessThanOrEqual(short.title.maxX, short.accessory.minX)
-            if !content.face.place.isEmpty {
+            if content.face.place != nil {
                 XCTAssertGreaterThanOrEqual(short.place.minY, short.detail.maxY, content.id)
                 XCTAssertLessThanOrEqual(short.place.maxY, short.height, content.id)
             }
@@ -579,9 +632,11 @@ final class HomeListTests: XCTestCase {
         }
     }
 
-    func testUnreadDotReplacesChevronWithoutTakingTitleSpace() throws {
+    func testUnreadRailKeepsChevronAndTitleSpace() throws {
         let read = try content { $0.unread = false }
         let unread = try content { $0.unread = true }
+        XCTAssertNil(read.face.rail)
+        XCTAssertEqual(unread.face.rail, .done)
         XCTAssertTrue(unread.face.accessibility.contains(String(localized: "Unread")))
         let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .large), titleLines: 2, detailLines: 3)
         let chevron = try XCTUnwrap(style.chevron)
@@ -589,7 +644,7 @@ final class HomeListTests: XCTestCase {
             let before = read.layout(style, width: width, leading: 20, trailing: 20)
             let after = unread.layout(style, width: width, leading: 20, trailing: 20)
             XCTAssertEqual(before.accessory.size, chevron.size)
-            XCTAssertEqual(after.accessory.size, CGSize(width: Tokens.Size.unreadDot, height: Tokens.Size.unreadDot))
+            XCTAssertEqual(after.accessory.size, chevron.size)
             XCTAssertEqual(after.accessory.midX, before.accessory.midX, accuracy: 0.5)
             XCTAssertEqual(after.accessory.midY, after.height / 2, accuracy: 0.5)
             XCTAssertEqual(after.title.width, before.title.width)
@@ -635,6 +690,34 @@ final class HomeListTests: XCTestCase {
         ]}
         """
         return try JSONDecoder().decode(Home.Workspace.self, from: Data(json.utf8))
+    }
+
+    func testRailTracksReadStateWhileTheAgentKeepsWorking() throws {
+        let workspace = try terminalWorkspace()
+        var terminal = try XCTUnwrap(workspace.terminals.first)
+        for unread in [true, false] {
+            let chat = try content {
+                $0.summary?.standing = .working
+                $0.unread = unread
+            }
+            XCTAssertEqual(chat.face.line?.glyph, .working)
+            XCTAssertEqual(chat.face.rail, unread ? .working : nil)
+
+            terminal.agent?.unread = unread
+            let row = HomeRow.agent(TerminalItem(computer: DemoData.studio, workspace: workspace, terminal: terminal))
+            let content = HomeRowContent.make(row, grouped: false, pullRequest: nil, now: now)
+            let face = content.face
+            XCTAssertEqual(face.hostname, DemoData.studio.name)
+            let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .large), titleLines: 1, detailLines: 1)
+            let layout = content.layout(style, width: 360, leading: 20, trailing: 20)
+            XCTAssertEqual(layout.hostname.midY, layout.time.midY, accuracy: 1)
+            XCTAssertLessThan(layout.hostname.maxX, layout.time.minX)
+            XCTAssertEqual(face.rail, unread ? .working : nil)
+            XCTAssertEqual(face.trailing, .status(.working))
+            XCTAssertEqual(face.accessibility.contains(String(localized: "Unread")), unread)
+        }
+        XCTAssertEqual(Home.AgentStatus.unknown.unreadRail(unread: true), .done)
+        XCTAssertEqual(Home.AgentStatus.blocked.unreadRail(unread: true), .blocked)
     }
 
     func testTerminalPreviewKeepsCustomTabNameWhenWorkspaceHidden() throws {

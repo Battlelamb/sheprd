@@ -134,3 +134,19 @@ fn changing_tool_lists_page_without_exceeding_the_bound_or_reusing_stale_cursors
         -32602
     );
 }
+
+#[test]
+fn image_content_uses_the_spec_field_names() {
+    let result = ToolResult {
+        content: vec![crate::Content::Image {
+            data: "AAEC".into(),
+            mime_type: "image/jpeg".into(),
+        }],
+        structured_content: None,
+        is_error: false,
+    };
+    assert_eq!(
+        serde_json::to_value(&result).unwrap(),
+        json!({ "content": [{ "type": "image", "data": "AAEC", "mimeType": "image/jpeg" }] })
+    );
+}

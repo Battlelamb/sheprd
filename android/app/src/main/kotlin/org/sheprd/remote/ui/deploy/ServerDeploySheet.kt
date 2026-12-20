@@ -14,9 +14,14 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
@@ -42,7 +47,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
+import org.sheprd.remote.SheprdApp
+import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.vault.VaultBiometric
+import org.sheprd.remote.vault.VaultPhase
 import org.sheprd.deploy.CodingAgentChoice
 import org.sheprd.deploy.DigitalOceanConstants
 import org.sheprd.deploy.DropletSummary
@@ -79,6 +92,9 @@ internal interface ServerDeployActions {
     fun updateCustomDomain(value: String)
     fun toggleAddRelay(enabled: Boolean)
     fun toggleAgent(agent: CodingAgentChoice)
+    fun toggleSecret(id: String, checked: Boolean) {}
+    fun retryDelivery() {}
+    fun clearDelivery() {}
     fun deploy()
     fun cancelDeploy()
     fun destroy(droplet: DropletSummary)
@@ -97,7 +113,30 @@ fun ServerDeploySheet(
     var page by rememberSaveable { mutableStateOf(DeployPage.FORM) }
     var confirmingDestroy by remember { mutableStateOf<DropletSummary?>(null) }
 
+    val app = SheprdApp.from(context)
+    val vault by app.vault.state.collectAsState()
+    val fleet by app.fleet.state.collectAsState()
+    val batch = ui.secrets
+    val machine = fleet.machines.firstOrNull { it.computer.device == batch.device && it.computer.fingerprint.hex == batch.pin }
+    val online = machine?.status == MachineLinkState.ONLINE
+    val ready = vault.phase == VaultPhase.Ready
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val activity = context as? FragmentActivity
+    val options = remember(vault.file, ready, batch.ids) {
+        if (!ready) emptyMap() else vault.file.entries.filter { it.deployable || it.id in batch.ids }.associate { it.id to it.name }
+    }
+    val shown = ui.copy(secrets = batch.copy(
+        options = options, online = online && ready && activity != null, computer = machine?.computer?.name ?: batch.device,
+    ))
+    LaunchedEffect(batch.device, batch.attempt, online, ready, lifecycle, activity) {
+        if (activity != null && online && ready) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                controller.deliverSecrets(VaultBiometric.authorizer(activity))
+            }
+        }
+    }
     LaunchedEffect(Unit) {
+        app.vault.load()
         controller.loadSavedTokenIfNeeded()
     }
     // A saved token is done with its page.
@@ -118,6 +157,10 @@ fun ServerDeploySheet(
     ModalBottomSheet(
         onDismissRequest = hide,
         sheetState = sheet,
+        // Keep the drag handle as well as the header clear of the camera cutout.
+        modifier = Modifier.windowInsetsPadding(
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+        ),
         // The sheet reads this only as it opens, so it can't follow the page: Back is handled below.
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
     ) {
@@ -126,7 +169,7 @@ fun ServerDeploySheet(
         BackHandler {
             if (page != DeployPage.FORM) page = DeployPage.FORM else close()
         }
-        ServerDeployContent(ui, page, actions, onPage = { page = it }, onClose = ::close)
+        ServerDeployContent(shown, page, actions, onPage = { page = it }, onClose = ::close)
     }
 
     confirmingDestroy?.let { droplet ->
@@ -255,6 +298,9 @@ private class ControllerActions(
     override fun updateCustomDomain(value: String) = controller.updateCustomDomain(value)
     override fun toggleAddRelay(enabled: Boolean) = controller.toggleAddRelay(enabled)
     override fun toggleAgent(agent: CodingAgentChoice) = controller.toggleAgent(agent)
+    override fun toggleSecret(id: String, checked: Boolean) = controller.toggleSecret(id, checked)
+    override fun retryDelivery() = controller.retryDelivery()
+    override fun clearDelivery() = controller.clearDelivery()
     override fun deploy() = controller.deploy()
     override fun cancelDeploy() = controller.cancelDeploy()
     override fun destroy(droplet: DropletSummary) = onDestroy(droplet)

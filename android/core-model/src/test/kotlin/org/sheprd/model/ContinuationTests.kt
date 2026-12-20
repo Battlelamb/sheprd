@@ -4,6 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ContinuationTests {
+    @Test fun worktreeChoicesRequireAnUpdatedHost() {
+        assertEquals(false, SheprdJson.decodeFromString<ContinueReply>("{}").worktrees)
+        assertEquals(true, SheprdJson.decodeFromString<ContinueReply>("""{"worktrees":true}""").worktrees)
+    }
+
     @Test fun onlyCompletedResponsesHaveActions() {
         val entries = SheprdJson.decodeFromString<List<Entry>>(
             """[

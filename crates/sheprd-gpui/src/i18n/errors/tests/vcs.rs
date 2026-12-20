@@ -27,6 +27,7 @@ fn every_checkpoint_variant_has_a_message() {
         checkpoint::Error::Checkout,
         checkpoint::Error::Missing,
         checkpoint::Error::Output,
+        checkpoint::Error::Rewind,
         checkpoint::Error::Script(sheprd_client::Error::Disconnected),
         checkpoint::Error::Thread(io()),
         checkpoint::Error::Unborn,

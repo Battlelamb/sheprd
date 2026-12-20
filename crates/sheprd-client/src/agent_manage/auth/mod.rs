@@ -4,12 +4,13 @@
 
 mod credentials;
 
-#[cfg(test)]
-pub(crate) use credentials::save_api_key_to;
 pub use credentials::{
-    api_key_env_var, extract_device_code, extract_url_for_agent, is_allowed_auth_url,
-    is_authenticated, is_authenticated_in, load_env_file, save_api_key, saved_env, strip_ansi,
+    ApiKeyCapture, api_key_env_var, extract_device_code, extract_url_for_agent,
+    is_allowed_auth_url, is_authenticated, is_authenticated_in, load_env_file,
+    register_api_key_capture, save_api_key, saved_env, strip_ansi,
 };
+#[cfg(test)]
+pub(crate) use credentials::{save_api_key_to, saved_env_in};
 
 use std::{
     ffi::OsStr,
@@ -451,7 +452,7 @@ pub fn remote_login_script(agent: Agent, method_id: &str) -> Option<(String, boo
 }
 
 /// POSIX shell script that reads an API key value from stdin and stores
-/// `KEY=VALUE` privately (`0600`) in `~/.herdr/agent-env/<agent>.env` on a
+/// `KEY=VALUE` privately (`0600`) in Sheprd's config directory on a
 /// remote Unix host, keeping the secret out of command arguments.
 pub fn remote_save_api_key_script(agent: Agent, key_name: &str) -> String {
     let file = format!("{}.env", agent.name());
@@ -460,14 +461,16 @@ pub fn remote_save_api_key_script(agent: Agent, key_name: &str) -> String {
          umask 077\n\
          IFS= read -r KEY_VAL\n\
          [ -n \"$KEY_VAL\" ] || {{ echo 'Empty API key' >&2; exit 1; }}\n\
-         DIR=\"$HOME/.herdr/agent-env\"\n\
+         DIR=\"${{XDG_CONFIG_HOME:-$HOME/.config}}/sheprd/agent-env\"\n\
          FILE=\"$DIR/{file}\"\n\
          mkdir -p \"$DIR\"\n\
          chmod 700 \"$DIR\"\n\
          TMP=\"$(mktemp \"$DIR/.tmp.XXXXXX\")\"\n\
          trap 'rm -f \"$TMP\"' EXIT\n\
-         if [ -f \"$FILE\" ]; then\n\
-           grep -v '^{key_name}=' \"$FILE\" > \"$TMP\" || true\n\
+         SRC=\"$FILE\"\n\
+         if [ ! -e \"$SRC\" ]; then SRC=\"$HOME/.herdr/agent-env/{file}\"; fi\n\
+         if [ -f \"$SRC\" ]; then\n\
+           grep -v '^{key_name}=' \"$SRC\" > \"$TMP\" || [ \"$?\" -eq 1 ]\n\
          fi\n\
          printf '%s=%s\\n' '{key_name}' \"$KEY_VAL\" >> \"$TMP\"\n\
          chmod 600 \"$TMP\"\n\

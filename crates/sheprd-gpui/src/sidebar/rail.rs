@@ -22,7 +22,7 @@ use crate::direction::Logical;
 use crate::i18n::fl;
 use crate::notification_mutes::{Daemon, Silenced};
 use crate::{
-    Command, NavigationTarget, SheprdWindow,
+    NavigationTarget, SheprdWindow,
     config::{FontConfig, Theme},
     fonts::StyledFont,
     herdr_settings::SidebarCollapsedMode,
@@ -604,8 +604,15 @@ impl SheprdWindow {
                     .hover(|s| s.text_color(rgb(theme.foreground)))
                     .tooltip(hint.with(fl!("sidebar-new-workspace")))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.command(Command::Workspace, window, cx);
+                        this.open_new_space_modal(None, window, cx);
                     }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.open_new_space_modal(None, window, cx);
+                        }),
+                    )
                     .child(label_text("+")),
             )
     }

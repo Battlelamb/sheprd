@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod graph;
 mod help;
 pub(crate) mod personal;
 mod run;
@@ -42,6 +43,10 @@ pub enum Command {
     },
     Enable {
         file: PathBuf,
+        json: bool,
+    },
+    Graph {
+        action: graph::Action,
         json: bool,
     },
     Help,
@@ -478,6 +483,21 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
                 Some(other) => return Err(Error::Unexpected(other.to_owned())),
             };
             Command::Repo { action, json }
+        }
+        "graph" => {
+            let action = match parsed.positional.first().and_then(|s| s.to_str()) {
+                Some("check") => graph::Action::Check(parsed.second("file")?.into()),
+                Some("submit") => graph::Action::Submit(parsed.second("file")?.into()),
+                Some("show") => {
+                    graph::Action::Show(parsed.second("id")?.to_string_lossy().into_owned())
+                }
+                Some("cancel") => {
+                    graph::Action::Cancel(parsed.second("id")?.to_string_lossy().into_owned())
+                }
+                Some(other) => return Err(Error::Unexpected(other.into())),
+                None => return Err(Error::Missing("check, submit, show or cancel")),
+            };
+            Command::Graph { action, json }
         }
         "run-now" => Command::RunNow {
             file: parsed.one("script")?.into(),

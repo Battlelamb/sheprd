@@ -25,6 +25,7 @@
 // i18n: migrated
 
 mod alerts;
+mod answers;
 mod batch;
 mod board;
 mod closed;
@@ -62,7 +63,7 @@ use crate::{SheprdWindow, i18n::fl, sidebar::ActivityPanel};
 use gpui::{prelude::*, *};
 use std::{
     collections::{HashMap, HashSet},
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -148,6 +149,8 @@ pub(crate) struct Page {
     alerts_drawn: u64,
     /// The end of each blocked agent's pane, while the page is shown.
     excerpts: Vec<excerpt::Excerpt>,
+    /// What waiting chats ask, and the answers on their way to them.
+    answers: answers::Answers,
     selection: selection::Selection,
     /// Whether the batch bar's snooze menu is open.
     batch_menu: bool,
@@ -194,7 +197,7 @@ impl Page {
         );
         let inline_reply = cx.new(|cx| {
             let mut input = crate::search_input::SearchInput::new(cx);
-            input.set_placeholder_with(|| fl!("overview-inline-reply-placeholder"), cx);
+            input.set_placeholder_with(|| fl!("overview-inline-when-free"), cx);
             input.set_frameless(cx);
             input
         });
@@ -228,6 +231,7 @@ impl Page {
             alerts_open: false,
             alerts_drawn: 0,
             excerpts: Vec::new(),
+            answers: Default::default(),
             selection: Default::default(),
             batch_menu: false,
             replies: Default::default(),
@@ -333,6 +337,8 @@ impl SheprdWindow {
             self.overview.output_read = second;
             self.refresh_overview_output(cx);
         }
+        // Chats move between snapshots too.
+        self.refresh_overview_answers(Instant::now(), cx);
         if self.overview_inputs(now, cx) == self.overview.inputs {
             self.poll_overview_reopen(cx);
             return;

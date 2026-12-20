@@ -34,7 +34,16 @@ overview-search-placeholder = Filter task, repo, branch…
 overview-group-status = Status
 overview-group-repo = Repo
 overview-group-host = Host
-overview-inline-reply-placeholder = Reply or queue follow-up…
+# In an agent's field: the text goes to it once it is back at its prompt. It
+# answers no question the agent waits on.
+overview-inline-when-free = Send when it is free…
+# The button beside that field while the agent waits on an answer.
+overview-inline-queue = Queue
+# In place of a question's answers once one was picked; $answer is its label.
+overview-answer-sent = Sent: { $answer }
+# In place of the answers of a question that takes several, or of a request too
+# long to show whole.
+overview-answer-in-chat = Open the chat to answer
 overview-inline-reply-send = Send
 overview-no-matches = No agents match this filter
 # A snoozed row's second line; $time is when it wakes, such as 18:00 or Mon 09:00.

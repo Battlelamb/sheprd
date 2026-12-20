@@ -3,6 +3,7 @@
 
 use acp::v1 as wire;
 use serde_json::{Value, json};
+use sheprd_chat_protocol::{Question, QuestionOption};
 
 use crate::harness::{Out, out};
 
@@ -16,6 +17,9 @@ pub(super) struct Ask {
     choices: Vec<(String, Value)>,
     /// What a dropped question tells Codex.
     dropped: Value,
+    /// A question a client may show whole and answer itself, and the id
+    /// Codex gave it.
+    shown: Option<(Question, String)>,
 }
 
 /// The tool call and options to offer for a server request, and the
@@ -38,6 +42,7 @@ pub(super) fn ask(
         }
     };
     let mut content = Vec::new();
+    let mut shown = None;
     let (title, options, dropped) = match method {
         "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
             let title = match (method, field("command")) {
@@ -112,7 +117,10 @@ pub(super) fn ask(
             standalone = Some(format!("codex-mcp-approval-{request}"));
             mcp_tool(params, &mut content)?
         }
-        "item/tool/requestUserInput" => question(params)?,
+        "item/tool/requestUserInput" => {
+            shown = shown_question(params);
+            question(params)?
+        }
         _ => return None,
     };
     let call = standalone
@@ -131,16 +139,55 @@ pub(super) fn ask(
             standalone,
             choices,
             dropped,
+            shown,
         },
     ))
 }
 
 impl Ask {
+    /// The permission request's `_meta`: the question in full, when it is
+    /// one a client may answer itself, as Claude's are.
+    pub(super) fn meta(&self) -> Option<wire::Meta> {
+        let (question, _) = self.shown.as_ref()?;
+        let mut meta = wire::Meta::new();
+        meta.insert(
+            out::QUESTION.to_owned(),
+            serde_json::to_value(question).ok()?,
+        );
+        Some(meta)
+    }
+
+    /// Codex's reply to answers a client gave the question in its own words.
+    fn answered(&self, result: &Result<Value, wire::Error>) -> Option<Value> {
+        let (_, id) = self.shown.as_ref()?;
+        let response = serde_json::from_value::<wire::RequestPermissionResponse>(
+            result.as_ref().ok()?.clone(),
+        )
+        .ok()?;
+        let wire::RequestPermissionOutcome::Selected(selected) = response.outcome else {
+            return None;
+        };
+        if selected.option_id.0.as_ref() != out::ANSWERS {
+            return None;
+        }
+        let answers: Vec<&str> = selected
+            .meta
+            .as_ref()?
+            .get(out::ANSWERS)?
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        (!answers.is_empty()).then(|| json!({"answers": {id: {"answers": answers}}}))
+    }
+
     /// Answer Codex and finish the standalone question, if any. The tool
     /// itself reports its result separately.
     pub(super) fn answer(self, session: &str, result: &Result<Value, wire::Error>) -> Vec<Out> {
-        let reply = out::selected(result)
-            .and_then(|id| {
+        let answered = self.answered(result);
+        let reply = answered
+            .or_else(|| {
+                let id = out::selected(result)?;
                 self.choices
                     .into_iter()
                     .find(|(known, _)| *known == id)
@@ -265,6 +312,41 @@ fn choice(id: &str, name: &str, kind: wire::PermissionOptionKind, reply: Value) 
 fn manual(id: &str, name: &str, kind: wire::PermissionOptionKind, reply: Value) -> Offered {
     let (option, reply) = choice(id, name, kind, reply);
     (out::manual(option), reply)
+}
+
+/// One question with choices, as clients show it; None for several, none
+/// to choose from, or a secret.
+fn shown_question(params: &Value) -> Option<(Question, String)> {
+    let [only] = params.get("questions")?.as_array()?.as_slice() else {
+        return None;
+    };
+    if only.get("isSecret") == Some(&Value::Bool(true)) {
+        return None;
+    }
+    let field =
+        |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+    let options: Vec<QuestionOption> = only
+        .get("options")?
+        .as_array()?
+        .iter()
+        .filter_map(|option| {
+            Some(QuestionOption {
+                description: field(option, "description"),
+                label: field(option, "label")?,
+            })
+        })
+        .collect();
+    if options.is_empty() {
+        return None;
+    }
+    let question = Question {
+        file_token: None,
+        header: field(only, "header"),
+        multiple: false,
+        options,
+        text: field(only, "question")?,
+    };
+    Some((question, field(only, "id")?))
 }
 
 /// One question with choices becomes the options; anything else is left to

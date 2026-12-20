@@ -197,16 +197,12 @@ impl SheprdWindow {
         let Some(answer) = request.answers.get(index) else {
             return false;
         };
-        let waiting = self.chats.pane(&request.chat).is_some_and(|pane| {
-            pane.target == request.target
-                && pane.session.since().map(|cursor| cursor.epoch) == Some(request.epoch)
-                && pane
-                    .session
-                    .transcript()
-                    .permissions
-                    .iter()
-                    .any(|permission| permission.id == request.permission)
-        });
+        let waiting = self.chat_waits_on(
+            &request.chat,
+            &request.target,
+            request.epoch,
+            request.permission,
+        );
         if !waiting {
             return false;
         }

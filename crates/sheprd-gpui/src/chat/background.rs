@@ -7,7 +7,11 @@
 //! Returning to that host promotes its on-screen panes to [`Priority::High`]
 //! immediately with an already-synced transcript.
 
-use super::{Route, Surface, Target, discovery};
+use super::{
+    Route, Surface, Target,
+    chats::{ChatPane, Chats},
+    discovery,
+};
 use crate::SheprdWindow;
 use sheprd_client::{ConnectTarget, protocol::ClientShellSnapshot};
 use std::collections::HashSet;
@@ -77,7 +81,39 @@ pub(super) fn is_shown_target(
         .any(|pane| pane == &target.pane_id)
 }
 
+impl Chats {
+    /// The chat attached at exactly `target`, on the selected host or not.
+    pub(crate) fn at(&self, target: &Target) -> Option<&ChatPane> {
+        self.all_panes().find(|pane| pane.target == *target)
+    }
+
+    pub(in crate::chat) fn at_mut(&mut self, target: &Target) -> Option<&mut ChatPane> {
+        self.all_panes_mut().find(|pane| pane.target == *target)
+    }
+}
+
 impl SheprdWindow {
+    /// The chat this window holds over the Herdr 1 pane `pane` of the host at
+    /// `index`. Pane ids repeat across hosts, and across two sessions of one
+    /// host, so a chat must be the one its host's snapshot names.
+    pub(crate) fn host_chat(&self, index: usize, pane: &str) -> Option<&ChatPane> {
+        if index == self.selected_endpoint {
+            let snapshot = self.live.snapshot.as_deref()?;
+            return self.chats.pane(pane).filter(|chat| {
+                let target = &chat.target;
+                target.surface == Surface::Herdr
+                    && (target.existing.is_some()
+                        || discovery::targets(snapshot, Some(&target.route)).contains(target))
+            });
+        }
+        let endpoint = self.endpoints.get(index).filter(|host| host.enabled)?;
+        let route = discovery::route(&endpoint.connection.target, &endpoint.live)?;
+        discovery::targets(endpoint.live.latest_snapshot()?, Some(&route))
+            .into_iter()
+            .filter(|target| target.pane_id == pane)
+            .find_map(|target| self.chats.at(&target))
+    }
+
     /// Extends `known` with native ACP chats from connected background SSH
     /// hosts whose multiplexer is already up.
     pub(super) fn with_background_host_chats(

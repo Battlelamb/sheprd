@@ -551,13 +551,16 @@ impl SheprdWindow {
         command: Command,
         cx: &mut Context<Self>,
     ) -> super::Result<sheprd_chat_protocol::CommandId> {
-        self.remember_chat_mode(pane_id, &command, cx);
-        let Some(pane) = self.chats.pane_mut(pane_id) else {
+        if self.chats.is_foreground_target(target) {
+            self.remember_chat_mode(pane_id, &command, cx);
+        }
+        let Some(pane) = self
+            .chats
+            .at_mut(target)
+            .filter(|pane| pane.target.pane_id == pane_id)
+        else {
             return Err(super::Error::NotAttached);
         };
-        if pane.target != *target {
-            return Err(super::Error::NotAttached);
-        }
         let result = pane.send(command);
         pane.error = result.as_ref().err().map(|error| error.localize());
         cx.notify();

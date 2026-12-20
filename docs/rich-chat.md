@@ -35,6 +35,12 @@ conversation, drawn in that layout's style and cut to two lines. Reading back
 through earlier turns pins the prompt of the turn you are in. Click it to go to
 the prompt.
 
+When a chat has older messages on the computer, choose **Load earlier
+messages** at the top on desktop, iOS or Android. One click or tap loads
+pages until you reach an earlier prompt, the available history ends or a
+loading limit is reached. The phone keeps older messages only while you
+have the chat open.
+
 Pick one from **View > Agent Layout**, or select a layout directly with:
 
 ```sh

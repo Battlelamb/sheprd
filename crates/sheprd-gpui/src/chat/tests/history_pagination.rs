@@ -282,9 +282,9 @@ fn clicking_load_earlier_pages_entries_and_updates_turns_and_changed_files(
         truncated_snapshot(
             cursor(1, 0),
             vec![
-                edit(10, "src/new.rs"),
-                user(11, "Commit and push"),
-                agent(12, "Committed."),
+                edit(110, "src/new.rs"),
+                user(111, "Commit and push"),
+                agent(112, "Committed."),
             ],
         ),
         cx,
@@ -301,6 +301,34 @@ fn clicking_load_earlier_pages_entries_and_updates_turns_and_changed_files(
     }) = read_past_outline(&mut stream)
     else {
         panic!("expected LoadHistory command");
+    };
+    assert_eq!(before, EntryId(110));
+
+    // A whole page of steps does not satisfy the click. Keep going even
+    // outside the automatic 24-row scrolling runway.
+    send(
+        &mut stream,
+        &ServerMessage::History {
+            id,
+            entries: (10..110).map(|n| agent(n, "Working")).collect(),
+            has_more: true,
+            trimmed: false,
+        },
+    );
+    send(&mut stream, &ServerMessage::Ack { id, rejected: None });
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            let pane = view.chats.pane("w1:p1").unwrap();
+            matches!(pane.session.history_state(), HistoryState::Loading(next) if next != id)
+        })
+    });
+    let Some(ClientMessage::Command {
+        id,
+        command: Command::LoadHistory { before, .. },
+    }) = read_past_outline(&mut stream)
+    else {
+        panic!("expected another page without a second click");
     };
     assert_eq!(before, EntryId(10));
 

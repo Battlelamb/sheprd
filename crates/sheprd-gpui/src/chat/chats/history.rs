@@ -2,10 +2,10 @@
 
 use super::{super::session::HistoryState, ChatPane};
 use gpui::{ListOffset, px};
-use sheprd_chat_protocol::{EntryId, thread::MAX_HISTORY_PAGE_ENTRIES};
+use sheprd_chat_protocol::{EntryId, EntryKind, thread::MAX_HISTORY_PAGE_ENTRIES};
 
 /// Entries requested per backward page so each prepend stays fast to lay out.
-pub(crate) const HISTORY_PAGE_LIMIT: u32 = 100;
+pub(super) const HISTORY_PAGE_LIMIT: u32 = 100;
 
 /// Entries requested per page on the way to a prompt far back: the most the
 /// program sends, since nobody reads the pages between.
@@ -16,9 +16,44 @@ const SEEK_PAGE_LIMIT: u32 = MAX_HISTORY_PAGE_ENTRIES as u32;
 const AUTO_LOAD_TOP_ROWS: usize = 24;
 
 impl ChatPane {
+    /// One click can span a long reply. Keep speculative scrolling and
+    /// timeline seeks independent of this bounded series of requests.
+    pub(in crate::chat) fn load_to_prompt(&mut self) {
+        self.load_prompt_page(32);
+    }
+
+    fn load_prompt_page(&mut self, pages: u8) -> bool {
+        if !self.load_earlier_history(HISTORY_PAGE_LIMIT) {
+            return false;
+        }
+        if let Some(first) = self.session.transcript().entries.first() {
+            self.prompt_page = Some((first.id, pages - 1));
+        }
+        true
+    }
+
+    /// Inspect only entries accepted by the session for this request.
+    pub(super) fn continue_to_prompt(&mut self) -> bool {
+        if matches!(self.session.history_state(), HistoryState::Loading(_)) {
+            return false;
+        }
+        let Some((before, remaining)) = self.prompt_page.take() else {
+            return false;
+        };
+        let entries = &self.session.transcript().entries;
+        let added = entries.partition_point(|entry| entry.id < before);
+        remaining > 0
+            && self.seek.is_none()
+            && added > 0
+            && !entries[..added]
+                .iter()
+                .any(|entry| matches!(entry.kind, EntryKind::User { .. }))
+            && self.load_prompt_page(remaining)
+    }
+
     /// Requests the next older page of entries from the server, returning
     /// whether a request was sent.
-    pub(crate) fn load_earlier_history(&mut self, limit: u32) -> bool {
+    pub(super) fn load_earlier_history(&mut self, limit: u32) -> bool {
         if self.link.is_none() {
             return false;
         }
@@ -33,6 +68,7 @@ impl ChatPane {
             self.session.cancel_history_request();
             return false;
         }
+        self.prompt_page = None;
         self.list_history = self.session.history_state();
         if !self.list_keys.is_empty() {
             super::super::glide::splice_in_place(&self.list, 0..1, 1);

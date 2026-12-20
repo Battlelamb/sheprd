@@ -422,31 +422,45 @@ fun ChatScreen(
         }
     }
 
+    val earlier = rememberEarlierMessages(key, chatState.cursor?.epoch, transcript) { epoch, before ->
+        fleet.earlierPage(key, epoch, before)
+    }
+    val header = earlier?.takeUnless { it.history.end == org.sheprd.model.ChatHistory.End.COMPLETE }
+    val headerCount = if (header == null) 0 else 1
+    val prefix = earlier?.history?.entries.orEmpty()
+    val displayed = remember(prefix, transcript?.entries) {
+        if (prefix.isEmpty()) transcript?.entries.orEmpty() else prefix + transcript?.entries.orEmpty()
+    }
     // Split turns and parse Markdown blocks off the UI thread so streaming multi-MB transcripts
     // never block frames, and flatten into per-block LazyColumn items for silky 120Hz scrolling.
-    val flatItems by produceState<List<ChatListItem>>(initialValue = emptyList(), transcript?.entries, promptsOnly) {
-        val entries = transcript?.entries.orEmpty()
-        value = if (entries.isEmpty()) {
-            emptyList()
-        } else {
-            withContext(Dispatchers.Default) { flattenChatTurns(entries, promptsOnly) }
-        }
+    val rendered by produceState<Pair<List<ChatListItem>, Long?>>(emptyList<ChatListItem>() to null, displayed, promptsOnly) {
+        val rows = withContext(Dispatchers.Default) { flattenChatTurns(displayed, promptsOnly) }
+        value = rows to prefix.firstOrNull()?.id
     }
+    val (flatItems, oldestLoaded) = rendered
+    var lastLoaded by remember(key) { mutableStateOf<Long?>(null) }
     var jumpedInitially by remember(key) { mutableStateOf(false) }
 
-    LaunchedEffect(flatItems.size) {
+    LaunchedEffect(flatItems.size, oldestLoaded) {
+        // Prepends are reading history, even when a short list is close to the live tail.
+        val prepended = oldestLoaded != null && oldestLoaded != lastLoaded
+        lastLoaded = oldestLoaded
+        if (prepended) {
+            jumpedInitially = true
+            return@LaunchedEffect
+        }
         val jump = fleet.responseJump?.takeIf { it.first == key }
         if (jump != null && flatItems.isNotEmpty()) {
             val index = flatItems.indexOfFirst { it is ChatListItem.TurnFooter && it.point?.through == jump.second }
             if (index >= 0) {
                 jumpedInitially = true
-                listState.scrollToItem((index - 1).coerceAtLeast(0))
+                listState.scrollToItem(headerCount + (index - 1).coerceAtLeast(0))
                 fleet.responseJump = null
                 return@LaunchedEffect
             }
         }
         if (flatItems.isNotEmpty()) {
-            val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(flatItems.lastIndex)
+            val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(flatItems.lastIndex + headerCount)
             if (!jumpedInitially) {
                 jumpedInitially = true
                 listState.scrollToItem(target)
@@ -483,8 +497,8 @@ fun ChatScreen(
     // Pin the prompt of whichever response is currently scrolled into view so a single tap
     // jumps straight back to its start, across turns and even when the title repeats the prompt.
     val latestPromptIndex = remember(flatItems) { flatItems.indexOfLast { it is ChatListItem.Prompt } }
-    val stickyPrompt by remember(flatItems) {
-        derivedStateOf { ChatTitle.stickyPrompt(flatItems, listState.firstVisibleItemIndex) }
+    val stickyPrompt by remember(flatItems, headerCount) {
+        derivedStateOf { ChatTitle.stickyPrompt(flatItems, listState.firstVisibleItemIndex - headerCount) }
     }
     val ribbonLine = transcript?.let { tr ->
         val modelName = tr.options.firstOrNull { it.category == OptionCategory.MODEL }?.let { opt ->
@@ -505,7 +519,7 @@ fun ChatScreen(
     fun revealPrompt(index: Int) {
         if (index < 0) return
         scope.launch {
-            if (reduceMotion) listState.scrollToItem(index) else listState.animateScrollToItem(index)
+            if (reduceMotion) listState.scrollToItem(index + headerCount) else listState.animateScrollToItem(index + headerCount)
         }
     }
     fun revealLatestPrompt() = revealPrompt(latestPromptIndex)
@@ -700,6 +714,11 @@ fun ChatScreen(
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            if (header != null) {
+                                item(key = "chat-history", contentType = "history") {
+                                    header.Header(enabled = !chatState.stale && meta.link == MachineLinkState.ONLINE)
+                                }
+                            }
                             if (flatItems.isEmpty() && transcript.entries.isEmpty() && transcript.permissions.isEmpty() && transcript.queued.isEmpty()) {
                                 item(key = "chat-empty", contentType = "empty") {
                                     EmptyStateView(
@@ -766,8 +785,8 @@ fun ChatScreen(
                                         if (review != null && row.summary.end == org.sheprd.model.TurnEnd.DONE) {
                                             TurnReviewCard(
                                                 row,
-                                                transcript.entries,
-                                                open = { review.open(row.turnId, transcript.entries) },
+                                                displayed,
+                                                open = { review.open(row.turnId, displayed) },
                                             ) { completion ->
                                                 ResponseActions(row.point, key, transcript, true, ::fork, completion)
                                             }

@@ -16,6 +16,11 @@ when promoting a build.
 
 ## Chat continuity
 
+Tap **Load earlier messages** at the top of a truncated chat to read back
+through a long reply to an earlier prompt. This also works in prompts-only
+mode. The phone keeps up to 32 pages or 24 MiB of image data in memory.
+**Try again** resumes from the oldest loaded message after a network error.
+
 [Hold a completed response to continue in a new chat](../docs/rich-chat.md#fork-from-this-response-on-a-phone).
 Open Agent history from the workspace or session menu, or type `/resume`.
 These actions need a connected, updated host. Existing chats and queued sends

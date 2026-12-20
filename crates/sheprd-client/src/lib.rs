@@ -108,7 +108,7 @@ pub use sessions::{
     LocalSession, RemoteSession, SessionState, delete_local_session, delete_remote_session,
     list_local_sessions, list_remote_sessions, list_running_sessions_in,
 };
-pub use ssh::mux::Lane as SshLane;
+pub use ssh::mux::{Lane as SshLane, forget_failures as forget_ssh_failures};
 pub use ssh::{
     Bridge, SshChannel, connect_command, powershell_command, remote_socket, rides_own_master,
     script_command, serve_command, shared_generation, shared_script_command,

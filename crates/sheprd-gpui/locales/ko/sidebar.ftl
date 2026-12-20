@@ -61,6 +61,8 @@ sidebar-rail-collapsed = { $host } (접힘)
 # $noun의 키는 그대로 두고 각 갈래만 번역합니다.
 sidebar-origin-local = 이 컴퓨터
 sidebar-origin-ssh = SSH 호스트
+sidebar-origin-lan = SSH로 연결한 로컬 네트워크 호스트
+sidebar-origin-route = 경로: { $route }
 sidebar-origin-tailscale = SSH로 연결한 Tailscale 호스트
 sidebar-origin-relay = SSH로 연결한 릴레이 호스트
 sidebar-origin-wsl = WSL 배포판

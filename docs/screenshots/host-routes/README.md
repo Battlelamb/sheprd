@@ -7,8 +7,8 @@ active transport indicator, and the **Connection…** route picker (`Page::Devic
   Local LAN, `studio-2` via Tailscale, `build-01` via Relay) and the right-click
   context menu showing the currently used transport and ping (`Local · 1 ms`).
 - `route-picker-{dark,light}.png`: the **Connection · studio-1** route picker
-  listing **Auto (fastest)** alongside Local (`1 ms`, Active), Tailscale (`8 ms`),
-  and Relay (`fra1`, `45 ms`) with **Re-check**.
+  listing **Auto (local, relay, Tailscale)** alongside Local (`1 ms`, Active),
+  Relay (`fra1`, `45 ms`), and Tailscale (`8 ms`) with **Re-check**.
 
 Themes are Catppuccin Mocha and Catppuccin Latte at 760×560 points. The fixture
 is isolated and does not contact any network host or daemon. Reproduce with an

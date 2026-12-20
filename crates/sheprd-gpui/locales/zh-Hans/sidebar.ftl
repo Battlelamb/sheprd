@@ -39,6 +39,8 @@ sidebar-rail-collapsed = { $host }（已折叠）
 
 sidebar-origin-local = 本机
 sidebar-origin-ssh = SSH 主机
+sidebar-origin-lan = 通过 SSH 连接的本地网络主机
+sidebar-origin-route = 路由：{ $route }
 sidebar-origin-tailscale = 通过 SSH 连接的 Tailscale 主机
 sidebar-origin-wsl = WSL 发行版
 sidebar-origin-cloud = { $provider } { $noun ->

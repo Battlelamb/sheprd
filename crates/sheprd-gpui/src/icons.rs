@@ -335,6 +335,7 @@ embedded_icons! {
     "mic-off.svg",
     "mic.svg",
     "more.svg",
+    "network/lan.svg",
     "network/tailscale.svg",
     "note.svg",
     "panel-left.svg",

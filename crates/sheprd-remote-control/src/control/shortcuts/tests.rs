@@ -383,3 +383,69 @@ fn a_suggestion_names_a_shortcut_this_list_holds() {
             .is_none()
     );
 }
+
+#[test]
+fn defaults_are_valid_unique_unedited_and_fit_within_hint_limit() {
+    let defaults = TextShortcuts::defaults();
+    assert_eq!(defaults.updated_ms, 0);
+    assert_eq!(defaults.sort, ShortcutSort::MostUsed);
+    assert_eq!(defaults.shortcuts.len(), 10);
+    assert_eq!(
+        defaults.shortcuts.len(),
+        default_shortcuts().len(),
+        "every default survives tidying with a unique plain id"
+    );
+    assert_eq!(defaults.hints().len(), defaults.shortcuts.len());
+    assert!(defaults.shortcuts.iter().all(|s| !s.is_reserved()));
+    assert_eq!(defaults.shortcuts[0].title, "Review agent");
+    assert!(defaults.shortcuts[0].text.contains("review.md"));
+    assert!(defaults.shortcuts[0].text.contains("XDG_CONFIG_HOME"));
+    assert!(defaults.shortcuts[0].text.contains("%APPDATA%"));
+    assert_eq!(defaults.shortcuts[1].title, "Security review");
+    assert!(defaults.shortcuts[1].text.contains("security-review.md"));
+    assert!(
+        defaults
+            .shortcuts
+            .iter()
+            .any(|s| s.id == "6F1C2B0E-3A4D-4E5F-8A9B-0C1D2E3F4A5B" && s.title == "Proceed")
+    );
+    // Any edited list (even an explicitly emptied one) replaces unedited defaults.
+    let cleared = TextShortcuts::new([], 1);
+    assert_eq!(defaults.merged(cleared.clone(), 100), cleared);
+}
+
+#[test]
+fn with_defaults_appends_only_missing_defaults_and_respects_bounds() {
+    let existing = vec![
+        pinned(
+            "6F1C2B0E-3A4D-4E5F-8A9B-0C1D2E3F4A5B",
+            "Proceed",
+            "My custom proceed",
+            7,
+        ),
+        used("custom-1", "Mine", "Custom text", 2),
+        issue_prompt(),
+    ];
+    let missing = missing_defaults(&existing);
+    assert_eq!(missing.len(), default_shortcuts().len() - 1);
+    assert!(
+        missing
+            .iter()
+            .all(|s| s.id != "6F1C2B0E-3A4D-4E5F-8A9B-0C1D2E3F4A5B")
+    );
+
+    let merged = with_defaults(&existing);
+    assert_eq!(merged.len(), existing.len() + missing.len());
+    // Existing shortcuts keep their edits, uses, pin state, and reserved entries.
+    assert_eq!(merged[0], existing[0]);
+    assert_eq!(merged[1], existing[1]);
+    assert_eq!(merged[2], existing[2]);
+    assert!(missing_defaults(&merged).is_empty());
+
+    // Respects MAX_SHORTCUTS when nearly full.
+    let nearly_full: Vec<TextShortcut> = (0..MAX_SHORTCUTS - 2)
+        .map(|i| shortcut(&format!("u{i}"), "", "go"))
+        .collect();
+    let capped = with_defaults(&nearly_full);
+    assert_eq!(capped.len(), MAX_SHORTCUTS);
+}

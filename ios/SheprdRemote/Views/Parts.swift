@@ -1,10 +1,10 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// Worktree and PR above the agent and its status, as in HomeRowFooter.
+/// Worktree and PR above the hostname and status, as in HomeRowFooter.
 private struct AgentRowFooter<Status: View>: View {
     @Environment(\.appFont) private var appFont
-    var agentName: String?
+    var hostname: String
     var workspace: Home.Workspace
     var tags: [String]
     var showsWorkspace: Bool
@@ -16,12 +16,14 @@ private struct AgentRowFooter<Status: View>: View {
     }
 
     var body: some View {
-        if showsWorkspace || showsBadge {
+        let showName = showsWorkspace && RowText.showsWorktree(workspace)
+        if showName || showsBadge {
             HStack(spacing: 6) {
-                if showsWorkspace {
+                if showName {
                     RowPlace.workspace(workspace)
                         .font(appFont.font(for: .caption))
-                        .lineLimit(1)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityValue(!showsPullRequest && workspace.merged ? "Pull request merged" : "")
                 }
                 Spacer(minLength: 0)
@@ -29,8 +31,8 @@ private struct AgentRowFooter<Status: View>: View {
             }
             .padding(.top, 1)
         }
-        if let agentName {
-            let name = Text(agentName)
+        if !hostname.isEmpty {
+            let name = Text(hostname)
                 .font(appFont.font(for: .caption, weight: .semibold))
                 .foregroundStyle(Color.primary.opacity(0.78))
                 .lineLimit(1)
@@ -148,7 +150,7 @@ struct ChatRowLabel: View {
                 .lineLimit(RowLines.clamped(lines))
                 .frame(maxWidth: .infinity, alignment: .leading)
             AgentRowFooter(
-                agentName: RowText.agentName(item.chat.agent),
+                hostname: item.computer.name,
                 workspace: item.workspace,
                 tags: item.workspace.rowLabels(agent: item.chat.labels),
                 showsWorkspace: showsWorkspace,
@@ -177,11 +179,12 @@ struct ChatRowLabel: View {
 /// What a chat's row says, worked out once for the SwiftUI rows and
 /// Home's UIKit list (`HomeRowContent`) alike.
 enum RowText {
-    /// Older computers may omit the agent. Use the session picker's spelling.
-    @MainActor
-    static func agentName(_ raw: String?) -> String? {
-        guard let name = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
-        return SessionSheet.agentName(name)
+    /// Match generated checkout labels, never the branch. A first prompt
+    /// can rename the workspace while its branch keeps the random slug.
+    static func showsWorktree(_ workspace: Home.Workspace) -> Bool {
+        guard workspace.worktree?.linked != false else { return true }
+        let label = workspace.label.split(separator: "/", omittingEmptySubsequences: false).last
+        return label?.wholeMatch(of: /(?:worktree-)?[a-z]+-[a-z]+-[0-9a-f]{4}/) == nil
     }
 
     /// The chat's title, else its first prompt, else its agent's name, so a
@@ -330,7 +333,7 @@ struct AgentTerminalRowLabel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel(Text("Terminal: \(preview)"))
             AgentRowFooter(
-                agentName: RowText.agentName(item.agent?.name),
+                hostname: item.computer.name,
                 workspace: item.workspace,
                 tags: item.workspace.rowLabels(agent: item.agent?.labels),
                 showsWorkspace: showsWorkspace,

@@ -8,10 +8,26 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 #[cfg(unix)]
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use sheprd_chat_protocol::{Agent, MAX_AUTH_CODE_BYTES};
 
 use super::super::{Error, Result};
+
+/// Called on the saving worker after a successful private file replacement.
+/// Arguments are the agent name, provider variable and borrowed secret. The
+/// host can install `sheprd_credentials::vault::auto_capture::capture_agent_api_key`
+/// without coupling the headless client to a platform credential store.
+pub type ApiKeyCapture = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+
+static API_KEY_CAPTURE: RwLock<Option<ApiKeyCapture>> = RwLock::new(None);
+
+/// Replace the process-wide save hook, or pass `None` to unregister it.
+pub fn register_api_key_capture(hook: Option<ApiKeyCapture>) {
+    *API_KEY_CAPTURE
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = hook;
+}
 
 /// Primary environment variable name for an agent's API key.
 pub fn api_key_env_var(agent: Agent, value: &str) -> &'static str {
@@ -38,26 +54,45 @@ pub fn api_key_env_var(agent: Agent, value: &str) -> &'static str {
     }
 }
 
-fn env_dir_in(home: &Path) -> PathBuf {
-    home.join(".herdr").join("agent-env")
+fn env_file_in(config_dir: &Path, agent: Agent) -> PathBuf {
+    config_dir
+        .join("agent-env")
+        .join(format!("{}.env", agent.name()))
 }
 
-fn env_file_in(home: &Path, agent: Agent) -> PathBuf {
-    env_dir_in(home).join(format!("{}.env", agent.name()))
-}
-
-/// Loads saved API-key environment variables for `agent` from `~/.herdr/agent-env/`.
+/// Loads keys from Sheprd's config directory, falling back to the legacy file
+/// only until this agent has its own file there.
 pub fn saved_env(agent: Agent) -> Vec<(String, String)> {
-    let Some(home) = std::env::home_dir() else {
-        return Vec::new();
-    };
-    load_env_file(&env_file_in(&home, agent))
+    saved_env_in(
+        agent,
+        std::env::home_dir().as_deref(),
+        crate::local_path::config_dir().ok().as_deref(),
+    )
+}
+
+pub(crate) fn saved_env_in(
+    agent: Agent,
+    home: Option<&Path>,
+    config_dir: Option<&Path>,
+) -> Vec<(String, String)> {
+    if let Some(dir) = config_dir {
+        match std::fs::read_to_string(env_file_in(dir, agent)) {
+            Ok(text) => return parse_env(&text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Vec::new(),
+        }
+    }
+    home.map(|home| load_env_file(&env_file_in(&home.join(".herdr"), agent)))
+        .unwrap_or_default()
 }
 
 pub fn load_env_file(path: &Path) -> Vec<(String, String)> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
+    std::fs::read_to_string(path)
+        .map(|text| parse_env(&text))
+        .unwrap_or_default()
+}
+
+fn parse_env(text: &str) -> Vec<(String, String)> {
     text.lines()
         .filter_map(|line| {
             let line = line.trim();
@@ -75,46 +110,59 @@ pub fn load_env_file(path: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Persists an API key for `agent` in `~/.herdr/agent-env/<agent>.env` (mode 0600).
+/// Persists an API key in Sheprd's `agent-env/<agent>.env` (mode 0600 on Unix).
 pub fn save_api_key(agent: Agent, value: &str) -> Result<String> {
     let cleaned = value.trim();
     if cleaned.is_empty() || cleaned.len() > MAX_AUTH_CODE_BYTES || cleaned.contains(['\n', '\r']) {
         return Err(Error::InvalidApiKey);
     }
-    let home = std::env::home_dir().ok_or(Error::HomeNotFound)?;
-    let dir = env_dir_in(&home);
-    let path = env_file_in(&home, agent);
-    save_api_key_to(&dir, &path, agent, cleaned)
+    save_api_key_to(
+        &crate::local_path::config_dir()?,
+        std::env::home_dir().as_deref(),
+        agent,
+        cleaned,
+    )
 }
 
 pub(crate) fn save_api_key_to(
-    dir: &Path,
-    path: &Path,
+    config_dir: &Path,
+    home: Option<&Path>,
     agent: Agent,
     cleaned: &str,
 ) -> Result<String> {
+    let dir = config_dir.join("agent-env");
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(dir)
+            .create(&dir)
             .map_err(Error::CreateEnvDir)?;
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(Error::CreateEnvDir)?;
     }
     #[cfg(not(unix))]
-    std::fs::create_dir_all(dir).map_err(Error::CreateEnvDir)?;
+    std::fs::create_dir_all(&dir).map_err(Error::CreateEnvDir)?;
 
     let key_name = api_key_env_var(agent, cleaned);
-    let mut existing = load_env_file(path);
+    // OpenCode and Pi can have keys for several providers in the legacy file.
+    let mut existing = saved_env_in(agent, home, Some(config_dir));
     existing.retain(|(k, _)| k != key_name);
     existing.push((key_name.to_owned(), cleaned.to_owned()));
     let body = existing
         .iter()
         .map(|(k, v)| format!("{k}={v}\n"))
         .collect::<String>();
-    write_private_file(dir, path, body.as_bytes()).map_err(Error::WriteEnvFile)?;
+    write_private_file(&dir, &env_file_in(config_dir, agent), body.as_bytes())
+        .map_err(Error::WriteEnvFile)?;
+    let hook = API_KEY_CAPTURE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if let Some(capture) = hook {
+        capture(agent.name(), key_name, cleaned);
+    }
     Ok(key_name.to_owned())
 }
 
@@ -164,32 +212,33 @@ fn write_private_file(_dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result
 }
 
 /// Passive, non-interactive check for whether `agent` appears to hold
-/// credentials on this host (saved `~/.herdr/agent-env/<agent>.env`, process
-/// env vars, or the agent's standard credential files).
+/// credentials on this host (saved keys, process environment variables, or
+/// the agent's standard credential files).
 pub fn is_authenticated(agent: Agent) -> bool {
-    let home = std::env::home_dir();
-    let authenticated =
-        is_authenticated_in(agent, home.as_deref(), |name| std::env::var(name).ok());
+    let authenticated = is_authenticated_in(
+        agent,
+        std::env::home_dir().as_deref(),
+        crate::local_path::config_dir().ok().as_deref(),
+        |name| std::env::var(name).ok(),
+    );
     #[cfg(target_os = "macos")]
     let authenticated =
         authenticated || (agent == Agent::Claude && has_macos_claude_keychain_item());
     authenticated
 }
 
-/// Testable implementation of [`is_authenticated`] operating on an explicit
-/// `home` directory and environment lookup function.
+/// Checks credentials with explicit home and Sheprd config directories.
 pub fn is_authenticated_in(
     agent: Agent,
     home: Option<&Path>,
+    config_dir: Option<&Path>,
     env_lookup: impl Fn(&str) -> Option<String>,
 ) -> bool {
     let has_env = |keys: &[&str]| {
         keys.iter()
             .any(|k| env_lookup(k).is_some_and(|v| !v.trim().is_empty()))
     };
-    if let Some(home) = home
-        && !load_env_file(&env_file_in(home, agent)).is_empty()
-    {
+    if !saved_env_in(agent, home, config_dir).is_empty() {
         return true;
     }
     let non_empty_file = |path: PathBuf| {

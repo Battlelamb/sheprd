@@ -187,7 +187,6 @@ impl SheprdWindow {
         }
         if event.keystroke.key != "tab"
             || event.keystroke.modifiers != Modifiers::shift()
-            || !chat.target.is_local()
             || chat.input() != ChatInput::Composer
             || chat.session.transcript().status != Status::Idle
             || (chat.menu.is_some() && !open)

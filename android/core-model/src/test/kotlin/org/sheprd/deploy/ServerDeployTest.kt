@@ -1,10 +1,13 @@
 package org.sheprd.deploy
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.sheprd.model.SheprdJson
+import org.sheprd.vault.VaultEntry
+import org.sheprd.vault.VaultScope
 import java.util.Base64
 
 class ServerDeployTest {
@@ -58,6 +61,20 @@ class ServerDeployTest {
                 agents = listOf(CodingAgentChoice.CLAUDE, CodingAgentChoice.CODEX, CodingAgentChoice.OPENCODE, CodingAgentChoice.KIMI),
             ),
         )
+        val entry = VaultEntry(
+            id = "vault-canary-id", name = "VAULT_CANARY_KEY", scope = VaultScope(anyComputer = true),
+            created = 1, updated = 1, sealed = "vault-canary-sealed",
+        )
+        assertTrue(entry.deployable)
+        val files = rendered.lines().map(String::trim).filter { it.startsWith("content: ") }.mapNotNull {
+            runCatching { Base64.getDecoder().decode(it.removePrefix("content: ")).decodeToString() }.getOrNull()
+        }
+        assertTrue(files.isNotEmpty())
+        for (part in files + rendered) {
+            for (marker in listOf(entry.name, entry.id, entry.sealed, "/api/v2/vault/", "vault.deploy")) {
+                assertFalse(part.contains(marker))
+            }
+        }
         assertTrue(rendered.startsWith("#cloud-config\n"))
         assertTrue(rendered.contains("ssh_pwauth: false"))
         assertTrue(rendered.contains("ssh_pwauth: false\n"))

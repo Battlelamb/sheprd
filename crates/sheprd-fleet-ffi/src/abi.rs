@@ -6,6 +6,7 @@
 
 use crate::{Error, call};
 use sheprd_remote_control::control::fleet::saved;
+use zeroize::Zeroize as _;
 
 /// The largest request read: a saved log at its bound in base64, and a
 /// sync's operations beside it.
@@ -62,5 +63,6 @@ pub unsafe extern "C" fn sheprd_fleet_free(response: *mut u8, len: usize) {
     }
     // SAFETY: `response` and `len` are the boxed slice `sheprd_fleet_call`
     // leaked, which nothing else frees.
-    drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(response, len)) });
+    let mut answer = unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(response, len)) };
+    answer.zeroize();
 }

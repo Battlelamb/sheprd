@@ -66,3 +66,11 @@ fn garbage_is_answered_as_an_error() {
     let answer = through_c(b"\xff\x00garbage", 9);
     assert_eq!(answer["error"]["kind"], "request");
 }
+
+#[test]
+fn a_vault_key_pair_crosses_the_c_interface() {
+    let request = br#"{"call":"vault_xwing_generate"}"#;
+    let answer = through_c(request, request.len());
+    assert!(answer["ok"]["public_key_b64"].is_string());
+    assert!(answer["ok"]["secret_key_b64"].is_string());
+}

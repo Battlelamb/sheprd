@@ -183,20 +183,28 @@ fn sidebar_new_offers_backends_and_starts_only_the_selected_chat(cx: &mut TestAp
     });
     cx.simulate_resize(size(px(1200.), px(800.)));
     draw(cx);
-    let options = cx.debug_bounds("new-workspace-options").unwrap();
-    cx.simulate_click(options.center(), Modifiers::none());
+    let new_btn = cx.debug_bounds("sidebar-new-space").unwrap();
+    cx.simulate_click(new_btn.center(), Modifiers::none());
     draw(cx);
-    assert!(cx.debug_bounds("new-space-herdr-core").is_some());
-    assert!(cx.debug_bounds("new-space-sheprd").is_some());
-    assert!(cx.debug_bounds("new-space-t3code").is_some());
+    assert!(cx.debug_bounds("new-space-modal").is_some());
+    // Expand the compact backend picker to verify available backends on Local.
+    let backend_btn = cx.debug_bounds("new-space-backend").unwrap();
+    cx.simulate_click(backend_btn.center(), Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("new-space-backend-herdr-core").is_some());
+    assert!(cx.debug_bounds("new-space-backend-sheprd").is_some());
+    assert!(cx.debug_bounds("new-space-backend-t3code").is_some());
     assert_eq!(
-        cx.debug_bounds("new-space-tmux").is_some(),
+        cx.debug_bounds("new-space-backend-tmux").is_some(),
         cfg!(feature = "tmux")
     );
     // No Herdr 1 connection handle in this fixture.
-    assert!(cx.debug_bounds("new-space-herdr").is_none());
-    let row = cx.debug_bounds("group-menu-Chat-codex").unwrap();
-    cx.simulate_click(row.center(), Modifiers::none());
+    assert!(cx.debug_bounds("new-space-backend-herdr").is_none());
+    let agent_tile = cx.debug_bounds("new-space-agent-codex").unwrap();
+    cx.simulate_click(agent_tile.center(), Modifiers::none());
+    draw(cx);
+    let launch_btn = cx.debug_bounds("new-space-launch").unwrap();
+    cx.simulate_click(launch_btn.center(), Modifiers::none());
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             use sheprd_backend::{
@@ -252,20 +260,52 @@ fn sidebar_new_offers_backends_and_starts_only_the_selected_chat(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn a_stale_space_menu_never_launches_on_another_host(cx: &mut TestAppContext) {
+fn host_row_plus_and_top_plus_preselect_the_right_host(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
     local(&view, cx);
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.core_terminals.pause_spawns_for_test();
-            view.open_space_menu(Point::default(), window, cx);
-            view.selection_epoch += 1;
-            view.activate_group_menu(Action::Space(Backend::CORE), window, cx);
-            assert!(view.flash.is_some());
-            assert!(view.kept_in_front().is_none());
-            assert!(view.pop_wanted_tab_for_test().is_none());
-        })
+    installed(&view, cx, &[Agent::Codex]);
+    view.update(cx, |view, _| {
+        view.chats.program = Program::Found("/opt/sheprd-acp".into());
+        let mut remote = crate::endpoint::Endpoint::new(
+            "ssh:studio".into(),
+            "studio".into(),
+            sheprd_client::ConnectTarget::Ssh {
+                target: "me@studio".into(),
+                session: "default".into(),
+            },
+            true,
+        );
+        remote.live.snapshot = view.live.snapshot.clone();
+        view.endpoints[0].collapsed = true;
+        view.endpoints.push(remote);
+        view.selected_endpoint = 0;
     });
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    draw(cx);
+
+    // Top + beside Search auto-selects the currently selected host (Local).
+    let top_plus = cx.debug_bounds("sidebar-new-space").unwrap();
+    cx.simulate_click(top_plus.center(), Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.menu.page, Some(Page::NewSpace));
+        assert_eq!(view.new_space_target_host(), Some("local"));
+        assert!(view.new_space_top_button_open());
+    });
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    view.read_with(cx, |view, _| assert!(view.menu.page.is_none()));
+
+    // Host row + on "studio" opens the same modal pre-selected to "studio".
+    let host_plus = cx.debug_bounds("host-new-ssh:studio").unwrap();
+    cx.simulate_click(host_plus.center(), Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.menu.page, Some(Page::NewSpace));
+        assert_eq!(view.new_space_target_host(), Some("ssh:studio"));
+        assert!(!view.new_space_top_button_open());
+    });
+    assert!(cx.debug_bounds("new-space-host-ssh:studio").is_some());
 }
 
 #[gpui::test]
@@ -278,8 +318,8 @@ fn a_failed_first_chat_removes_the_empty_space_and_reports_the_error(cx: &mut Te
             view.core_terminals.pause_spawns_for_test();
             view.config.terminal_backend = sheprd_backend::TerminalBackend::Core;
             view.chats.program = Program::Found("/opt/sheprd-acp".into());
-            view.open_space_menu(Point::default(), window, cx);
-            view.activate_group_menu(Action::Chat(Agent::Codex), window, cx);
+            view.open_new_space_modal(None, window, cx);
+            view.submit_new_space(window, cx);
             let id = view.kept_in_front().unwrap().to_owned();
             assert!(view.flash.as_ref().unwrap().0.text.contains("Codex"));
             view.finish_wanted_for_test(

@@ -10,6 +10,7 @@ pub(crate) mod hud_window;
 mod offered;
 pub(crate) mod parse;
 pub(crate) mod render_window;
+mod secret_card;
 pub(crate) mod vault;
 mod window_bridge;
 

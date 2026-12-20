@@ -16,6 +16,8 @@ mod diagram;
 mod drafting;
 mod replica;
 mod usage_cards;
+mod vault;
+mod vault_vectors;
 mod vectors;
 
 /// A fixed "now": 2027-01-15.

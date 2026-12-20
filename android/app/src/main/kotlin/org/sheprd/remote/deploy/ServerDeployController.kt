@@ -34,6 +34,11 @@ import org.sheprd.model.Computer
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.RelayRecord
 import org.sheprd.relay.SavedRelay
+import org.sheprd.remote.SheprdApp
+import org.sheprd.remote.vault.VaultAuthorizer
+import org.sheprd.remote.vault.VaultDestination
+import org.sheprd.remote.vault.VaultPhase
+import org.sheprd.remote.vault.VaultResult
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.net.DeviceKey
 import java.util.UUID
@@ -51,6 +56,7 @@ data class ServerDeployUiState(
     val customDomain: String = "",
     val selectedAgents: Set<CodingAgentChoice> = setOf(CodingAgentChoice.CLAUDE, CodingAgentChoice.CODEX),
     val addRelayToPhone: Boolean = true,
+    val secrets: DeploySecrets = DeploySecrets(),
     val activeStep: ServerDeployStep? = null,
     val elapsedSeconds: Int = 0,
     val completedServerName: String? = null,
@@ -103,7 +109,9 @@ class ServerDeployController(
     private val tokenStore = DigitalOceanTokenStore(context.applicationContext)
     private val client = DigitalOceanClient()
 
-    private val _ui = MutableStateFlow(ServerDeployUiState())
+    private val preferences = context.getSharedPreferences("vault.deploy", Context.MODE_PRIVATE)
+    private val vault by lazy { SheprdApp.from(context).vault }
+    private val _ui = MutableStateFlow(ServerDeployUiState(secrets = DeploySecrets.restore(preferences)))
     val ui: StateFlow<ServerDeployUiState> = _ui.asStateFlow()
 
     private var storedAuth: DigitalOceanStoredAuth? = null
@@ -436,9 +444,59 @@ class ServerDeployController(
         }
     }
 
+    fun toggleSecret(id: String, checked: Boolean) {
+        _ui.update { cur ->
+            val ids = cur.secrets.selected
+            cur.copy(secrets = cur.secrets.copy(selected = if (checked) ids + id else ids - id))
+        }
+    }
+
+    fun clearDelivery() {
+        _ui.update { cur ->
+            if (cur.secrets.busy) cur else cur.copy(secrets = DeploySecrets(selected = cur.secrets.selected))
+        }
+        ui.value.secrets.persist(preferences)
+    }
+
+    fun retryDelivery() {
+        _ui.update { it.copy(secrets = it.secrets.copy(automatic = true, attempt = it.secrets.attempt + 1)) }
+    }
+
+    internal suspend fun deliverSecrets(authorizer: VaultAuthorizer) {
+        val batch = ui.value.secrets
+        if (batch.busy || !batch.automatic || batch.remaining.isEmpty()) return
+        _ui.update { it.copy(secrets = batch.copy(busy = true, automatic = false)) }
+        val jobs = batch.remaining.map { VaultDestination(it, batch.device, batch.pin) }
+        try {
+            vault.runBatch(jobs, fleet, authorizer) { index, result ->
+                _ui.update { cur ->
+                    val results = cur.secrets.results + (jobs[index].id to result)
+                    cur.copy(secrets = cur.secrets.copy(results = results))
+                }
+                if (result == VaultResult.WRITTEN) ui.value.secrets.persist(preferences)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Unlock was cancelled or unavailable. Keep the pending IDs for Retry.
+        } finally {
+            _ui.update { cur ->
+                cur.copy(secrets = cur.secrets.copy(
+                    busy = false,
+                    results = cur.secrets.results.filterValues { it != VaultResult.SENDING },
+                ))
+            }
+        }
+    }
+
     fun deploy() {
         val snap = _ui.value
-        if (snap.isDeploying) return
+        if (snap.isDeploying || snap.secrets.busy || snap.secrets.remaining.isNotEmpty()) return
+        val state = vault.state.value
+        val selected = if (state.phase == VaultPhase.Ready) {
+            state.file.entries.filter { it.deployable && it.id in snap.secrets.selected }.map { it.id }.toSet()
+        } else emptySet()
+        preferences.edit().putStringSet("last", selected).apply()
 
         val gen = ++deployGeneration
         // Immediate synchronous feedback before any network call.
@@ -603,12 +661,14 @@ class ServerDeployController(
                 if (deployGeneration == gen) {
                     _ui.update { cur ->
                         cur.copy(
+                            secrets = DeploySecrets(selected, finalDeviceId, fingerprint.hex, selected.toList()),
                             completedServerName = info.computer,
                             completedRelayUrl = relayUrl,
                             target = null,
                             serverName = ServerCloudInit.defaultServerName(snap.region),
                         )
                     }
+                    ui.value.secrets.persist(preferences)
                     finishDeploy(gen)
                 }
             } catch (_: CancellationException) {

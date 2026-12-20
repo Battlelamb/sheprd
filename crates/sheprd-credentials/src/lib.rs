@@ -13,6 +13,7 @@ pub mod file;
 mod keychain;
 #[cfg(target_os = "linux")]
 mod secret_service;
+pub mod vault;
 pub mod writer;
 
 #[cfg(windows)]
@@ -133,11 +134,26 @@ pub fn save_entry<E: From<Error>>(
     directory: &Path,
     token: Option<&SecretString>,
 ) -> Result<(), E> {
+    // Keep the original profile even if the keyring blocks during a switch.
+    let sink = vault::auto_capture::registered();
+    save_local(store, entry, directory, token)?;
+    if let Some(sink) = sink {
+        vault::auto_capture::saved(&sink, entry.service, entry.account, token);
+    }
+    Ok(())
+}
+
+fn save_local<E: From<Error>>(
+    store: Store,
+    entry: &Entry<E>,
+    directory: &Path,
+    token: Option<&SecretString>,
+) -> Result<(), E> {
     if let Some(token) = token {
         (entry.validate)(token)?;
     }
     match store {
-        Store::Keyring => Ok(keyring_save(
+        Store::Keyring => Ok(keyring_save_local(
             entry.service,
             entry.label,
             token,
@@ -188,6 +204,20 @@ pub fn keyring_read(service: &str, account: &str) -> Result<Option<SecretString>
 /// Saves `token` as the keyring entry `account` under `service`, shown as
 /// `label` where the keyring shows one, or removes it when `token` is `None`.
 pub fn keyring_save(
+    service: &str,
+    label: &str,
+    token: Option<&SecretString>,
+    account: &str,
+) -> Result<()> {
+    let sink = vault::auto_capture::registered();
+    keyring_save_local(service, label, token, account)?;
+    if let Some(sink) = sink {
+        vault::auto_capture::saved(&sink, service, account, token);
+    }
+    Ok(())
+}
+
+fn keyring_save_local(
     service: &str,
     label: &str,
     token: Option<&SecretString>,

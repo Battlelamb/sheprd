@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.settings.vault
 
+import android.content.Context
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
@@ -41,6 +42,8 @@ internal fun VaultSettingsPage(
 ) {
     val context = LocalContext.current
     val state by controller.state.collectAsState()
+    val prefs = remember(context) { context.getSharedPreferences("vault.sync", Context.MODE_PRIVATE) }
+    var syncEnabled by remember { mutableStateOf(prefs.getBoolean("enabled", false)) }
     var editing by remember { mutableStateOf<VaultEditTarget?>(null) }
     var availability by remember { mutableStateOf(VaultBiometric.availability(context)) }
     var nowSeconds by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
@@ -82,6 +85,13 @@ internal fun VaultSettingsPage(
             onEnroll = { context.startActivity(VaultBiometric.enrollIntent()) },
             onReset = { controller.reset() },
             onDismissFailure = controller::clearFailure,
+            syncEnabled = syncEnabled,
+            syncSection = {
+                VaultSyncSettings(syncEnabled) {
+                    syncEnabled = it
+                    prefs.edit().putBoolean("enabled", it).apply()
+                }
+            },
         )
     } else {
         VaultEditor(
@@ -93,6 +103,9 @@ internal fun VaultSettingsPage(
             onReveal = { id, onRevealed -> controller.reveal(id, authorizer, onRevealed) },
             onEnroll = { context.startActivity(VaultBiometric.enrollIntent()) },
             onClose = { editing = null },
+            locations = { entry, saved ->
+                VaultLocations(entry, controller, authorizer, syncEnabled, saved && state.busy == null)
+            },
         )
     }
 }

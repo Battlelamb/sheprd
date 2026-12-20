@@ -15,12 +15,7 @@ pub(crate) mod agent;
 pub(crate) mod backend;
 pub(crate) mod borrow;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-mod configuration;
-mod error;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod guide;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(crate) mod image;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod install;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -28,7 +23,6 @@ pub(crate) mod known;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod lend;
 pub(crate) mod live;
-pub(crate) mod metadata;
 pub(crate) mod picture;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod quit;
@@ -36,19 +30,16 @@ mod quit;
 pub(crate) mod readiness;
 pub(crate) mod remote;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-mod settings;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod settings_request;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-mod store;
 pub(crate) mod stream;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod vm;
 
-pub use error::{Error, Result};
-
-/// The most pixels on a side of a machine's screen.
-pub(crate) const MAX_DISPLAY_SIDE: u16 = 8192;
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+pub use sheprd_machine_host::Result;
+pub use sheprd_machine_host::{Error, MAX_DISPLAY_SIDE, Name, metadata};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) use sheprd_machine_host::{configuration, image, settings, store};
 #[cfg(target_os = "linux")]
 pub(crate) use {
     store::{EMPTY_DISK_BYTES, attach_custom_iso, custom_config_path, eject_custom_iso},
@@ -98,57 +89,3 @@ pub(crate) use {
         shut_down, start, status, suspend,
     },
 };
-
-use serde::{Deserialize, Serialize};
-use std::fmt;
-
-/// The longest name a machine takes.
-const MAX_NAME_BYTES: usize = 64;
-
-/// A machine's name, which is the name of its folder. It comes from the
-/// command line and from saved tabs, so it is checked whenever it is read.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct Name(String);
-
-impl Name {
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for Name {
-    type Error = Error;
-
-    /// ASCII letters, digits, `-`, and `_`, starting with a letter or digit,
-    /// so a name can neither leave the machines' folder nor look like an
-    /// option.
-    fn try_from(name: String) -> Result<Self> {
-        let valid = !name.is_empty()
-            && name.len() <= MAX_NAME_BYTES
-            && name.starts_with(|first: char| first.is_ascii_alphanumeric())
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
-        if valid {
-            Ok(Self(name))
-        } else {
-            Err(Error::InvalidName)
-        }
-    }
-}
-
-impl From<Name> for String {
-    fn from(name: Name) -> Self {
-        name.0
-    }
-}
-
-impl fmt::Display for Name {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-#[cfg(test)]
-mod tests;

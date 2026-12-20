@@ -8,6 +8,9 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::EndpointId;
 
+pub mod lease;
+pub mod sync;
+
 /// The most items one delivery or removal takes.
 pub const MAX_ITEMS: usize = 16;
 /// The largest delivery or removal body.
@@ -128,6 +131,9 @@ pub struct DeliverItem {
     pub value: SecretString,
     pub target: Target,
     pub dest: String,
+    /// Replace only the held copy at this generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_generation: Option<u64>,
     /// The pending request it answers.
     #[serde(default)]
     pub request: Option<String>,
@@ -152,6 +158,7 @@ pub enum Refusal {
     NoWorkspace,
     OutsideRoot,
     RequestMismatch,
+    Superseded,
     TooLarge,
     UnknownRequest,
     WriteFailed,

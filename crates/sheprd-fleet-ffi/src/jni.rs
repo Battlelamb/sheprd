@@ -10,6 +10,7 @@
 
 use crate::abi::MAX_REQUEST;
 use std::ffi::c_void;
+use zeroize::Zeroizing;
 
 type Env = *mut *const *const c_void;
 type Array = *mut c_void;
@@ -57,13 +58,14 @@ pub unsafe extern "C" fn Java_org_sheprd_fleetlog_FleetLogNative_nativeCall(
         let answer = if len > MAX_REQUEST {
             crate::call::refusal(&crate::Error::Bounds)
         } else {
-            let mut bytes = vec![0_u8; len];
+            let mut bytes = Zeroizing::new(vec![0_u8; len]);
             if len > 0 {
                 // `len` came from the array, so it fits an `i32`.
                 get(env, request, 0, len as i32, bytes.as_mut_ptr().cast());
             }
             crate::respond(&bytes)
         };
+        let answer = Zeroizing::new(answer);
         let Ok(answer_len) = i32::try_from(answer.len()) else {
             return std::ptr::null_mut();
         };

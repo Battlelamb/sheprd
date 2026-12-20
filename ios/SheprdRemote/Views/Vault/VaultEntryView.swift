@@ -9,6 +9,10 @@ struct VaultEntryView: View {
     @Environment(\.dismiss) private var dismiss
     let store: VaultStore
     let id: String
+    @AppStorage("vault.sync.enabled") private var syncEnabled = false
+    @State private var rotating = false
+    @State private var confirmingRemove = false
+    @State private var results: [String: VaultResult] = [:]
     @State private var editing = false
     @State private var confirmingDelete = false
     @State private var deleting = false
@@ -30,6 +34,8 @@ struct VaultEntryView: View {
     private func list(_ entry: VaultEntry) -> some View {
         List {
             VaultValueSection(store: store, entry: entry)
+            Pill(text: entry.syncLabel(enabled: syncEnabled), look: .neutral)
+            locations(entry)
             Section {
                 if !entry.label.isEmpty { LabeledContent("Label") { Text(verbatim: entry.label) } }
                 LabeledContent("Default Destination") { Text(verbatim: entry.defaultDestination).font(.body.monospaced()) }
@@ -62,12 +68,12 @@ struct VaultEntryView: View {
                         if deleting { Spacer(); ProgressView() }
                     }
                 }
-                .disabled(deleting)
+                .disabled(deleting || rotating)
                 if let problem { Text(problem).foregroundStyle(.red) }
             }
         }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) { Button("Edit") { editing = true } }
+            ToolbarItem(placement: .primaryAction) { Button("Edit") { editing = true }.disabled(rotating) }
         }
         .sheet(isPresented: $editing) {
             NavigationStack { VaultEditor(store: store, editing: entry) }
@@ -77,6 +83,59 @@ struct VaultEntryView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Its value leaves this \(UIDevice.current.model). Copies already given to computers stay there.")
+        }
+    }
+
+    @ViewBuilder
+    private func locations(_ entry: VaultEntry) -> some View {
+        let copies = entry.deliveries.filter { $0.state == .written && $0.entryID == entry.id }
+        if !copies.isEmpty || !results.isEmpty {
+            Section("Delivery locations") {
+                ForEach(copies.indices, id: \.self) { index in
+                    let copy = copies[index]
+                    let name = model.computers.displayName(forDevice: copy.computer) ?? copy.computer
+                    LabeledContent(name, value: "\(copy.dest) · #\(copy.generation)")
+                }
+                ForEach(results.keys.sorted(), id: \.self) { place in
+                    LabeledContent(place, value: results[place]?.title ?? "")
+                }
+                if rotating { ProgressView("Contacting computers…") }
+                if !copies.isEmpty {
+                    Button("Update everywhere") { rotate(copies, remove: false) }
+                        .disabled(rotating || !entry.canSend)
+                    Button("Remove everywhere", role: .destructive) { confirmingRemove = true }
+                        .disabled(rotating)
+                        .alert("Remove all delivered copies?", isPresented: $confirmingRemove) {
+                            Button("Remove everywhere", role: .destructive) { rotate(copies, remove: true) }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("The vault entry and newer copies will stay.")
+                        }
+                }
+            }
+        }
+    }
+
+    private func rotate(_ copies: [VaultDelivery], remove: Bool) {
+        guard !rotating else { return }
+        rotating = true
+        problem = nil
+        results = [:]
+        let jobs = copies.map { copy in
+            let pin = copy.fingerprint ?? model.computers.first { $0.device == copy.computer }?.fingerprint.hex ?? ""
+            return VaultDeliveryJob(id: id, device: copy.computer, pin: pin, previous: copy, remove: remove)
+        }
+        Task {
+            defer { rotating = false }
+            do {
+                try await store.runBatch(jobs, via: model.fleet, reason: remove ? "Remove delivered copies" : "Update delivered copies") { index, result in
+                    let copy = copies[index]
+                    let name = model.computers.displayName(forDevice: copy.computer) ?? copy.computer
+                    results["\(name) · \(copy.dest) · \(index + 1)"] = result
+                }
+            } catch {
+                problem = "Couldn’t complete the request. Try again."
+            }
         }
     }
 

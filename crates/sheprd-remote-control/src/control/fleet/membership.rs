@@ -326,6 +326,11 @@ impl<'g, 'a> Folder<'g, 'a> {
                 }
                 Ok(())
             }
+            // Any member may publish its own vault key, signed by itself.
+            Body::VaultKey(vault) => {
+                let current = members.live.get(&op.signer()).ok_or(Error::Signer)?;
+                vault.verify(&self.fleet, &op.signer(), &current.bundle.verifying_key()?)
+            }
             Body::HostAdd(_) | Body::Access(_) | Body::Checkpoint(_) if computer => Ok(()),
             Body::HostSeen(seen) if computer || seen.signature.is_some() => Ok(()),
             Body::Link(_) if kind == Kind::Phone => Ok(()),

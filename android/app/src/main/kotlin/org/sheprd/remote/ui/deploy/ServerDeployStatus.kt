@@ -35,10 +35,10 @@ import org.sheprd.remote.ui.design.current
 
 /** The running deploy's steps, the server that came of it, and what went wrong. */
 @Composable
-internal fun DeployStatus(ui: ServerDeployUiState, onCancel: () -> Unit) {
+internal fun DeployStatus(ui: ServerDeployUiState, actions: ServerDeployActions) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
         ui.errorMessage?.let { DeployError(it, deployFailed = ui.failure != null) }
-        ui.activeStep?.let { ProgressCard(it, ui.elapsedSeconds, onCancel) }
+        ui.activeStep?.let { ProgressCard(it, ui.elapsedSeconds, actions::cancelDeploy) }
         ui.completedServerName?.let { name ->
             BannerCard(
                 icon = Icons.Rounded.CheckCircle,
@@ -46,6 +46,22 @@ internal fun DeployStatus(ui: ServerDeployUiState, onCancel: () -> Unit) {
                 title = "$name is live",
                 body = ui.completedRelayUrl?.let { "Paired over your private relay, $it." } ?: "Paired with this phone.",
             )
+        }
+        val batch = ui.secrets
+        if (batch.ids.isNotEmpty()) {
+            Text("Delivering secrets · ${batch.computer}", style = MaterialTheme.typography.titleMedium)
+            batch.ids.forEach { id ->
+                Text("${batch.options[id] ?: "Unavailable"} · ${batch.results[id]?.title ?: "Pending"}")
+            }
+            if (batch.busy) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else if (batch.remaining.isNotEmpty()) {
+                if (!batch.online) Text("Waiting for the vault and the paired computer.")
+                SheprdButton("Retry", onClick = actions::retryDelivery, enabled = batch.online, role = ButtonRole.SECONDARY)
+                SheprdButton("Skip remaining secrets", onClick = actions::clearDelivery, role = ButtonRole.DESTRUCTIVE)
+            } else {
+                SheprdButton("Done", onClick = actions::clearDelivery, role = ButtonRole.QUIET)
+            }
         }
     }
 }

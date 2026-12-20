@@ -57,18 +57,39 @@ public enum AccountLink: Equatable, Sendable {
 
 /// The lines of the account sheet's quick section.
 public enum AccountSummary {
-    /// A computer's line: its agents and load while it is reachable, else
-    /// what is wrong with it. "1 waiting · 38% CPU", "Idle", "Offline".
-    public static func computerLine(status: LinkStatus, needsUpdate: Bool, home: Home?) -> String {
+    private static func connectionIssue(status: LinkStatus, needsUpdate: Bool) -> String? {
         if needsUpdate { return "Needs an update" }
         switch status {
-        case .online: break
+        case .online: return nil
         case .connecting: return "Connecting"
         case .offline: return "Offline"
         case .relayBanned: return "Relay refused"
         case .revoked: return "Unpaired"
         case .outdated: return "Needs an update"
         }
+    }
+
+    /// Only fresh readings belong in New Workspace. The computer can still
+    /// report load while its agent daemon is unreachable.
+    public enum WorkspaceComputer: Equatable, Sendable {
+        case unavailable(String)
+        case online(load: Home.Load?, working: Int?)
+
+        public init(status: LinkStatus, stale: Bool, home: Home?) {
+            if let issue = connectionIssue(status: status, needsUpdate: !stale && home?.needsUpdate == true) {
+                self = .unavailable(issue)
+            } else if let home, !stale {
+                self = .online(load: home.load, working: home.connected ? home.workingAgents : nil)
+            } else {
+                self = .unavailable("Updating…")
+            }
+        }
+    }
+
+    /// A computer's line: its agents and load while it is reachable, else
+    /// what is wrong with it. "1 waiting · 38% CPU", "Idle", "Offline".
+    public static func computerLine(status: LinkStatus, needsUpdate: Bool, home: Home?) -> String {
+        if let issue = connectionIssue(status: status, needsUpdate: needsUpdate) { return issue }
         let cpu = home?.load.map { " · \($0.cpu)% CPU" } ?? ""
         let waiting = home?.waiting ?? 0
         let working = home?.working ?? 0

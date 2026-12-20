@@ -641,7 +641,11 @@ test-relays:
 test-announcements:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_announcements.py
 
-ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays test-announcements
+# The share viewer's Markdown and sandboxed Luau WASM runtime tests.
+test-share-viewer-js:
+    node --test scripts/test-share-viewer-markdown.mjs scripts/test-share-viewer-luau.mjs
+
+ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays test-announcements test-share-viewer-js
 
 # Tools are listed in scripts/setup-ci.sh; Docker for lint-linux is only checked.
 # Install the tools local CI-equivalent runs need, on macOS or Ubuntu.

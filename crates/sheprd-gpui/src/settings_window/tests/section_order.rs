@@ -37,6 +37,13 @@ fn panes_run_cluster_by_cluster_and_own_every_section() {
         assert!(Section::Machines.is_pane_root());
         assert!(Pane::ALL.contains(&Pane::Machines));
     }
+    assert_eq!(Section::Sound.pane(), Pane::Sound);
+    assert_eq!(Section::Voice.pane(), Pane::Voice);
+    assert!(Section::Voice.is_pane_root());
+    assert!(Pane::ALL.contains(&Pane::Voice));
+    let sound_pos = Pane::ALL.iter().position(|p| *p == Pane::Sound).unwrap();
+    let voice_pos = Pane::ALL.iter().position(|p| *p == Pane::Voice).unwrap();
+    assert_eq!(voice_pos, sound_pos + 1, "Voice sits directly beside Sound");
     assert_eq!(Section::RemoteControl.pane(), Pane::Remote);
     assert!(Section::RemoteControl.is_pane_root());
     assert_eq!(Section::Fleet.pane(), Pane::Fleet);

@@ -16,6 +16,7 @@ pub mod modal;
 pub mod mods;
 pub mod phone;
 pub mod remote;
+pub mod secret;
 pub mod settings;
 pub mod share;
 pub mod suggest;
@@ -69,7 +70,8 @@ pub enum Placement {
 /// 37: `via` `mcp` `session`, owning the virtual machines an MCP client
 /// reserves.
 /// 38: `machine` `scroll`, `drag`, `move`, and `wait`.
-pub const PROTOCOL_VERSION: u32 = 38;
+/// 39: `secret` (held copies, vault metadata, Settings, audit, removal status).
+pub const PROTOCOL_VERSION: u32 = 39;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {
@@ -106,6 +108,7 @@ macro_rules! relay {
             Request::Cloud(call) => $($borrow)+ call.caller.via,
             Request::Remote(call) => $($borrow)+ call.caller.via,
             Request::Fleet(call) => $($borrow)+ call.caller.via,
+            Request::Secret(call) => $($borrow)+ call.caller.via,
             Request::Phone(call) => $($borrow)+ call.caller.via,
             Request::Mod(call) => $($borrow)+ call.caller.via,
             Request::Modal(call) => $($borrow)+ call.caller.via,
@@ -164,6 +167,8 @@ pub enum Request {
     Modal(Call<modal::ModalOp>),
     #[serde(rename = "fleet")]
     Fleet(Call<fleet::FleetOp>),
+    #[serde(rename = "secret")]
+    Secret(Call<secret::SecretOp>),
     #[serde(rename = "phone")]
     Phone(Call<phone::Ask>),
     #[serde(rename = "demo")]
@@ -207,6 +212,7 @@ impl Request {
             Self::Cloud(call) => call.op.wait_seconds(),
             Self::Remote(call) => call.op.wait_seconds(),
             Self::Fleet(call) => call.op.wait_seconds(),
+            Self::Secret(call) => call.op.wait_seconds(),
             Self::Phone(_) => phone::WAIT_SECONDS,
             Self::Share(call) => call.op.wait_seconds(),
             Self::Work(call) => call.op.wait_seconds(),
@@ -479,6 +485,9 @@ pub enum Response {
     },
     Fleet {
         reply: fleet::Reply,
+    },
+    Secret {
+        reply: secret::Reply,
     },
     Phone {
         answer: phone::Answer,

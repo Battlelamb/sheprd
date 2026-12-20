@@ -40,7 +40,7 @@ final class HomeRowCell: UITableViewCell {
     private let status = UILabel()
     private let detail = UILabel()
     private let place = UILabel()
-    private let agentName = UILabel()
+    private let hostname = UILabel()
     private var button: CardPillButton?
 
     private(set) var content: HomeRowContent?
@@ -54,19 +54,19 @@ final class HomeRowCell: UITableViewCell {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         rail.cornerRadius = HomeRowStyle.railWidth / 2
-        for label in [title, status, detail, place, agentName] {
+        for label in [title, status, detail, place, hostname] {
             label.lineBreakMode = .byTruncatingTail
         }
         status.numberOfLines = 1
-        place.numberOfLines = 1
+        place.numberOfLines = 0
         time.textAlignment = .right
         status.textAlignment = .right
-        agentName.textColor = .label.withAlphaComponent(0.78)
+        hostname.textColor = .label.withAlphaComponent(0.78)
         let layer = contentView.layer
         for sublayer in [rail, dashes, glyph, draft, pill, disclosure, separator] {
             layer.addSublayer(sublayer)
         }
-        for label in [title, time, status, detail, place, agentName] {
+        for label in [title, time, status, detail, place, hostname] {
             contentView.addSubview(label)
         }
         isAccessibilityElement = true
@@ -138,9 +138,9 @@ final class HomeRowCell: UITableViewCell {
         detail.numberOfLines = style.detailLines
         place.attributedText = text.place
         place.isHidden = face.place == nil
-        agentName.font = style.captionSemibold
-        agentName.text = face.agentName
-        agentName.isHidden = face.agentName == nil
+        hostname.font = style.captionSemibold
+        hostname.text = face.hostname
+        hostname.isHidden = face.hostname == nil
         draft.isHidden = !face.drafted
         if face.drafted { draft.contents = style.art.painted("pencil.circle.fill", font: style.footnote, color: tintColor)?.cgImage }
         time.font = HomeRowLayout.timeFont(face, style)
@@ -277,7 +277,7 @@ final class HomeRowCell: UITableViewCell {
         time.frame = layout.time
         detail.frame = layout.detail
         place.frame = layout.place
-        agentName.frame = layout.agentName
+        hostname.frame = layout.hostname
         pill.frame = layout.pill
         labels.place(layout.tags)
         disclosure.frame = layout.accessory

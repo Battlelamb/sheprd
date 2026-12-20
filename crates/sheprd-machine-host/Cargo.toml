@@ -1,0 +1,41 @@
+[package]
+description            = "Virtual machines on disk and the host pieces that make and run them, without an app"
+edition.workspace      = true
+license.workspace      = true
+name                   = "sheprd-machine-host"
+publish.workspace      = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace                  = true
+flate2.workspace                  = true
+getrandom.workspace               = true
+image                             = { features = ["bmp", "tiff"], workspace = true }
+serde.workspace                   = true
+serde_json.workspace              = true
+sha2.workspace                    = true
+sheprd-client.workspace           = true
+sheprd-control-protocol.workspace = true
+sheprd-machine-protocol.workspace = true
+tempfile.workspace                = true
+thiserror.workspace               = true
+tracing.workspace                 = true
+ureq.workspace                    = true
+
+[target.'cfg(unix)'.dependencies]
+nix    = { features = ["fs"], workspace = true }
+rustix = { features = ["fs", "process", "system"], workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+sysinfo.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace               = true
+objc2.workspace                = true
+objc2-foundation.workspace     = true
+objc2-virtualization.workspace = true
+sheprd-vm.workspace            = true

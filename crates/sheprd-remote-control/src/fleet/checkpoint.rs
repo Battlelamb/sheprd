@@ -297,6 +297,10 @@ fn rebase_own_op(
         Body::Link(link) => !state.hosts.contains_key(&link.host),
         Body::Found(_) => true,
         Body::Rotate(_) => false,
+        Body::VaultKey(vault) => state
+            .vault_keys
+            .get(&me)
+            .is_some_and(|kept| kept.rev >= vault.rev),
     };
     if skip {
         return Ok(());

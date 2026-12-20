@@ -11,6 +11,8 @@ mod additional;
 mod credential_manager;
 mod enterprise;
 mod github_cli;
+#[cfg(unix)]
+mod vault_capture;
 
 #[test]
 fn host_accounts_accept_only_profile_ids_and_use_their_own_entries() {

@@ -30,7 +30,7 @@ object VaultMatching {
     }
 
     fun matches(entry: VaultEntry, request: VaultRequest, device: String): Boolean =
-        mismatches(entry, request, device).isEmpty()
+        entry.canSend && mismatches(entry, request, device).isEmpty()
 
     /** The entry to offer as "Fill from vault", if any; names are unique, so there is at most one. */
     fun match(file: VaultFile, request: VaultRequest, device: String): VaultEntry? =
@@ -89,6 +89,7 @@ object VaultWording {
         VaultRefusal.NO_WORKSPACE -> "The asking workspace is gone."
         VaultRefusal.OUTSIDE_ROOT -> "The destination is outside the worktree."
         VaultRefusal.NOT_IGNORED -> "Git does not ignore this file, so the secret could be committed."
+        VaultRefusal.SUPERSEDED -> "The copy on the computer changed, so nothing was written."
         VaultRefusal.WRITE_FAILED -> "The computer could not write the file."
         VaultRefusal.UNKNOWN, null -> "The computer refused it."
     }

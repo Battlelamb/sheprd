@@ -6,12 +6,10 @@ settings-voice-api-key = API key
 settings-voice-api-key-optional = API key (optional)
 settings-voice-code = Authorization code from OpenRouter
 settings-voice-sign-in = Sign in with OpenRouter
-settings-voice-active = Using { $provider }
 settings-voice-previewed = Preview finished
 settings-voice-preview = Preview
 settings-voice-save = Use This Voice
 settings-voice-disconnect = Disconnect
-settings-voice-disconnected = No cloud voice connected
 settings-voice-wispr = To dictate with Wispr Flow on Mac or Windows, focus the chat composer and use your Flow shortcut.
 settings-voice-read = Read aloud
 settings-voice-choose = Choose Voice
@@ -30,9 +28,6 @@ settings-voice-transcription-provider = Transcription provider
 settings-voice-transcription-lead = Voice mode sends what you say to a cloud provider, which writes it down as the message.
 # $provider is the speaking voice's provider, whose key also transcribes.
 settings-voice-transcription-derived = Speaking voice's provider ({ $provider })
-# $provider is the saved transcription provider's name and $model the model it uses.
-settings-voice-transcription-active = Using { $provider } · { $model }
-settings-voice-transcription-none = None — choose one to use voice mode
 settings-voice-transcription-providers = Choose a transcription provider
 settings-voice-key-and-address = Address, key optional
 settings-voice-transcription-model = Model
@@ -90,3 +85,25 @@ settings-voice-transcription-test-recording = Speak now, then click Stop.
 # $text is what the provider wrote down, in its own words.
 settings-voice-transcription-test-heard = Transcribed: "{ $text }"
 settings-voice-transcription-test-silent = Heard nothing. Check the microphone, then speak a little longer.
+settings-voice-speaking = Speaking
+# $provider is the speaking voice's provider and $voice is the chosen voice's name.
+settings-voice-speaking-summary = { $provider } · voice { $voice }
+# $provider is the custom speech provider, $model is the chosen model, and $voice is the voice name.
+settings-voice-speaking-summary-custom = { $provider } · { $model } · voice { $voice }
+settings-voice-speaking-empty = Choose a cloud or local OpenAI-compatible provider to read replies aloud.
+settings-voice-status-connected = Connected
+settings-voice-status-not-set = Not set
+settings-voice-status-ready = Ready
+settings-voice-status-derived = Inherited
+settings-voice-status-none = None
+settings-voice-setup = Set up…
+settings-voice-handoff = Phone handoff
+settings-voice-handoff-auto-description = Pairing a phone without a voice account copies your active speech voice and key automatically.
+settings-voice-handoff-auto = Automatic
+settings-voice-handoff-local-description = Custom speech servers stay on this computer and are not copied to paired phones.
+settings-voice-handoff-local = This computer only
+# $provider is the transcription provider and $model is the chosen model.
+settings-voice-transcription-summary-auto = { $provider } · { $model } · auto-detect language
+# $provider is the transcription provider, $model is the chosen model, and $language is the ISO language code.
+settings-voice-transcription-summary-lang = { $provider } · { $model } · { $language }
+settings-voice-transcription-test-mic = Test mic

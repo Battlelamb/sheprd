@@ -48,10 +48,23 @@ impl SettingsWindow {
     /// Starts recording for the edited account; the button turns to Stop in
     /// the same frame.
     pub(in crate::settings_window) fn start_probe(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.voice.transcription.probe, Probe::Idle) {
+        let account = self.edited_transcription(cx);
+        self.start_probe_with(account, cx);
+    }
+
+    /// Starts recording for the currently active transcription account directly
+    /// from the Voice page.
+    pub(in crate::settings_window) fn start_saved_probe(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = self.active_transcription() else {
+            return;
+        };
+        self.start_probe_with(account, cx);
+    }
+
+    fn start_probe_with(&mut self, account: TranscriptionAccount, cx: &mut Context<Self>) {
+        if self.voice.busy || !matches!(self.voice.transcription.probe, Probe::Idle) {
             return;
         }
-        let account = self.edited_transcription(cx);
         let state = &mut self.voice.transcription;
         if !account.valid() {
             state.notice = voice::Error::TranscriptionInvalid.to_string();
@@ -171,6 +184,40 @@ impl SettingsWindow {
                     .when(enabled, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| this.start_probe(cx)))
                     })
+            }
+            Probe::Recording { .. } => ui::button(
+                theme,
+                id,
+                fl!("settings-voice-transcription-test-stop"),
+                true,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.stop_probe(cx))),
+            Probe::Transcribing => ui::button(
+                theme,
+                id,
+                fl!("settings-voice-transcription-test-busy"),
+                false,
+            ),
+        }
+    }
+
+    /// The page-level quick Test mic button: Test mic, Stop while recording,
+    /// Transcribing after.
+    pub(super) fn quick_probe_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = &self.theme;
+        let id = "voice-quick-transcription-test";
+        match self.voice.transcription.probe {
+            Probe::Idle => {
+                let enabled = !self.voice.busy;
+                ui::button(
+                    theme,
+                    id,
+                    fl!("settings-voice-transcription-test-mic"),
+                    enabled,
+                )
+                .when(enabled, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.start_saved_probe(cx)))
+                })
             }
             Probe::Recording { .. } => ui::button(
                 theme,

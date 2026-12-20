@@ -984,7 +984,16 @@ opens the native picker while idle.
 
 Add, pin, choose **Most used** or **Manual** order, reorder, edit, and
 delete them in Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot of
-the popover; `sheprd chat shortcuts` lists them. They are one list: each
+the popover; `sheprd chat shortcuts` lists them. New installs start with a
+built-in set of starter shortcuts showcasing Sheprd workflows (such as starting
+a steerable review or security review agent tab, interactive explainers, sidebar
+panels, worktree agents, shared memory, and automations), and **Add defaults**
+in Settings merges any missing built-in shortcuts without changing your custom
+ones. Longer reusable Markdown prompts live in `~/.config/sheprd/prompts/`
+(seeded with `review.md` and `security-review.md` without overwriting your
+edits); the default **Review agent** and **Security review** shortcuts point
+agents to those files, and Settings > Text Shortcuts lets you open the folder,
+edit any file, or draft a shortcut for any `.md` prompt you add there. They are one list: each
 computer's `sheprd-remote-control` keeps a copy for its phones, and Sheprd
 reads this computer's and every connected SSH host's that has the program,
 keeps the latest edit, and offers it to the others, so an edit made anywhere

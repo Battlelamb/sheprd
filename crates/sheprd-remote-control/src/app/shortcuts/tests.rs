@@ -21,7 +21,7 @@ fn with_no_daemon_the_file_takes_the_latest_offer() {
 
     assert_eq!(
         exchange(&state_dir, None).unwrap(),
-        TextShortcuts::default()
+        TextShortcuts::defaults()
     );
     assert!(!state_dir.exists(), "reading leaves nothing behind");
 
@@ -37,6 +37,14 @@ fn with_no_daemon_the_file_takes_the_latest_offer() {
         offer
     );
     assert_eq!(exchange(&state_dir, None).unwrap(), offer);
+
+    // Explicitly clearing all shortcuts persists as empty rather than re-seeding defaults.
+    let cleared = TextShortcuts::new([], 20);
+    assert_eq!(
+        exchange(&state_dir, Some(cleared.clone())).unwrap(),
+        cleared
+    );
+    assert_eq!(exchange(&state_dir, None).unwrap(), cleared);
 }
 
 #[test]
@@ -45,6 +53,6 @@ fn a_damaged_file_costs_only_the_shortcuts() {
     std::fs::write(file(dir.path()), b"not json").unwrap();
     assert_eq!(
         exchange(dir.path(), None).unwrap(),
-        TextShortcuts::default()
+        TextShortcuts::defaults()
     );
 }

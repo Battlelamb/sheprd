@@ -32,7 +32,7 @@ public enum VaultMatch {
     }
 
     public static func matches(_ entry: VaultEntry, for request: VaultRequest, device: String) -> Bool {
-        misses(entry, for: request, device: device).isEmpty
+        entry.canSend && misses(entry, for: request, device: device).isEmpty
     }
 
     /// The entry to offer for `request`: names are unique in a vault, so

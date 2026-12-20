@@ -236,3 +236,40 @@ struct ServerDeployTokenPage: View {
         Task { await deploy.saveTokenAndRefresh() }
     }
 }
+
+/// Shown in the form before the server and setup options.
+struct ServerDeploySecrets: View {
+    let deploy: ServerDeployModel
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let entries = app.vault.entries.filter(\.deployable)
+        Section {
+            if app.vault.phase == .loading {
+                ProgressView()
+            } else if app.vault.phase != .ready {
+                Text("Check the vault in Settings before sending secrets.")
+            } else if entries.isEmpty {
+                Text("No secrets available for any computer.")
+            } else {
+                ForEach(entries) { entry in
+                    Toggle(isOn: Binding(
+                        get: { deploy.secrets.selected.contains(entry.id) },
+                        set: { on in
+                            if on { deploy.secrets.selected.insert(entry.id) }
+                            else { deploy.secrets.selected.remove(entry.id) }
+                        }
+                    )) {
+                        ServerDeployRow(title: entry.name, detail: "env", symbol: "key.fill", color: .accentColor)
+                    }
+                }
+            }
+        } header: {
+            Text("Secrets")
+        } footer: {
+            Text("After pairing, approve once to send these to new agents on this computer.")
+        }
+        .task { await app.vault.load() }
+        .vaultShielded()
+    }
+}

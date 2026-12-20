@@ -9,9 +9,19 @@ pub(super) const LIVE_MAX_IDLE_MS: u64 = 3_000;
 pub(super) const SLOW_FAST_MS: u64 = 2_500;
 pub(super) const SLOW_MAX_IDLE_MS: u64 = 5_000;
 /// RTT threshold above which requested frame width shrinks to keep latency low.
-const SLOW_RTT: Duration = Duration::from_millis(550);
+const SLOW_RTT: Duration = Duration::from_millis(900);
 /// RTT threshold below which requested frame width can grow back.
-const QUICK_RTT: Duration = Duration::from_millis(160);
+const QUICK_RTT: Duration = Duration::from_millis(450);
+
+const LIVE_MIN_WIDTH: u32 = 640;
+const LIVE_COMPACT_MAX_WIDTH: u32 = 1280;
+const LIVE_TALL_MAX_WIDTH: u32 = 1920;
+const LIVE_COMPACT_QUALITY: u8 = 80;
+const LIVE_TALL_QUALITY: u8 = 85;
+const SLOW_MIN_WIDTH: u32 = 512;
+const SLOW_MAX_WIDTH: u32 = 960;
+const SLOW_QUALITY: u8 = 70;
+const WIDTH_GROW_STEP: u32 = 128;
 
 /// Streaming cadence chosen by the viewer.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -19,7 +29,7 @@ pub(crate) enum StreamMode {
     /// Fast adaptive updates (~2 fps polling or 20 fps push when active).
     #[default]
     Live,
-    /// Low-bandwidth periodic updates (2.5s active, 5s idle, 480px q=45).
+    /// Low-bandwidth periodic updates (2.5s active, 5s idle, up to 960px q=70).
     Slow,
     /// No frames fetched.
     Paused,
@@ -61,7 +71,7 @@ impl Default for Cadence {
             mode: StreamMode::Live,
             resume_mode: StreamMode::Live,
             unchanged_streak: 0,
-            width: 640,
+            width: LIVE_TALL_MAX_WIDTH,
             last_activity_seq: 0,
         }
     }
@@ -76,17 +86,24 @@ impl Cadence {
         self.unchanged_streak = 0;
     }
 
+    fn bounds(&self, tall: bool) -> (u32, u32, u8) {
+        match self.mode {
+            StreamMode::Slow => (SLOW_MIN_WIDTH, SLOW_MAX_WIDTH, SLOW_QUALITY),
+            StreamMode::Live | StreamMode::Paused => {
+                if tall {
+                    (LIVE_MIN_WIDTH, LIVE_TALL_MAX_WIDTH, LIVE_TALL_QUALITY)
+                } else {
+                    (LIVE_MIN_WIDTH, LIVE_COMPACT_MAX_WIDTH, LIVE_COMPACT_QUALITY)
+                }
+            }
+        }
+    }
+
     /// Target `(width, quality)` for the next frame request, adapted to mode,
     /// expanded height (`tall`), and recent capture RTT.
     pub(crate) fn params(&self, tall: bool) -> (u32, u8) {
-        match self.mode {
-            StreamMode::Slow => (self.width.clamp(256, 480), 45),
-            StreamMode::Live | StreamMode::Paused => {
-                let cap = if tall { 960 } else { 640 };
-                let quality = if tall { 65 } else { 55 };
-                (self.width.clamp(256, cap), quality)
-            }
-        }
+        let (min_width, max_width, quality) = self.bounds(tall);
+        (self.width.clamp(min_width, max_width), quality)
     }
 
     /// Records a completed frame fetch and returns the delay before the next one.
@@ -99,20 +116,15 @@ impl Cadence {
     ) -> Duration {
         let activity_bumped = activity_seq != self.last_activity_seq;
         self.last_activity_seq = activity_seq;
-        let max_width = match self.mode {
-            StreamMode::Slow => 480,
-            StreamMode::Live | StreamMode::Paused => {
-                if tall {
-                    960
-                } else {
-                    640
-                }
-            }
-        };
+        let (min_width, max_width, _) = self.bounds(tall);
         if took > SLOW_RTT {
-            self.width = (self.width * 3 / 4).clamp(256, max_width);
+            let requested = self.width.clamp(min_width, max_width);
+            self.width = (requested * 3 / 4).clamp(min_width, max_width);
         } else if took < QUICK_RTT {
-            self.width = (self.width + 64).clamp(256, max_width);
+            self.width = self
+                .width
+                .saturating_add(WIDTH_GROW_STEP)
+                .clamp(min_width, LIVE_TALL_MAX_WIDTH);
         }
         if changed || activity_bumped {
             self.unchanged_streak = 0;

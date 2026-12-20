@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Any
 
-from wayland import Refusal, WaylandBackend
+from wayland import Refusal, WaylandBackend, grim_jpeg_argv
 
 FRAME_MAGIC = b"SHFM"
 CONFIG_MAGIC = b"SHCF"
@@ -148,10 +148,9 @@ def run_stream(
             last_hash = None
             unchanged_streak = 0
 
-        scale = min(1.0, max(0.1, width / full_w)) if full_w > 0 else 1.0
         target_w = min(full_w, width) if full_w > 0 else width
         target_h = max(1, (full_h * target_w) // full_w) if full_w > 0 else 1
-        argv = ["grim", "-t", "jpeg", "-q", str(quality), "-s", f"{scale:.4f}", "-"]
+        argv = grim_jpeg_argv(width, quality, state.display)
 
         started = time.monotonic()
         try:

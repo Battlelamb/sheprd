@@ -129,6 +129,7 @@ private func captureViaScreenCaptureKit(width: Int, height: Int) -> CGImage? {
         let config = SCStreamConfiguration()
         config.width = width
         config.height = height
+        config.captureResolution = .best
         config.showsCursor = true
         config.scalesToFit = true
         box.image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
@@ -173,7 +174,7 @@ private func captureViaScreencapture(scaledWidth: Int, scaledHeight: Int) throws
     ) else {
         return full
     }
-    context.interpolationQuality = .medium
+    context.interpolationQuality = .high
     context.draw(full, in: CGRect(x: 0, y: 0, width: scaledWidth, height: scaledHeight))
     return context.makeImage() ?? full
 }

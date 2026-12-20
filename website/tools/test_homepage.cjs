@@ -35,27 +35,55 @@ async function check(browser, [width, userAgent, platform, panel]) {
     await page.screenshot({ path: path.join(screenshots, name + "-" + width + ".png") });
   }
   await page.goto(home);
-  assert.equal(await find(".ins-os [aria-pressed=true]").innerText(), platform);
+  assert.equal(await find("#hero-install").getAttribute("data-platform"), platform);
   const rows = await page.evaluate(() => window.Sheprd.FEATURES);
   assert.equal(await find("#ft-body tr").count(), rows.length);
   assert.equal(await find("#ft-cards .fc-item").count(), rows.length);
   assert(await find("#p-" + panel).isVisible());
   assert.equal(await find(".store").isVisible(), panel === "phone");
+  const isDirect = platform === "macOS" || platform === "Windows";
+  assert.equal(await find("#hero-install .ins-dl").isVisible(), isDirect);
+  assert.equal(await find("#hero-install .ins-arch").isVisible(), platform === "Windows");
+  assert.equal(await find("#hero-install .ins-cli-toggle").isVisible(), isDirect);
+  if (platform === "macOS") {
+    assert.equal(await find("#hero-install .ins-dl").getAttribute("href"), "/download/macos");
+    assert.match(await find("#hero-install .ins-dl").innerText(), /\.dmg/);
+  }
+  if (platform === "Windows") {
+    assert.equal(await find("#hero-install .ins-dl").getAttribute("href"), "/download/windows");
+    assert.match(await find("#hero-install .ins-dl").innerText(), /\.exe/);
+    assert.equal(await find("#hero-install .ins-arch").getAttribute("href"), "/download/windows-arm64");
+  }
   const appStore = find('#hero-install a[href="/ios/"]');
   assert.equal(await appStore.isVisible(), platform === "iOS");
   if (platform === "iOS") {
     assert.equal(await find(".store").evaluate(a => new URL(a.href).pathname), "/testflight/");
     assert.match(await find(".store").innerText(), /TestFlight beta/);
   }
-  assert.equal(await find(".ins-cmd").isVisible(), panel !== "phone");
+  assert.equal(await find(".ins-cmd").isVisible(), platform === "Linux");
   await find(".spread img").evaluateAll(images => Promise.all(images.map(i => i.decode())));
   await capture("home");
   for (const [os, target] of [["iOS", "/testflight/"], ["Android", "/android/"]]) {
-    await find(".ins-os").getByText(os, { exact: true }).click();
+    if (await find("#hero-install").getAttribute("data-platform") !== os) {
+      await find(`.ins-os [data-os="${os}"]`).click();
+    }
     assert.equal(await find(".store").evaluate(a => new URL(a.href).pathname), target);
     assert.equal(await appStore.isVisible(), os === "iOS");
   }
-  await find(".ins-os").getByText("Windows").click();
+  await find('.ins-os [data-os="macOS"]').click();
+  assert.equal(await find("#hero-install .ins-dl").getAttribute("href"), "/download/macos");
+  assert.equal(await find(".ins-cmd").isVisible(), false);
+  await find("#hero-install .ins-cli-toggle").click();
+  assert.equal(await find(".ins-cmd").isVisible(), true);
+  await find(".ins-copy").click();
+  assert.equal(await page.evaluate(() => window.copied), await find("#p-mac code").textContent());
+
+  await find('.ins-os [data-os="Windows"]').click();
+  assert.equal(await find("#hero-install .ins-dl").getAttribute("href"), "/download/windows");
+  assert.equal(await find("#hero-install .ins-arch").getAttribute("href"), "/download/windows-arm64");
+  assert.equal(await find(".ins-cmd").isVisible(), false);
+  await find("#hero-install .ins-cli-toggle").click();
+  assert.equal(await find(".ins-cmd").isVisible(), true);
   await find(".ins-copy").click();
   assert.equal(await page.evaluate(() => window.copied), await find("#p-win code").textContent());
 

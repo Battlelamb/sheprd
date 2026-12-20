@@ -11,11 +11,11 @@ Install the latest stable Sheprd release on macOS, Linux or Windows, or build it
 
 ## At a glance
 
-| Platform | Command |
+| Platform | Install |
 | --- | --- |
-| macOS | `brew install sheprd-labs/tap/sheprd` |
+| macOS | [Download `.dmg`](https://sheprd.org/download/macos) or `brew install sheprd-labs/tap/sheprd` |
+| Windows | [Download `.exe` (x64)](https://sheprd.org/download/windows), [ARM64 `.exe`](https://sheprd.org/download/windows-arm64), or `irm https://sheprd.org/install.ps1 \| iex` |
 | Linux (APT, DNF, zypper or pacman) | `curl -fsSL https://sheprd.org/install.sh \| sh` |
-| Windows (PowerShell) | `irm https://sheprd.org/install.ps1 \| iex` |
 | Nix | `nix run github:sheprd-labs/sheprd` |
 | iPhone and iPad | [TestFlight beta](https://sheprd.org/testflight/) · [App Store](https://sheprd.org/ios/) (updates arrive later) |
 | Android | [Join the Google Play closed beta](https://sheprd.org/android/) |
@@ -32,7 +32,9 @@ SSH hosts and WSL distributions are different: Herdr must be installed there, an
 
 ## macOS
 
-You need [Homebrew](https://brew.sh/) and macOS 14.2 Sonoma or newer, on Apple Silicon or Intel. The cask installs the signed, notarized universal app.
+Requires macOS 14.2 Sonoma or newer, on Apple Silicon or Intel. Download the signed, notarized universal app directly from [sheprd.org/download/macos](https://sheprd.org/download/macos), open the `.dmg`, and drag **Sheprd** into **Applications**.
+
+Or install with [Homebrew](https://brew.sh/):
 
 ```sh
 brew install sheprd-labs/tap/sheprd
@@ -82,7 +84,9 @@ Terminal clipboard paste uses `wl-paste` (the `wl-clipboard` package) on Wayland
 
 ## Windows
 
-In PowerShell, on x86_64 or ARM64:
+Download the per-user installer for [Windows x64](https://sheprd.org/download/windows) or [Windows ARM64](https://sheprd.org/download/windows-arm64). It installs into `%LOCALAPPDATA%\Programs\Herdr UI` without administrator rights, creates a Start menu shortcut, and adds an uninstaller under **Settings > Apps**.
+
+Or install from PowerShell, on x86_64 or ARM64:
 
 ```powershell
 irm https://sheprd.org/install.ps1 | iex

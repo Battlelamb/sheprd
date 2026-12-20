@@ -1,0 +1,257 @@
+//! Production [`Backend`] wired to `sheprd-machine-host` and the platform VM
+//! service (`sheprd-vm` on macOS, QEMU/KVM on Linux).
+
+use super::{Backend, BackendMachine};
+use crate::{Error, Result};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use sheprd_machine_broker_client::protocol::GuestOs;
+use sheprd_machine_broker_client::protocol::{CapacityInfo, ImageInfo, MachineState};
+use sheprd_machine_host::Name;
+use sheprd_machine_protocol::Request as AgentRequest;
+
+#[cfg(target_os = "linux")]
+use super::linux::LinuxRuntime as PlatformRuntime;
+#[cfg(target_os = "macos")]
+use super::macos::MacosRuntime as PlatformRuntime;
+
+/// Real host backend backed by `sheprd-machine-host` on disk and the native
+/// hypervisor runtime.
+pub struct HostBackend {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    runtime: PlatformRuntime,
+}
+
+impl Default for HostBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HostBackend {
+    pub fn new() -> Self {
+        Self {
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            runtime: PlatformRuntime::new(),
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn map_guest_os(os: sheprd_machine_host::metadata::GuestOs) -> GuestOs {
+    use sheprd_machine_host::metadata::GuestOs as HostOs;
+    match os {
+        HostOs::Macos => GuestOs::Macos,
+        HostOs::Linux => GuestOs::Linux,
+        HostOs::Windows => GuestOs::Windows,
+        HostOs::Custom => GuestOs::Custom,
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl Backend for HostBackend {
+    fn list_machines(&self) -> Result<Vec<BackendMachine>> {
+        let listings = sheprd_machine_host::store::list()?;
+        let live = self.runtime.states();
+        Ok(listings
+            .into_iter()
+            .map(|item| {
+                let name = item.name.as_str().to_owned();
+                let state = live.get(&name).cloned().unwrap_or(MachineState::Stopped);
+                BackendMachine {
+                    name,
+                    guest_os: map_guest_os(item.guest.os),
+                    state,
+                    saved: item.saved,
+                    ready: item.ready,
+                    disk_bytes: item.disk_bytes,
+                }
+            })
+            .collect())
+    }
+
+    fn list_images(&self) -> Result<Vec<ImageInfo>> {
+        let images = sheprd_machine_host::image::list()?;
+        Ok(images
+            .into_iter()
+            .map(|image| ImageInfo {
+                name: image.name.as_str().to_owned(),
+                guest_os: map_guest_os(image.guest.os),
+                disk_bytes: image.disk_bytes,
+            })
+            .collect())
+    }
+
+    fn capacity(&self) -> Result<CapacityInfo> {
+        let in_use = self.runtime.live_count();
+        let total_vms = count_host_vm_processes();
+        let others = total_vms.saturating_sub(in_use);
+        let limit = host_slot_limit();
+        Ok(CapacityInfo::new(in_use, others, limit))
+    }
+
+    fn create_from_image(&self, name: &Name, image: &Name) -> Result<()> {
+        sheprd_machine_host::image::create(name, image)?;
+        Ok(())
+    }
+
+    fn fork_machine(&self, source: &Name, name: &Name) -> Result<()> {
+        sheprd_machine_host::image::fork(source, name)?;
+        Ok(())
+    }
+
+    fn delete_machine(&self, name: &Name) -> Result<()> {
+        sheprd_machine_host::store::delete(name)?;
+        Ok(())
+    }
+
+    fn save_image(&self, machine: &Name, image: &Name) -> Result<ImageInfo> {
+        sheprd_machine_host::image::save(machine, image)?;
+        let saved = sheprd_machine_host::image::list()?
+            .into_iter()
+            .find(|item| item.name == *image)
+            .ok_or_else(|| Error::NotFound(format!("image {}", image.as_str())))?;
+        Ok(ImageInfo {
+            name: saved.name.as_str().to_owned(),
+            guest_os: map_guest_os(saved.guest.os),
+            disk_bytes: saved.disk_bytes,
+        })
+    }
+
+    fn start(&self, name: &Name) -> Result<MachineState> {
+        self.runtime.start(name)
+    }
+
+    fn suspend(&self, name: &Name) -> Result<MachineState> {
+        self.runtime.suspend(name)
+    }
+
+    fn stop(&self, name: &Name, force: bool) -> Result<MachineState> {
+        self.runtime.stop(name, force)
+    }
+
+    fn agent_request(&self, name: &Name, request: &AgentRequest) -> Result<serde_json::Value> {
+        self.runtime.agent_request(name, request)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+impl Backend for HostBackend {
+    fn list_machines(&self) -> Result<Vec<BackendMachine>> {
+        Err(Error::Unsupported(
+            "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
+        ))
+    }
+
+    fn list_images(&self) -> Result<Vec<ImageInfo>> {
+        Err(Error::Unsupported(
+            "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
+        ))
+    }
+
+    fn capacity(&self) -> Result<CapacityInfo> {
+        Err(Error::Unsupported(
+            "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
+        ))
+    }
+
+    fn create_from_image(&self, _name: &Name, _image: &Name) -> Result<()> {
+        Err(Error::Unsupported(
+            "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
+        ))
+    }
+
+    fn fork_machine(&self, _source: &Name, _name: &Name) -> Result<()> {
+        Err(Error::Unsupported(
+            "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
+        ))
+    }
+
+    fn delete_machine(&self, _name: &Name) -> Result<()> {
+        Err(Error::Unsupported(
+            "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
+        ))
+    }
+
+    fn save_image(&self, _machine: &Name, _image: &Name) -> Result<ImageInfo> {
+        Err(Error::Unsupported(
+            "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
+        ))
+    }
+
+    fn start(&self, _name: &Name) -> Result<MachineState> {
+        Err(Error::Unsupported(
+            "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
+        ))
+    }
+
+    fn suspend(&self, _name: &Name) -> Result<MachineState> {
+        Err(Error::Unsupported(
+            "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
+        ))
+    }
+
+    fn stop(&self, _name: &Name, _force: bool) -> Result<MachineState> {
+        Err(Error::Unsupported(
+            "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
+        ))
+    }
+
+    fn agent_request(&self, _name: &Name, _request: &AgentRequest) -> Result<serde_json::Value> {
+        Err(Error::Unsupported(
+            "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
+        ))
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn host_slot_limit() -> u32 {
+    #[cfg(target_os = "macos")]
+    {
+        // Apple Virtualization.framework enforces a 2-macOS-VM limit per Mac.
+        2
+    }
+    #[cfg(target_os = "linux")]
+    {
+        sheprd_machine_host::Limits::host_kvm_slot_limit(
+            sheprd_machine_host::settings::configured_max_active(),
+        )
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn count_host_vm_processes() -> u32 {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_exe(UpdateKind::Always),
+    );
+    let count = system
+        .processes()
+        .values()
+        .filter(|process| {
+            process.thread_kind().is_none()
+                && process
+                    .exe()
+                    .and_then(|exe| exe.file_name())
+                    .is_some_and(is_vm_process_name)
+        })
+        .count();
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+#[cfg(target_os = "macos")]
+fn is_vm_process_name(name: &std::ffi::OsStr) -> bool {
+    name == std::ffi::OsStr::new("com.apple.Virtualization.VirtualMachine")
+}
+
+#[cfg(target_os = "linux")]
+fn is_vm_process_name(name: &std::ffi::OsStr) -> bool {
+    ["qemu-system-x86_64", "qemu-system-aarch64", "qemu-kvm"]
+        .iter()
+        .any(|candidate| name == std::ffi::OsStr::new(candidate))
+}

@@ -87,6 +87,17 @@ async function check(browser, [width, userAgent, platform, panel]) {
   await find(".ins-copy").click();
   assert.equal(await page.evaluate(() => window.copied), await find("#p-win code").textContent());
 
+  // Keyboard activation must move focus onto the newly shown primary action rather than dropping it.
+  await find('.ins-os [data-os="macOS"]').focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("href")), "/download/macos");
+  await find('.ins-os [data-os="Linux"]').focus();
+  await page.keyboard.press("Space");
+  assert.equal(await page.evaluate(() => document.activeElement?.className), "ins-copy");
+  await find('.ins-os [data-os="iOS"]').focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => new URL(document.activeElement?.href).pathname), "/testflight/");
+
   for (const button of await find(".views button").all()) {
     await button.click();
     await find(".spread img").evaluateAll(images => Promise.all(images.map(i => i.decode())));

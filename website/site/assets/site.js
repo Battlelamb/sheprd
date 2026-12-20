@@ -344,15 +344,20 @@ document.addEventListener("DOMContentLoaded", function () {
       var b = el("button", null, OS[name].altLabel);
       b.type = "button";
       b.dataset.os = name;
-      b.addEventListener("click", function () { current = name; cliOpen = false; draw(); });
+      b.addEventListener("click", function () {
+        var hadFocus = document.activeElement === b;
+        current = name;
+        cliOpen = false;
+        draw(hadFocus);
+      });
       os.appendChild(b);
       return b;
     });
     cliToggle.addEventListener("click", function () {
       cliOpen = !cliOpen;
-      draw();
+      draw(false);
     });
-    function draw() {
+    function draw(focusPrimary) {
       var choice = OS[current];
       root.dataset.platform = current;
       var hasDl = Boolean(choice.dl);
@@ -389,13 +394,21 @@ document.addEventListener("DOMContentLoaded", function () {
       iosNote.hidden = current !== "iOS";
       req.hidden = !choice.req;
       req.textContent = choice.req || "";
-      buttons.forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.os === current ? "true" : "false"); });
       // Position the command box: primary slot on Linux, drawer below .ins-alt on macOS/Windows.
       if (hasDrawer) {
         alt.after(cmd);
       } else {
         dlRow.after(cmd);
       }
+      // Move focus to the newly shown primary action before hiding the activated platform button.
+      if (focusPrimary) {
+        (hasDl ? dlLink : hasStore ? store : copy).focus({ preventScroll: true });
+      }
+      buttons.forEach(function (b) {
+        var on = b.dataset.os === current;
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+        b.hidden = on;
+      });
       fit();
     }
     copy.addEventListener("click", function () {

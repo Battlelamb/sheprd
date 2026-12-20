@@ -4,7 +4,7 @@
 # and keywords (App Review Guideline 5.2.1).
 
 name = "Sheprd: AI Coding Agents" # "Sheprd" is taken on the App Store
-subtitle = "Your coding agents, anywhere"
+subtitle = "Remote Terminal, Chats & PRs"
 primary_category = "Developer Tools"
 secondary_category = "Productivity"
 price = "Free"
@@ -16,7 +16,7 @@ privacy_policy_url = "https://sheprd.org/privacy/"
 
 promotional_text = "See which agent needs you, answer its question from the lock screen, and pick up any chat or terminal from your phone. Pairs with Sheprd on your computer."
 
-keywords = "agents,ai,coding,terminal,remote,developer,chat,live activity,worktree,ssh,pull request,cli"
+keywords = "git,ssh,cli,shell,diff,merge,review,worktree,commit,dev,ide,code,prompt,voice,mcp,pull,request,vibe"
 
 description = """
 Sheprd follows the coding agents and terminals running in Sheprd on your computers, so you can step away from the desk without losing track of them.

@@ -135,7 +135,7 @@ This installs the optimized `sheprd` executable and its helpers into Cargo's bin
 
 ## iPhone and iPad
 
-On iOS or iPadOS 26 or later, join the [Sheprd Assistant beta on TestFlight](https://sheprd.org/testflight/) to get new features first. The [App Store](https://sheprd.org/ios/) version gets updates later.
+On iOS or iPadOS 26 or later, join the [Sheprd beta on TestFlight](https://sheprd.org/testflight/) to get new features first. The [App Store](https://sheprd.org/ios/) version gets updates later.
 
 ## Android
 

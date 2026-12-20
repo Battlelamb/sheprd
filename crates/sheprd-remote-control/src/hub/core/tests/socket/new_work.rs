@@ -14,6 +14,7 @@ fn committed_repository(parent: &Path) -> PathBuf {
         let status = sheprd_client::new_command("git")
             .current_dir(&repository)
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
             .args(args)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

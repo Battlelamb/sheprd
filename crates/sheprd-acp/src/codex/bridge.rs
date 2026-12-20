@@ -489,8 +489,9 @@ impl Bridge {
             }))];
         };
         self.next_request += 1;
+        let request = wire::RequestPermissionRequest::new(self.session().to_owned(), call, options)
+            .meta(ask.meta());
         self.asks.insert(self.next_request, ask);
-        let request = wire::RequestPermissionRequest::new(self.session().to_owned(), call, options);
         vec![out::ask(
             self.next_request,
             "session/request_permission",

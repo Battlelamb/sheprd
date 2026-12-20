@@ -573,6 +573,12 @@ fn a_question_with_choices_is_answered_by_its_id() {
         panic!("{:?}", outs[0]);
     };
     assert_eq!(params["toolCall"]["title"], "Which one?");
+    // Shown whole, so the Overview and the inbox can offer its choices.
+    assert_eq!(
+        params["_meta"][out::QUESTION],
+        json!({"header": "Database", "multiple": false, "text": "Which one?",
+            "options": [{"label": "Postgres"}, {"label": "SQLite"}]})
+    );
     let reply = bridge.on_session(Inbound::Response {
         id: wire::RequestId::Number(*asked),
         result: Ok(json!({"outcome": {"outcome": "selected", "optionId": "answer-1"}})),
@@ -789,5 +795,67 @@ fn network_disconnect_is_distinct_from_http_refusal() {
             let error = json!({"message":"request failed","codexErrorInfo":{(kind):{"httpStatusCode":status}}});
             assert_eq!(network_error(&error), status.is_none());
         }
+    }
+}
+
+#[test]
+fn a_question_answered_in_a_clients_own_words_reaches_codex() {
+    let mut bridge = opened();
+    let ask = |bridge: &mut _, id: i64, question: Value| {
+        let outs = Bridge::on_harness(
+            bridge,
+            &json!({
+                "id": id,
+                "method": "item/tool/requestUserInput",
+                "params": {"threadId": THREAD, "turnId": "t", "itemId": "ask", "questions": [question]},
+            }),
+        );
+        let Out::Session(Inbound::Request {
+            id: wire::RequestId::Number(asked),
+            params,
+            ..
+        }) = &outs[0]
+        else {
+            panic!("{:?}", outs[0]);
+        };
+        (*asked, params.clone())
+    };
+    let (asked, _) = ask(
+        &mut bridge,
+        4,
+        json!({"id": "db", "question": "Which one?", "options": [{"label": "Postgres"}]}),
+    );
+    let answers = |answers: Value| {
+        Ok(
+            json!({"outcome": {"outcome": "selected", "optionId": out::ANSWERS,
+            "_meta": {out::ANSWERS: answers}}}),
+        )
+    };
+    let reply = bridge.on_session(Inbound::Response {
+        id: wire::RequestId::Number(asked),
+        result: answers(json!(["Postgres"])),
+    });
+    assert_eq!(
+        harness(&reply[0])["result"],
+        json!({"answers": {"db": {"answers": ["Postgres"]}}})
+    );
+    // An answer without words is no answer.
+    let (asked, _) = ask(
+        &mut bridge,
+        5,
+        json!({"id": "db", "question": "Which one?", "options": [{"label": "Postgres"}]}),
+    );
+    let reply = bridge.on_session(Inbound::Response {
+        id: wire::RequestId::Number(asked),
+        result: answers(json!([])),
+    });
+    assert_eq!(harness(&reply[0])["result"], json!({"answers": {}}));
+    // A secret, or one without choices, stays a plain request.
+    for question in [
+        json!({"id": "pw", "question": "Token?", "isSecret": true, "options": [{"label": "a"}]}),
+        json!({"id": "free", "question": "Why?"}),
+    ] {
+        let (_, params) = ask(&mut bridge, 6, question);
+        assert!(params.get("_meta").is_none_or(Value::is_null), "{params}");
     }
 }

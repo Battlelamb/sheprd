@@ -10,31 +10,64 @@
 
 use crate::local_path;
 use sheprd_chat_protocol::state_layout::{APP, CHATS, Folder};
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+/// What happened to one folder that was still in the old place.
+#[derive(Debug)]
+pub enum Outcome {
+    Moved {
+        to: PathBuf,
+    },
+    /// It stays, and is used, where it was.
+    Stayed {
+        from: PathBuf,
+        error: io::Error,
+    },
+}
+
+/// Logs what [`migrate_state`] did, once the program's log is open.
+pub fn log(outcomes: &[Outcome]) {
+    for outcome in outcomes {
+        match outcome {
+            Outcome::Moved { to } => tracing::info!(to = %to.display(), "Moved state"),
+            Outcome::Stayed { from, error } => {
+                tracing::warn!(%error, from = %from.display(), "State stays in its old folder");
+            }
+        }
+    }
+}
 
 /// Moves what is still in the old place. Every program that may be the first
-/// new one to run on a computer calls it as it starts; once moved, it only
-/// looks at two paths.
-pub fn migrate_state() {
+/// new one to run on a computer calls it as it starts, before it opens any
+/// file there, its log included; once moved, it only looks at two paths.
+#[must_use]
+pub fn migrate_state() -> Vec<Outcome> {
     // A development build or a test run must not move the state of the app
     // the person uses, only one it was pointed at.
     if cfg!(debug_assertions)
         && std::env::var_os("XDG_STATE_HOME").is_none_or(|root| root.is_empty())
     {
-        return;
+        return Vec::new();
     }
     let Some(root) = local_path::state_root() else {
-        return;
+        return Vec::new();
     };
-    for folder in [APP, CHATS] {
-        match migrate(&root, folder) {
-            Ok(true) => tracing::info!(to = %folder.current(&root).display(), "Moved state"),
-            Ok(false) => {}
-            Err(error) => {
-                tracing::warn!(%error, from = %folder.legacy(&root).display(), "State stays in its old folder");
-            }
-        }
-    }
+    [APP, CHATS]
+        .into_iter()
+        .filter_map(|folder| match migrate(&root, folder) {
+            Ok(true) => Some(Outcome::Moved {
+                to: folder.current(&root),
+            }),
+            Ok(false) => None,
+            Err(error) => Some(Outcome::Stayed {
+                from: folder.legacy(&root),
+                error,
+            }),
+        })
+        .collect()
 }
 
 /// Whether `folder` is a real folder at the old path and nothing took the new

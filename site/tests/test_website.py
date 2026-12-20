@@ -23,6 +23,15 @@ def docs_pages():
     return {slug for _, slugs in module.NAV for slug in slugs}, module.HOME
 
 
+def download_routes():
+    """sheprd.org/download/* redirects; site/_redirects is generated at deploy time."""
+    spec = importlib.util.spec_from_file_location("download_redirects", ROOT / "website/tools/download_redirects.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return set(module.ROUTES)
+
+
 class Page(HTMLParser):
     def __init__(self, path):
         super().__init__()
@@ -67,6 +76,10 @@ class WebsiteTests(unittest.TestCase):
                     if parsed.path.startswith("/docs/") and not (WEBSITE / "docs/index.html").is_file():
                         slugs, home = docs_pages()
                         self.assertIn(parsed.path.strip("/").removeprefix("docs").strip("/") or home, slugs)
+                        continue
+                    if parsed.path.startswith("/download/"):
+                        slug = parsed.path.strip("/").removeprefix("download/").strip("/")
+                        self.assertIn(slug, download_routes())
                         continue
                     if not parsed.path or parsed.path == "/":
                         target = path if not parsed.path else WEBSITE / "index.html"
@@ -330,6 +343,20 @@ class WebsiteTests(unittest.TestCase):
         bar = re.search(r'<div class="ins-os"[^>]*>(.*?)</div>', html, re.S)
         self.assertIsNotNone(bar)
         self.assertRegex(bar.group(1), r'<a href="/testflight/"[^>]*>iOS</a>')
+
+    def test_direct_desktop_downloads_use_stable_redirects(self):
+        html = (WEBSITE / "index.html").read_text()
+        script = (WEBSITE / "assets/site.js").read_text()
+        headers = (WEBSITE / "_headers").read_text()
+        workflow = (ROOT / ".github/workflows/site.yml").read_text()
+        for slug in ("macos", "windows", "windows-arm64"):
+            route = f"/download/{slug}"
+            with self.subTest(route=route):
+                self.assertIn(f'href="{route}"', html)
+                self.assertIn(f'"{route}"', script)
+        self.assertIn("/download/*\n  Cache-Control: public, max-age=300", headers)
+        self.assertIn("website/tools/download_redirects.py", workflow)
+        self.assertIn("--preserve website/site/_redirects", workflow)
 
 
 if __name__ == "__main__":

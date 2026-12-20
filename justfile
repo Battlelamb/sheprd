@@ -584,8 +584,11 @@ site-deploy *flags:
     python3 -m venv "$venv"
     PIP_DISABLE_PIP_VERSION_CHECK=1 "$venv/bin/pip" install --quiet --require-hashes -r website/requirements.txt
     "$venv/bin/python" website/tools/docs.py
+    python3 -B website/tools/download_redirects.py website/site/_redirects || \
+        python3 -B website/tools/download_redirects.py --preserve website/site/_redirects
     python3 -B website/tools/preserve_changelogs.py
     test -f website/site/docs/index.html || { echo "error: website/site/docs/index.html was not generated" >&2; exit 1; }
+    test -f website/site/_redirects || { echo "error: website/site/_redirects was not generated" >&2; exit 1; }
     if [ -e website/site/relays.json.sig ]; then
         echo "Removing website/site/relays.json.sig: only CI signs the relay list." >&2
         rm -f website/site/relays.json.sig

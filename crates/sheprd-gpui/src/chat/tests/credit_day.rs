@@ -156,3 +156,26 @@ fn in_a_narrow_chat_the_day_bars_give_way_to_the_credit_text(cx: &mut TestAppCon
         );
     }
 }
+
+#[gpui::test]
+fn unsupported_provider_still_renders_credit_line_and_day_bars(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Muse");
+    transcript.status = Status::Idle;
+    transcript.entries = vec![agent(1, "Hi.")];
+    let snapshot = ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    };
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    poll(&view, &program, cx);
+    cx.update(|_, cx| crate::usage::credit::set(estimate(&[], &[], &[], 500 * HOUR), cx));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let line = cx.debug_bounds("chat-credit").expect("the credit line");
+    let day = cx.debug_bounds("chat-credit-day").expect("the day's bars");
+    let bars = cx.debug_bounds("chat-credit-day-bars").unwrap();
+    assert!(day.left() >= line.left() && day.right() <= line.right());
+    assert_eq!(bars.size.width, gpui::px(24. * 5.));
+}

@@ -57,7 +57,7 @@ final class Announcements {
     /// launch and each time it comes to the front.
     func refresh(now: Date = .now) {
         if demo {
-            if shown == nil, closed == nil { shown = Self.sample }
+            if shown == nil, closed == nil, !defaults.bool(forKey: "hideDemoBar") { shown = Self.sample }
             return
         }
         // Back in front after it expired: take it down before anything else.

@@ -57,3 +57,7 @@
 /android-changelog.json.signed
   Content-Type: application/octet-stream
   Cache-Control: public, max-age=300
+
+# Stable download redirects to the latest desktop installers on GitHub Releases.
+/download/*
+  Cache-Control: public, max-age=300

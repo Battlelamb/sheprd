@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -213,6 +214,7 @@ fun OnboardingEmptyView(
     nearbyCount: Int,
     onPair: () -> Unit,
     onDeployServer: () -> Unit,
+    onSshInstall: () -> Unit = {},
     onExploreDemo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -254,7 +256,7 @@ fun OnboardingEmptyView(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Deploy a Sheprd server on DigitalOcean in ~2 minutes with no existing computer, or pair one that already runs Sheprd.",
+            text = "Deploy a Sheprd server on DigitalOcean, install on an SSH host, or pair a computer that already runs Sheprd.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -269,6 +271,17 @@ fun OnboardingEmptyView(
             Icon(Icons.Rounded.Bolt, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("Deploy a Sheprd Server")
+        }
+        Spacer(Modifier.height(10.dp))
+        FilledTonalButton(
+            onClick = onSshInstall,
+            modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
+            shape = RoundedCornerShape(16.dp),
+            contentPadding = PaddingValues(vertical = 14.dp),
+        ) {
+            Icon(Icons.Rounded.Terminal, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Install on an SSH Host")
         }
         Spacer(Modifier.height(10.dp))
         FilledTonalButton(

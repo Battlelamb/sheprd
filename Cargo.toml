@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/embed-resource", "crates/sheprd-*"]
 # Plain workspace builds omit opt-in adapters (tmux, rex).
-default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-announcements", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-bots", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-daemon", "crates/sheprd-demo", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-review", "crates/sheprd-launcher", "crates/sheprd-library", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-machine-broker", "crates/sheprd-machine-broker-client", "crates/sheprd-machine-host", "crates/sheprd-machine-protocol", "crates/sheprd-machine-screen", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs", "crates/sheprd-vm"]
+default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-announcements", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-bots", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-daemon", "crates/sheprd-demo", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-review", "crates/sheprd-launcher", "crates/sheprd-library", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-machine-broker", "crates/sheprd-machine-broker-client", "crates/sheprd-machine-host", "crates/sheprd-machine-protocol", "crates/sheprd-machine-screen", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-ssh", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs", "crates/sheprd-vm"]
 resolver = "2"
 
 [workspace.package]
@@ -149,6 +149,7 @@ sheprd-share-viewer   = { path = "crates/sheprd-share-viewer" }
 sheprd-t3             = { path = "crates/sheprd-t3" }
 sheprd-terminal       = { path = "crates/sheprd-terminal" }
 sheprd-tmux           = { path = "crates/sheprd-tmux" }
+sheprd-ssh            = { path = "crates/sheprd-ssh" }
 sheprd-traces         = { path = "crates/sheprd-traces" }
 sheprd-tunnel         = { path = "crates/sheprd-tunnel" }
 sheprd-updater        = { path = "crates/sheprd-updater" }
@@ -214,6 +215,9 @@ rcgen                = { default-features = false, features = ["crypto", "pem", 
 x509-parser          = { default-features = false, version = "0.18" }
 # Checks the remote control daemon's mobileconfig profile in tests.
 roxmltree            = "0.21"
+# Native SSH2 client for mobile SSH host installation (`sheprd-ssh`), on the
+# workspace's ring crypto backend so it cross-compiles cleanly for iOS and Android.
+russh                = { default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption"], version = "0.66.2" }
 rusqlite             = { features = ["bundled"], version = "0.41" }
 rodio                = { default-features = false, features = ["playback", "symphonia-mp3", "tracing"], version = "0.22.2" }
 rustix               = { features = ["event", "fs", "process", "pty", "termios"], version = "=1.1.6" }

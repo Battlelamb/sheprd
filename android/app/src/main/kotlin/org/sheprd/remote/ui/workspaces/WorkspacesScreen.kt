@@ -197,6 +197,9 @@ internal fun WorkspacesScreen(
     deploying: DeployingServerRow? = null,
     onOpenDeployServer: () -> Unit = {},
     onDismissFailedDeploy: () -> Unit = {},
+    sshInstalling: DeployingServerRow? = null,
+    onOpenSshInstall: () -> Unit = {},
+    onDismissFailedSshInstall: () -> Unit = {},
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenComputer: (String) -> Unit,
     onOpenAutomations: (String) -> Unit,
@@ -458,8 +461,19 @@ internal fun WorkspacesScreen(
                         )
                     }
                 }
+                val shownSsh = sshInstalling.takeIf { query.isEmpty() }
+                if (shownSsh != null) {
+                    item(key = "ws-ssh-installing", contentType = "deploying_server") {
+                        DeployingServerCard(
+                            row = shownSsh,
+                            onOpen = onOpenSshInstall,
+                            onDismiss = onDismissFailedSshInstall,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                    }
+                }
 
-                if (flatItems.isEmpty() && shownDeploy == null) {
+                if (flatItems.isEmpty() && shownDeploy == null && shownSsh == null) {
                     item(key = "ws-empty-all", contentType = "empty_all") {
                         EmptyStateView(
                             title = if (selectedTag != null) "No computers with \"$selectedTag\"" else "No workspaces yet",

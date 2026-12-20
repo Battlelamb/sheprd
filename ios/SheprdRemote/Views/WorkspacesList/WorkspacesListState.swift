@@ -318,6 +318,43 @@ struct WorkspacesListState {
             state.arrangement.append(WorkspacesSectionArrangement(id: sectionID, rows: [rowID]))
         }
 
+        if let entry = model.sshInstall.workspaceEntry {
+            let sectionID = "ssh-section/\(entry.id)"
+            let rowID = "ssh-row/\(entry.id)"
+            let header: DeployingHeaderData
+            let row: DeployingRowData
+            switch entry {
+            case let .installing(pending):
+                header = DeployingHeaderData(id: sectionID, name: pending.target, detail: "SSH host", failed: false)
+                row = DeployingRowData(
+                    id: rowID,
+                    title: pending.title,
+                    subtitle: pending.subtitle,
+                    progress: pending.progress,
+                    elapsed: "\(pending.elapsedSeconds)s",
+                    failed: false,
+                    accessibilityLabel: "\(pending.target), \(pending.title), \(pending.elapsedSeconds) seconds"
+                )
+            case let .failed(failed):
+                header = DeployingHeaderData(id: sectionID, name: failed.target, detail: "SSH host", failed: true)
+                row = DeployingRowData(
+                    id: rowID,
+                    title: "SSH install failed",
+                    subtitle: failed.message,
+                    progress: nil,
+                    elapsed: nil,
+                    failed: true,
+                    accessibilityLabel: "\(failed.target), SSH install failed, \(failed.message)"
+                )
+            }
+            let kind = WorkspacesSectionKind.deploying(header)
+            state.rows[rowID] = .deploying(row)
+            state.unseparated.insert(rowID)
+            state.sections.append(WorkspacesSection(kind: kind, rows: [rowID]))
+            state.sectionByID[sectionID] = kind
+            state.arrangement.append(WorkspacesSectionArrangement(id: sectionID, rows: [rowID]))
+        }
+
         for machine in machines {
             let collapsed = model.collapsed.computers.contains(machine.id)
             let displayName = model.displayName(machine.computer)

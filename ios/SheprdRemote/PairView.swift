@@ -9,6 +9,7 @@ struct PairView: View {
     @State private var pairing = PairingModel()
     @State private var deviceName = UIDevice.current.name
     @State private var deployingServer = false
+    @State private var installingSsh = false
 
     var body: some View {
         NavigationStack {
@@ -70,6 +71,13 @@ struct PairView: View {
         }) {
             ServerDeployView()
         }
+        .sheet(isPresented: $installingSsh, onDismiss: {
+            if model.sshInstall.isInstalling || model.sshInstall.completedComputerName != nil {
+                dismiss()
+            }
+        }) {
+            SshInstallView()
+        }
     }
 
     private var scan: some View {
@@ -97,8 +105,30 @@ struct PairView: View {
                     .padding(.vertical, 2)
                 }
                 .foregroundStyle(.primary)
+                Button {
+                    installingSsh = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "terminal.fill")
+                            .font(.title2)
+                            .foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Install on an SSH Host")
+                                .font(.headline)
+                            Text("Install Sheprd on any Linux or macOS machine over SSH and auto-pair this phone.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .foregroundStyle(.primary)
             } header: {
-                Text("Cloud Server")
+                Text("Install on a Server")
             }
             // Computers already paired stay listed: the computer may have
             // removed this phone, and pairing again replaces the record.

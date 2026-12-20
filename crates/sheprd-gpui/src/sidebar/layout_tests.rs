@@ -208,6 +208,11 @@ impl Global for TextColors {}
 pub(crate) struct AccountClose(pub Option<Bounds<Pixels>>);
 impl Global for AccountClose {}
 
+/// The native driver has no VisualTestContext to look up the menu icon button.
+#[derive(Default)]
+pub(crate) struct SidebarMenuButton(pub Option<Bounds<Pixels>>);
+impl Global for SidebarMenuButton {}
+
 #[derive(Default)]
 pub(crate) struct PaintedProbes(
     pub std::collections::BTreeMap<String, PaintedText>,

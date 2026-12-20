@@ -129,20 +129,33 @@ impl SheprdWindow {
         {
             return None;
         }
-        Some(
-            div()
-                .flex_none()
-                .row()
-                .items_center()
-                .gap(px(2.))
-                // The rightmost icon's edge lines up with the rows' status column.
-                .me(px((look.content_x() - (size - icon) / 2.).max(0.)))
-                .children(sweep)
-                .children(fold)
-                .children(pause)
-                .children(merge)
-                .children(menu),
-        )
+        let has_menu = menu.is_some();
+        let row = div()
+            .flex_none()
+            .row()
+            .items_center()
+            .gap(px(2.))
+            // The rightmost icon's edge lines up with the rows' status column.
+            .me(px((look.content_x() - (size - icon) / 2.).max(0.)))
+            .children(sweep)
+            .children(fold)
+            .children(pause)
+            .children(merge)
+            .children(menu);
+        #[cfg(any(test, feature = "integration-test"))]
+        let row = row.when(has_menu, |row| {
+            row.on_children_prepainted(|children, window, cx| {
+                use crate::sidebar::layout_tests::SidebarMenuButton;
+                let mask = window.content_mask().bounds;
+                cx.default_global::<SidebarMenuButton>().0 = children
+                    .last()
+                    .copied()
+                    .filter(|bounds| bounds.intersect(&mask) == *bounds);
+            })
+        });
+        #[cfg(not(any(test, feature = "integration-test")))]
+        let _ = has_menu;
+        Some(row)
     }
 
     /// The button beside the list's heading, or `None` with fewer than two

@@ -145,12 +145,13 @@ fn detail(permission: &Permission, transcript: &Transcript) -> Option<String> {
         // Named by the agent or by a tool whose input is not known here.
         _ => !texts.is_empty(),
     };
-    // Such as the folder a search reads.
+    // Such as the folder a search reads. Only a title that is exactly the
+    // file it reads says it already: a search for `src` in `/` does not.
     texts.extend(
         tool.locations
             .iter()
             .map(String::as_str)
-            .filter(|path| !title.contains(path)),
+            .filter(|path| title.strip_prefix("Read ") != Some(*path)), // i18n: data
     );
     said.then(|| texts.join("\n"))
 }

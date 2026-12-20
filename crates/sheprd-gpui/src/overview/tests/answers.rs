@@ -521,11 +521,14 @@ fn asked_by_call(title: &str, kind: ToolKind, content: Vec<ToolContent>) -> Requ
 #[test]
 fn what_a_title_leaves_out_is_shown_or_not_answered_here() {
     let text = |text: &str| vec![ToolContent::Text { text: text.into() }];
-    let whole = asked_by_call("`ls /src`", ToolKind::Execute, text("ls /src"));
+    let whole = asked_by_call("Read /src", ToolKind::Read, Vec::new());
     assert_eq!((whole.detail, whole.answers.len()), (None, 3));
-    let search = asked_by_call("Search for key", ToolKind::Search, Vec::new());
-    assert_eq!(search.detail.as_deref(), Some("/src"));
-    assert_eq!(search.answers.len(), 3);
+    // The folder shows even when the words searched for hold its path.
+    for title in ["Search for key", "Search for /src/lib"] {
+        let search = asked_by_call(title, ToolKind::Search, Vec::new());
+        assert_eq!(search.detail.as_deref(), Some("/src"));
+        assert_eq!(search.answers.len(), 3);
+    }
     // A command's other lines come from the call.
     let command = "git status\nrm -rf /src";
     let title = "`git status` (+1 more line)";

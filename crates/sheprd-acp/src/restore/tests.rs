@@ -166,9 +166,17 @@ fn shared_keeper_repersists_latest_state_until_ended() {
     let events = Arc::clone(&spy.0);
     let shared = SharedKeeper::new(Box::new(spy), 101);
     shared.opened("sess-1");
-    shared.switched(Agent::Claude);
+
+    // A same-agent restart calls hold_for_switch without switched(): repersist
+    // must not re-publish the old pid or session while the restart is held.
+    shared.hold_for_switch().unwrap();
+    events.lock().unwrap().clear();
+    shared.repersist();
+    assert!(events.lock().unwrap().is_empty());
+
+    // Once the replacement pid starts, repersist writes only the new pid until
+    // the replacement session opens.
     shared.agent_switched(202);
-    // After a switch before a new session opens, repersist only writes the new pid.
     events.lock().unwrap().clear();
     shared.repersist();
     assert_eq!(*events.lock().unwrap(), vec!["started:202"]);
@@ -180,6 +188,13 @@ fn shared_keeper_repersists_latest_state_until_ended() {
         *events.lock().unwrap(),
         vec!["started:202", "opened:sess-2"]
     );
+
+    // Switching agents also drops the prior session until the new one opens.
+    shared.switched(Agent::Claude);
+    shared.agent_switched(303);
+    events.lock().unwrap().clear();
+    shared.repersist();
+    assert_eq!(*events.lock().unwrap(), vec!["started:303"]);
 
     // Once ended, a racing repersist must not resurrect the record.
     shared.ended();

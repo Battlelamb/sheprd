@@ -38,7 +38,7 @@ pub(crate) struct SharedKeeper(Arc<Mutex<SharedKeeperState>>);
 struct SharedKeeperState {
     ended: bool,
     keeper: Box<dyn Continuity>,
-    pid: u32,
+    pid: Option<u32>,
     session: Option<String>,
 }
 
@@ -47,14 +47,17 @@ impl SharedKeeper {
         Self(Arc::new(Mutex::new(SharedKeeperState {
             ended: false,
             keeper,
-            pid,
+            pid: Some(pid),
             session: None,
         })))
     }
 
     pub(crate) fn agent_started(&self) -> anyhow::Result<()> {
         let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        state.keeper.agent_started(state.pid)
+        let Some(pid) = state.pid else {
+            return Ok(());
+        };
+        state.keeper.agent_started(pid)
     }
 
     pub(crate) fn switched(&self, agent: Agent) {
@@ -65,7 +68,7 @@ impl SharedKeeper {
 
     pub(crate) fn agent_switched(&self, pid: u32) {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        state.pid = pid;
+        state.pid = Some(pid);
         state.keeper.agent_switched(pid);
     }
 
@@ -76,7 +79,12 @@ impl SharedKeeper {
     }
 
     pub(crate) fn hold_for_switch(&self) -> crate::Result<()> {
-        let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // The current agent is about to stop (for either a switch or a
+        // same-agent restart); never let a delayed bind repersist its pid or
+        // old session and undo the hold before the replacement opens.
+        state.pid = None;
+        state.session = None;
         state.keeper.hold_for_switch()
     }
 
@@ -87,7 +95,9 @@ impl SharedKeeper {
         if state.ended {
             return;
         }
-        let _ = state.keeper.agent_started(state.pid);
+        if let Some(pid) = state.pid {
+            let _ = state.keeper.agent_started(pid);
+        }
         if let Some(session) = state.session.as_deref() {
             state.keeper.opened(session);
         }
@@ -96,6 +106,8 @@ impl SharedKeeper {
     pub(crate) fn ended(&self) {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         state.ended = true;
+        state.pid = None;
+        state.session = None;
         state.keeper.ended();
     }
 }

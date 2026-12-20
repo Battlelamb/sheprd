@@ -415,24 +415,53 @@ final class SshInstallModel {
 
                 var relayConfigs: [SshRelayConfigEntry] = []
                 if wantRelays {
-                    let directory = try? await PublicRelayDownload.fetch(kept: nil)
-                    let pinsByEndpoint: [String: (name: String?, pin: String?)] = Dictionary(
-                        uniqueKeysWithValues: (directory?.relays ?? []).map {
-                            ($0.endpoint.description, ($0.name, $0.quicPin))
+                    let isPublicSheprdRelay: (RelayEndpoint) -> Bool = {
+                        $0.host == "relay.sheprd.org" || $0.host.hasSuffix(".relay.sheprd.org")
+                    }
+                    let needsDirectory = savedRelays.isEmpty || savedRelays.contains(where: isPublicSheprdRelay)
+                    var pinsByEndpoint: [String: (name: String?, pin: String?)] = [:]
+                    var verifiedPublic: [PublicRelayDirectory.Entry] = []
+                    if needsDirectory {
+                        do {
+                            let directory = try await PublicRelayDownload.fetch(kept: nil)
+                            verifiedPublic = directory.relays
+                            pinsByEndpoint = Dictionary(
+                                uniqueKeysWithValues: directory.relays.map {
+                                    ($0.endpoint.description, ($0.name, $0.quicPin))
+                                }
+                            )
+                        } catch {
+                            throw SshInstallerError(
+                                code: "relay_directory",
+                                message: "Could not verify Sheprd relay certificate pins. Retry, or turn off Reach Over Relays for direct-only pairing."
+                            )
                         }
-                    )
+                    }
                     if savedRelays.isEmpty {
-                        relayConfigs = (directory?.relays.prefix(4) ?? []).map {
-                            SshRelayConfigEntry(
-                                endpoint: $0.endpoint.description,
-                                name: $0.name,
-                                pin: $0.quicPin
+                        relayConfigs = verifiedPublic.prefix(4).compactMap { entry in
+                            guard let pin = entry.quicPin, !pin.isEmpty else { return nil }
+                            return SshRelayConfigEntry(
+                                endpoint: entry.endpoint.description,
+                                name: entry.name,
+                                pin: pin
+                            )
+                        }
+                        if relayConfigs.isEmpty {
+                            throw SshInstallerError(
+                                code: "relay_directory",
+                                message: "No pinned Sheprd relays were returned by the signed directory. Retry, or turn off Reach Over Relays."
                             )
                         }
                     } else {
-                        relayConfigs = savedRelays.map { relay in
+                        relayConfigs = try savedRelays.map { relay in
                             let key = relay.description
                             let meta = pinsByEndpoint[key]
+                            if isPublicSheprdRelay(relay) && (meta?.pin ?? "").isEmpty {
+                                throw SshInstallerError(
+                                    code: "relay_pin_missing",
+                                    message: "Could not verify a certificate pin for \(key). Retry, or turn off Reach Over Relays."
+                                )
+                            }
                             return SshRelayConfigEntry(
                                 endpoint: key,
                                 name: meta?.name,

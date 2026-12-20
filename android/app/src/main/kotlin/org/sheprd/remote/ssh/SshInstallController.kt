@@ -398,7 +398,19 @@ class SshInstallController(
         val savedRelays = fleet.settings.value.relays
             .filter { it.enabled }
             .map { relay ->
-                val pin = relay.quicPin ?: defaultPins[relay.endpoint.trimEnd('/')]
+                val normalized = relay.endpoint.trimEnd('/')
+                val pin = relay.quicPin?.takeIf { it.isNotBlank() } ?: defaultPins[normalized]
+                if (wantRelays && isPublicSheprdRelay(normalized) && pin.isNullOrBlank()) {
+                    _ui.update {
+                        it.copy(
+                            startingInstall = false,
+                            installingTarget = null,
+                            errorMessage = "Could not verify a certificate pin for ${relay.endpoint}. Retry, or turn off Reach Over Relays.",
+                        )
+                    }
+                    stopTimer()
+                    return
+                }
                 SshRelayConfigEntry(
                     endpoint = relay.endpoint,
                     name = relay.name.ifBlank { null },
@@ -558,6 +570,11 @@ class SshInstallController(
         activeJobId = null
         _ui.update { it.copy(probingHostKey = false, startingInstall = false) }
         stopTimer()
+    }
+
+    private fun isPublicSheprdRelay(endpoint: String): Boolean {
+        val host = runCatching { java.net.URI(endpoint).host?.lowercase().orEmpty() }.getOrDefault("")
+        return host == "relay.sheprd.org" || host.endsWith(".relay.sheprd.org")
     }
 
     /** Populates deterministic preview state for debug emulator screenshots (`sshInstallStage`). */

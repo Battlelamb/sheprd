@@ -207,7 +207,7 @@ pub fn install_agents_script(os: RemoteOs, arch: RemoteArch, agents: &[CodingAge
                     ),
                     (RemoteOs::Macos, RemoteArch::X86_64) => (
                         "x86_64-apple-darwin",
-                        "3d03adbdd9f943190a6cc21042396d084f2fdeea947616ed8f39d90f5",
+                        "3d03adbdd9f943190a6cc21042396d084f5389a2f2fdeea947616ed8f39d90f5",
                     ),
                     (RemoteOs::Macos, RemoteArch::Aarch64) => (
                         "aarch64-apple-darwin",

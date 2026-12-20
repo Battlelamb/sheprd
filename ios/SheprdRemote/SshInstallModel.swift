@@ -238,9 +238,12 @@ final class SshInstallModel {
         } else {
             prefix = ""
         }
+        let hostPart = discovered.port != 22 && discovered.host.contains(":") && !discovered.host.hasPrefix("[")
+            ? "[\(discovered.host)]"
+            : discovered.host
         targetText = discovered.port == 22
-            ? "\(prefix)\(discovered.host)"
-            : "\(prefix)\(discovered.host):\(discovered.port)"
+            ? "\(prefix)\(hostPart)"
+            : "\(prefix)\(hostPart):\(discovered.port)"
     }
 
     /// Probes the server host key first (TOFU), then either prompts for trust or starts installation.

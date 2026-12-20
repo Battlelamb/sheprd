@@ -159,7 +159,12 @@ class SshInstallController(
             val trimmed = cur.targetText.trim()
             val at = trimmed.lastIndexOf('@')
             val prefix = if (at >= 0) trimmed.substring(0, at + 1) else ""
-            val formatted = if (host.port == 22) "$prefix${host.host}" else "$prefix${host.host}:${host.port}"
+            val hostPart = if (host.port != 22 && host.host.contains(':') && !host.host.startsWith('[')) {
+                "[${host.host}]"
+            } else {
+                host.host
+            }
+            val formatted = if (host.port == 22) "$prefix$hostPart" else "$prefix$hostPart:${host.port}"
             cur.copy(targetText = formatted, errorMessage = null)
         }
     }
@@ -168,14 +173,17 @@ class SshInstallController(
         val comment = "sheprd-" + Build.MODEL.lowercase().replace(Regex("[^a-z0-9-]"), "-").take(24)
         scope.launch {
             runCatching {
-                withContext(Dispatchers.IO) { bridge.generateKey(comment) }
-            }.onSuccess { pair ->
-                val meta = SavedSshKeyMeta(
-                    algorithm = pair.algorithm,
-                    publicKeyOpenssh = pair.publicKeyOpenssh,
-                    fingerprintSha256 = pair.fingerprintSha256,
-                )
-                withContext(Dispatchers.IO) { store.savePrivateKey(pair.privateKeyOpenssh, meta) }
+                withContext(Dispatchers.IO) {
+                    val pair = bridge.generateKey(comment)
+                    val meta = SavedSshKeyMeta(
+                        algorithm = pair.algorithm,
+                        publicKeyOpenssh = pair.publicKeyOpenssh,
+                        fingerprintSha256 = pair.fingerprintSha256,
+                    )
+                    store.savePrivateKey(pair.privateKeyOpenssh, meta)
+                    meta
+                }
+            }.onSuccess { meta ->
                 _ui.update {
                     it.copy(
                         savedKeyMeta = meta,

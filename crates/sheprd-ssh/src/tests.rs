@@ -158,6 +158,45 @@ fn renders_core_and_service_scripts_safely() {
     assert!(mac_agents.contains("uv-aarch64-apple-darwin.tar.gz"));
     assert!(mac_agents.contains("kimi-cli==1.52.0"));
     assert!(mac_agents.contains("darwin-arm64/claude"));
+
+    // Every pinned SHA-256 digest across all OS/arch agent scripts must be 64 lowercase hex chars.
+    let all_agents = [
+        CodingAgent::Claude,
+        CodingAgent::Codex,
+        CodingAgent::Copilot,
+        CodingAgent::Gemini,
+        CodingAgent::Opencode,
+        CodingAgent::Kimi,
+        CodingAgent::Pi,
+    ];
+    for os in [RemoteOs::Linux, RemoteOs::Macos] {
+        for arch in [RemoteArch::X86_64, RemoteArch::Aarch64] {
+            let script = scripts::install_agents_script(os, arch, &all_agents);
+            let mut count = 0usize;
+            for line in script.lines() {
+                if let Some((_, rhs)) = line.split_once("check_file \"$tmp\")\" != '")
+                    && let Some((digest, _)) = rhs.split_once('\'')
+                {
+                    assert_eq!(
+                        digest.len(),
+                        64,
+                        "digest '{digest}' for {os:?}/{arch:?} must be 64 hex chars"
+                    );
+                    assert!(
+                        digest
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                        "digest '{digest}' for {os:?}/{arch:?} must be lowercase hex"
+                    );
+                    count += 1;
+                }
+            }
+            assert!(
+                count >= 4,
+                "expected at least 4 pinned digests for {os:?}/{arch:?}"
+            );
+        }
+    }
 }
 
 #[test]

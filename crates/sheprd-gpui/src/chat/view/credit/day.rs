@@ -11,8 +11,8 @@ use sheprd_traces::credit::chat::Day;
 const BAR_WIDTH: f32 = 4.;
 const BAR_GAP: f32 = 1.;
 const HEIGHT: f32 = 14.;
-/// The label's width in text heights: room for `14:00 · $12.40`.
-const LABEL_EMS: f32 = 7.;
+/// The label's width in text heights: room for `14:00 · 12.4M tok`.
+const LABEL_EMS: f32 = 8.;
 
 /// The bars and their label, keeping which bar the pointer is on.
 #[derive(IntoElement)]

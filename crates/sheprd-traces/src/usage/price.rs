@@ -91,10 +91,17 @@ const PRICES: &[(&str, Price)] = &[
     ("claude-haiku-4-5", anthropic(1., 5., 0.1, None)),
     ("claude-3-5-haiku", anthropic(0.8, 4., 0.08, None)),
     ("claude-3-haiku", anthropic(0.25, 1.25, 0.03, None)),
+    ("gpt-6.3-astra", plain(8., 40., 0.4)),
     ("gpt-6.2-astra", plain(8., 40., 0.4)),
     ("gpt-6.2-sol", plain(2., 10., 0.1)),
+    ("gpt-6.1-terra", plain(1., 5., 0.05)),
+    ("gpt-6.1-sol", plain(2., 10., 0.1)),
     ("gpt-6-astra", plain(10., 50., 1.)),
     ("gpt-6-sol", plain(2., 10., 0.2)),
+    ("gpt-6-luna", plain(0.1, 0.5, 0.01)),
+    ("gpt-5.6-sol", plain(5., 30., 0.5)),
+    ("gpt-5.6-terra", plain(2., 12., 0.2)),
+    ("gpt-5.6-luna", plain(0.2, 1.2, 0.02)),
     ("gpt-5-mini", plain(0.25, 2., 0.025)),
     ("gpt-5-nano", plain(0.05, 0.4, 0.005)),
     ("gpt-5", plain(1.25, 10., 0.125)),
@@ -102,6 +109,13 @@ const PRICES: &[(&str, Price)] = &[
     ("gpt-4o", plain(2.5, 10., 1.25)),
     ("o3", plain(2., 8., 0.5)),
     ("o4-mini", plain(1.1, 4.4, 0.275)),
+    ("gemini-4-carbon", plain(4., 20., 0.2)),
+    ("gemini-4-argon", plain(4., 20., 0.2)),
+    ("gemini-4-neon", plain(3., 15., 0.15)),
+    ("gemini-4-hydrogen", plain(1.5, 7.5, 0.075)),
+    ("gemini-helium", plain(1.5, 7.5, 0.075)),
+    ("gemini-3.8-flash", plain(0.75, 3.75, 0.075)),
+    ("gemini-3.1-pro", plain(2., 12., 0.1)),
     ("gemini-2.5-pro", plain(1.25, 10., 0.31)),
     ("gemini-2.5-flash", plain(0.3, 2.5, 0.075)),
 ];
@@ -198,10 +212,23 @@ mod tests {
             Some(0.1)
         );
         assert_eq!(price("gpt-5-codex").map(|p| p.input), Some(1.25));
+        assert_eq!(price("gpt-5.6-luna").map(|p| p.input), Some(0.2));
+        assert_eq!(price("gpt-6-luna").map(|p| p.input), Some(0.1));
+        assert_eq!(price("gpt-6.1-terra").map(|p| p.input), Some(1.));
+        assert_eq!(price("gpt-6.1-sol").map(|p| p.input), Some(2.));
         assert_eq!(price("gpt-6.2-astra").map(|p| p.output), Some(40.));
+        assert_eq!(price("gpt-6.3-astra").map(|p| p.output), Some(40.));
+        assert_eq!(price("gemini-4-carbon").map(|p| p.input), Some(4.));
+        assert_eq!(price("gemini-4-neon").map(|p| p.input), Some(3.));
+        assert_eq!(price("gemini-4-hydrogen").map(|p| p.input), Some(1.5));
+        assert_eq!(price("gemini-helium").map(|p| p.input), Some(1.5));
+        assert_eq!(price("gemini-3.8-flash").map(|p| p.input), Some(0.75));
+        assert_eq!(price("gemini-3.1-pro").map(|p| p.input), Some(2.));
         assert_eq!(price("gpt-6-solar"), None);
         assert_eq!(price("qwen3-coder"), None);
         assert_eq!(family("claude-opus-5-5-20261001"), Some("claude-opus-5-5"));
+        assert_eq!(family("gpt-6.3-astra"), Some("gpt-6.3-astra"));
+        assert_eq!(family("gemini-4-neon"), Some("gemini-4-neon"));
         assert_eq!(family("qwen3-coder"), None);
         assert!(families().any(|family| family == "claude-opus-5-5"));
     }

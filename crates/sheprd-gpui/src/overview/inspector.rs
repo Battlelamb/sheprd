@@ -154,6 +154,11 @@ impl SheprdWindow {
                 let focus = self.overview.search.read(cx).focus.clone();
                 window.focus(&focus, cx);
             }
+            // Held, it repeats: one long press must not take back every
+            // answer, then close the drawer.
+            "escape" if event.is_held => {}
+            // Before anything it could close: there is only a moment for it.
+            "escape" if self.undo_overview_answer(None, cx) => {}
             "escape" if self.overview.host_popover.is_some() => {
                 self.overview.host_popover = None;
                 cx.notify();

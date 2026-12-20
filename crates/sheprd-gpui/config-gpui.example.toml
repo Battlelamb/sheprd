@@ -304,6 +304,9 @@ project_roots = []
 # one (on Wayland, have the desktop run `sheprd run floating_inbox`).
 # [inbox]
 # shortcut = "ctrl-cmd-i"
+# How long an answer given from the Overview or the inbox can be taken back
+# before it goes out, in milliseconds, up to 10000. 0 sends it at once.
+# undo_ms = 1500
 
 # The "copied to clipboard" flash shown after a terminal selection is copied.
 # Left commented out, this follows the daemon config's [ui.toast.clipboard], so

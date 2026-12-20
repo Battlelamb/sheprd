@@ -5,8 +5,8 @@
 
 use super::{Error, MAX_PENDING, Result};
 use sheprd_chat_protocol::{
-    Change, ClientMessage, Command, CommandId, Cursor, EntryId, Image, OutlineTurn, Rejection,
-    ServerMessage, Transcript, VERSION, valid_media_id,
+    Change, ClientMessage, Command, CommandId, Cursor, EntryId, Image, OutlineTurn, PermissionId,
+    Rejection, ServerMessage, Transcript, VERSION, valid_media_id,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -500,6 +500,19 @@ impl Session {
             .iter()
             .rev()
             .find_map(|pending| super::modes::chosen(&self.transcript, &pending.command))
+    }
+
+    /// Whether an answer to `permission` went out that the program has not
+    /// acknowledged yet.
+    pub(crate) fn answering(&self, permission: PermissionId) -> bool {
+        self.pending.iter().any(|pending| {
+            matches!(
+                pending.command,
+                Command::Answer { permission: answered, .. }
+                | Command::AnswerQuestion { permission: answered, .. }
+                    if answered == permission
+            )
+        })
     }
 
     /// Records `command` as waiting and returns the message that sends it.

@@ -7,7 +7,7 @@ use super::{
     items::{Item, Kind, gather},
 };
 use crate::{
-    agent_answers::{Outbox, Request},
+    agent_answers::{Given, Outbox, Request},
     config::{FontConfig, Theme},
     i18n::{Localize, fl},
     overview::Pick,
@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 
 /// How often the windows are read while the panel is open.
 const POLL: Duration = Duration::from_millis(150);
-/// How long an answered agent stays in view, saying so, before the next one.
+/// How long an answered agent stays in view at least, saying so, before the
+/// next one. It stays for as long as its answer can be taken back.
 pub(super) const SETTLE: Duration = Duration::from_millis(700);
 /// How long what came up by itself takes no answer: a press already on its
 /// way was meant for what was there before.
@@ -44,8 +45,8 @@ pub(super) struct Done {
 
 pub(crate) struct Panel {
     pub(super) items: Vec<Item>,
-    /// Which of them have an answer on its way, when last read.
-    answered: Vec<bool>,
+    /// The answer each of them has on its way, when last read.
+    answered: Vec<Option<Given>>,
     pub(super) working: usize,
     pub(super) selected: Option<Pick>,
     pub(super) done: Option<Done>,
@@ -153,8 +154,25 @@ impl Panel {
             .position()
             .map(|at| (at, self.items[at].kind.clone(), self.selected.clone()));
         let mut settled = false;
+        // Its answer did not go out, and why, when the user did not take it
+        // back.
+        let mut back: Option<Option<String>> = None;
         if let Some(done) = &self.done {
-            if now.saturating_duration_since(done.at) < SETTLE {
+            let given = match &done.item.kind {
+                Kind::Asks(request) => {
+                    let given = Outbox::given(request, cx);
+                    if given.is_none() {
+                        back = Some(Outbox::dropped(request, cx));
+                    }
+                    given
+                }
+                _ => None,
+            };
+            if back.is_some() {
+                self.done = None;
+            } else if given.is_some_and(|given| given.held)
+                || now.saturating_duration_since(done.at) < SETTLE
+            {
                 // It may be gone, or ask something else, by now.
                 let pick = done.item.pick();
                 match items.iter_mut().find(|item| item.pick() == pick) {
@@ -169,8 +187,9 @@ impl Panel {
                 settled = true;
             }
         }
-        // An answer its chat never took gives the choices back by itself.
-        let answered: Vec<bool> = items.iter().map(|item| answered(item, cx)).collect();
+        // An answer its chat never took gives the choices back by itself, and
+        // one held says Sending… until it goes out.
+        let answered: Vec<Option<Given>> = items.iter().map(|item| given(item, cx)).collect();
         let mut changed = settled || items != self.items || answered != self.answered;
         self.items = items;
         self.answered = answered;
@@ -181,9 +200,10 @@ impl Panel {
         let is = self.position().map(|at| &self.items[at].kind);
         let before = was.as_ref().map(|(_, kind, _)| kind);
         let moved = was.as_ref().and_then(|(.., pick)| pick.as_ref()) != self.selected.as_ref();
-        if moved || is != before {
+        if moved || is != before || back.is_some() {
             self.arrived = Some(now);
-            self.notice = None;
+            // Of another agent by now, its window alone says it.
+            self.notice = back.flatten().filter(|_| !moved);
             self.detail.set_offset(Point::default());
             changed = true;
         } else if self
@@ -218,7 +238,8 @@ impl Panel {
     pub(super) fn select(&mut self, pick: Pick, cx: &mut Context<Self>) {
         if self.selected.as_ref() != Some(&pick) {
             self.selected = Some(pick);
-            // The pause was for the agent answered before, not this one.
+            // The pause was for the agent answered before, not this one, and
+            // an answer still held goes on without it.
             self.done = None;
             // The user chose it, so its choices can be pressed at once.
             self.arrived = None;
@@ -305,13 +326,35 @@ impl Panel {
     ) -> Result<(), String> {
         let sent = self
             .main(item, cx)
-            .map(|main| main.update(cx, |view, _, cx| view.answer_request(request, index, cx)));
+            .map(|main| main.update(cx, |view, _, cx| view.give_answer(request, index, cx)));
         match sent {
             Some(Ok(Ok(true))) => Ok(()),
             Some(Ok(Err(error))) => Err(error.localize()),
             // It asks something else by now, or its window closed.
             _ => Err(fl!("inbox-moved-on")),
         }
+    }
+
+    /// Takes back the chosen agent's answer, or else the last one held, and
+    /// shows what it was for. False when every answer went out.
+    pub(super) fn undo(&mut self, cx: &mut Context<Self>) -> bool {
+        let chosen = match self.position().map(|at| &self.items[at].kind) {
+            Some(Kind::Asks(request)) => Outbox::undo(Some(&request.clone()), cx),
+            _ => None,
+        };
+        let Some(request) = chosen.or_else(|| Outbox::undo(None, cx)) else {
+            return false;
+        };
+        self.done = None;
+        let asks = |item: &&Item| matches!(&item.kind, Kind::Asks(asked) if *asked == request);
+        if let Some(item) = self.items.iter().find(asks) {
+            self.selected = Some(item.pick());
+        }
+        // A second press on Undo must not pick the answer that replaced it.
+        self.arrived = Some(Instant::now());
+        self.notice = None;
+        cx.notify();
+        true
     }
 
     fn main(&self, item: &Item, cx: &App) -> Option<MainWindow> {
@@ -350,7 +393,13 @@ impl Panel {
             return;
         }
         match keystroke.key.as_str() {
-            "escape" => self.close(window, cx),
+            // Held, it must not take an answer back and close at once.
+            "escape" if event.is_held => {}
+            "escape" => {
+                if !self.undo(cx) {
+                    self.close(window, cx);
+                }
+            }
             "down" | "j" => self.step(true, cx),
             "up" | "k" => self.step(false, cx),
             // A held key repeats: it must not act on what comes up next.
@@ -367,9 +416,17 @@ impl Panel {
     }
 }
 
+/// The answer on its way to `item`'s request.
+fn given(item: &Item, cx: &App) -> Option<Given> {
+    match &item.kind {
+        Kind::Asks(request) => Outbox::given(request, cx),
+        _ => None,
+    }
+}
+
 /// Whether an answer to `item`'s request is on its way.
 pub(super) fn answered(item: &Item, cx: &App) -> bool {
-    matches!(&item.kind, Kind::Asks(request) if Outbox::sent(request, cx).is_some())
+    given(item, cx).is_some()
 }
 
 impl Focusable for Panel {

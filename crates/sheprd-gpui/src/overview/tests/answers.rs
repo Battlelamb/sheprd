@@ -18,7 +18,10 @@ use sheprd_chat_protocol::{
     Permission, PermissionId, PermissionKind, PermissionOption, Question, QuestionOption,
     ServerMessage, Tool, ToolContent, ToolKind, ToolStatus, Transcript,
 };
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 const PANE: &str = "p0";
 
@@ -87,6 +90,8 @@ pub(crate) fn attach(
 }
 
 fn attach_at(view: &mut SheprdWindow, target: Target, asked: Vec<Permission>) {
+    // Most tests look at what is sent; those of Undo turn it on again.
+    view.config.inbox.undo_ms = 0;
     let pane = target.pane_id.as_str();
     let mut refuse =
         |_: &Target, _: Option<Cursor>, _: Vec<ClientMessage>| Err(ChatError::Handshake);
@@ -570,4 +575,151 @@ fn what_a_title_leaves_out_is_shown_or_not_answered_here() {
         assert!(request.answers.is_empty(), "{title}");
         assert_eq!(request.detail, None);
     }
+}
+
+/// As `waiting`, with answers held for a moment first.
+fn holding(
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<SheprdWindow>, &mut VisualTestContext, String) {
+    let (view, cx, pick) = waiting(cx, permission(4));
+    view.update(cx, |view, _| view.config.inbox.undo_ms = 1500);
+    (view, cx, pick)
+}
+
+fn wait(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+    tick(view, cx);
+}
+
+#[gpui::test]
+fn an_answer_goes_out_only_after_its_moment(cx: &mut gpui::TestAppContext) {
+    let (view, cx, pick) = holding(cx);
+    click(cx, format!("overview-answer-row-1-{pick}"));
+    // Said at once, before anything is sent.
+    assert!(bounds(cx, format!("overview-answer-sending-row-{pick}")).is_some());
+    assert!(bounds(cx, format!("overview-answer-undo-row-{pick}")).is_some());
+    assert!(bounds(cx, format!("overview-answer-row-0-{pick}")).is_none());
+    wait(&view, cx, 1400);
+    assert!(sent(&view, cx, PANE).is_empty());
+    wait(&view, cx, 200);
+    let expected = [Command::Answer {
+        option: "always".into(),
+        permission: PermissionId(4),
+    }];
+    assert_eq!(sent(&view, cx, PANE), expected);
+    assert!(bounds(cx, format!("overview-answer-sent-row-{pick}")).is_some());
+    assert!(bounds(cx, format!("overview-answer-undo-row-{pick}")).is_none());
+    // Too late now, and it goes out once.
+    cx.simulate_keystrokes("escape");
+    wait(&view, cx, 3000);
+    assert_eq!(sent(&view, cx, PANE), expected);
+}
+
+#[gpui::test]
+fn undo_and_escape_take_an_answer_back(cx: &mut gpui::TestAppContext) {
+    let (view, cx, pick) = holding(cx);
+    for undo in ["button", "escape"] {
+        click(cx, format!("overview-answer-row-0-{pick}"));
+        wait(&view, cx, 1000);
+        if undo == "button" {
+            click(cx, format!("overview-answer-undo-row-{pick}"));
+        } else {
+            cx.simulate_keystrokes("escape");
+        }
+        draw(cx);
+        // The question is back, but a second press on Undo answers nothing.
+        assert!(
+            bounds(cx, format!("overview-answer-row-0-{pick}")).is_some(),
+            "{undo}"
+        );
+        click(cx, format!("overview-answer-row-0-{pick}"));
+        wait(&view, cx, 3000);
+        assert!(sent(&view, cx, PANE).is_empty(), "{undo}");
+    }
+    // It can be answered again.
+    click(cx, format!("overview-answer-row-2-{pick}"));
+    wait(&view, cx, 1600);
+    assert_eq!(sent(&view, cx, PANE).len(), 1);
+}
+
+#[gpui::test]
+fn escape_takes_an_answer_back_before_it_closes_the_drawer(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _) = holding(cx);
+    let blocked = row(&view, cx, State::Blocked);
+    click(cx, format!("overview-title-{blocked}"));
+    cx.simulate_keystrokes("1 escape");
+    draw(cx);
+    assert!(cx.debug_bounds("overview-inspector").is_some());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("overview-inspector").is_none());
+    wait(&view, cx, 3000);
+    assert!(sent(&view, cx, PANE).is_empty());
+}
+
+#[gpui::test]
+fn a_held_escape_neither_takes_back_nor_closes(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _) = holding(cx);
+    let blocked = row(&view, cx, State::Blocked);
+    click(cx, format!("overview-title-{blocked}"));
+    cx.simulate_keystrokes("1");
+    for _ in 0..3 {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("escape").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+    }
+    draw(cx);
+    assert!(cx.debug_bounds("overview-inspector").is_some());
+    wait(&view, cx, 1600);
+    assert_eq!(sent(&view, cx, PANE).len(), 1);
+}
+
+#[gpui::test]
+fn a_held_answer_is_dropped_when_its_request_changes(cx: &mut gpui::TestAppContext) {
+    let (view, cx, pick) = holding(cx);
+    let changed = Permission {
+        title: "Force-push to origin?".into(),
+        ..permission(4)
+    };
+    for now_asked in [vec![permission(5)], vec![changed], Vec::new()] {
+        let epoch = Cursor::new_epoch();
+        view.update(cx, |view, _| {
+            view.flash = None;
+            ask(view, PANE, epoch, vec![permission(4)]);
+        });
+        tick(&view, cx);
+        click(cx, format!("overview-answer-row-0-{pick}"));
+        assert!(bounds(cx, format!("overview-answer-sending-row-{pick}")).is_some());
+        // Back to what was asked by the time it is due: still not sent.
+        view.update(cx, |view, _| {
+            ask(view, PANE, epoch, now_asked.clone());
+        });
+        wait(&view, cx, 200);
+        view.update(cx, |view, _| {
+            assert!(view.flash.is_some(), "{now_asked:?}");
+            ask(view, PANE, epoch, vec![permission(4)]);
+        });
+        wait(&view, cx, 3000);
+        assert!(sent(&view, cx, PANE).is_empty(), "{now_asked:?}");
+    }
+}
+
+#[gpui::test]
+fn an_answer_given_in_the_chat_meanwhile_wins(cx: &mut gpui::TestAppContext) {
+    let (view, cx, pick) = holding(cx);
+    click(cx, format!("overview-answer-row-0-{pick}"));
+    let deny = Command::Answer {
+        option: "no".into(),
+        permission: PermissionId(4),
+    };
+    // The program has not said it took it, so the chat still shows it asked.
+    view.update(cx, |view, _| {
+        let chat = view.chats.pane_mut(PANE).unwrap();
+        chat.session.submit(deny.clone()).unwrap();
+    });
+    wait(&view, cx, 3000);
+    assert_eq!(sent(&view, cx, PANE), [deny]);
 }

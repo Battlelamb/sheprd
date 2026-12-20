@@ -2,11 +2,11 @@
 //! person's sessions, and sends nothing.
 
 use super::{
-    items::Item,
+    items::{Item, Kind},
     panel::{Panel, Style},
     samples::samples,
 };
-use crate::{SheprdWindow, sidebar::Indicators};
+use crate::{SheprdWindow, agent_answers::Outbox, sidebar::Indicators};
 use anyhow::{Context as _, Result};
 use gpui::{
     AppContext, AsyncApp, Bounds, WindowBounds, WindowHandle, WindowKind, WindowOptions, px, size,
@@ -48,6 +48,8 @@ async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()
         ("Catppuccin Mocha", false, 0, "question-dark"), // i18n: data
         ("Catppuccin Latte", true, 0, "question-light"), // i18n: data
         ("Catppuccin Mocha", false, 1, "choices"),       // i18n: data
+        ("Catppuccin Mocha", false, 1, "sending-dark"),  // i18n: data
+        ("Catppuccin Latte", true, 1, "sending-light"),  // i18n: data
         ("Catppuccin Mocha", false, 2, "terminal"),      // i18n: data
         ("Catppuccin Mocha", false, 3, "finished"),      // i18n: data
         ("Catppuccin Mocha", false, 4, "empty"),         // i18n: data
@@ -79,6 +81,11 @@ async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()
             panel.take(items, Instant::now(), cx);
             panel.selected = panel.items.get(selected).map(Item::pick);
             panel.arrived = None;
+            if let Some(Kind::Asks(request)) = panel.items.get(selected).map(|item| &item.kind)
+                && label.starts_with("sending")
+            {
+                Outbox::sample(request, 1, cx);
+            }
             cx.notify();
         })?;
         capture(panel, label, cx).await?;

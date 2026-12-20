@@ -12,6 +12,7 @@ inbox-waits-in-terminal = 터미널에서 기다리고 있습니다
 inbox-open = 열기
 inbox-open-chat = 채팅 열기
 inbox-open-terminal = 터미널 열기
+inbox-sending = 보내는 중…
 inbox-moved-on = 아무것도 보내지 않았습니다. 에이전트가 이미 다음으로 넘어갔습니다.
 inbox-key-space = 스페이스
 inbox-shortcut-invalid = 사용할 수 없는 단축키입니다. 다른 단축키를 고르세요.

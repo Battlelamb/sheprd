@@ -899,6 +899,7 @@ impl Config {
         config.mods = settings.mods;
         config.status_bar = settings.status_bar;
         config.suggestions = settings.suggestions;
+        settings.inbox.check()?;
         config.inbox = settings.inbox;
         config.tab_labels = settings.tab_labels;
         config.tab_layout = settings.tab_layout;

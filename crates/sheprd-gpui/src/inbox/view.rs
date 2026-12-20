@@ -6,6 +6,7 @@ use super::{
     panel::{Panel, Style, answered},
 };
 use crate::{
+    agent_answers::Outbox,
     config::{corners, mix},
     fonts::StyledFont,
     i18n::fl,
@@ -329,7 +330,14 @@ impl Panel {
     fn choices(&self, style: &Style, item: &Item, cx: &mut Context<Self>) -> Div {
         let theme = &style.theme;
         let open = self.takes_choice(Instant::now(), cx);
-        let chosen = self.done.as_ref().map(|done| done.choice);
+        let given = match &item.kind {
+            Kind::Asks(request) => Outbox::given(request, cx),
+            _ => None,
+        };
+        let held = given.as_ref().is_some_and(|given| given.held);
+        let chosen = given
+            .map(|given| given.index)
+            .or_else(|| self.done.as_ref().map(|done| done.choice));
         let hover = theme.active;
         let rows = item
             .choices()
@@ -372,7 +380,20 @@ impl Panel {
                     .child(keycap(style, index + 1, sent))
                     // Whole: two long answers may differ only at their end.
                     .child(div().flex_1().min_w_0().child(label))
-                    .when(sent, |row| {
+                    .when(sent && held, |row| {
+                        row.child(small(style).flex_none().child(fl!("inbox-sending")))
+                            .child(undo_button(style).on_click(cx.listener(
+                                |this, event: &ClickEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    // The second half of a double click on
+                                    // the answer.
+                                    if event.click_count() < 2 {
+                                        this.undo(cx);
+                                    }
+                                },
+                            )))
+                    })
+                    .when(sent && !held, |row| {
                         row.child(
                             div()
                                 .debug_selector(|| "inbox-sent".into())
@@ -388,6 +409,28 @@ impl Panel {
             .gap(px(6.))
             .children(rows)
     }
+}
+
+fn undo_button(style: &Style) -> Stateful<Div> {
+    let theme = &style.theme;
+    let hover = theme.active;
+    div()
+        .id("inbox-undo")
+        .debug_selector(|| "inbox-undo".into())
+        .role(Role::Button)
+        .aria_label(fl!("overview-answer-undo"))
+        .flex_none()
+        .h(px(24.))
+        .px_2()
+        .flex()
+        .items_center()
+        .rounded(px(corners::SMALL))
+        .border_1()
+        .border_color(rgb(theme.primary()))
+        .bg(rgb(theme.background))
+        .cursor_pointer()
+        .hover(move |button| button.bg(rgb(hover)))
+        .child(fl!("overview-answer-undo"))
 }
 
 fn small(style: &Style) -> Div {

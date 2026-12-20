@@ -1538,6 +1538,12 @@ one; an empty value takes none. Settings > Notifications > Inbox offers common
 shortcuts and says when one cannot be used. `sheprd run floating_inbox` opens the
 same panel.
 
+`[inbox] undo_ms` is how long an answer given from the Overview or the inbox is
+held before it goes out, 1500 by default and at most 10000; 0 sends it at once.
+Undo or Escape takes it back meanwhile. It is dropped, with a notice, when the
+chat's request changes or is answered elsewhere, and silently when its window
+closes or Sheprd quits. Settings > Notifications > Inbox has the same choice.
+
 Delivery defaults off, matching upstream. The delay accepts integer seconds from
 0 through 3600; Custom notifications always bypass the delay. Corners are
 `top-left`, `top-right`, `bottom-left`, and `bottom-right`; an explicit corner in

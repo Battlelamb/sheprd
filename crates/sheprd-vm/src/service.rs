@@ -50,7 +50,12 @@ impl Service {
     }
 
     fn in_home(home: &Path, state: &Path) -> Self {
-        let label = if state == home.join(".local/state/herdr/gpui") {
+        // One service before and after the state moved: its machines may run
+        // through the move.
+        let usual = ["sheprd/app", "herdr/gpui"]
+            .iter()
+            .any(|folder| state == home.join(".local/state").join(folder));
+        let label = if usual {
             LABEL.to_owned()
         } else {
             let digest = Sha256::digest(state.as_os_str().as_encoded_bytes());

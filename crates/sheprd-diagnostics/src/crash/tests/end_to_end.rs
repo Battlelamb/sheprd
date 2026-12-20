@@ -98,7 +98,7 @@ fn crash(kind: &str, state: &Path) -> PathBuf {
         .status()
         .unwrap();
     assert!(!status.success(), "the child did not crash");
-    state.join("herdr").join("gpui").join("logs")
+    state.join("sheprd").join("app").join("logs")
 }
 
 fn only(dir: &Path, extension: &str) -> PathBuf {

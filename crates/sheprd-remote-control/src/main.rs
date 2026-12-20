@@ -24,6 +24,7 @@ const MAX_INPUT: u64 = 64 * 1024;
 const RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
+    sheprd_client::state_migration::migrate_state();
     let options = match server::parse(std::env::args_os()) {
         Ok(Invocation::Serve(options)) => *options,
         Ok(Invocation::Secret(command)) => return command.run(),

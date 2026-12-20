@@ -506,7 +506,7 @@ Issue-dispatched agents keep explicit issue/PR captions. Old wrapper-only
 The CA, its key, and server certificates/keys live in the daemon's persistent
 `STATE_DIR/tls/` directory (`ca.pem`, `ca-key.pem`, `leaf.pem`, and per-IP
 `leaf-ip4-*.pem` / `leaf-ip6-*.pem` files), under Herdr
-UI's state directory: for example `~/.local/state/herdr/gpui/remote/tls/`.
+UI's state directory: for example `~/.local/state/sheprd/app/remote/tls/`.
 Certificate files are private (`0600` on Unix), written
 atomically, and reused across ordinary restarts and rebuilds. Each IP has its own
 saved server certificate, signed by the same CA: a new LAN IP gets a new leaf

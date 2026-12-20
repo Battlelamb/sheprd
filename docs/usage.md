@@ -363,9 +363,9 @@ The app counts what no agent log holds: clicks, keystrokes, keystrokes that
 ran a shortcut, commands run from shortcuts, menus, or the palette, and how
 far the pointer moved inside Sheprd's windows. It keeps only counts, never
 which keys were pressed or where. It adds them to
-`$XDG_STATE_HOME/herdr/gpui/habits/counts.json` about once a minute and
+`$XDG_STATE_HOME/sheprd/app/habits/counts.json` about once a minute and
 when it quits; on macOS and Linux that is
-`~/.local/state/herdr/gpui/habits/counts.json` unless `XDG_STATE_HOME` is
+`~/.local/state/sheprd/app/habits/counts.json` unless `XDG_STATE_HOME` is
 set. The file is private and keeps at most 800 days. These counts start on
 the day the app first ran with them, given as `app.since`. Pointer travel
 assumes 100 points an inch.

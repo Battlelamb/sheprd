@@ -12,6 +12,8 @@ fn service(state: &str) -> Service {
 fn each_state_folder_has_a_service_of_its_own() {
     let usual = service("/Users/me/.local/state/herdr/gpui");
     assert_eq!(usual.label(), LABEL);
+    let moved = service("/Users/me/.local/state/sheprd/app");
+    assert_eq!(moved.label(), LABEL);
     let other = service("/tmp/one/gpui");
     assert!(other.label().starts_with("so.pen.herdr-gpui.vm."));
     assert_ne!(other.label(), service("/tmp/two/gpui").label());

@@ -53,11 +53,11 @@ fn endpoint_dir_prefers_xdg_state_home_then_home() {
     };
     assert_eq!(
         endpoint_dir_with(env(&[("XDG_STATE_HOME", "/s"), ("HOME", "/h")])),
-        Some(PathBuf::from("/s/herdr/acp"))
+        Some(PathBuf::from("/s/sheprd/chats"))
     );
     assert_eq!(
         endpoint_dir_with(env(&[("XDG_STATE_HOME", ""), ("HOME", "/h")])),
-        Some(PathBuf::from("/h/.local/state/herdr/acp"))
+        Some(PathBuf::from("/h/.local/state/sheprd/chats"))
     );
     assert_eq!(endpoint_dir_with(env(&[])), None);
 }

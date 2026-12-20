@@ -8,7 +8,7 @@ Devices), the activity bar's sections, worktree notes, checkpoints, forwarded
 ports, and its settings.
 
 Commands reach the app over a socket of its own,
-`$XDG_STATE_HOME/herdr/gpui/control.sock` (default `~/.local/state/`), which
+`$XDG_STATE_HOME/sheprd/app/control.sock` (default `~/.local/state/`), which
 only your user can open; on Windows, over a named pipe (see
 [Windows](#windows)). An agent on an SSH host has no path to it; there,
 the app's managed shim at `~/.local/state/herdr/gpui/bin/herdr-gpui` offers
@@ -821,7 +821,7 @@ ACP chat (or message an existing chat) with up to four screenshot attachments.
 
 | Command | What it does |
 | --- | --- |
-| `share [catalog]` | List configured hosts, projects, open worktrees (with PR numbers), installed ACP agents (with models, thinking levels, and modes), and open chats. Also refreshes `~/.local/state/herdr/gpui/share-catalog.json` |
+| `share [catalog]` | List configured hosts, projects, open worktrees (with PR numbers), installed ACP agents (with models, thinking levels, and modes), and open chats. Also refreshes `~/.local/state/sheprd/app/share-catalog.json` |
 | `share dispatch --project PATH [--host ID] [--branch NAME] [--title TITLE] [--agent AGENT] [--model ID] [--thought ID] [--mode ID] [--auto-accept] [--image PATH]... [--no-focus] [--prompt TEXT \| PROMPT...]` | Create a new Git worktree on HOST, start an ACP chat with AGENT and the chosen model/thinking/mode, attach up to four PNG/JPEG/GIF/WebP screenshots, and send the prompt |
 | `share dispatch --workspace ID [--host ID] [--agent AGENT] [--model ID] [--thought ID] [--mode ID] [--auto-accept] [--image PATH]... [--no-focus] [--prompt TEXT \| PROMPT...]` | Start a new ACP chat with AGENT inside an existing worktree/workspace on HOST, attach up to four PNG/JPEG/GIF/WebP screenshots, and send the prompt |
 | `share dispatch --pane ID [--host ID] [--image PATH]... [--no-focus] [--prompt TEXT \| PROMPT...]` | Send up to four screenshots and a prompt directly to an existing ACP chat pane |

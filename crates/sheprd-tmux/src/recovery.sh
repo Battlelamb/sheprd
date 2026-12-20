@@ -6,7 +6,11 @@
 # it. A recipe reopens on a new boot, or on the same boot once that server
 # has stopped. A live server still runs the pane or ended it on purpose.
 set -eu
-dir=${XDG_STATE_HOME:-"${HOME:?}/.local/state"}/herdr/acp/restore/tmux
+# As `sheprd_chat_protocol::state_layout::CHATS` resolves it.
+root=${XDG_STATE_HOME:-"${HOME:?}/.local/state"}
+dir=$root/sheprd/chats
+if [ ! -d "$dir" ] && [ -d "$root/herdr/acp" ]; then dir=$root/herdr/acp; fi
+dir=$dir/restore/tmux
 file=$dir/$2
 case $1 in
     # An explicit close, just before its session is killed: nothing will

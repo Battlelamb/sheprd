@@ -101,8 +101,17 @@ pub fn state_dir() -> Option<PathBuf> {
 }
 
 fn state_dir_with(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    state_root_with(var).map(|root| sheprd_chat_protocol::state_layout::APP.resolve(&root))
+}
+
+/// Where this user's programs keep their state, Sheprd's and others'.
+pub(crate) fn state_root() -> Option<PathBuf> {
+    state_root_with(|name| std::env::var_os(name))
+}
+
+fn state_root_with(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let var = |name| var(name).filter(|value| !value.is_empty());
-    let root = var("XDG_STATE_HOME").map(PathBuf::from).or_else(|| {
+    var("XDG_STATE_HOME").map(PathBuf::from).or_else(|| {
         // Existing Windows installations with HOME already store preferences
         // here. Keep selecting the same directory after an upgrade.
         if let Some(home) = var("HOME") {
@@ -118,8 +127,7 @@ fn state_dir_with(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
             }
         }
         None
-    });
-    root.map(|root| root.join("herdr").join("gpui"))
+    })
 }
 
 /// GUI launches omit directories commonly used by user-installed tools.

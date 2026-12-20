@@ -24,7 +24,7 @@ mod suite {
         .expect("resolved");
         assert_eq!(
             path,
-            PathBuf::from("/tmp/xdg/herdr/gpui/machine-broker.sock")
+            PathBuf::from("/tmp/xdg/sheprd/app/machine-broker.sock")
         );
     }
 
@@ -37,7 +37,7 @@ mod suite {
         .expect("resolved");
         assert_eq!(
             path,
-            PathBuf::from("/Users/alice/.local/state/herdr/gpui/machine-broker.sock")
+            PathBuf::from("/Users/alice/.local/state/sheprd/app/machine-broker.sock")
         );
     }
 

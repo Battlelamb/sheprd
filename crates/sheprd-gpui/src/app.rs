@@ -416,6 +416,8 @@ pub(crate) fn run() -> std::process::ExitCode {
     if let Some(exit) = crate::demo::enter(&mut args) {
         return exit;
     }
+    // Before anything opens a file in the state directory.
+    sheprd_client::state_migration::migrate_state();
     // A build with the `moonframe` feature opens the Luau window on a plain
     // launch, when the user chose Moonframe; everything else stays
     // the app's own.

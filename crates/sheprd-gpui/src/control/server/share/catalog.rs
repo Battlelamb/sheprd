@@ -1,5 +1,5 @@
 //! Builds [`ShareCatalog`] from a running [`SheprdWindow`] and persists a
-//! bounded snapshot to `~/.local/state/herdr/gpui/share-catalog.json` so the
+//! bounded snapshot to `~/.local/state/sheprd/app/share-catalog.json` so the
 //! macOS Share Extension opens instantly even before a live socket round trip
 //! or when Sheprd is closed.
 

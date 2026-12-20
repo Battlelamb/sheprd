@@ -113,7 +113,7 @@ pub fn endpoint_dir_with(var: impl Fn(&str) -> Option<OsString>) -> Option<PathB
     let root = var("XDG_STATE_HOME")
         .map(PathBuf::from)
         .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".local").join("state")))?;
-    Some(root.join("herdr").join("acp"))
+    Some(crate::state_layout::CHATS.resolve(&root))
 }
 
 pub fn endpoint_path(dir: &Path, id: &EndpointId) -> PathBuf {

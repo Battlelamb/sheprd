@@ -70,7 +70,7 @@ fn launch_refuses_an_already_running_explicit_profile() {
     let profile = Profile::new(home.join("p"));
     profile.create().unwrap();
     std::fs::write(profile.root().join("preset"), "solo").unwrap();
-    let state_dir = profile.root().join("state").join("herdr").join("gpui");
+    let state_dir = profile.root().join("state").join("sheprd").join("app");
     std::fs::create_dir_all(&state_dir).unwrap();
     let sock_path = sheprd_control_protocol::socket::address(&state_dir).unwrap();
     let _listener = std::os::unix::net::UnixListener::bind(&sock_path).unwrap();
@@ -102,7 +102,7 @@ fn wait_until_stopped_waits_for_delayed_shutdown() {
         .unwrap();
     let profile = Profile::new(dir.path().join("p"));
     profile.create().unwrap();
-    let state_dir = profile.root().join("state").join("herdr").join("gpui");
+    let state_dir = profile.root().join("state").join("sheprd").join("app");
     std::fs::create_dir_all(&state_dir).unwrap();
     let sock_path = sheprd_control_protocol::socket::address(&state_dir).unwrap();
     let listener = std::os::unix::net::UnixListener::bind(&sock_path).unwrap();

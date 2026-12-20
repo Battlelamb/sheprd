@@ -238,7 +238,10 @@ mod tests {
             assert!(out.status.success(), "{:?}", out.stderr);
             String::from_utf8(out.stdout).unwrap()
         };
-        let file = dir.path().join("herdr/acp/restore/tmux").join(id.as_str());
+        let file = dir
+            .path()
+            .join("sheprd/chats/restore/tmux")
+            .join(id.as_str());
         run("shell", "shell");
         run("chat", "chat");
         assert_eq!(
@@ -289,7 +292,10 @@ mod tests {
             assert!(out.status.success(), "{action}: {:?}", out.stderr);
             String::from_utf8(out.stdout).unwrap()
         };
-        let file = dir.path().join("herdr/acp/restore/tmux").join(id.as_str());
+        let file = dir
+            .path()
+            .join("sheprd/chats/restore/tmux")
+            .join(id.as_str());
         let live = std::process::id();
         let gone = ended_pid();
 
@@ -337,7 +343,10 @@ mod tests {
                 .unwrap();
             assert!(out.status.success(), "{:?}", out.stderr);
         };
-        let file = dir.path().join("herdr/acp/restore/tmux").join(id.as_str());
+        let file = dir
+            .path()
+            .join("sheprd/chats/restore/tmux")
+            .join(id.as_str());
         run("cwd", "moved");
         assert!(
             !file.with_extension("shell").exists(),
@@ -446,7 +455,7 @@ mod tests {
         let id = Tmux::named_id("login-state").unwrap();
         if let Ok(state_dir) = std::env::var("SHEPRD_TMUX_LOGIN_STATE_CHILD") {
             let file = PathBuf::from(&state_dir)
-                .join("herdr/acp/restore/tmux")
+                .join("sheprd/chats/restore/tmux")
                 .join(format!("{id}.shell"));
             assert!(file.is_file());
             let read = Tmux::new(100).recovery_command("read", &id, "").unwrap();
@@ -459,7 +468,7 @@ mod tests {
         let state_dir = dir.path().join("custom-state");
         let fallback_home = dir.path().join("home");
         let file = state_dir
-            .join("herdr/acp/restore/tmux")
+            .join("sheprd/chats/restore/tmux")
             .join(format!("{id}.shell"));
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::create_dir_all(&fallback_home).unwrap();

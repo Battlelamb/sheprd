@@ -159,12 +159,12 @@ fn viewer_id(pane_id: &str) -> String {
 
 fn stream_spec(mode: StreamMode, tall: bool) -> StreamSpec {
     match mode {
-        StreamMode::Slow => StreamSpec::new(480, 45, 2),
+        StreamMode::Slow => StreamSpec::new(960, 72, 2),
         StreamMode::Live | StreamMode::Paused => {
             if tall {
-                StreamSpec::new(1280, 70, 20)
+                StreamSpec::new(2560, 88, 20)
             } else {
-                StreamSpec::new(960, 62, 20)
+                StreamSpec::new(1600, 85, 20)
             }
         }
     }

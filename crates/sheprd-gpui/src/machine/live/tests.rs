@@ -18,10 +18,34 @@ fn cadence_backs_off_when_idle_and_snaps_back_on_change_or_activity() {
     let d4 = cadence.on_frame(false, Duration::from_millis(80), 1, false);
     assert_eq!(d4, Duration::from_millis(LIVE_FAST_MS));
 
-    // Slow mode uses longer intervals and lower width/quality.
+    // Slow mode uses longer intervals and lower width/quality while staying legible.
     cadence.set_mode(StreamMode::Slow);
-    assert_eq!(cadence.params(true), (480, 45));
+    assert_eq!(cadence.params(true), (960, 70));
     assert_eq!(cadence.next_delay(), Duration::from_millis(SLOW_FAST_MS));
+}
+
+#[test]
+fn cadence_starts_high_res_and_recovers_above_legible_floor() {
+    let mut cadence = Cadence::default();
+    assert_eq!(cadence.params(false), (1280, 80));
+    assert_eq!(cadence.params(true), (1920, 85));
+
+    // Normal 500ms captures (e.g. PNG fallback or remote hop) should not shrink resolution.
+    let _ = cadence.on_frame(true, Duration::from_millis(500), 0, false);
+    assert_eq!(cadence.params(false), (1280, 80));
+    assert_eq!(cadence.params(true), (1920, 85));
+
+    // Repeated very slow captures shrink down to the legible floor (never 256px).
+    for _ in 0..8 {
+        let _ = cadence.on_frame(true, Duration::from_millis(1200), 0, false);
+    }
+    assert_eq!(cadence.params(false), (640, 80));
+
+    // Moderate sub-450ms captures recover back toward full resolution.
+    for _ in 0..10 {
+        let _ = cadence.on_frame(true, Duration::from_millis(300), 0, true);
+    }
+    assert_eq!(cadence.params(true), (1920, 85));
 }
 
 #[test]

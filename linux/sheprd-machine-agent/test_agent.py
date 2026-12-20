@@ -387,6 +387,35 @@ class AgentProtocolTests(unittest.TestCase):
         self.assertFalse(bad["ok"])
         self.assertEqual(bad["error"], "invalid")
 
+    def test_grim_scale_accounts_for_hidpi_and_omits_flag_at_native_width(self) -> None:
+        self.assertEqual(
+            wayland.grim_jpeg_argv(1600, 85, wayland.DisplayInfo(2560, 1600, 2.0)),
+            ["grim", "-t", "jpeg", "-q", "85", "-s", "1.2500", "-"],
+        )
+        self.assertEqual(
+            wayland.grim_jpeg_argv(960, 72, wayland.DisplayInfo(1920, 1200, 1.5)),
+            ["grim", "-t", "jpeg", "-q", "72", "-s", "0.7500", "-"],
+        )
+        self.assertEqual(
+            wayland.grim_jpeg_argv(2560, 88, wayland.DisplayInfo(2560, 1600, 2.0)),
+            ["grim", "-t", "jpeg", "-q", "88", "-"],
+        )
+        self.assertEqual(
+            wayland.grim_jpeg_argv(1600, 85, wayland.DisplayInfo(1280, 800, 1.0)),
+            ["grim", "-t", "jpeg", "-q", "85", "-"],
+        )
+
+        # End-to-end check through the `frame` op with a 2x HiDPI Wayland output.
+        backend = StubWaylandBackend(width=2560, height=1600, scale=2.0)
+        server = agent.AgentServer(backend)
+        reply = exchange(server, {"op": "frame", "width": 1600, "quality": 85})
+        self.assertTrue(reply["ok"])
+        self.assertEqual(backend.commands[-1], ["grim", "-t", "jpeg", "-q", "85", "-s", "1.2500", "-"])
+
+        native = exchange(server, {"op": "frame", "width": 2560, "quality": 88})
+        self.assertTrue(native["ok"])
+        self.assertEqual(backend.commands[-1], ["grim", "-t", "jpeg", "-q", "88", "-"])
+
     def test_stream_sends_binary_frames_reconfigures_and_stops_on_eof(self) -> None:
         backend = StubWaylandBackend(width=1280, height=800)
         server = agent.AgentServer(backend)

@@ -558,21 +558,36 @@ fn probe_http_mcp_health(addr: SocketAddr) -> bool {
     if !addr.ip().is_loopback() {
         return false;
     }
-    let timeout = Duration::from_millis(400);
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, timeout) else {
+    const MAX_HEALTH_BYTES: usize = 4096;
+    let total_timeout = Duration::from_millis(500);
+    let deadline = std::time::Instant::now() + total_timeout;
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, total_timeout) else {
         return false;
     };
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(total_timeout));
     let req = format!("GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
     if stream.write_all(req.as_bytes()).is_err() {
         return false;
     }
-    let mut buf = [0u8; 512];
-    let Ok(read) = stream.read(&mut buf) else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(&buf[..read]);
+    let mut response = Vec::with_capacity(256);
+    let mut chunk = [0u8; 256];
+    while response.len() < MAX_HEALTH_BYTES {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        if stream.set_read_timeout(Some(remaining)).is_err() {
+            break;
+        }
+        let need = (MAX_HEALTH_BYTES - response.len()).min(chunk.len());
+        match stream.read(&mut chunk[..need]) {
+            Ok(0) => break,
+            Ok(n) => response.extend_from_slice(&chunk[..n]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    let text = String::from_utf8_lossy(&response);
     text.starts_with("HTTP/1.1 200") && text.contains("\"host_control\":\"impossible\"")
 }
 

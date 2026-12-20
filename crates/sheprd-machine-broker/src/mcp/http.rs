@@ -534,6 +534,32 @@ fn handle_mcp_post<B: Backend + 'static>(
             );
             return;
         }
+        // Recheck token activity and session membership AFTER acquiring the
+        // session lock so a POST queued behind a long tool call can never run
+        // after token revocation, DELETE /mcp, or Emergency Disconnect.
+        if !tokens.is_active(&active.token_id).unwrap_or(false) {
+            active.handler.release_all_leases();
+            drop(guard);
+            sessions
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&session_id);
+            let _ = write_unauthorized(stream);
+            return;
+        }
+        if !sessions.contains(&session_id) {
+            active.handler.release_all_leases();
+            drop(guard);
+            let _ = write_json_response(
+                stream,
+                404,
+                "Not Found",
+                None,
+                &json!({ "error": "session was closed or disconnected" }),
+            );
+            return;
+        }
         let reply = active
             .dispatcher
             .handle_bytes(&request.body, &mut active.handler);

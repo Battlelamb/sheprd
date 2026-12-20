@@ -130,3 +130,27 @@ fn copy_http_config_does_not_mint_token_when_endpoint_is_unreachable() {
     }
     controller.shutdown();
 }
+
+#[test]
+fn probe_http_mcp_health_reads_split_headers_and_body() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut req = [0u8; 256];
+        let _ = stream.read(&mut req);
+        let body = br#"{"ok":true,"host_control":"impossible"}"#;
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        thread::sleep(Duration::from_millis(30));
+        stream.write_all(body).unwrap();
+        stream.flush().unwrap();
+    });
+    assert!(super::probe_http_mcp_health(addr));
+    server.join().unwrap();
+}

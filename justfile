@@ -300,6 +300,32 @@ bundle profile="release" features="":
     # virtual Mac needs the entitlements: the app itself installs macOS.
     codesign --force --sign - --entitlements assets/macos/Sheprd.entitlements "$app"
 
+# Bundle the standalone macOS VM menu bar app (`SheprdVMMenuBar.app`, LSUIElement)
+# alongside `sheprd-machine-broker`, with zero host Accessibility/Screen Recording permissions.
+bundle-vm-menubar profile="release":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [ "$(uname -s)" = Darwin ] || { echo "macOS only" >&2; exit 2; }
+    case "{{profile}}" in
+        release) flags="--release" ;;
+        debug) flags="" ;;
+        *) echo "Unknown profile: {{profile}} (release or debug)" >&2; exit 2 ;;
+    esac
+    cargo build --locked $flags --target-dir target -p sheprd-vm-menubar -p sheprd-machine-broker -p sheprd-vm
+    rm -rf "target/{{profile}}/SheprdVMMenuBar.app"
+    bash scripts/release/package-vm-menubar.sh --ad-hoc-sign 0.1.0 \
+        "target/{{profile}}/sheprd-vm-menubar" \
+        "target/{{profile}}/sheprd-machine-broker" \
+        "target/{{profile}}/sheprd-vm" \
+        "target/{{profile}}"
+
+# Build and launch the standalone macOS VM menu bar app.
+run-vm-menubar *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{just_executable()}} bundle-vm-menubar release
+    exec target/release/SheprdVMMenuBar.app/Contents/MacOS/sheprd-vm-menubar {{args}}
+
 # Link the actual optimized application and exercise its CLI without a desktop.
 test-build: build-release
     cargo test --locked --release -p sheprd-gpui --test cli

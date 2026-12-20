@@ -12860,14 +12860,19 @@ dependencies = [
 name = "sheprd-machine-broker"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "dispatch2",
  "getrandom 0.4.3",
+ "httparse",
+ "image",
  "objc2-foundation 0.3.2",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sheprd-machine-broker-client",
  "sheprd-machine-host",
  "sheprd-machine-protocol",
+ "sheprd-mcp",
  "sheprd-vm",
  "sysinfo 0.39.6",
  "tempfile",
@@ -13535,6 +13540,22 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "sheprd-vm-menubar"
+version = "0.1.0"
+dependencies = [
+ "dispatch2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "serde_json",
+ "sheprd-machine-broker",
+ "sheprd-machine-broker-client",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
 ]

@@ -141,6 +141,25 @@ class WebsiteTests(unittest.TestCase):
         connect = re.search(r"connect-src ([^;]*)", policy).group(1).split()
         self.assertEqual(connect, ["https://api.digitalocean.com", "https://raw.githubusercontent.com", "https://*.sslip.io"])
 
+    def test_vm_standalone_page_is_static_and_linked_from_homepage(self):
+        """sheprd.org/vm documents standalone SheprdVMMenuBar.app installs with
+        no scripts or inline styles and is linked from the homepage install section."""
+        page = (WEBSITE / "vm/index.html").read_text()
+        self.assertNotIn("<script", page)
+        self.assertNotIn("style=", page)
+        self.assertIn("https://github.com/sheprd-labs/sheprd/releases?q=vm-menubar", page)
+        self.assertIn("https://github.com/sheprd-labs/sheprd/actions/workflows/vm-menubar.yml", page)
+        self.assertIn("SheprdVMMenuBar.app", page)
+        self.assertIn("sheprd-machine-broker", page)
+        rule = (WEBSITE / "_headers").read_text().split("\n/vm/*\n", 1)[1].split("\n\n", 1)[0]
+        policy = re.search(r"Content-Security-Policy: (.*)", rule).group(1)
+        self.assertIn("default-src 'none'", policy)
+        self.assertNotIn("script-src", policy)
+        homepage = (WEBSITE / "index.html").read_text()
+        get_section = homepage.split('id="get"', 1)[1].split("</section>", 1)[0]
+        self.assertIn('href="/vm/"', get_section)
+        self.assertIn('href="/relay/"', get_section)
+
     def test_scripts_are_served_as_text(self):
         headers = (WEBSITE / "_headers").read_text()
         for name in ("install.sh", "install.ps1", "llms.txt"):

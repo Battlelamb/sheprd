@@ -37,6 +37,11 @@
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.digitalocean.com https://raw.githubusercontent.com https://*.sslip.io; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   Referrer-Policy: no-referrer
 
+# The standalone VM menu bar page is purely static: no scripts, no remote calls.
+/vm/*
+  Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Referrer-Policy: no-referrer
+
 /ios-changelog.json
   Content-Type: application/json; charset=utf-8
   Cache-Control: public, max-age=300

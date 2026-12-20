@@ -76,6 +76,7 @@ struct Waiter {
     seq: u64,
     priority: u8,
     target: WaitTarget,
+    preempted: Option<String>,
 }
 
 #[derive(Default)]
@@ -111,6 +112,11 @@ pub(super) struct LeaseState {
     pub(super) disposable_machines: HashMap<String, Option<String>>,
     waiters: Vec<Waiter>,
     next_wait_seq: u64,
+    /// Monotonically incremented on every human `EmergencyDisconnect` so
+    /// in-flight disk clones and forks started beforehand cannot install a new
+    /// non-human lease after the kill switch completes.
+    pub(super) disconnect_epoch: u64,
+    pub(super) last_disconnect_reason: Option<String>,
     pub(super) audit: AuditLog,
 }
 
@@ -262,12 +268,28 @@ impl LeaseState {
             seq,
             priority,
             target,
+            preempted: None,
         });
         Ok(seq)
     }
 
     pub(super) fn remove_waiter(&mut self, seq: u64) {
         self.waiters.retain(|waiter| waiter.seq != seq);
+    }
+
+    pub(super) fn waiter_preempted(&self, seq: u64) -> Option<&str> {
+        self.waiters
+            .iter()
+            .find(|waiter| waiter.seq == seq)
+            .and_then(|waiter| waiter.preempted.as_deref())
+    }
+
+    pub(super) fn preempt_waiters_below(&mut self, min_priority: u8, reason: &str) {
+        for waiter in &mut self.waiters {
+            if waiter.priority < min_priority && waiter.preempted.is_none() {
+                waiter.preempted = Some(reason.to_owned());
+            }
+        }
     }
 
     /// True if `seq` has the highest priority (and earliest sequence within

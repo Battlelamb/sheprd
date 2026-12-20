@@ -7,8 +7,8 @@ use super::{
 };
 use crate::{Error, Result, backend::Backend};
 use sheprd_machine_broker_client::protocol::{
-    ImageInfo, LeaseId, LeasePolicy, LeaseRole, MAX_EXEC_TIMEOUT_MS, NetworkPolicy, Owner, Reply,
-    clamp_ttl,
+    ImageInfo, LeaseId, LeasePolicy, LeaseRole, MAX_EXEC_TIMEOUT_MS, MAX_REASON_BYTES,
+    NetworkPolicy, Owner, OwnerKind, Reply, clamp_ttl,
 };
 use sheprd_machine_protocol::{MAX_MACHINE_TYPE_CHARS, Request as AgentRequest};
 use std::time::Duration;
@@ -222,13 +222,14 @@ impl<B: Backend> BrokerEngine<B> {
 
         // Reserve the destination name BEFORE writing anything on disk so no
         // other client can claim the forked machine before this lease installs.
-        {
+        let start_epoch = {
             let mut guard = self.lock_state();
             if guard.drivers.contains_key(&new_str) || guard.is_reserved_or_deleting(&new_str) {
                 return Err(Error::AlreadyExists(new_str));
             }
             guard.pending_clones.insert(new_str.clone());
-        }
+            guard.disconnect_epoch
+        };
 
         if let Err(error) = self.backend.fork_machine(&source, &new_name) {
             self.lock_state().pending_clones.remove(&new_str);
@@ -255,9 +256,23 @@ impl<B: Backend> BrokerEngine<B> {
         let grant_now = clock.now();
         let mut guard = self.lock_state();
         guard.pending_clones.remove(&new_str);
+        if (caller.kind != OwnerKind::Human || owner.kind != OwnerKind::Human)
+            && guard.disconnect_epoch != start_epoch
+        {
+            let reason = guard
+                .last_disconnect_reason
+                .clone()
+                .unwrap_or_else(|| "emergency disconnect".to_owned());
+            guard.pending_deletes.insert(new_str);
+            drop(guard);
+            self.drain_pending_deletes();
+            self.notify.notify_all();
+            return Err(Error::Preempted(reason));
+        }
         if guard.drivers.len() >= super::state::MAX_DRIVER_LEASES {
             drop(guard);
             let _ = self.backend.delete_machine(&new_name);
+            self.notify.notify_all();
             return Err(Error::Busy("too many active driver leases".into()));
         }
         let lease = ActiveLease {
@@ -357,6 +372,75 @@ impl<B: Backend> BrokerEngine<B> {
             .audit
             .record(op_name, Some(name.as_str().to_owned()), Some(owner), "ok");
         Ok(Reply::Agent { payload })
+    }
+
+    pub(super) fn emergency_disconnect(
+        &self,
+        owner: Owner,
+        reason: Option<String>,
+    ) -> Result<Reply> {
+        owner.validate()?;
+        if owner.kind != OwnerKind::Human {
+            return Err(Error::Unauthorized(
+                "only a human caller may trigger emergency disconnect".into(),
+            ));
+        }
+        let reason_text = match reason {
+            Some(text) => {
+                let trimmed = text.trim();
+                if trimmed.len() > MAX_REASON_BYTES {
+                    return Err(Error::InvalidRequest(format!(
+                        "reason exceeds {MAX_REASON_BYTES} bytes"
+                    )));
+                }
+                if trimmed.chars().any(char::is_control) {
+                    return Err(Error::InvalidRequest(
+                        "reason must not contain control characters".into(),
+                    ));
+                }
+                if trimmed.is_empty() {
+                    format!("emergency disconnect by {}", owner.label)
+                } else {
+                    format!("emergency disconnect by {}: {trimmed}", owner.label)
+                }
+            }
+            None => format!("emergency disconnect by {}", owner.label),
+        };
+
+        let mut guard = self.lock_state();
+        guard.disconnect_epoch = guard.disconnect_epoch.saturating_add(1);
+        guard.last_disconnect_reason = Some(reason_text.clone());
+
+        let non_human_machines: Vec<String> = guard
+            .drivers
+            .iter()
+            .filter(|(_, lease)| lease.owner.kind != OwnerKind::Human)
+            .map(|(machine, _)| machine.clone())
+            .collect();
+        let mut preempted = Vec::with_capacity(non_human_machines.len());
+        let mut queued_deletes = false;
+        for machine in non_human_machines {
+            if let Some(lease) = guard.drivers.remove(&machine) {
+                guard.by_id.remove(&lease.id);
+                guard.record_preempted(lease.id, reason_text.clone());
+                if lease.disposable {
+                    guard.pending_deletes.insert(machine.clone());
+                    queued_deletes = true;
+                }
+                preempted.push(machine);
+            }
+        }
+        guard.preempt_waiters_below(OwnerKind::Human.priority(), &reason_text);
+        let outcome = format!("preempted {} machine(s)", preempted.len());
+        guard
+            .audit
+            .record("emergency_disconnect", None, Some(owner), outcome);
+        drop(guard);
+        if queued_deletes {
+            self.drain_pending_deletes();
+        }
+        self.notify.notify_all();
+        Ok(Reply::Disconnected { preempted })
     }
 }
 

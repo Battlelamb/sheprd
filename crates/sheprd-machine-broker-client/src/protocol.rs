@@ -474,6 +474,13 @@ pub enum Request {
         lease_id: LeaseId,
         request: sheprd_machine_protocol::Request,
     },
+    /// Immediately preempt all active non-human driver leases and cancel
+    /// queued non-human waiters (human callers only).
+    EmergencyDisconnect {
+        owner: Owner,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// Read recent audit log entries.
     Audit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -531,6 +538,9 @@ pub enum Reply {
     Agent {
         /// Raw JSON reply envelope returned by Sheprd Agent inside the guest.
         payload: serde_json::Value,
+    },
+    Disconnected {
+        preempted: Vec<String>,
     },
     Audit {
         entries: Vec<AuditEntry>,

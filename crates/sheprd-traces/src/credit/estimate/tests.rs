@@ -282,15 +282,31 @@ fn a_choice_learns_its_model_from_the_first_reply_not_sub_agents() {
 #[test]
 fn an_unpriced_version_is_not_priced_as_its_neighbour() {
     let estimate = Estimate::default();
-    assert_eq!(estimate.family("gpt-6.1-sol", "GPT-6.1 Sol"), None);
+    assert_eq!(estimate.family("gpt-6.9-sol", "GPT-6.9 Sol"), None);
     assert_eq!(
         estimate.family("gpt", "GPT"),
         None,
         "a vendor alone names nothing"
     );
     assert_eq!(
+        estimate.family("gpt-6.3-astra", "GPT-6.3-Astra").as_deref(),
+        Some("gpt-6.3-astra")
+    );
+    assert_eq!(
         estimate.family("gpt-6.2-sol", "GPT-6.2 Sol").as_deref(),
         Some("gpt-6.2-sol")
+    );
+    assert_eq!(
+        estimate.family("gpt-6.1-terra", "GPT-6.1 Terra").as_deref(),
+        Some("gpt-6.1-terra")
+    );
+    assert_eq!(
+        estimate.family("gpt-6.1-sol", "GPT-6.1 Sol").as_deref(),
+        Some("gpt-6.1-sol")
+    );
+    assert_eq!(
+        estimate.family("gemini-4-neon", "Gemini Neon").as_deref(),
+        Some("gemini-4-neon")
     );
     assert_eq!(
         estimate.family("opus", "Opus 5.5 (recommended)").as_deref(),

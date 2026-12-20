@@ -72,6 +72,24 @@ struct ChatCreditTests {
         #expect(spent.spokenLine == "Monthly credit is spent, resets in 4d 2h")
     }
 
+    @Test func emptyHourOmitsLastHourAndKeepsPace() {
+        let pace = ChatCredit.Pace(rate: "1.2×", ratio: 1.2, window: .weekly, runsOut: "2d 3h", resetsIn: "4d 1h")
+        let credit = ChatCredit(
+            family: "gemini-4-neon",
+            prompt: nil,
+            chat: nil,
+            hour: "",
+            basis: .estimated,
+            spans: 0,
+            factors: [:],
+            suggestion: nil,
+            pace: pace
+        )
+        #expect(credit.parts.isEmpty)
+        #expect(credit.line.isEmpty)
+        #expect(credit.spokenLine == pace.spokenLine)
+    }
+
     @Test func deepSuggestionWording() {
         let deep = ChatCredit.Suggestion(need: .deep, option: "model", choice: "opus", name: "Opus", factor: "~2.1×")
         #expect(deep.text == "Deep work: Opus may do better, at ~2.1× the credit.")

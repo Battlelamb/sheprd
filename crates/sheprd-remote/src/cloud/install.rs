@@ -180,6 +180,9 @@ pub fn drain(
 }
 
 fn run(mut command: Command, timeout: Duration, cancelled: &impl Fn() -> bool) -> Result<Finished> {
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -208,11 +211,11 @@ pub fn supervise(
 ) -> Result<Finished> {
     let deadline = Instant::now() + timeout;
     let status = loop {
-        if let Some(status) = child.try_wait().map_err(Error::Process)? {
-            break Ok(status);
-        }
         if cancelled() {
             break Err(Error::Cancelled);
+        }
+        if let Some(status) = child.try_wait().map_err(Error::Process)? {
+            break Ok(status);
         }
         if Instant::now() >= deadline {
             break Err(Error::InstallTimeout);

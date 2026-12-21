@@ -341,6 +341,17 @@ impl ClickSequencer {
         self.sent = 0;
         self.pending.take().map(|pending| pending.request)
     }
+
+    /// The held-back click to send ahead of `next`, so input stays in the
+    /// order the person gave it: a key typed right after a click must land
+    /// where the click put focus. Pointer moves and clicks do not end the
+    /// wait for a follow-up click.
+    pub fn before(&mut self, next: &AgentRequest) -> Option<AgentRequest> {
+        match next {
+            AgentRequest::Move { .. } | AgentRequest::Click { .. } => None,
+            _ => self.flush(),
+        }
+    }
 }
 
 /// Adds scroll gesture deltas up into whole wheel notches, keeping the rest

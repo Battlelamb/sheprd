@@ -733,6 +733,79 @@ mod suite {
     }
 
     #[test]
+    fn watcher_captures_cannot_hold_off_a_released_clone_deletion() {
+        let mut backend = RaceBackend::default().with_image("base");
+        backend.slow_agent_delay = Some(Duration::from_millis(200));
+        let engine = Arc::new(BrokerEngine::new(backend));
+
+        let Reply::Claimed { lease } = engine
+            .handle(Request::Claim {
+                target: ClaimTarget::Image {
+                    image: "base".into(),
+                    name_prefix: Some("run".into()),
+                },
+                owner: owner("moltis", OwnerKind::Agent),
+                policy: LeasePolicy::disposable(60),
+            })
+            .expect("claim")
+        else {
+            panic!("expected claimed");
+        };
+        let machine = lease.machine.clone();
+        let Reply::Watched { lease: watcher } = engine
+            .handle(Request::Watch {
+                machine: machine.clone(),
+                owner: owner("viewer", OwnerKind::Human),
+                ttl_seconds: Some(60),
+            })
+            .expect("watch")
+        else {
+            panic!("expected watched");
+        };
+
+        // A capture is in flight when the driver releases the clone.
+        let e_capture = Arc::clone(&engine);
+        let capture_lease = watcher.lease_id.clone();
+        let capture = thread::spawn(move || {
+            e_capture.handle(Request::Agent {
+                lease_id: capture_lease,
+                request: AgentRequest::Screenshot,
+            })
+        });
+        thread::sleep(Duration::from_millis(30));
+        engine
+            .handle(Request::Release {
+                lease_id: lease.lease_id,
+            })
+            .expect("release");
+
+        // Later captures are refused instead of keeping the clone in flight.
+        let refused = engine
+            .handle(Request::Agent {
+                lease_id: watcher.lease_id.clone(),
+                request: AgentRequest::Screenshot,
+            })
+            .expect_err("capture of a clone queued for deletion");
+        assert!(matches!(refused, Error::NotFound(_)), "{refused:?}");
+
+        capture
+            .join()
+            .expect("join")
+            .expect("first capture finished");
+        let deleted = engine.reap_expired(Instant::now());
+        assert_eq!(deleted, vec![machine.clone()]);
+        assert!(
+            !engine
+                .backend()
+                .inner
+                .lock()
+                .expect("lock")
+                .machines
+                .contains_key(&machine)
+        );
+    }
+
+    #[test]
     fn preserving_human_takeover_prevents_disposable_reap_on_expiry_and_release() {
         let engine = BrokerEngine::new(RaceBackend::default().with_image("golden"));
         let t0 = Instant::now();

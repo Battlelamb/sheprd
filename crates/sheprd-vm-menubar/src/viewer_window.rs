@@ -485,8 +485,11 @@ impl ViewerView {
     }
 
     fn send(&self, request: AgentRequest) {
+        let held = self.ivars().borrow_mut().clicks.before(&request);
         if let Some(session) = self.ivars().borrow().session.as_ref() {
-            session.send(request);
+            for input in held.into_iter().chain([request]) {
+                session.send(input);
+            }
         }
         // Show the "view only" hint (or a refusal) without waiting a tick.
         self.refresh();

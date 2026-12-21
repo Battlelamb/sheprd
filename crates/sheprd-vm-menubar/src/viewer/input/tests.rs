@@ -243,3 +243,18 @@ fn scroll_accumulates_precise_deltas_into_notches() {
     // The excess past the limit is not replayed.
     assert_eq!(scroll.push(0.0, 0.0, false), None);
 }
+
+#[test]
+fn a_held_click_goes_before_later_keys_and_text() {
+    let mut clicks = ClickSequencer::default();
+    let t0 = Instant::now();
+    clicks.press(1);
+    clicks.release(5, 6, MachineButton::Left, 1, t0, Duration::from_millis(200));
+    // Hovering keeps waiting for a double-click.
+    assert_eq!(clicks.before(&AgentRequest::Move { x: 1, y: 1 }), None);
+    // Typing sends the click first, and only once.
+    let typed = AgentRequest::Type { text: "a".into() };
+    assert_eq!(clicks.before(&typed), Some(click(1)));
+    assert_eq!(clicks.before(&typed), None);
+    assert_eq!(clicks.tick(t0 + Duration::from_secs(1)), None);
+}

@@ -335,6 +335,14 @@ impl<B: Backend> BrokerEngine<B> {
         let (owner, _in_flight) = {
             let now = clock.now();
             let mut guard = self.lock_state();
+            // Captures run outside the machine gate, so without this a stream
+            // of overlapping watcher requests could keep a queued disposable
+            // clone in flight, and never deleted, for as long as they last.
+            if guard.pending_deletes.contains(name.as_str())
+                || guard.in_progress_deletes.contains(name.as_str())
+            {
+                return Err(Error::NotFound(format!("machine {}", name.as_str())));
+            }
             let lease = guard.find_lease_mut(lease_id)?;
             if lease.machine != name.as_str() {
                 return Err(Error::LeaseExpired);

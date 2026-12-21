@@ -1378,7 +1378,7 @@ every member, instead of for one pair.
 | Paired devices (`auth::devices`, `devices.json`) and their `via` | Fleet members appear as devices with `via = "fleet"` and their introducer. Revoking one on a host is a local refusal that the host reports. |
 | Nearby Sheprd (`desktop-pair`, the claim, `ssh_access` lines) | The claim also carries the joiner's member bundle, and the dialog on both computers says it joins the fleet. Lines are tagged `sheprd-fleet:` per member. |
 | Host links (`auth::links`, `control::hosts`, `remote/links`) | A phone that joins is offered every Sheprd host in the fleet, not only one computer's. |
-| Relay records, `known_hosts.d`, `relay-connect` (`desktop/record`, `relay_host`) | Written from signed host records rather than only from a local pairing. `relay-connect` races direct tunnels and relays. |
+| Relay records, `known_hosts.d`, `relay-connect` (`desktop/record`, `relay_host`) | Written from signed host records rather than only from a local pairing. `relay-connect` carries a direct tunnel for `d-ID` names and a relayed one for `r-ID` names. |
 | Carrying keys through another computer (`control::host_relay`) | The same carrying, generalized: phones post fleet operations to any member daemon they reach, and its Sheprd delivers them. The CA-signed answer becomes a host's self-record. |
 | Sharing relays over SSH (`relay_sharing`, `relays --offer`) | The same worker, every 10 minutes and at once on a change, runs `fleet apply` on every member and Sheprd host it reaches. |
 | The tunnel's desktop session (`relay-connect`, the SSH splice) | One more purpose after the handshake, `removal`, so daemons pass removals to each other and to agents without Sheprd running. |
@@ -1676,7 +1676,7 @@ sequenceDiagram
     A->>E: Over SSH to B (a member, so a host of A): fleet apply
     E-->>B: Control socket: new host H
     B->>B: Write desktop/hosts/ID.json and known_hosts.d,<br/>list USER@r-ID.sheprd.invalid as a Fleet host
-    B->>H: ssh through relay-connect: direct tunnel if allowed, else H's relays
+    B->>H: ssh through relay-connect: direct tunnel on the same network, else H's relays
 ```
 
 1. **On A.** Every way of adding a host ends in the same step when A is
@@ -1761,28 +1761,45 @@ sequenceDiagram
    which the fleet never sends. It stays on A, listed as "Only on A: no
    SSH server".
 
-**The path, per connection.** `relay-connect` races, as the phone does:
+**The path, per connection.** A member reaches H by two routes, and the
+app picks between them in its fixed order (local, direct SSH, relay,
+Tailscale), never by ping (`endpoint/routes`):
 
-1. **Direct**, to a Sheprd host, or to a plain host whose direct path was
-   turned on. It opens a TCP connection to each of H's `direct`
-   addresses, carrying the **same tunnel**:
-   - A Sheprd host's daemon takes it on its existing listener: a tunnel
-     starts with a fixed magic, where TLS starts with `0x16`.
-   - An agent takes it only when started with `--direct ADDR`, which the
-     host menu's "Allow direct connections" sets, after a dialog that
-     names the port it opens.
+1. **Direct**, `USER@d-ID.sheprd.invalid`, listed as Local. Built for
+   Sheprd hosts:
+   - H's daemon publishes its private IPv4 and unique local IPv6
+     addresses, with its HTTPS port, in its signed record's `direct`
+     (`desktop::direct::published`), when it listens on every interface.
+     Loopback, link-local, Tailscale, and container or VM bridges are left
+     out. A new set signs a new `HostSeen`, as moved relays do.
+   - The fleet writes them into H's relay record, and the view gives a
+     member the direct target beside the relay one. The app admits it as
+     a route only after `confirm_host_key` proves it over that path, as
+     for any fleet route.
+   - `relay-connect` for a `d-` name dials only the addresses on one of
+     this computer's own networks, 250 ms apart, and gives up after 4 s.
+     It never falls back to a relay: the relay route does that. A
+     computer away from home sends nothing.
+   - The daemon takes the connection on its HTTPS listener: a tunnel
+     starts with a fixed 16-byte marker, where TLS starts with `0x16`. It
+     admits fleet members only (no relay checked a dial key first), then
+     reads the same purpose byte and proof as over a relay.
+   - `ssh` checks the host keys kept for H's relay name (`HostKeyAlias`),
+     strictly, so both routes prove the same keys. The tunnel's Noise
+     identity is what admits the member, so the `authorized_keys` line
+     stays loopback-only on both paths.
+   - An agent would take it only when started with `--direct ADDR`, which
+     the host menu's "Allow direct connections" sets, after a dialog that
+     names the port it opens. Not built.
+2. **Relay**, `USER@r-ID.sheprd.invalid`: H's relays, the last that
+   worked first. `relay-connect` writes the relay it took to
+   `desktop/paths/ID` (0600).
 
-   The tunnel's Noise identity is what admits the member, so the
-   `authorized_keys` line stays loopback-only on both paths.
-2. **Relay**, 750 ms later: every one of H's relays at once, nearest
-   first.
-
-The first tunnel through its handshake wins, and the others are dropped.
-`relay-connect` writes the path it took to `desktop/paths/ID` (0600), and
-the host indicator and Settings > Fleet show "Direct" or "Relay (fra1)".
-The introducer's own SSH entry for H, with the user's key and
-`~/.ssh/config`, stays as it was. Devices shows the two as one host,
-since their SSH host keys match.
+A host on the relay moves to the direct route once that has answered
+three probes in a row, and back to the relay when the direct route fails.
+The host indicator shows "Local" or "Relay (fra1)". The introducer's own
+SSH entry for H, with the user's key and `~/.ssh/config`, stays as it
+was. Devices shows them as one host, since their SSH host keys match.
 
 **SSH host keys spread only when signed.** `HostAdd` carries H's host
 keys and how its introducer verified them, and later changes arrive only

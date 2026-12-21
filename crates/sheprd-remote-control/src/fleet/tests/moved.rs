@@ -54,3 +54,18 @@ fn added_removed_or_changed_fields_count_as_moved() {
     changed_key.ssh_host_keys = vec!["ssh-ed25519 CCCC".into()];
     assert!(me::moved(&held, &changed_key));
 }
+
+#[test]
+fn new_local_addresses_count_as_moved_but_reordered_ones_do_not() {
+    let mut held = sample_record();
+    held.direct = vec!["192.168.1.20:4443".into(), "[fd12::20]:4443".into()];
+    let mut reordered = held.clone();
+    reordered.direct.reverse();
+    assert!(!me::moved(&held, &reordered));
+    let mut joined_another_network = held.clone();
+    joined_another_network.direct = vec!["10.0.0.20:4443".into()];
+    assert!(me::moved(&held, &joined_another_network));
+    let mut left_the_network = held.clone();
+    left_the_network.direct.clear();
+    assert!(me::moved(&held, &left_the_network));
+}

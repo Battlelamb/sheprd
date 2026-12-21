@@ -20,6 +20,7 @@ fn record(route: String, identity: &str) -> Record {
         fleet: false,
         host: None,
         opening: false,
+        direct: Vec::new(),
     }
 }
 

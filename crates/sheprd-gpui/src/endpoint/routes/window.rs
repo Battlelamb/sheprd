@@ -359,8 +359,10 @@ impl SheprdWindow {
     }
 
     /// Reconciles Fleet relay candidates from [`Fleet::view`] across SSH
-    /// endpoints: clears `RouteSource::Fleet` candidates when leaving a fleet
-    /// or when a relay target rotates, and queues newly matching Fleet targets
+    /// endpoints, with the direct route to each on the local network when
+    /// the host lists addresses there: clears `RouteSource::Fleet`
+    /// candidates when leaving a fleet or when a relay target rotates, and
+    /// queues newly matching Fleet targets
     /// (matched by SSH user and claimed host-key hint) for cryptographic
     /// host-key verification on the background probe thread before admission.
     fn sync_fleet_routes(&mut self, now: Instant, cx: &Context<Self>) -> bool {
@@ -392,9 +394,14 @@ impl SheprdWindow {
                                         &routes.host_keys,
                                         &host.ssh_host_keys,
                                     );
-                                (already_known || matches_account_and_key)
-                                    .then(|| target.to_owned())
+                                // The same machine on this network comes
+                                // with it, proven by the same host keys.
+                                (already_known || matches_account_and_key).then(|| {
+                                    std::iter::once(target.to_owned())
+                                        .chain(host.direct_target.clone())
+                                })
                             })
+                            .flatten()
                             .collect()
                     })
                     .unwrap_or_default();

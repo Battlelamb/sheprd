@@ -42,6 +42,12 @@ pub(crate) struct Record {
     /// to SSH.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) opening: bool,
+    /// For a fleet record, the `HOST:PORT` addresses on its local network
+    /// the machine's signed record lists, where `relay-connect` reaches
+    /// it as `d-ID.sheprd.invalid` without a relay. Only hints: the tunnel
+    /// there pins the same identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) direct: Vec<String>,
 }
 
 impl Record {

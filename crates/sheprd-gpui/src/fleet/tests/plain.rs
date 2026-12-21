@@ -80,6 +80,7 @@ fn an_agent_of_a_host_removed_everywhere_is_told_to_forget_the_fleet() {
     use crate::fleet::plain::{Next, next};
     use sheprd_remote_control::control::fleet::{HostKind, HostView, View};
     let host = |id: &str| HostView {
+        direct_target: None,
         id: id.into(),
         name: "build-01".into(),
         kind: HostKind::Agent,

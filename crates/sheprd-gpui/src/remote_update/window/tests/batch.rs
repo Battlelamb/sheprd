@@ -47,6 +47,7 @@ fn fleet_view() -> View {
         grants: vec!["me-id".into()],
         relays: Vec::new(),
         target: target.map(str::to_owned),
+        direct_target: None,
         ssh_host_keys: Vec::new(),
         rev: 1,
         held: false,

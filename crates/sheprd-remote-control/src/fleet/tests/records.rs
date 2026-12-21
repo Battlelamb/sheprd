@@ -21,6 +21,7 @@ fn hosted(identity: &str, fleet: bool, host: Option<&str>) -> Record {
         fleet,
         host: host.map(str::to_owned),
         opening: false,
+        direct: Vec::new(),
     }
 }
 
@@ -257,6 +258,7 @@ async fn a_host_claiming_another_hosts_route_changes_nothing() {
             fleet: true,
             host: None,
             opening: false,
+            direct: Vec::new(),
         };
         Record::load(node.dir.path(), &a_record.id().unwrap()).unwrap()
     };

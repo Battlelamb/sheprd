@@ -268,6 +268,7 @@ fn records(state: &Log, me: &MemberId, suspended: &[MemberId]) -> Vec<(Record, V
                     // purpose byte and proof first; a shared Sheprd host
                     // that is no member hands the session to SSH as is.
                     opening: matches!(host.intro.kind, HostKind::Member | HostKind::Agent),
+                    direct: host.record.direct.clone(),
                 },
                 host.record.ssh_host_keys.clone(),
             )

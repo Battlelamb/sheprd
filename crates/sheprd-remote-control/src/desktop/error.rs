@@ -40,6 +40,12 @@ pub enum Error {
     NoRelays,
     #[error(transparent)]
     PairingLink(#[from] crate::control::pairing_link::Error),
+    #[error("no address the other computer lists is on this computer's local network")]
+    NoDirect,
+    #[error("the other computer did not answer on its local network in time")]
+    DirectTimeout,
+    #[error("could not connect to the other computer on its local network")]
+    Direct(#[source] std::io::Error),
     #[error("{0} is not a machine this computer added")]
     Record(String),
     #[error("another machine is already saved under {0}; remove it before pairing this one")]

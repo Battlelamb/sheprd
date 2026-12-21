@@ -29,6 +29,7 @@ async fn a_plain_hosts_record_carries_the_opening_its_agent_reads() {
         fleet: true,
         host: None,
         opening: false,
+        direct: Vec::new(),
     };
     let kept = Record::load(b.dir.path(), &probe.id().unwrap()).unwrap();
     assert!(kept.fleet);

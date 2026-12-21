@@ -9,15 +9,53 @@ use std::{
 };
 use tempfile::TempDir;
 
+/// Set in the child process that runs a test against its own state folder.
+const ISOLATED: &str = "SHEPRD_VM_MENUBAR_TEST_ISOLATED";
+
+/// Runs test `name` again in a child process whose state folder is `state`,
+/// so an embedded broker reads no real machines and talks to no installed VM
+/// service, which an unsigned test binary waits on for seconds per call.
+/// Returns `true` in the child, which then runs the test itself.
+fn isolated(name: &str, state: &std::path::Path) -> bool {
+    if std::env::var_os(ISOLATED).is_some() {
+        return true;
+    }
+    #[allow(clippy::disallowed_methods)] // A test child on Unix opens no console.
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .env(ISOLATED, "1")
+        .env("XDG_STATE_HOME", state)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{name} failed in isolation:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{name} did not run in isolation"
+    );
+    false
+}
+
 #[test]
 fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
     let dir = TempDir::new().unwrap();
+    if !isolated(
+        "controller::tests::controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect",
+        &dir.path().join("state"),
+    ) {
+        return;
+    }
     let config = ControllerConfig {
         socket_path: dir.path().join("broker.sock"),
         tokens_path: dir.path().join("tokens.json"),
         broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
         embed_broker_if_offline: true,
         mcp_http_bind: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+        sheprd_app: None,
     };
 
     let controller = MenuController::start(config);
@@ -105,6 +143,7 @@ fn copy_http_config_does_not_mint_token_when_endpoint_is_unreachable() {
         broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
         embed_broker_if_offline: false,
         mcp_http_bind: Some(unused_addr),
+        sheprd_app: None,
     };
 
     let controller = MenuController::start(config);

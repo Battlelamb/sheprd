@@ -102,12 +102,12 @@ impl SheprdWindow {
     }
 
     pub(crate) fn poll_endpoints(&mut self, cx: &mut Context<Self>) {
-        if self.recover_connections(
+        if let Some(trigger) = self.recover_connections(
             Instant::now(),
             std::time::SystemTime::now(),
             super::wake::network_changes(),
         ) {
-            self.refresh_routes_after_network_change(Instant::now());
+            self.refresh_routes_after_network_change(trigger, Instant::now());
         }
         // Record the focused target the user last saw before a newer snapshot
         // can replace it; input held across a gap may only go there.
@@ -274,6 +274,7 @@ impl SheprdWindow {
                 ));
             }
         }
+        self.follow_route_switches(cx);
         crate::palette::LastSeen::trim(
             self.endpoints
                 .iter_mut()

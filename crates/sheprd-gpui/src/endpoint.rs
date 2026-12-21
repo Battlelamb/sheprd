@@ -11,12 +11,10 @@ use sheprd_client::{
     ClientHandle, ConnectOptions, ConnectTarget, SshFailure, TailscaleCheck, VersionMismatch,
 };
 #[cfg(test)]
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 use std::{
     collections::HashSet,
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
@@ -121,6 +119,9 @@ pub(super) struct Endpoint {
     /// Why the last connection ended, from the drop until a replacement has a
     /// snapshot. Each retry replaces `live`, so the outage outlives it here.
     outage: Option<String>,
+    /// The connection ended and its route has not been judged for it yet: the
+    /// handle stops before the reason reaches the inbox.
+    route_failed: bool,
     detached: bool,
     initial_surface: bool,
     /// When each correlated request ahead of activation was first seen
@@ -221,6 +222,7 @@ impl Endpoint {
             recovery: None,
             online_since: None,
             outage: None,
+            route_failed: false,
             detached: false,
             initial_surface: false,
             answer_clocks: Vec::new(),
@@ -247,6 +249,7 @@ impl Endpoint {
         self.answer_clocks.clear();
         self.focus_requested = false;
         self.online_since = None;
+        self.route_failed = false;
         self.generation += 1;
         self.live = self.connection.take_update().unwrap_or_default();
         self.sync_live();
@@ -296,6 +299,8 @@ impl Endpoint {
         if self.suspended() {
             return;
         }
+        // The folders are the same ones the last connection named.
+        let folders = std::mem::take(&mut self.live.folder_checkouts);
         self.stop();
         self.detached = false;
         self.initial_surface = active;
@@ -309,6 +314,7 @@ impl Endpoint {
         self.attempts = self.attempts.saturating_add(1);
         self.connection.reconnect(options, false, active);
         self.live = self.connection.take_update().unwrap_or_default();
+        self.live.folder_checkouts = folders;
         self.sync_live();
         self.toasts.receive(self.live.notifications.drain(..));
         // Remember the check for as long as it is pending. A retry empties the
@@ -321,6 +327,9 @@ impl Endpoint {
 
     fn poll(&mut self, now: Instant) -> Redraw {
         let mut changed = Redraw::None;
+        // Read before the inbox, so an update taken after it holds everything
+        // the ended connection had to say.
+        let drained = self.connection.drained.load(Ordering::Acquire);
         if let Some(mut state) = self.connection.take_update() {
             changed = if self.live.only_surface_changed(&state) {
                 Redraw::Terminal
@@ -408,8 +417,12 @@ impl Endpoint {
                     .clone()
                     .unwrap_or_else(|| fl!("endpoint-connection-lost")),
             );
-            self.handle_route_failure(now);
+            self.route_failed = true;
             changed = Redraw::Window;
+        }
+        if self.route_failed && drained && !self.connection.has_update() {
+            self.route_failed = false;
+            self.handle_route_failure(now);
         }
         if let Some(trigger) = self.recovery
             && self.recover(trigger, now)

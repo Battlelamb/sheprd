@@ -16,15 +16,16 @@ use crate::direction::Logical;
 use crate::{SheprdWindow, endpoint::Endpoint};
 use gpui::{prelude::*, *};
 
-/// Where the device runs and how it is reached, named again by its tooltip.
+/// Where the device runs and how it is reached now, spelled out by `text`.
 fn origin_mark(
     origin: crate::endpoint::origin::Origin,
+    text: String,
     id: String,
     size: f32,
     color: u32,
     theme: &crate::config::Theme,
 ) -> Stateful<Div> {
-    let text = SharedString::from(origin.describe());
+    let text = SharedString::from(text);
     let (foreground, surface) = (theme.foreground, theme.surface);
     div()
         .id(SharedString::from(id.clone()))
@@ -178,7 +179,7 @@ impl SheprdWindow {
             + if disk_line.is_some() { 1. } else { 0. };
         // The layout decides whether headers have a mark; the setting turns it off.
         let origin = (self.config.show_device_icons && self.config.layout.mode.device_icons())
-            .then(|| crate::endpoint::origin::Origin::of(&endpoint.connection.target));
+            .then(|| crate::endpoint::origin::Origin::of_endpoint(endpoint));
         let icon_size = (font.size * 0.9).round();
         let icon_room = origin.map_or(0., |_| icon_size + host_gap);
         let drop_key = super::DropRowKey::Host(endpoint_id.clone());
@@ -316,6 +317,7 @@ impl SheprdWindow {
                     .when_some(origin, |row, origin| {
                         row.child(origin_mark(
                             origin,
+                            origin.tooltip(endpoint),
                             format!("{prefix}host-origin-{endpoint_id}"),
                             icon_size,
                             if endpoint.enabled {

@@ -71,6 +71,9 @@ pub(super) struct Checkouts {
     /// Entries confirmed on disk in `cache.sqlite3`, tracked independently from
     /// `known` so failed writes are retried and closed worktrees are pruned.
     persisted: HashMap<String, PersistedCheckout>,
+    /// Folders whose answers stay though they are not asked about: those the
+    /// host's Herdr 1 last listed, while its link is down.
+    held: Vec<String>,
     asking: Option<mpsc::Receiver<Answers>>,
     saving: Option<mpsc::Receiver<SaveOutcome>>,
     asked: Option<Instant>,
@@ -133,6 +136,11 @@ impl Checkouts {
         );
     }
 
+    /// Keeps the answers for `folders` through polls that do not name them.
+    pub(super) fn hold(&mut self, folders: Vec<String>) {
+        self.held = folders;
+    }
+
     /// What `cwd` last answered, or its creation hint while the first probe is
     /// still out: `None` while unknown or outside Git.
     pub(super) fn get(&self, cwd: &str) -> Option<&Identity> {
@@ -192,8 +200,17 @@ impl Checkouts {
         if let Some(asking) = &self.asking {
             match asking.try_recv() {
                 Ok(answers) => {
-                    changed |= self.recovered != answers.recovered;
-                    self.recovered = answers.recovered;
+                    // Folders this batch did not ask about keep what they had.
+                    let mut recovered = answers.recovered;
+                    for cwd in &self.held {
+                        if !answers.folders.iter().any(|answer| answer.cwd == *cwd)
+                            && let Some(kept) = self.recovered.get(cwd)
+                        {
+                            recovered.entry(cwd.clone()).or_insert_with(|| kept.clone());
+                        }
+                    }
+                    changed |= self.recovered != recovered;
+                    self.recovered = recovered;
                     if let Some(home) = answers.home {
                         changed |= self.home.as_ref() != Some(&home);
                         self.home = Some(home);
@@ -234,12 +251,14 @@ impl Checkouts {
             }
         }
         let before = self.known.len();
-        self.recovered.retain(|cwd, _| folders.contains(cwd));
-        self.known.retain(|cwd, _| folders.contains(cwd));
+        let held = &self.held;
+        let wanted = |cwd: &String| folders.contains(cwd) || held.contains(cwd);
+        self.recovered.retain(|cwd, _| wanted(cwd));
+        self.known.retain(|cwd, _| wanted(cwd));
         self.hinted.retain(|cwd, hint| {
-            folders.contains(cwd) || now.saturating_duration_since(hint.added) < HINT_TTL
+            wanted(cwd) || now.saturating_duration_since(hint.added) < HINT_TTL
         });
-        self.upstream.retain(|cwd, _| folders.contains(cwd));
+        self.upstream.retain(|cwd, _| wanted(cwd));
         changed |= self.known.len() != before;
         let unasked = folders.iter().any(|cwd| {
             !self.known.contains_key(cwd)

@@ -61,14 +61,31 @@ fn tools(root: &std::path::Path) -> std::path::PathBuf {
     crate::test_system_path::without_installed(root).unwrap()
 }
 
+/// What stands in for `/Applications/Sheprd.app` beside `home`.
+#[cfg(unix)]
+fn system_app(home: &std::path::Path) -> std::path::PathBuf {
+    home.with_file_name("system-applications")
+        .join("Sheprd.app")
+}
+
 /// Runs the scrub script under `sh` with `home` as `HOME` and `path` as
-/// `PATH`, and returns what it printed.
+/// `PATH`, and returns what it printed. The script names the app installed
+/// for every user by its full path, which no environment hides: it is pointed
+/// at [`system_app`], so a test never runs the real one.
 #[cfg(unix)]
 fn run_scrub(home: &std::path::Path, path: &std::ffi::OsStr) -> String {
     use std::io::Write as _;
+    const INSTALLED: &str = " /Applications/Sheprd.app/";
+    assert_eq!(remote::SCRUB.matches(INSTALLED).count(), 1);
+    let script = remote::SCRUB.replace(INSTALLED, &format!(" '{}'/", system_app(home).display()));
+    // Only the one under the test's own HOME is left.
+    assert_eq!(
+        script.matches("/Applications/").count(),
+        script.matches("$HOME/Applications/").count()
+    );
     let mut child = std::process::Command::new("/bin/sh")
         .arg("-c")
-        .arg(remote::SCRUB)
+        .arg(script)
         .env_clear()
         .env("HOME", home)
         .env("PATH", path)
@@ -162,6 +179,27 @@ fn every_daemon_program_that_may_hold_the_fleet_is_scrubbed() {
             "{printed}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_app_bundles_daemons_are_scrubbed() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let (own_ran, system_ran) = (root.path().join("own"), root.path().join("system"));
+    for (app, ran) in [
+        (home.join("Applications/Sheprd.app"), &own_ran),
+        (system_app(&home), &system_ran),
+    ] {
+        let dir = app.join("Contents/MacOS");
+        daemon(&dir, "sheprd-remote-control", ran, true);
+    }
+    let printed = run_scrub(&home, tools(root.path()).as_os_str());
+    assert!(own_ran.exists() && system_ran.exists());
+    assert!(
+        remote::scrub_outcome(printed.as_bytes()).is_ok(),
+        "{printed}"
+    );
 }
 
 #[cfg(unix)]

@@ -224,6 +224,18 @@ impl Hub {
         self.wants_start = false;
     }
 
+    /// Drops this link and any attempt in flight, and dials as `next` does
+    /// from now on. A test's stand-in keeps its own dial, so no test reaches a
+    /// real host.
+    pub(super) fn redial(&mut self, next: Self) {
+        #[cfg(not(test))]
+        {
+            self.join = next.join;
+        }
+        self.retry = next.retry;
+        self.forget();
+    }
+
     /// Forgets the last attempt and its outcome, so the next ask dials anew,
     /// as for a core just installed. An attempt in flight is left to end
     /// unread.

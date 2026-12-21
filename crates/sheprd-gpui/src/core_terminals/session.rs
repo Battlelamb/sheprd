@@ -204,7 +204,16 @@ impl SheprdWindow {
         } else {
             &mut self.core_terminals.checkouts
         };
+        let listed = snapshot.is_some();
+        if listed {
+            checkouts.hold(probes.clone());
+        }
         let changed = checkouts.poll_on(folders, std::time::Instant::now(), target, snapshot);
+        // With its link down Herdr 1 lists no folders. Those it listed are
+        // still grouped as they were when it answers again.
+        if !listed {
+            return changed;
+        }
         let found = probes
             .into_iter()
             .filter_map(|cwd| {

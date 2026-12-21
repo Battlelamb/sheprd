@@ -56,6 +56,39 @@ fn a_folder_no_longer_listed_is_forgotten() {
 }
 
 #[test]
+fn folders_held_for_a_dropped_link_keep_their_answers() {
+    let mut checkouts = Checkouts::default();
+    let identity = Identity {
+        branch: Some("main".into()),
+        key: "/src/app/.git".into(),
+        label: "app".into(),
+        linked: false,
+        root: "/src/app".into(),
+    };
+    checkouts.seed("/src/app", Some(identity));
+    checkouts.hold(vec!["/src/app".into()]);
+    // A batch that did not ask about a held folder says nothing about it.
+    checkouts
+        .recovered
+        .insert("/src/app".into(), FolderCheckout::default());
+    let (send, receive) = mpsc::sync_channel(1);
+    send.send(Answers {
+        recovered: Default::default(),
+        folders: Vec::new(),
+        home: None,
+    })
+    .unwrap();
+    checkouts.asking = Some(receive);
+    assert!(!checkouts.poll(Vec::new(), Instant::now()));
+    assert_eq!(checkouts.get("/src/app").unwrap().label, "app");
+    assert!(checkouts.recovered.contains_key("/src/app"));
+
+    checkouts.hold(Vec::new());
+    assert!(checkouts.poll(Vec::new(), Instant::now()));
+    assert!(checkouts.get("/src/app").is_none(), "no longer listed");
+}
+
+#[test]
 fn home_answers_are_cached_per_host_and_survive_a_failed_lookup() {
     fn receive(checkouts: &mut Checkouts, home: Option<&str>) -> bool {
         let (send, receiver) = mpsc::sync_channel(1);

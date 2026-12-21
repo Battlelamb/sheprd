@@ -1,7 +1,9 @@
 //! Multi-route management for SSH hosts: deduplicating saved profiles that
 //! reach the same physical machine, discovering faster local/Tailscale/relay
-//! paths, measuring ping latencies, and picking the fastest working route
-//! automatically (with hysteresis so live sessions never flip-flop).
+//! paths, and picking the most preferred working route automatically: local,
+//! then relay, then Tailscale. Ping is shown, never chosen by: it jitters far
+//! more on one busy Wi-Fi link than between two routes over it, and every
+//! switch costs a live session its connection.
 
 pub(crate) mod dedup;
 pub(crate) mod discover;
@@ -17,14 +19,26 @@ use std::time::{Duration, Instant};
 /// Cooldown after an auth or host-key failure on an auto-selected route so
 /// Sheprd immediately falls back instead of retrying a key-less path.
 const AUTH_FAILURE_COOLDOWN: Duration = Duration::from_secs(10 * 60);
-/// Cooldown after a transient network failure on a route.
+/// Cooldown after a first transient network failure on a route. It doubles
+/// with each further one, so a route that answers probes but cannot hold a
+/// connection is not tried, and left again, every few minutes.
 const NETWORK_FAILURE_COOLDOWN: Duration = Duration::from_secs(30);
-/// Minimum absolute latency reduction (ms) before switching a healthy live
-/// session to a non-LAN/non-relay-upgrade route.
-const UPGRADE_MIN_DELTA_MS: u32 = 20;
-/// Thresholds for upgrading a live remote session to a true local LAN route.
-const LAN_UPGRADE_MAX_MS: u32 = 5;
-const LAN_UPGRADE_MIN_ACTIVE_MS: u32 = 15;
+const MAX_NETWORK_FAILURE_COOLDOWN: Duration = Duration::from_secs(30 * 60);
+/// Probes in a row a preferred route answers before a working connection
+/// moves to it.
+const STEADY_PROBES: u8 = 3;
+
+/// The order automatic selection tries routes in, lowest first. A saved
+/// address that is neither local, relayed, nor on a tailnet is as direct as
+/// the host gets, so it comes right after the local network.
+const fn preference(kind: RouteKind) -> u8 {
+    match kind {
+        RouteKind::Lan => 0,
+        RouteKind::Ssh => 1,
+        RouteKind::Relay => 2,
+        RouteKind::Tailscale => 3,
+    }
+}
 
 /// Where a candidate route for a host came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +113,29 @@ pub(crate) struct RouteEntry {
     pub(crate) probe: RouteProbe,
     /// Skip this route for automatic selection until this instant.
     pub(crate) failed_until: Option<Instant>,
+    /// Probes answered in a row, up to [`STEADY_PROBES`].
+    answers: u8,
+    /// Network failures since a connection over this route last held.
+    failures: u8,
+}
+
+impl RouteEntry {
+    fn new(target: String, kind: RouteKind, source: RouteSource) -> Self {
+        Self {
+            target,
+            kind,
+            detail: None,
+            source,
+            probe: RouteProbe::Unknown,
+            failed_until: None,
+            answers: 0,
+            failures: 0,
+        }
+    }
+
+    fn eligible(&self, now: Instant) -> bool {
+        self.failed_until.is_none_or(|until| now >= until)
+    }
 }
 
 /// One probed target's result returned from a background probe worker.
@@ -149,6 +186,12 @@ pub(crate) struct HostRoutes {
     pub(crate) pending_fleet_targets: Vec<String>,
     pub(crate) last_probed: Option<Instant>,
     pub(crate) probing: bool,
+    /// Whether the last attempt over `active` reached the host and was turned
+    /// down there, as by a host without Herdr 1. Every other route leads to
+    /// the same answer, so the endpoint stays on this one.
+    pub(crate) answered: bool,
+    /// The route in use before switches the window has not yet followed.
+    switched_from: Option<String>,
     /// Relay routes whose last checks went unanswered, checked less often.
     pub(crate) unanswered: unanswered::Unanswered,
 }
@@ -160,14 +203,11 @@ impl HostRoutes {
             ssh_user: None,
             generation: 0,
             host_keys: Vec::new(),
-            candidates: vec![RouteEntry {
-                target: target.to_owned(),
-                kind: sheprd_client::classify_ssh_target(target),
-                detail: None,
-                source: RouteSource::Saved,
-                probe: RouteProbe::Unknown,
-                failed_until: None,
-            }],
+            candidates: vec![RouteEntry::new(
+                target.to_owned(),
+                sheprd_client::classify_ssh_target(target),
+                RouteSource::Saved,
+            )],
             selection: RouteSelection::Auto,
             active: target.to_owned(),
             merged_profiles: Vec::new(),
@@ -175,8 +215,33 @@ impl HostRoutes {
             pending_fleet_targets: Vec::new(),
             last_probed: None,
             probing: false,
+            answered: false,
+            switched_from: None,
             unanswered: Default::default(),
         }
+    }
+
+    /// Makes `next` the route in use, remembering the one it replaces until
+    /// the window has moved what it keeps for this host along.
+    fn switch(&mut self, next: String) {
+        let from = std::mem::replace(&mut self.active, next);
+        self.answered = false;
+        self.switched_from.get_or_insert(from);
+    }
+
+    /// The route in use before the switches since the last call, when they
+    /// ended on another one.
+    fn take_switch(&mut self) -> Option<String> {
+        self.switched_from
+            .take()
+            .filter(|from| *from != self.active)
+    }
+
+    /// Whether `target` answered its last probe.
+    fn reachable(&self, target: &str) -> bool {
+        self.candidates
+            .iter()
+            .any(|entry| entry.target == target && entry.probe.rtt_ms().is_some())
     }
 
     /// Resets all learned routes, keys, pins, and probe state when a saved
@@ -186,14 +251,11 @@ impl HostRoutes {
         self.saved_target = saved_target.to_owned();
         self.ssh_user = None;
         self.host_keys.clear();
-        self.candidates = vec![RouteEntry {
-            target: saved_target.to_owned(),
-            kind: sheprd_client::classify_ssh_target(saved_target),
-            detail: None,
-            source: RouteSource::Saved,
-            probe: RouteProbe::Unknown,
-            failed_until: None,
-        }];
+        self.candidates = vec![RouteEntry::new(
+            saved_target.to_owned(),
+            sheprd_client::classify_ssh_target(saved_target),
+            RouteSource::Saved,
+        )];
         self.selection = RouteSelection::Auto;
         self.active = saved_target.to_owned();
         self.merged_profiles.clear();
@@ -201,6 +263,8 @@ impl HostRoutes {
         self.pending_fleet_targets.clear();
         self.last_probed = None;
         self.probing = false;
+        self.answered = false;
+        self.switched_from = None;
         self.unanswered.clear();
     }
 
@@ -229,14 +293,11 @@ impl HostRoutes {
                 entry.source = source;
                 entry
             } else {
-                RouteEntry {
-                    target: target.to_owned(),
-                    kind: sheprd_client::classify_ssh_target(target),
-                    detail: None,
+                RouteEntry::new(
+                    target.to_owned(),
+                    sheprd_client::classify_ssh_target(target),
                     source,
-                    probe: RouteProbe::Unknown,
-                    failed_until: None,
-                }
+                )
             }
         };
         let mut next = vec![take_existing(saved_target, RouteSource::Saved)];
@@ -320,14 +381,11 @@ impl HostRoutes {
         {
             return false;
         }
-        self.candidates.push(RouteEntry {
+        self.candidates.push(RouteEntry::new(
             target,
-            kind: RouteKind::Relay,
-            detail: None,
-            source: RouteSource::Fleet,
-            probe: RouteProbe::Unknown,
-            failed_until: None,
-        });
+            RouteKind::Relay,
+            RouteSource::Fleet,
+        ));
         self.sort_candidates();
         true
     }
@@ -337,14 +395,7 @@ impl HostRoutes {
         if self.candidates.iter().any(|entry| entry.target == target) {
             return;
         }
-        self.candidates.push(RouteEntry {
-            target,
-            kind,
-            detail: None,
-            source,
-            probe: RouteProbe::Unknown,
-            failed_until: None,
-        });
+        self.candidates.push(RouteEntry::new(target, kind, source));
         self.sort_candidates();
     }
 
@@ -374,6 +425,10 @@ impl HostRoutes {
                 .find(|entry| entry.target == result.target)
             {
                 entry.probe = result.probe;
+                entry.answers = match result.probe {
+                    RouteProbe::Reachable { .. } => (entry.answers + 1).min(STEADY_PROBES),
+                    RouteProbe::Unknown | RouteProbe::Probing | RouteProbe::Unreachable => 0,
+                };
                 if result.detail.is_some() {
                     entry.detail = result.detail;
                 }
@@ -385,39 +440,59 @@ impl HostRoutes {
     /// Records a connection failure on `target` so auto-selection immediately
     /// skips to another route instead of looping on a broken path.
     pub(crate) fn record_failure(&mut self, target: &str, auth_like: bool, now: Instant) {
-        let cooldown = if auth_like {
-            AUTH_FAILURE_COOLDOWN
-        } else {
-            NETWORK_FAILURE_COOLDOWN
-        };
         if let Some(entry) = self
             .candidates
             .iter_mut()
             .find(|entry| entry.target == target)
         {
-            entry.failed_until = Some(now + cooldown);
-            if !auth_like {
+            entry.answers = 0;
+            let cooldown = if auth_like {
+                AUTH_FAILURE_COOLDOWN
+            } else {
                 entry.probe = RouteProbe::Unreachable;
-            }
+                let doubled = NETWORK_FAILURE_COOLDOWN * (1 << entry.failures.min(6));
+                entry.failures = entry.failures.saturating_add(1);
+                doubled.min(MAX_NETWORK_FAILURE_COOLDOWN)
+            };
+            entry.failed_until = Some(now + cooldown);
         }
     }
 
-    /// Clears all failure cooldowns (after wake, network change, or manual re-check).
+    /// Clears all failure cooldowns (after wake, a network coming back, or a
+    /// manual re-check).
     pub(crate) fn clear_failures(&mut self) {
         for entry in &mut self.candidates {
             entry.failed_until = None;
+            entry.failures = 0;
         }
     }
 
-    /// Sorts candidates so the fastest reachable routes come first, then by
-    /// transport locality (`Lan < Tailscale < Ssh < Relay`).
+    /// Notes that the connection over the active route has held, so its next
+    /// failure is a first one again.
+    fn note_stable(&mut self) {
+        let active = &self.active;
+        if let Some(entry) = self
+            .candidates
+            .iter_mut()
+            .find(|entry| entry.target == *active)
+        {
+            entry.failures = 0;
+        }
+    }
+
+    /// Sorts candidates so reachable routes come first, then in the order
+    /// automatic selection prefers them ([`preference`]).
     pub(crate) fn sort_candidates(&mut self) {
         self.candidates.sort_by(|left, right| {
-            let rank = |entry: &RouteEntry| match entry.probe {
-                RouteProbe::Reachable { rtt_ms } => (0u8, rtt_ms, entry.kind),
-                RouteProbe::Probing => (1, u32::MAX, entry.kind),
-                RouteProbe::Unknown => (2, u32::MAX, entry.kind),
-                RouteProbe::Unreachable => (3, u32::MAX, entry.kind),
+            let rank = |entry: &RouteEntry| {
+                let reading = match entry.probe {
+                    RouteProbe::Reachable { .. } => 0u8,
+                    RouteProbe::Probing => 1,
+                    RouteProbe::Unknown => 2,
+                    RouteProbe::Unreachable => 3,
+                };
+                let rtt = entry.probe.rtt_ms().unwrap_or(u32::MAX);
+                (reading, preference(entry.kind), rtt)
             };
             rank(left)
                 .cmp(&rank(right))
@@ -434,55 +509,69 @@ impl HostRoutes {
 
     /// Picks the target this endpoint should switch to right now, or `None` to
     /// stay on `self.active`.
-    pub(crate) fn choose_route(&self, connected: bool, now: Instant) -> Option<String> {
+    ///
+    /// A `settled` endpoint, one that is connected or whose host answered,
+    /// only ever moves to a route preferred over its own, once that route has
+    /// answered [`STEADY_PROBES`] probes in a row. Probes failing on its own
+    /// route do not move it: a busy host misses them while its connection is
+    /// fine, and the connection's health pings end one that is not.
+    pub(crate) fn choose_route(&self, settled: bool, now: Instant) -> Option<String> {
         if let RouteSelection::Pinned(pinned) = &self.selection
             && self.candidates.iter().any(|entry| &entry.target == pinned)
         {
             return (pinned != &self.active).then(|| pinned.clone());
         }
-        let eligible = |entry: &RouteEntry| entry.failed_until.is_none_or(|until| now >= until);
-        let best_reachable = self
+        if settled && let Some(active) = self.active_entry() {
+            return self
+                .preferred_over(active, now)
+                .filter(|entry| entry.answers >= STEADY_PROBES)
+                .min_by_key(|entry| (preference(entry.kind), entry.probe.rtt_ms()))
+                .map(|entry| entry.target.clone());
+        }
+
+        let best = self
             .candidates
             .iter()
-            .filter(|entry| eligible(entry))
-            .filter_map(|entry| {
-                let rtt = entry.probe.rtt_ms()?;
-                Some((entry, rtt))
-            })
-            .min_by_key(|(entry, rtt)| (*rtt, entry.kind));
+            .filter(|entry| entry.eligible(now) && entry.probe.rtt_ms().is_some())
+            .min_by_key(|entry| (preference(entry.kind), entry.probe.rtt_ms()));
+        if let Some(best) = best {
+            return (best.target != self.active).then(|| best.target.clone());
+        }
+        // No probe succeeded yet: if the active route just failed, try any
+        // other non-failed candidate so failover does not stall.
+        let active_failed = self
+            .active_entry()
+            .is_some_and(|entry| !entry.eligible(now) || entry.probe == RouteProbe::Unreachable);
+        if !active_failed {
+            return None;
+        }
+        self.candidates
+            .iter()
+            .find(|entry| entry.target != self.active && entry.eligible(now))
+            .map(|entry| entry.target.clone())
+    }
 
-        if !connected {
-            if let Some((best, _)) = best_reachable {
-                return (best.target != self.active).then(|| best.target.clone());
-            }
-            // No probe succeeded yet: if the active route just failed, try any
-            // other non-failed candidate so failover does not stall.
-            let active_failed = self
+    /// The usable routes preferred over `active` that answered their last probe.
+    fn preferred_over(
+        &self,
+        active: &RouteEntry,
+        now: Instant,
+    ) -> impl Iterator<Item = &RouteEntry> {
+        let current = preference(active.kind);
+        self.candidates.iter().filter(move |entry| {
+            entry.eligible(now)
+                && entry.probe.rtt_ms().is_some()
+                && preference(entry.kind) < current
+        })
+    }
+
+    /// Whether a preferred route is on its way to replacing the active one, so
+    /// it is worth probing again before the routine interval.
+    pub(crate) fn confirming(&self, now: Instant) -> bool {
+        matches!(self.selection, RouteSelection::Auto)
+            && self
                 .active_entry()
-                .is_some_and(|entry| !eligible(entry) || entry.probe == RouteProbe::Unreachable);
-            if active_failed
-                && let Some(fallback) = self
-                    .candidates
-                    .iter()
-                    .find(|entry| entry.target != self.active && eligible(entry))
-            {
-                return Some(fallback.target.clone());
-            }
-            return None;
-        }
-
-        let (best, best_rtt) = best_reachable?;
-        if best.target == self.active {
-            return None;
-        }
-        let Some(active) = self.active_entry() else {
-            return Some(best.target.clone());
-        };
-        if !eligible(active) || active.probe == RouteProbe::Unreachable {
-            return Some(best.target.clone());
-        }
-        let active_rtt = active.probe.rtt_ms()?;
-        should_upgrade(active.kind, active_rtt, best.kind, best_rtt).then(|| best.target.clone())
+                .is_some_and(|active| self.preferred_over(active, now).next().is_some())
     }
 
     /// Short human-readable summary of the currently used transport and ping
@@ -525,32 +614,6 @@ impl HostRoutes {
             .collect();
         (route, routes)
     }
-}
-
-/// Whether an already-connected live session should switch from `active` to
-/// `best`: avoids flip-flopping between similar-latency links while promptly
-/// upgrading off Relay or onto a much faster path.
-pub(crate) fn should_upgrade(
-    active_kind: RouteKind,
-    active_rtt: u32,
-    best_kind: RouteKind,
-    best_rtt: u32,
-) -> bool {
-    if best_rtt >= active_rtt {
-        return false;
-    }
-    if active_kind == RouteKind::Relay && best_kind != RouteKind::Relay {
-        return true;
-    }
-    if best_kind == RouteKind::Lan
-        && active_kind != RouteKind::Lan
-        && best_rtt <= LAN_UPGRADE_MAX_MS
-        && active_rtt >= LAN_UPGRADE_MIN_ACTIVE_MS
-    {
-        return true;
-    }
-    active_rtt.saturating_sub(best_rtt) >= UPGRADE_MIN_DELTA_MS
-        && best_rtt.saturating_mul(2) <= active_rtt
 }
 
 /// Localized human label for a route kind and optional detail (such as relay

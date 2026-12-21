@@ -105,7 +105,7 @@ impl SheprdWindow {
         let droppable = endpoint.enabled && connected && supported;
 
         let origin = (self.config.show_device_icons && self.config.layout.mode.device_icons())
-            .then(|| crate::endpoint::origin::Origin::of(&endpoint.connection.target));
+            .then(|| crate::endpoint::origin::Origin::of_endpoint(endpoint));
         let icon_size = (font.size * 0.9).round();
 
         let status_dot_color = if !endpoint.enabled {

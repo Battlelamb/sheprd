@@ -71,6 +71,31 @@ impl Resting {
         self.panes.retain(|(pane, _)| known.contains(&pane.target));
     }
 
+    pub(super) fn panes(&self) -> impl Iterator<Item = &ChatPane> {
+        self.panes.iter().map(|(pane, _)| pane)
+    }
+
+    /// Renames the targets `moves` picks, as when their host's route changed.
+    pub(super) fn reroute(
+        &mut self,
+        moves: impl Fn(&Target) -> bool,
+        rerouted: impl Fn(&Target) -> Target,
+    ) {
+        for (pane, _) in &mut self.panes {
+            if moves(&pane.target) {
+                pane.target = rerouted(&pane.target);
+            }
+        }
+    }
+
+    /// The resting chat `target` names, on whichever route it rests.
+    pub(super) fn get_mut(&mut self, target: &Target) -> Option<&mut ChatPane> {
+        self.panes
+            .iter_mut()
+            .map(|(pane, _)| pane)
+            .find(|pane| pane.target.same_chat(target))
+    }
+
     pub(super) fn len(&self) -> usize {
         self.panes.len()
     }

@@ -45,14 +45,71 @@ fn tailnet_names_and_addresses_are_tailscale() {
     for target in [
         "100.63.255.255",
         "100.128.0.1",
-        "10.0.0.5",
-        "fd7a:115c:a1e1::1",
         "ts.net.example.com",
         "build-box",
         "user@example.com",
     ] {
         assert_eq!(ssh(target), Origin::Ssh, "{target}");
     }
+    for target in ["10.0.0.5", "me@studio.local", "fd7a:115c:a1e1::1"] {
+        assert_eq!(ssh(target), Origin::Lan, "{target}");
+    }
+}
+
+#[allow(clippy::unwrap_used)]
+#[test]
+fn the_mark_follows_the_route_in_use() {
+    use crate::endpoint::routes::{ProbeResult, RouteProbe, RouteSource};
+    let saved = "studio.tail1234.ts.net";
+    let mut endpoint = Endpoint::new(
+        "ssh:test".into(),
+        "studio".into(),
+        ConnectTarget::Ssh {
+            target: saved.into(),
+            session: "default".into(),
+        },
+        true,
+    );
+    let lan = "studio.local";
+    let relay = "me@r-73d6e8be8c302847.sheprd.invalid";
+    let routes = endpoint.routes.as_mut().unwrap();
+    routes.add_discovered(lan.into(), RouteKind::Lan, RouteSource::LocalDiscovery);
+    routes.add_discovered(relay.into(), RouteKind::Relay, RouteSource::Fleet);
+    routes.apply_probe(
+        vec![ProbeResult {
+            target: lan.into(),
+            probe: RouteProbe::Reachable { rtt_ms: 3 },
+            detail: None,
+        }],
+        std::time::Instant::now(),
+    );
+    let shown = |endpoint: &Endpoint| {
+        let origin = Origin::of_endpoint(endpoint);
+        let text = origin
+            .tooltip(endpoint)
+            .replace(['\u{2068}', '\u{2069}'], "");
+        (origin, text)
+    };
+    assert_eq!(
+        shown(&endpoint),
+        (Origin::Tailscale, "Route: Tailscale".into())
+    );
+    assert!(endpoint.switch_route(lan.into()));
+    assert_eq!(
+        shown(&endpoint),
+        (Origin::Lan, "Route: Local · 3 ms".into())
+    );
+    assert!(endpoint.switch_route(relay.into()));
+    assert_eq!(shown(&endpoint), (Origin::Relay, "Route: Relay".into()));
+    // Each route has its own icon.
+    let icons = [Origin::Lan, Origin::Ssh, Origin::Relay, Origin::Tailscale].map(Origin::icon);
+    assert_eq!(
+        icons.iter().collect::<std::collections::HashSet<_>>().len(),
+        icons.len()
+    );
+    // A machine without routes says where it runs.
+    let local = Endpoint::new("local".into(), "Mac".into(), ConnectTarget::Local, true);
+    assert_eq!(shown(&local), (Origin::Local, "This machine".into()));
 }
 
 #[cfg(feature = "coder")]
@@ -131,6 +188,7 @@ fn every_mark_is_an_embedded_icon() {
     for origin in [
         Origin::Local,
         Origin::Ssh,
+        Origin::Lan,
         Origin::Tailscale,
         Origin::Relay,
         Origin::Wsl,

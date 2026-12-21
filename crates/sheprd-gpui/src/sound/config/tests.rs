@@ -202,6 +202,7 @@ fn worker_reloads_asynchronously_and_keeps_last_valid_config() {
                 cancel: Arc::new(AtomicBool::new(false)),
                 connection_cancel: Arc::new(AtomicBool::new(false)),
                 queued: Instant::now(),
+                turn: 0,
             })
             .unwrap();
     };

@@ -29,9 +29,11 @@ public struct TermFramePacer: Sendable {
         idleTicks = 0
     }
 
-    /// The link starts again after a pause.
+    /// The link starts again after a pause: the next summary covers half a
+    /// second from here, not the pause.
     public mutating func resumed() {
         idleTicks = 0
+        summarized = nil
         stats.resumed()
     }
 

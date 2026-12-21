@@ -124,4 +124,25 @@ struct TermFramePacerTests {
         }
         #expect(published == 2)
     }
+
+    @Test func aResumeStartsANewHalfSecond() throws {
+        var pacer = TermFramePacer()
+        _ = pacer.drew(at: 0, work: 1)
+        var time = 0.0
+        while !pacer.idle(at: time, holding: false).pause { time += refresh }
+        // Paused for five seconds, then output comes again.
+        pacer.resumed()
+        let resumed = time + 5
+        for index in 0..<30 {
+            let now = resumed + Double(index) * refresh
+            pacer.tick(at: now, interval: refresh)
+            #expect(pacer.drew(at: now, work: 1) == nil)
+        }
+        let now = resumed + 60 * refresh
+        pacer.tick(at: now, interval: refresh)
+        let drawn = pacer.drew(at: now, work: 1)
+        let summary = try #require(drawn)
+        #expect(summary.frames == 31)
+        #expect(summary.fps > 50 && summary.fps < 70)
+    }
 }

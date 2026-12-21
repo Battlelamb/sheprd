@@ -2,11 +2,7 @@
 
 use crate::protocol::{ClientShellSnapshot, ClientShellTab};
 
-/// Strip only a leading agent paste envelope, never ordinary markup inside a
-/// title. A wrapper-only/truncated transport marker is not a useful caption.
-pub fn caption(text: &str) -> Option<&str> {
-    sheprd_chat_protocol::display::unwrap_paste(text)
-}
+pub use sheprd_chat_protocol::naming::caption;
 
 /// A tab's display label, with a useful fallback for an agent transport marker.
 /// This does not mutate the authoritative snapshot or a user's labels.

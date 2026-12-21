@@ -19,7 +19,7 @@ mod schedule;
 mod view_sync;
 
 pub(crate) use connect::connect;
-pub(in crate::chat) use history::HISTORY_PAGE_LIMIT;
+use history::HISTORY_PAGE_LIMIT;
 pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use launcher::{LauncherDeck, Toward};
 pub(crate) use menu::Menu;
@@ -156,6 +156,8 @@ pub(crate) struct ChatPane {
     pub(crate) running: crate::motion::Toggle,
     /// The prompt the view is paging back to ([`Self::seek`]).
     seek: Option<EntryId>,
+    /// Oldest entry before an explicit history page and pages left for this click.
+    prompt_page: Option<(EntryId, u8)>,
     pub(crate) selection: super::selection::Selection,
     /// What the composer's round button does; the poll keeps it current as
     /// the composer changes, since typing does not redraw the window.
@@ -331,6 +333,7 @@ impl ChatPane {
             retry_at: None,
             running: Default::default(),
             seek: None,
+            prompt_page: None,
             selection: Default::default(),
             send: SendButton::Off,
             session: Session::default(),
@@ -460,6 +463,7 @@ impl ChatPane {
         self.retry_at = None;
         self.live_since = None;
         self.generation += 1;
+        self.prompt_page = None;
         self.session.begin();
         if !self.session.synced() {
             self.loading_since.get_or_insert(now);
@@ -546,6 +550,9 @@ impl ChatPane {
                 );
             }
         }
+        if !shown || self.list_snapshots != self.session.snapshots() {
+            self.prompt_page = None;
+        }
         if let Some(error) = failed {
             self.fail(&error, now);
             hidden_text_only = false;
@@ -572,7 +579,9 @@ impl ChatPane {
             if changed || caught_up {
                 self.continue_seek();
             }
-            if self.should_auto_load_history() {
+            if self.continue_to_prompt() {
+                changed = true;
+            } else if self.should_auto_load_history() {
                 changed |= self.load_earlier_history(HISTORY_PAGE_LIMIT);
             }
         }

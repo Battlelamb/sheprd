@@ -264,10 +264,13 @@ For a truncated chat, **Load earlier messages** requests
 `GET /api/v2/chat/{pane}/history?epoch=UUID&before=ENTRY_ID`. Use the current
 cursor’s epoch and the oldest displayed entry ID. The reply carries
 `entries` (up to 100 strictly earlier entries, oldest first), `has_more`,
-and `trimmed` (the computer cannot supply the rest). Only the requesting
-phone sees the page. It keeps pages apart from the live cursor and cache,
-drops them on a new epoch or when leaving the chat, and stops requesting
-more after 32 pages or 24 MiB of image data. Older daemons return 404.
+and `trimmed` (the computer cannot supply the rest). One tap keeps loading
+pages until the phone finds an earlier user prompt or runs out of available
+history. If a request fails, retry resumes from the oldest loaded entry.
+Only the requesting phone sees the pages. It keeps them apart from the
+live cursor and cache, drops them on a new epoch or when leaving the chat,
+and stops requesting more after 32 pages or 24 MiB of image data. Older
+daemons return 404.
 
 `GET /api/v2/search?q=TEXT` searches what was said in every chat the
 daemon follows: user and agent messages, ignoring case and runs of

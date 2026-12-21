@@ -845,6 +845,8 @@ impl SheprdWindow {
                 "dirty": hex(self.theme.palette[3]),
                 "dirty_ink": hex(self.theme.ink(self.theme.palette[3])),
                 "foreground": hex(self.theme.foreground),
+                // The Settled Stream's lanes, hues apart from the statuses'.
+                "lanes": ([4, 5, 6].map(|slot| hex(self.theme.ink(self.theme.palette[slot])))),
                 "muted": hex(self.theme.muted),
                 "on_accent": hex(self.theme.text_on(self.theme.primary())),
                 "on_muted": hex(self.theme.text_on(self.theme.muted)),

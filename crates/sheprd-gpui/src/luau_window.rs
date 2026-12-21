@@ -293,6 +293,14 @@ fn action(message: &Data) -> Option<Action> {
         .or_else(|| flag("open_build_pr").map(|_| Action::OpenBuildPullRequest))
         .or_else(|| main_ci(message))
         .or_else(|| new_worktree::action(message))
+        .or_else(|| {
+            text("new_worktree_for").map(|workspace| Action::NewWorktreeFor {
+                endpoint: endpoint.clone(),
+                workspace,
+                host: text("host"),
+                prompt: text("prompt").unwrap_or_default(),
+            })
+        })
         .or_else(|| text("usage").map(Action::Usage))
         .or_else(|| flag("usage_refresh").map(|_| Action::UsageRefresh))
 }

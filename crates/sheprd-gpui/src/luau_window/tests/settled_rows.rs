@@ -1,9 +1,12 @@
-//! The Settled Stream draws its agents as the Android app draws its agent
-//! rows: the title, the latest reply as a preview, and a footer of
-//! worktree · host, the pull request, and the status in words.
+//! The Settled Stream draws its agents as the phone apps draw their agent
+//! rows: the title, the latest reply as a preview, and a line of
+//! project › space · host · status with the pull request. Text buttons
+//! rotate its order and the host grouping, and its composer opens the New
+//! worktree window filled in.
 
 use super::Data;
 use super::three_pane::slot_texts;
+use crate::luau_window::{Action, action};
 use moonframe::moonframe_core::{Roots, Workspace};
 
 fn agent(pane: &str, title: &str, status: &str, preview: &str, time: &str) -> Data {
@@ -31,6 +34,11 @@ fn settled_stream_texts() -> Vec<String> {
 /// The Settled Stream's texts, its workspace's host hidden by the Hide host
 /// setting when `hide_host`.
 fn settled_stream_texts_with(hide_host: bool) -> Vec<String> {
+    slot_texts(&settled_stream(hide_host), "settled_agents")
+}
+
+/// The Settled Stream over three agents of one linked worktree on m4max.
+fn settled_stream(hide_host: bool) -> Workspace {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let mut workspace = Workspace::open(Roots::new([root]), true);
     let mut fields = vec![
@@ -56,6 +64,13 @@ fn settled_stream_texts_with(hide_host: bool) -> Vec<String> {
             ("section", false.into()),
             ("sidebar_visible", true.into()),
             ("multi", true.into()),
+            (
+                "devices",
+                Data::List(vec![Data::map([
+                    ("id", "ssh:m4max".into()),
+                    ("label", "m4max".into()),
+                ])]),
+            ),
             ("workspaces", Data::List(vec![ws])),
             (
                 "agents",
@@ -85,22 +100,28 @@ fn settled_stream_texts_with(hide_host: bool) -> Vec<String> {
         Data::map([("set_window_layout", "settled_stream".into())]),
     );
     workspace.flush();
-    slot_texts(&workspace, "settled_agents")
+    workspace
 }
 
 #[test]
-fn settled_stream_rows_show_preview_place_and_status_like_android() {
+fn settled_stream_rows_show_preview_place_and_status_like_the_phones() {
     let texts = settled_stream_texts();
     for expected in [
         "Continue all three tracks",
         "All three tracks completed.",
-        "v2 moonframe · m4max",
+        // project › space · host · status, then the pull request.
+        "sheprd",
+        "›",
+        "v2 moonframe",
+        "· m4max",
+        "· Done",
         "#440",
-        "Finished 3m ago",
+        "3m",
         "Reading the rows",
-        "Working · 0:10",
-        // Needs you tells no time, so the title keeps it.
-        "Needs you",
+        "· Working",
+        "0:10",
+        "· Needs you",
+        "May I push?",
         "5m",
     ] {
         assert!(
@@ -110,6 +131,13 @@ fn settled_stream_rows_show_preview_place_and_status_like_android() {
     }
     // No inline Settle button: settling lives in the right-click menu.
     assert!(!texts.iter().any(|text| text == "Settle ✓"), "{texts:?}");
+    // The phone's order by default: who needs you, then done, then working.
+    let at = |title: &str| texts.iter().position(|text| text == title);
+    assert!(
+        at("Approve the push") < at("Continue all three tracks")
+            && at("Continue all three tracks") < at("Look at the Android listing"),
+        "{texts:?}"
+    );
 }
 
 #[test]
@@ -117,7 +145,95 @@ fn settled_stream_rows_honor_the_hide_host_setting() {
     let texts = settled_stream_texts_with(true);
     assert!(
         texts.iter().any(|text| text == "v2 moonframe")
-            && !texts.iter().any(|text| text == "v2 moonframe · m4max"),
+            && !texts.iter().any(|text| text == "· m4max"),
         "the host hidden: {texts:?}"
+    );
+}
+
+#[test]
+fn the_sort_button_rotates_priority_recent_and_project() {
+    let mut workspace = settled_stream(false);
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        let texts = slot_texts(&workspace, "settled_agents");
+        let label = ["Priority", "Recent", "Project"]
+            .into_iter()
+            .find(|label| texts.iter().any(|text| text == label));
+        seen.push(label);
+        workspace.send(
+            "settled_agents",
+            "settled_agents",
+            Data::map([("cycle_sort", true.into())]),
+        );
+        workspace.flush();
+    }
+    assert_eq!(
+        seen,
+        [
+            Some("Priority"),
+            Some("Recent"),
+            Some("Project"),
+            Some("Priority")
+        ]
+    );
+}
+
+#[test]
+fn the_host_button_shows_the_merge_hosts_mode_and_sets_the_next() {
+    let workspace = settled_stream(false);
+    let texts = slot_texts(&workspace, "settled_agents");
+    assert!(texts.iter().any(|text| text == "Merged"), "{texts:?}");
+    // The button sends the next mode to the window, which keeps the setting.
+    assert_eq!(
+        action(&Data::map([("set_merge_hosts", "hide_host".into())])),
+        Some(Action::SetMergeHosts(crate::config::MergeHosts::HideHost))
+    );
+}
+
+#[test]
+fn the_composer_opens_new_worktree_for_the_project_with_the_prompt_and_host() {
+    let mut workspace = settled_stream(false);
+    let texts = slot_texts(&workspace, "settled_agents");
+    assert!(
+        texts.iter().any(|text| text == "sheprd") && texts.iter().any(|text| text == "m4max"),
+        "the composer's project and host chips: {texts:?}"
+    );
+    workspace.take_outbox();
+    for message in [
+        Data::map([
+            ("prompt_edit", true.into()),
+            ("value", "Fix the rail".into()),
+        ]),
+        Data::map([(
+            "start_new",
+            Data::map([
+                ("workspace", "w-moon".into()),
+                ("endpoint", "ssh:m4max".into()),
+                ("host", "ssh:m4max".into()),
+            ]),
+        )]),
+    ] {
+        workspace.send("settled_agents", "settled_agents", message);
+        workspace.flush();
+    }
+    let asked = workspace
+        .take_outbox()
+        .into_iter()
+        .filter_map(|(_, _, message)| action(&message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        asked,
+        [Action::NewWorktreeFor {
+            endpoint: Some("ssh:m4max".into()),
+            workspace: "w-moon".into(),
+            host: Some("ssh:m4max".into()),
+            prompt: "Fix the rail".into(),
+        }]
+    );
+    // Sent, the prompt clears.
+    let texts = slot_texts(&workspace, "settled_agents");
+    assert!(
+        !texts.iter().any(|text| text == "Fix the rail"),
+        "{texts:?}"
     );
 }

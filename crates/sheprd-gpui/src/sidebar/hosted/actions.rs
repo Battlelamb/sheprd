@@ -67,6 +67,14 @@ pub enum Action {
     Menu(Menu),
     /// An edit to the open new worktree dialog a layout draws itself.
     NewWorktree(NewWorktreeEdit),
+    /// Opens the new worktree dialog from this workspace, its first prompt
+    /// written and its host chosen, as the Settled Stream's composer asks.
+    NewWorktreeFor {
+        endpoint: Option<String>,
+        workspace: String,
+        host: Option<String>,
+        prompt: String,
+    },
     /// Opens the pull request the build's worktree is for.
     OpenBuildPullRequest,
     /// Opens the Details pane's default-branch CI on GitHub: its runs, or
@@ -221,6 +229,12 @@ impl SheprdWindow {
             Action::DevicePickerKey(key) => self.hosted_picker_key(&key, window, cx),
             Action::DevicesOverview => self.open_devices_overview(window, cx),
             Action::NewWorktree(edit) => self.hosted_new_worktree_edit(edit, window, cx),
+            Action::NewWorktreeFor {
+                endpoint,
+                workspace,
+                host,
+                prompt,
+            } => self.new_worktree_for(endpoint, &workspace, host, prompt, window, cx),
             #[cfg(feature = "moonframe")]
             Action::CreateProjectGroup(name) => self.create_project_group(&name, cx),
             #[cfg(feature = "moonframe")]
@@ -351,6 +365,32 @@ impl SheprdWindow {
                     self.toggle_repository(&endpoint, &key, cx);
                 }
             }
+        }
+    }
+
+    /// Shows `workspace` and opens its new worktree dialog, as its menu's
+    /// "New worktree" row does, then writes `prompt` and picks `host` there.
+    fn new_worktree_for(
+        &mut self,
+        endpoint: Option<String>,
+        workspace: &str,
+        host: Option<String>,
+        prompt: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(endpoint) = self.hosted_endpoint(endpoint) else {
+            return;
+        };
+        if !self.activate_sidebar_workspace(&endpoint, workspace, window, cx) {
+            return;
+        }
+        self.open_new_worktree(window, cx);
+        if !prompt.trim().is_empty() {
+            self.hosted_new_worktree_edit(NewWorktreeEdit::Prompt(prompt), window, cx);
+        }
+        if let Some(host) = host.filter(|host| *host != endpoint) {
+            self.hosted_new_worktree_edit(NewWorktreeEdit::Host(host), window, cx);
         }
     }
 

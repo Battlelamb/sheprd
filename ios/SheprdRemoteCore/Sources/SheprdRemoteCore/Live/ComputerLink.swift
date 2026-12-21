@@ -156,17 +156,24 @@ public actor ComputerLink {
     /// Watches `view`; for a chat, `since` is the cursor of the cached
     /// transcript, so an unchanged chat costs no snapshot, and
     /// `background` says no screen shows it (`LiveRequest.subscribe`).
+    /// Watching a terminal followed as bytes ends that stream: the
+    /// computer's `subscribe` replaces its `term_attach`, so a reconnect
+    /// asks for one of them only.
     public func watch(_ view: LiveView, since: Cursor? = nil, size: TermSize? = nil, background: Bool = false) async {
+        if case let .term(pane) = view {
+            byteStreams.removeValue(forKey: pane)?.continuation.finish()
+        }
         watched[view] = .some(since)
         sizes[view] = size
         if background { self.background.insert(view) } else { self.background.remove(view) }
         try? await connection?.send(.subscribe(view, since: since, size: size, background: background))
     }
 
-    /// Scrolls a watched terminal; dropped while the link is down, as a
-    /// scroll is only worth anything while the person watches.
+    /// Scrolls a watched terminal, or one followed as bytes; dropped while
+    /// the link is down, as a scroll is only worth anything while the
+    /// person watches.
     public func scroll(pane: String, lines: Int) async {
-        guard lines != 0, watched[.term(pane: pane)] != nil else { return }
+        guard lines != 0, watched[.term(pane: pane)] != nil || byteStreams[pane] != nil else { return }
         try? await connection?.send(.termScroll(pane: pane, lines: lines))
     }
 
@@ -174,9 +181,15 @@ public actor ComputerLink {
     /// any earlier stream of it, which ends. Its `term_bytes` go to the
     /// stream returned and not to `updates`; apply each, then `ackBytes`
     /// its `seq`. After a reconnect the computer paints afresh with
-    /// `reset`. Ask only a computer whose home `streamsTermBytes`.
+    /// `reset`. Ask only a computer whose home `streamsTermBytes`. It
+    /// replaces a `watch` of the pane's screen, as the computer does.
     public func attachBytes(pane: String, size: TermSize) async -> AsyncStream<TermPaneEvent> {
         byteStreams.removeValue(forKey: pane)?.continuation.finish()
+        let screen = LiveView.term(pane: pane)
+        if watched.removeValue(forKey: screen) != nil {
+            sizes[screen] = nil
+            background.remove(screen)
+        }
         let (events, continuation) = AsyncStream.makeStream(of: TermPaneEvent.self)
         let id = UUID()
         byteStreams[pane] = ByteStream(id: id, size: size, continuation: continuation)
@@ -398,6 +411,8 @@ public actor ComputerLink {
                 endBytes(pane: pane, with: .unsupported)
             case let .refused(.term(pane), message) where byteStreams[pane] != nil:
                 endBytes(pane: pane, with: .ended(message))
+                // Ended here, so stopped there too, whatever the refusal.
+                try await opened.send(.termDetach(pane: pane))
             case let .reload(.term(pane)) where byteStreams[pane] != nil:
                 // Attached again: a terminal gone answers with a refusal.
                 if let size = byteStreams[pane]?.size {

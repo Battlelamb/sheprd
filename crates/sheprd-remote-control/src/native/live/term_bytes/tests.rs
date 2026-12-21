@@ -421,3 +421,74 @@ async fn a_herdr_1_terminal_is_unsupported_and_an_unknown_one_refused() {
         }
     );
 }
+
+#[tokio::test]
+async fn a_stale_ack_past_what_was_sent_does_not_hide_later_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = crate::web::tests::state(dir.path());
+    let mut views = Views::default();
+    views.start(
+        View::Term {
+            pane: "core:t1".into(),
+        },
+        false,
+        std::future::pending(),
+    );
+    let (acks_tx, mut acks) = watch::channel(0);
+    let (scrolls, _scrolled) = mpsc::channel(1);
+    let (size, _sized) = watch::channel(None);
+    views.terms.insert(
+        "core:t1".into(),
+        TermControl {
+            size,
+            scrolls,
+            acks: Some(acks_tx),
+        },
+    );
+    let (out, _from) = mpsc::channel(4);
+    let ack = |seq| ClientMessage::TermAck {
+        pane: "core:t1".into(),
+        seq,
+    };
+    // An ack from before a reconnect, past anything this view sent.
+    assert_eq!(handle(&state, &mut views, ack(1 << 30), &out), None);
+    within(acks.changed()).await.unwrap();
+    assert_eq!(handle(&state, &mut views, ack(9), &out), None);
+    within(acks.changed()).await.unwrap();
+    assert_eq!(*acks.borrow(), 9, "the valid ack reaches the view");
+
+    // The follower ignores the stale one and takes the valid one.
+    let mut credit = Credit::default();
+    credit.send(20);
+    credit.ack(1 << 30);
+    credit.ack(9);
+    assert_eq!(credit.unacked(), 11);
+}
+
+#[tokio::test]
+async fn a_size_out_of_range_follows_without_an_error() {
+    use crate::native::tests::{Session, layout, offline};
+    let dir = tempfile::tempdir().unwrap();
+    let mut layout = layout(sheprd_chat_protocol::EndpointId::random());
+    layout.workspaces[0].terminals[0].panes[0].pane = "core:t1".into();
+    let mut session = Session::start(offline(dir.path(), layout));
+    session
+        .send(ClientMessage::TermAttach {
+            pane: "core:t1".into(),
+            columns: 0,
+            rows: 30,
+        })
+        .await;
+    // The offline hub has no core to attach to: the first thing heard is
+    // the follower's, not a refusal of the size, which the phone would
+    // take as the end of the stream.
+    match session.next().await {
+        ServerMessage::Error { message, .. } => {
+            assert!(
+                message.starts_with("This terminal could not be followed"),
+                "{message}"
+            );
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}

@@ -117,6 +117,55 @@ struct TermBytesTests {
         events = []
         for await event in gone { events.append(event) }
         #expect(events == [.ended("no such terminal")])
+        // Ended on the phone, so stopped on the computer too.
+        await until { await computer.sent.last == .termDetach(pane: "core:t1") }
+        await link.stop()
+    }
+
+    @Test func oneModePerPaneIsAskedForAfterAReconnect() async {
+        let computer = FakeComputer()
+        await computer.setPing("https://lan", mac)
+        let link = ComputerLink(fingerprint: mac, origins: ["https://lan"], io: await computer.io())
+        await link.start()
+        await until { await computer.connects.count == 1 }
+        let size = TermSize(cols: 46, rows: 30)
+        let screen = LiveView.term(pane: "core:t1")
+
+        // Screen, then bytes: a reconnect attaches only.
+        await link.watch(screen, size: size)
+        let bytes = await link.attachBytes(pane: "core:t1", size: size)
+        await until { await computer.sent.count == 2 }
+        await computer.drop()
+        await link.networkChanged()
+        await until { await computer.sent.count == 3 }
+        #expect(await computer.sent.last == .termAttach(pane: "core:t1", size: size))
+
+        // Bytes, then screen: the stream ends without a detach, and a
+        // reconnect subscribes only.
+        await link.watch(screen, size: size)
+        for await _ in bytes {}
+        await until { await computer.sent.count == 4 }
+        await computer.drop()
+        await link.networkChanged()
+        await until { await computer.sent.count == 5 }
+        let sent = await computer.sent
+        #expect(sent.suffix(2) == [
+            .subscribe(screen, since: nil, size: size, background: false),
+            .subscribe(screen, since: nil, size: size, background: false),
+        ])
+        await link.stop()
+    }
+
+    @Test func aTerminalFollowedAsBytesScrolls() async {
+        let computer = FakeComputer()
+        await computer.setPing("https://lan", mac)
+        let link = ComputerLink(fingerprint: mac, origins: ["https://lan"], io: await computer.io())
+        await link.start()
+        await until { await computer.connects.count == 1 }
+        _ = await link.attachBytes(pane: "core:t1", size: TermSize(cols: 46, rows: 30))
+        await link.scroll(pane: "core:t1", lines: -3)
+        await until { await computer.sent.count == 2 }
+        #expect(await computer.sent.last == .termScroll(pane: "core:t1", lines: -3))
         await link.stop()
     }
 

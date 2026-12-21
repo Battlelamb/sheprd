@@ -143,11 +143,15 @@ pub(super) fn handle(
         }
         ClientMessage::TermAck { pane, seq } => {
             match views.term(&pane).and_then(|term| term.acks.as_ref()) {
+                // The latest ack as sent: `Credit::ack` keeps progress
+                // forward and ignores one past what this view sent (a stale
+                // one from before a reconnect), which must not hide the
+                // smaller, valid ones after it.
                 Some(acks) => {
                     acks.send_if_modified(|held| {
-                        let newer = seq > *held;
-                        *held = (*held).max(seq);
-                        newer
+                        let changed = seq != *held;
+                        *held = seq;
+                        changed
                     });
                 }
                 None => tracing::trace!(pane, NOT_ATTACHED),
@@ -177,16 +181,20 @@ fn attach(
         tracing::debug!(pane, "a phone asked for bytes of a terminal that has none");
         return Some(ServerMessage::TermUnsupported { pane });
     }
-    // A size out of range follows at the layout's size instead.
-    let (size, refused) = if size.is_valid() {
-        (Some(size), None)
-    } else {
-        (None, Some(error("terminal size out of range")))
-    };
+    // A size out of range follows at the layout's size instead, which the
+    // paint's `reset` reports. No error: on a terminal view the phone takes
+    // one as the end of the stream, and this one goes on.
+    let size = size.is_valid().then_some(size);
+    if size.is_none() {
+        tracing::debug!(
+            pane,
+            "a phone's terminal size is out of range; following at the layout's"
+        );
+    }
     // Attached already: a new size resizes and paints afresh.
     if let Some(term) = views.term(&pane).filter(|term| term.acks.is_some()) {
         term.size.send_replace(size);
-        return refused;
+        return None;
     }
     let Some(gave_way) = views.admit(&view, false) else {
         return Some(error("too many views on one connection"));
@@ -229,7 +237,7 @@ fn attach(
             acks: Some(acks),
         },
     );
-    refused
+    None
 }
 
 /// Sends `pane`'s output until the phone or the pane goes away. Each

@@ -384,8 +384,12 @@ own emulator (`docs/ios-terminal-ghostty-spike.md`), in place of a
 way round). Only a computer whose `home` lists `term_bytes` in
 `capabilities` takes it; without it the phone keeps `term_screen`. It
 holds the terminal at `columns` by `rows` as `size` does, under the same
-bounds and with the same fallback to the layout's size; sending it again
-with another size resizes and paints afresh. `term_detach`, closing the
+bounds and with the same fallback to the layout's size, but without an
+`error`: the `reset` paint's `columns` and `rows` say the size it is for,
+and an `error` on a terminal followed as bytes always means it ended (the
+phone then sends `term_detach`). Sending it again with another size
+resizes and paints afresh. Acknowledgements past what the view sent, as a
+stale one from before a reconnect, are ignored. `term_detach`, closing the
 socket, or the view ending gives the size back. A Herdr 2 terminal
 answers with `term_bytes`: the daemon watches it through an attach of
 its own, whose first paint (the screen and up to 200 history lines) goes

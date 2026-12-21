@@ -99,11 +99,11 @@ public struct Home: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case api, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines, displays, secrets, signatures
-        case hostRequest = "host_request"
         case shortcutsMs = "shortcuts_ms"
         case recapSeen = "recap_seen"
         case recentWorkspace = "recent_workspace"
         case githubHosts = "github_hosts"
+        case hostRequest = "host_request"
     }
 
     public init(api: Int? = nil, computer: String, fingerprint: String, connected: Bool, waiting: Int, load: Load? = nil, working: Int? = nil, version: String? = nil, workspaces: [Workspace], tags: Tags? = nil, shortcutsMs: UInt64? = nil, githubHosts: [GitHubAccount]? = nil, machines: [Machine]? = nil, displays: [Display]? = nil) {

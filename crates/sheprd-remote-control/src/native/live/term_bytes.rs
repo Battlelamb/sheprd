@@ -6,17 +6,21 @@
 //! it attaches again, whose fresh paint replaces the backlog. The terminal
 //! is held at the phone's size as a `term_screen` view holds it.
 //!
-//! Herdr 1, tmux and Sheprd terminals have only cell screens, so the phone
-//! hears `term_unsupported` and follows them with `subscribe` instead.
+//! A Herdr 1 pane has no output stream, only cell screens: [`screens`]
+//! reads them as a `term_screen` view does and paints them as bytes, the
+//! whole screen with `reset` and then only what changed, through the same
+//! follower, window and resync. tmux and Sheprd terminals answer
+//! `term_unsupported`, and the phone follows them with `subscribe` instead.
 
 use super::{
     super::wire::{ClientMessage, ServerMessage, TermSize, View},
     Outbound, SCROLL_QUEUE, TermControl, Views, term_size,
 };
 use crate::{
-    hub::Hub,
+    hub::pane_backend,
     web::{Shared, attention::Watching},
 };
+use sheprd_backend::TerminalBackend;
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
@@ -177,7 +181,8 @@ fn attach(
     if state.hub.layout().terminal(&pane).is_none() {
         return Some(error("no such terminal"));
     }
-    if !Hub::is_core_pane(&pane) {
+    let backend = pane_backend(&pane);
+    if !matches!(backend, TerminalBackend::Core | TerminalBackend::Herdr) {
         tracing::debug!(pane, "a phone asked for bytes of a terminal that has none");
         return Some(ServerMessage::TermUnsupported { pane });
     }
@@ -212,23 +217,31 @@ fn attach(
     let (scrolls, scrolled) = mpsc::channel(SCROLL_QUEUE);
     let (acks, acked) = watch::channel(0);
     let watching = Watching::new(state, &pane);
-    let panes = HubPane {
-        state: state.clone(),
-        pane: pane.clone(),
-        sizing: term_size::Sizing::default(),
-    };
-    let follow = follow(
-        panes,
-        pane.clone(),
-        size_rx,
-        acked,
-        scrolled,
-        outbound.clone(),
-    );
-    views.start(view, false, async move {
+    let sizing = term_size::Sizing::default();
+    let (state, name, outbound) = (state.clone(), pane.clone(), outbound.clone());
+    let task = async move {
         let _watching = watching;
-        follow.await;
-    });
+        match backend {
+            TerminalBackend::Core => {
+                let panes = HubPane {
+                    state,
+                    pane: name.clone(),
+                    sizing,
+                };
+                follow(panes, name, size_rx, acked, scrolled, outbound).await;
+            }
+            _ => {
+                let screens = screens::HubScreens {
+                    state,
+                    pane: name.clone(),
+                    sizing,
+                };
+                let panes = screens::Painted::new(screens);
+                follow(panes, name, size_rx, acked, scrolled, outbound).await;
+            }
+        }
+    };
+    views.start(view, false, task);
     views.terms.insert(
         pane,
         TermControl {
@@ -456,6 +469,7 @@ fn read(attachment: &sheprd_core_client::Attachment, chunks: &mpsc::Sender<Outpu
     }
 }
 
+mod screens;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;

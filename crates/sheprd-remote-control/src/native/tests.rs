@@ -30,6 +30,8 @@ mod pull_request_fixture;
 mod reducer;
 mod socket;
 mod tab_actions;
+#[cfg(unix)]
+mod term_bytes_herdr1;
 mod term_prompt;
 mod term_scroll;
 mod term_size;

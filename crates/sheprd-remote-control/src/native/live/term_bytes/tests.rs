@@ -395,7 +395,7 @@ fn the_messages_read_and_write_as_the_contract_says() {
 }
 
 #[tokio::test]
-async fn a_herdr_1_terminal_is_unsupported_and_an_unknown_one_refused() {
+async fn an_unknown_terminal_is_refused() {
     use crate::native::tests::{Session, layout, offline};
     let dir = tempfile::tempdir().unwrap();
     let endpoint = sheprd_chat_protocol::EndpointId::random();
@@ -405,11 +405,6 @@ async fn a_herdr_1_terminal_is_unsupported_and_an_unknown_one_refused() {
         columns: 46,
         rows: 30,
     };
-    session.send(attach("p2")).await;
-    assert_eq!(
-        session.next().await,
-        ServerMessage::TermUnsupported { pane: "p2".into() }
-    );
     session.send(attach("nope")).await;
     assert_eq!(
         session.next().await,

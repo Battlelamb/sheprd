@@ -7,7 +7,6 @@ use crate::{
     i18n::fl,
 };
 use gpui::{Context, PathPromptOptions, Window};
-use sheprd_chat_protocol::MAX_ATTACHMENTS;
 
 impl SheprdWindow {
     /// Adds files to the next prompt of the chat over `pane_id`. A chat on
@@ -40,7 +39,8 @@ impl SheprdWindow {
     }
 
     /// Adds paths, as the program will read them, to the next prompt,
-    /// skipping ones already there and any past [`MAX_ATTACHMENTS`]. Whether
+    /// skipping ones already there and any past
+    /// [`MAX_ATTACHMENTS`](sheprd_chat_protocol::MAX_ATTACHMENTS). Whether
     /// each exists is checked by the program when the prompt goes out.
     pub(in crate::chat) fn add_chat_files(
         &mut self,
@@ -55,15 +55,7 @@ impl SheprdWindow {
         if pane.input() != ChatInput::Composer {
             return;
         }
-        for path in paths {
-            if pane.attachments.len() >= MAX_ATTACHMENTS {
-                pane.error = Some(fl!("chat-files-too-many", count = MAX_ATTACHMENTS));
-                break;
-            }
-            if !pane.attachments.contains(&path) {
-                pane.attachments.push(path);
-            }
-        }
+        pane.take_files(paths);
         if let Some(input) = pane.composer.clone() {
             let focus = input.read(cx).focus.clone();
             window.focus(&focus, cx);

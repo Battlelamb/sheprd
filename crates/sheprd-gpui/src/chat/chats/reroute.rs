@@ -6,7 +6,10 @@ use super::{ChatPane, Chats};
 use crate::{
     chat::{Error, Route, Surface, Target},
     core_terminals::Host,
+    i18n::fl,
 };
+use sheprd_chat_protocol::MAX_ATTACHMENTS;
+use std::path::PathBuf;
 
 impl Target {
     /// Whether `other` is this same chat, perhaps reached over another route
@@ -70,6 +73,20 @@ impl Chats {
             .collect();
     }
 
+    /// The chat `target` names, attached or resting, on whichever route it is
+    /// reached now. Work started for it, such as copying files, finishes
+    /// there, or the chat would wait on it for good.
+    pub(in crate::chat) fn chat_mut(&mut self, target: &Target) -> Option<&mut ChatPane> {
+        match self
+            .panes
+            .iter()
+            .position(|pane| pane.target.same_chat(target))
+        {
+            Some(index) => self.panes.get_mut(index),
+            None => self.resting.get_mut(target),
+        }
+    }
+
     /// The Herdr 1 chats reached over `route`, attached or resting. Their
     /// daemon lists none of them while its link is down.
     pub(in crate::chat) fn herdr_chats_on(&self, route: &Route) -> Vec<Target> {
@@ -88,6 +105,20 @@ impl Chats {
 }
 
 impl ChatPane {
+    /// Adds `paths` to the next prompt, skipping ones already there and any
+    /// past [`MAX_ATTACHMENTS`].
+    pub(in crate::chat) fn take_files(&mut self, paths: Vec<PathBuf>) {
+        for path in paths {
+            if self.attachments.len() >= MAX_ATTACHMENTS {
+                self.error = Some(fl!("chat-files-too-many", count = MAX_ATTACHMENTS));
+                break;
+            }
+            if !self.attachments.contains(&path) {
+                self.attachments.push(path);
+            }
+        }
+    }
+
     /// Lets the connection go and dials again at the next poll, showing the
     /// transcript meanwhile. Unlike a failed connection, nothing is wrong
     /// with the chat, so it neither backs off nor says so.

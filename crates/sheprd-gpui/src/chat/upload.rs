@@ -67,13 +67,19 @@ impl SheprdWindow {
             let uploaded = upload.await;
             let accepted = this
                 .update_in(cx, |this, window, cx| {
-                    let Some(pane) = this.chats.pane_mut(&pane_id) else {
+                    // A chat resting while its host reconnects takes the
+                    // files itself, or it could never send again.
+                    let attached = this
+                        .chats
+                        .pane(&pane_id)
+                        .is_some_and(|pane| pane.target.same_chat(&target));
+                    if !attached && let Some(other) = this.chats.pane_mut(&pane_id) {
+                        other.uploads.retain(|upload| !upload.is(&progress));
+                    }
+                    let Some(pane) = this.chats.chat_mut(&target) else {
                         return false;
                     };
                     pane.uploads.retain(|upload| !upload.is(&progress));
-                    if !pane.target.same_chat(&target) {
-                        return false;
-                    }
                     pane.uploading = pane.uploading.saturating_sub(count);
                     match &uploaded {
                         // The user asked for it, so there is nothing to
@@ -91,7 +97,11 @@ impl SheprdWindow {
                                 return false;
                             }
                             let remote = remote.iter().map(PathBuf::from).collect();
-                            this.add_chat_files(&pane_id, remote, window, cx);
+                            if attached {
+                                this.add_chat_files(&pane_id, remote, window, cx);
+                            } else {
+                                pane.take_files(remote);
+                            }
                             true
                         }
                         Err(error) => {

@@ -88,6 +88,14 @@ impl Resting {
         }
     }
 
+    /// The resting chat `target` names, on whichever route it rests.
+    pub(super) fn get_mut(&mut self, target: &Target) -> Option<&mut ChatPane> {
+        self.panes
+            .iter_mut()
+            .map(|(pane, _)| pane)
+            .find(|pane| pane.target.same_chat(target))
+    }
+
     pub(super) fn len(&self) -> usize {
         self.panes.len()
     }

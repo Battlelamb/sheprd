@@ -31,6 +31,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.drawBehind
@@ -79,7 +80,9 @@ internal fun TermView(
 
     LaunchedEffect(screen) {
         viewport.show(screen)
+        // Output that scrolled the selection moves the open menu with it.
         if (viewport.selection == null) toolbar.hide()
+        else if (toolbar.status == TextToolbarStatus.Shown && viewport.held == null) gestures.showMenu()
     }
 
     Box(
@@ -134,7 +137,8 @@ private class TermGestures(private val viewport: TermViewport, private val scope
         val kind = withTimeoutOrNull(longPress) { classify(down.id, down.position, slop) } ?: Kind.LONG_PRESS
         when (kind) {
             Kind.TAP -> tap(down.position)
-            Kind.DRAG -> drag(down.id, down.position)
+            // A second finger landing mid-drag turns it into a pinch.
+            Kind.DRAG -> if (drag(down.id, down.position)) pinch()
             Kind.PINCH -> pinch()
             Kind.LONG_PRESS -> select(down.id, down.position)
         }
@@ -198,16 +202,19 @@ private class TermGestures(private val viewport: TermViewport, private val scope
     /**
      * Dragging down goes back into the terminal's history a notch per line of
      * finger travel, and letting go coasts on; a screen larger than the room,
-     * or one with a selection, scrolls this view instead.
+     * or one with a selection, scrolls this view instead. Returns true when a
+     * second finger landed, which leaves the rest of the gesture to [pinch].
      */
-    private suspend fun AwaitPointerEventScope.drag(id: PointerId, start: Offset) {
+    private suspend fun AwaitPointerEventScope.drag(id: PointerId, start: Offset): Boolean {
         val velocity = VelocityTracker()
         val history = viewport.fits && viewport.selection == null
         val line = viewport.lineHeight
         var last = start
         var sent = 0
         while (true) {
-            val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: break
+            val event = awaitPointerEvent()
+            if (event.changes.count { it.pressed } > 1) return true
+            val change = event.changes.firstOrNull { it.id == id } ?: break
             if (!change.pressed) break
             change.consume()
             velocity.addPosition(change.uptimeMillis, change.position)
@@ -233,6 +240,7 @@ private class TermGestures(private val viewport: TermViewport, private val scope
                 }
             }
         }
+        return false
     }
 
     private suspend fun AwaitPointerEventScope.pinch() {
@@ -301,8 +309,8 @@ private class TermGestures(private val viewport: TermViewport, private val scope
     }
 
     /** The system's text menu beside the selection, clear of its handles. */
-    private fun showMenu() {
-        val selection = viewport.selection ?: return
+    fun showMenu() {
+        if (viewport.selection == null) return
         val handles = viewport.handles() ?: return
         val bounds = handles.bounds
         val topLeft = viewport.view(bounds.left, bounds.top)
@@ -312,7 +320,8 @@ private class TermGestures(private val viewport: TermViewport, private val scope
         toolbar.showMenu(
             rect = rect,
             onCopyRequested = {
-                viewport.selecting()?.let { actions.copy(it.text(selection)) }
+                // What is highlighted now: output may have moved the selection since the menu opened.
+                viewport.selectedText()?.let(actions.copy)
                 viewport.selection = null
                 toolbar.hide()
             },

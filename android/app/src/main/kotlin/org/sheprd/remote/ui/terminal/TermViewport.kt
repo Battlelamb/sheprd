@@ -60,6 +60,12 @@ internal class TermViewport(val font: TermFont, private val density: Float) {
         return TermSelecting(screen).also { selecting = it }
     }
 
+    /** The text highlighted now, on the screen shown now. */
+    fun selectedText(): String? {
+        val current = selection ?: return null
+        return selecting()?.text(current)
+    }
+
     /** A new screen: a selection follows its text when output scrolled it, and ends when that text changed. */
     fun show(next: TermScreen) {
         val old = screen

@@ -6,11 +6,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.sheprd.model.PaneKey
-import org.sheprd.remote.data.FleetController
 import org.sheprd.terminal.TermEcho
 import org.sheprd.terminal.TermInput
 import org.sheprd.terminal.TermSendQueue
@@ -19,12 +19,17 @@ import org.sheprd.terminal.TermSendQueue
  * Sends what is typed into one terminal, in order (iOS `TermTyping`): one
  * request at a time, with keys typed meanwhile gathered into the next, so
  * fast typing neither reorders nor floods the computer. Main thread only.
+ *
+ * It sends from its own [scope], not the screen's, so leaving the terminal
+ * while a request is out still delivers everything typed before, in order;
+ * the drain ends once the queue is empty or a request fails.
  */
 @Stable
 internal class TermTyping(
-    private val key: PaneKey,
-    private val fleet: FleetController,
-    private val scope: CoroutineScope,
+    /** Sends one request to the terminal; returns why it failed, or null. */
+    private val send: suspend (TermInput.Send) -> String?,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val now: () -> Long = SystemClock::elapsedRealtime,
 ) {
     /** Held by the key row: ctrl and alt for the next key, shift until tapped off. */
     var modifiers by mutableStateOf(TermInput.Modifiers.NONE)
@@ -101,7 +106,7 @@ internal class TermTyping(
         while (true) {
             val batch = queue.popNext() ?: return
             refresh()
-            val error = fleet.sendTerm(key, batch.send)
+            val error = send(batch.send)
             if (error == null) {
                 problem = null
                 queue.delivered(now())
@@ -129,6 +134,4 @@ internal class TermTyping(
     private fun refresh() {
         echo = queue.echo.text
     }
-
-    private fun now() = SystemClock.elapsedRealtime()
 }

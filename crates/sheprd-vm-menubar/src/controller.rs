@@ -2,7 +2,10 @@
 //! Streamable HTTP MCP endpoint, bearer token store, human takeover leases,
 //! and periodic state polling — completely off the UI thread.
 
-use crate::model::{BrokerSnapshot, MenuAction, http_mcp_config, stdio_mcp_config};
+use crate::{
+    model::{BrokerSnapshot, MenuAction, http_mcp_config, stdio_mcp_config},
+    sheprd_app::SheprdApp,
+};
 use sheprd_machine_broker::{
     BrokerEngine, HostBackend, HttpMcpConfig, HttpMcpHandle, ServerHandle, TokenStore, mcp, server,
 };
@@ -36,6 +39,8 @@ pub struct ControllerConfig {
     pub broker_bin_path: String,
     pub embed_broker_if_offline: bool,
     pub mcp_http_bind: Option<SocketAddr>,
+    /// Sheprd.app, which makes macOS machines; `None` hides that choice.
+    pub sheprd_app: Option<SheprdApp>,
 }
 
 impl ControllerConfig {
@@ -299,6 +304,7 @@ impl WorkerRuntime {
             mcp_http_sessions,
             active_tokens,
             human_leases: self.human_leases.keys().cloned().collect(),
+            can_make_macos: self.config.sheprd_app.is_some(),
             notice: self.notice.clone(),
             last_error: self.last_error.clone(),
             ..BrokerSnapshot::default()
@@ -309,8 +315,10 @@ impl WorkerRuntime {
                 machines,
                 images,
                 capacity,
+                install,
             }) => {
                 snapshot.connected = true;
+                snapshot.install = install;
                 snapshot.machines = machines;
                 snapshot.images = images;
                 snapshot.capacity = Some(capacity);
@@ -408,6 +416,43 @@ impl WorkerRuntime {
                     Err(error) => self.last_error = Some(error),
                 }
             }
+            MenuAction::CreateLinuxVm(name) => {
+                match self.call_broker(Request::CreateLinux {
+                    owner: self.human_owner(),
+                    name,
+                    image: None,
+                }) {
+                    Ok(Reply::Install {
+                        install: Some(install),
+                    }) => {
+                        self.notice =
+                            Some(format!("Making {} from Ubuntu (Wayland)", install.machine));
+                    }
+                    Ok(_) => self.last_error = Some("unexpected reply to create_linux".into()),
+                    Err(error) => self.last_error = Some(error),
+                }
+            }
+            MenuAction::CancelInstall => {
+                match self.call_broker(Request::CancelInstall {
+                    owner: self.human_owner(),
+                }) {
+                    Ok(Reply::Install {
+                        install: Some(install),
+                    }) => self.notice = Some(format!("Stopping {}", install.machine)),
+                    Ok(_) => self.notice = None,
+                    Err(error) => self.last_error = Some(error),
+                }
+            }
+            MenuAction::NewMacosVm => match &self.config.sheprd_app {
+                Some(app) => match app.offer_new_machine() {
+                    Ok(()) => {
+                        self.notice =
+                            Some("Sheprd offers a new macOS machine in its window".into());
+                    }
+                    Err(error) => self.last_error = Some(error),
+                },
+                None => self.last_error = Some("Sheprd.app is not installed".into()),
+            },
             MenuAction::ToggleHttpMcp => {
                 if let Some(handle) = self.http_mcp.take() {
                     handle.shutdown();

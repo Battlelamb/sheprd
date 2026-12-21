@@ -354,6 +354,55 @@ fn refused(error: &machine::Error) -> Response {
     Response::error(code, error.localize())
 }
 
+/// Where `machine new --os` goes on a Mac.
+#[cfg(target_os = "macos")]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum MacRoute {
+    /// macOS installs from Settings, where the user confirms the download.
+    Settings,
+    Linux,
+    /// Windows and custom QEMU guests need Linux KVM.
+    Unsupported,
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn mac_route(os: sheprd_control_protocol::protocol::tabs::GuestOs) -> MacRoute {
+    use sheprd_control_protocol::protocol::tabs::GuestOs;
+    match os {
+        GuestOs::Macos => MacRoute::Settings,
+        GuestOs::Linux => MacRoute::Linux,
+        GuestOs::Windows | GuestOs::Custom => MacRoute::Unsupported,
+    }
+}
+
+/// Starts making Ubuntu (Wayland) machine `name` for the caller's window,
+/// answering once the install is under way; Settings shows how far it got.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn begin_linux(caller: &Caller, name: Name, incoming: socket::Incoming, cx: &mut App) {
+    let handle = match window_for(caller, cx) {
+        Ok(handle) => handle,
+        Err(response) => return incoming.respond(response),
+    };
+    let source = match handle.entity(cx) {
+        Ok(entity) => entity.downgrade(),
+        Err(_) => return incoming.respond(closed()),
+    };
+    let started = machine::install::begin_linux(
+        name.clone(),
+        machine::install::linux::DEFAULT_IMAGE_ID.to_owned(),
+        source,
+        cx,
+    );
+    incoming.respond(if started {
+        Response::done(format!("Provisioning Linux machine {name}"))
+    } else {
+        Response::error(
+            ErrorCode::Busy,
+            "Another machine install is already running",
+        )
+    });
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn new(
     caller: &Caller,
@@ -366,6 +415,33 @@ pub(super) fn new(
 ) {
     #[cfg(target_os = "linux")]
     use sheprd_control_protocol::protocol::tabs::GuestOs;
+
+    // A Mac makes macOS in Settings and Ubuntu here; Windows and custom QEMU
+    // machines need Linux KVM.
+    #[cfg(target_os = "macos")]
+    if let Some(guest_os) = os {
+        match mac_route(guest_os) {
+            MacRoute::Settings => {}
+            MacRoute::Linux => {
+                let Some(name) = name else {
+                    return incoming.respond(Response::error(
+                        ErrorCode::InvalidRequest,
+                        "Creating a machine with --os needs a name",
+                    ));
+                };
+                let Some((name, incoming)) = named(name, incoming) else {
+                    return;
+                };
+                return begin_linux(caller, name, incoming, cx);
+            }
+            MacRoute::Unsupported => {
+                return incoming.respond(Response::error(
+                    ErrorCode::Unsupported,
+                    "Windows and custom QEMU machines need a Linux host with KVM; on a Mac use --os linux or --os macos",
+                ));
+            }
+        }
+    }
     if let Some(from) = from {
         let Some(name) = name else {
             return incoming.respond(Response::error(
@@ -443,31 +519,7 @@ pub(super) fn new(
                 .detach();
                 return;
             }
-            GuestOs::Linux => {
-                let handle = match window_for(caller, cx) {
-                    Ok(handle) => handle,
-                    Err(response) => return incoming.respond(response),
-                };
-                let source = match handle.entity(cx) {
-                    Ok(entity) => entity.downgrade(),
-                    Err(_) => return incoming.respond(closed()),
-                };
-                let started = machine::install::begin_linux(
-                    name.clone(),
-                    machine::install::linux::DEFAULT_IMAGE_ID.to_owned(),
-                    source,
-                    cx,
-                );
-                let response = if started {
-                    Response::done(format!("Provisioning Linux machine {name}"))
-                } else {
-                    Response::error(
-                        ErrorCode::Busy,
-                        "Another machine install is already running",
-                    )
-                };
-                return incoming.respond(response);
-            }
+            GuestOs::Linux => return begin_linux(caller, name, incoming, cx),
             GuestOs::Macos => {
                 return incoming.respond(Response::error(
                     ErrorCode::Unsupported,
@@ -478,7 +530,7 @@ pub(super) fn new(
     }
 
     #[cfg(not(target_os = "linux"))]
-    let _ = (os, iso);
+    let _ = iso;
 
     offer(caller, name, incoming, cx);
 }

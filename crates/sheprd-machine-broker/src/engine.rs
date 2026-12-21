@@ -2,6 +2,7 @@
 //! preemption, read-only watchers, disposable image clones, and audit log.
 
 mod claim;
+mod install;
 mod ops;
 mod state;
 
@@ -64,6 +65,7 @@ pub struct BrokerEngine<B: Backend> {
     capacity_lock: Mutex<()>,
     state: Mutex<LeaseState>,
     notify: Condvar,
+    install: Mutex<install::Slot>,
 }
 
 impl<B: Backend> BrokerEngine<B> {
@@ -81,6 +83,7 @@ impl<B: Backend> BrokerEngine<B> {
             capacity_lock: Mutex::new(()),
             state: Mutex::new(LeaseState::default()),
             notify: Condvar::new(),
+            install: Mutex::default(),
         }
     }
 
@@ -125,6 +128,7 @@ impl<B: Backend> BrokerEngine<B> {
                     machines,
                     images,
                     capacity,
+                    install: self.install_info(),
                 })
             }
             Request::ListMachines => Ok(Reply::Machines {
@@ -179,6 +183,8 @@ impl<B: Backend> BrokerEngine<B> {
             Request::EmergencyDisconnect { owner, reason } => {
                 self.emergency_disconnect(owner, reason)
             }
+            Request::CreateLinux { owner, name, image } => self.create_linux(owner, name, image),
+            Request::CancelInstall { owner } => self.cancel_install(owner),
             Request::Audit { since, limit } => {
                 let entries = self.lock_state().audit.list(since, limit);
                 Ok(Reply::Audit { entries })

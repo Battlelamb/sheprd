@@ -9,3 +9,4 @@ pub mod controller;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod model;
+pub mod sheprd_app;

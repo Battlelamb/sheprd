@@ -10,16 +10,18 @@
 
 #[cfg(target_os = "macos")]
 use sheprd_machine_host::install::apple;
+#[cfg(target_os = "macos")]
+use sheprd_machine_host::install::forget_other_downloads;
 pub(crate) use sheprd_machine_host::install::linux;
 #[cfg(target_os = "linux")]
 pub(crate) use sheprd_machine_host::install::{custom, windows};
-use sheprd_machine_host::install::{download, downloads, forget_other_downloads};
+use sheprd_machine_host::install::{download, downloads};
 #[cfg(target_os = "macos")]
 use sheprd_machine_host::install::{finish, prepare};
 
 pub use sheprd_machine_host::install::Error;
 
-use super::{Limits, Name, Result, configuration::new_identity_for, metadata::BootMetadata, store};
+use super::{Name, Result};
 #[cfg(target_os = "macos")]
 use super::{configuration::Bundle, store::AUXILIARY};
 use crate::window::SheprdWindow;
@@ -27,7 +29,6 @@ use crate::window::SheprdWindow;
 use apple::Installing;
 use download::Counter;
 use gpui::{App, AsyncApp, WeakEntity};
-use sheprd_machine_host::backend;
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
 use std::{
@@ -70,6 +71,8 @@ pub(crate) enum Progress {
 
 struct Current {
     name: Name,
+    /// What it makes, so Try again makes the same kind of machine.
+    target: Target,
     progress: Progress,
     counter: Arc<Counter>,
     #[cfg(target_os = "macos")]
@@ -114,10 +117,10 @@ pub(crate) fn making(name: &Name) -> bool {
     })
 }
 
+#[derive(Clone, Debug, PartialEq)]
 enum Target {
     #[cfg(target_os = "macos")]
     Macos,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Linux(String),
     #[cfg(target_os = "linux")]
     #[allow(dead_code)]
@@ -126,24 +129,17 @@ enum Target {
     Custom(Option<PathBuf>),
 }
 
-/// Starts making machine `name` with the platform's default guest OS (macOS on
-/// Apple silicon, Ubuntu Wayland on Linux KVM), and opens it in window `source`
-/// once made. Returns `false` while another install runs.
+/// Starts making macOS machine `name` from Apple's newest release for this
+/// Mac, and opens it in window `source` once made. Returns `false` while
+/// another install runs.
+#[cfg(target_os = "macos")]
 pub(crate) fn begin(name: Name, source: WeakEntity<SheprdWindow>, cx: &mut App) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        begin_target(name, Target::Macos, source, cx)
-    }
-    #[cfg(target_os = "linux")]
-    {
-        begin_linux(name, linux::DEFAULT_IMAGE_ID.to_owned(), source, cx)
-    }
+    begin_target(name, Target::Macos, source, cx)
 }
 
 /// Starts making a Linux Wayland desktop machine `name` from pinned catalog
 /// image `image_id`, and opens it in window `source` once staged and published.
 /// Returns `false` while another install runs.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn begin_linux(
     name: Name,
     image_id: String,
@@ -151,6 +147,21 @@ pub(crate) fn begin_linux(
     cx: &mut App,
 ) -> bool {
     begin_target(name, Target::Linux(image_id), source, cx)
+}
+
+/// Makes the failed install again: the same machine, and the same kind of
+/// it. Returns `false` when nothing failed or another install runs.
+pub(crate) fn retry(source: WeakEntity<SheprdWindow>, cx: &mut App) -> bool {
+    let failed = CURRENT.with_borrow(|current| {
+        current
+            .as_ref()
+            .filter(|current| matches!(current.progress, Progress::Failed(_)))
+            .map(|current| (current.name.clone(), current.target.clone()))
+    });
+    match failed {
+        Some((name, target)) => begin_target(name, target, source, cx),
+        None => false,
+    }
 }
 
 /// Starts making a Windows 11 machine `name` on Linux KVM from user-supplied
@@ -195,6 +206,7 @@ fn begin_target(
     let counter = Arc::new(Counter::default());
     CURRENT.set(Some(Current {
         name: name.clone(),
+        target: target.clone(),
         progress: Progress::Fetching,
         counter: counter.clone(),
         #[cfg(target_os = "macos")]
@@ -275,6 +287,7 @@ pub(crate) fn dismiss(cx: &mut App) {
 pub(crate) fn pretend(name: Name, progress: Progress) {
     CURRENT.set(Some(Current {
         name,
+        target: Target::Linux(linux::DEFAULT_IMAGE_ID.to_owned()),
         progress,
         counter: Arc::default(),
         #[cfg(target_os = "macos")]
@@ -290,6 +303,7 @@ fn set(change: impl FnOnce(&mut Current)) {
     });
 }
 
+#[cfg(target_os = "macos")]
 fn cancelled(counter: &Counter) -> Result<()> {
     if counter.cancel.load(Ordering::Relaxed) {
         return Err(Error::Cancelled.into());
@@ -421,7 +435,6 @@ async fn run(name: &Name, counter: &Arc<Counter>, cx: &mut AsyncApp) -> Result<(
         .await
 }
 
-#[allow(dead_code)] // Invoked by `begin_linux` (wired in Phase 5).
 async fn run_linux(
     name: &Name,
     image_id: &str,
@@ -429,127 +442,57 @@ async fn run_linux(
     cx: &mut AsyncApp,
 ) -> Result<()> {
     let entry = linux::find(image_id)?;
-    cancelled(counter)?;
-    let image = downloads()?.join(linux::download_filename(entry));
     let version = format!("{} {}", entry.name, entry.version); // i18n: data
-    let fetched: Slot<std::result::Result<(), Error>> = Arc::default();
+    let stage = Arc::new(Mutex::new(linux::Stage::Downloading));
+    let made: Slot<Result<()>> = Arc::default();
+    let folder = downloads()?;
     {
-        let (url, path, counter, fetched) = (
-            entry.url.to_owned(),
-            image.clone(),
+        let (name, image_id, counter, stage, made) = (
+            name.clone(),
+            image_id.to_owned(),
             counter.clone(),
-            fetched.clone(),
+            stage.clone(),
+            made.clone(),
         );
         std::thread::Builder::new()
-            .name("machine-linux-download".into())
+            .name("machine-linux-install".into())
             .spawn(move || {
-                forget_other_downloads(&path);
-                let result = download::fetch(
-                    &download::agent(),
-                    &url,
-                    &path,
-                    download::LINUX_INSTALL_ROOM,
-                    &counter,
-                );
-                *fetched
+                let result = linux::provision(&name, &image_id, &counter, |now| {
+                    *stage
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = now;
+                })
+                .map(|_| ());
+                *made
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(result);
             })
-            .map_err(|source| download::file_error(&image, source))?;
+            .map_err(|source| download::file_error(&folder, source))?;
     }
-    settle(&fetched, cx, |cx| {
+    settle(&made, cx, |cx| {
+        let now = *stage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         set(|current| {
-            current.progress = Progress::Downloading {
-                version: version.clone(),
-                done: counter.done.load(Ordering::Relaxed),
-                total: counter.total.load(Ordering::Relaxed),
-            };
+            current.progress = linux_progress(now, &version, counter);
         });
         cx.refresh_windows();
     })
-    .await?;
-    cancelled(counter)?;
+    .await
+}
 
-    cx.update(|cx| {
-        set(|current| {
-            current.progress = Progress::Verifying {
-                version: version.clone(),
-            };
-        });
-        cx.refresh_windows();
-    });
-    {
-        let (path, expected, counter) = (image.clone(), entry.sha256, counter.clone());
-        cx.background_executor()
-            .spawn(async move { download::verify_sha256(&path, expected, &counter.cancel) })
-            .await?;
+/// What a Linux install at stage `now` shows.
+fn linux_progress(now: linux::Stage, version: &str, counter: &Counter) -> Progress {
+    let version = version.to_owned();
+    match now {
+        linux::Stage::Downloading => Progress::Downloading {
+            version,
+            done: counter.done.load(Ordering::Relaxed),
+            total: counter.total.load(Ordering::Relaxed),
+        },
+        linux::Stage::Verifying => Progress::Verifying { version },
+        linux::Stage::Preparing => Progress::Preparing { version },
     }
-    cancelled(counter)?;
-
-    cx.update(|cx| {
-        set(|current| {
-            current.progress = Progress::Preparing {
-                version: version.clone(),
-            };
-        });
-        cx.refresh_windows();
-    });
-    #[cfg(target_os = "macos")]
-    let boot = BootMetadata::AppleLinuxEfi {
-        serial_console: false,
-    };
-    #[cfg(target_os = "linux")]
-    let boot = BootMetadata::LinuxKvm {
-        profile: super::metadata::KvmProfile::LinuxDesktop,
-        serial_console: false,
-        tpm: false,
-        secure_boot: false,
-        agent_transport: super::metadata::AgentTransport::VirtioSerial,
-    };
-    let identity = new_identity_for(&boot);
-    let limits = Limits::host_for_guest(super::metadata::GuestOs::Linux);
-    let staging = {
-        let (name, qcow2_path, counter) = (name.clone(), image.clone(), counter.clone());
-        cx.background_executor()
-            .spawn(async move {
-                let root = store::root()?;
-                let request = linux::StageRequest {
-                    root: &root,
-                    name: &name,
-                    entry,
-                    qcow2_path: &qcow2_path,
-                    identity: &identity,
-                    limits: &limits,
-                };
-                #[cfg(target_os = "macos")]
-                {
-                    linux::prepare_in(
-                        &request,
-                        backend::apple::create_efi_variable_store,
-                        &counter.cancel,
-                    )
-                }
-                #[cfg(target_os = "linux")]
-                {
-                    linux::prepare_in(
-                        &request,
-                        |efi| backend::kvm::create_efi_vars(efi, false),
-                        &counter.cancel,
-                    )
-                }
-            })
-            .await?
-    };
-    cancelled(counter)?;
-
-    let name = name.clone();
-    cx.background_executor()
-        .spawn(async move {
-            let root = store::root()?;
-            linux::publish_in(staging, &root, &name)?;
-            Ok(())
-        })
-        .await
 }
 
 #[cfg(target_os = "linux")]

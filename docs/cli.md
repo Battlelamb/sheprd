@@ -221,7 +221,7 @@ opened a network socket.
 | `machine suspend NAME` | Save it and stop it; it resumes where it was when next shown (when supported by the guest/backend). A Mac resumes one only while its own screen is unlocked; until then the machine stays suspended |
 | `machine delete NAME` | Add a notice to review deletion in Settings and free its disk; the user confirms there |
 | `machine new\|create NAME --from IMAGE` | Make a machine from an image: a sparse/reflink clone with its own identity so several can run at once |
-| `machine new\|create NAME --os linux\|windows\|custom [--iso PATH]` | On Linux KVM: provision a pinned Ubuntu Wayland VM (`--os linux`), a Windows 11 Secure Boot + TPM 2.0 VM (`--os windows --iso PATH`), or a Bring-Your-Own Custom QEMU VM (`--os custom`, writes editable `qemu.json`) |
+| `machine new\|create NAME --os linux\|windows\|custom [--iso PATH]` | Provision a pinned Ubuntu Wayland VM (`--os linux`, on a Mac or Linux KVM), or on Linux KVM a Windows 11 Secure Boot + TPM 2.0 VM (`--os windows --iso PATH`), or a Bring-Your-Own Custom QEMU VM (`--os custom`, writes editable `qemu.json`) |
 | `machine new [NAME]` | Add a notice that the user can click to open Virtual Machines settings and confirm creating a new VM (`NAME` or `default`). Exits 2 when `NAME` exists |
 | `machine image [list]` | The images machines can start from. Exits 4 when there are none |
 | `machine image save MACHINE IMAGE` | Keep a shut down machine as an image. Exits 6 while it runs or is suspended |
@@ -546,8 +546,9 @@ run `sheprd config set tab_labels.agent_title true`.
 
 ### Working inside a Linux VM
 
-On a Linux KVM host, `sheprd machine new dev --os linux` creates an Ubuntu
-VM. Open it with `sheprd machine open dev`. The first boot resizes the disk
+On an Apple silicon Mac or a Linux KVM host, `sheprd machine new dev --os linux`
+creates an Ubuntu VM, as does **New machine > Ubuntu (Wayland)** in Virtual
+Machines settings or the Sheprd VM menu bar item. Open it with `sheprd machine open dev`. The first boot resizes the disk
 and reboots. The guide on the right explains the text console and waits
 for Sheprd Agent to confirm the desktop is ready. Closing it leaves setup
 running. Reopen it with `sheprd machine setup dev` or **Set up for agents**

@@ -113,6 +113,9 @@ pub(in crate::settings_window) enum DropdownField {
     TranscriptionModel,
     RemoteBind,
     PiProgram,
+    /// What kind of virtual machine Settings > Virtual Machines makes.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    NewMachine,
 }
 
 impl DropdownField {
@@ -131,6 +134,8 @@ impl DropdownField {
             Self::InboxUndo => "notif-inbox-undo-control",
             Self::RemoteBind => "remote-bind-control",
             Self::PiProgram => "chat-pi-program-control",
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Self::NewMachine => "machine-create-menu",
         }
     }
 }
@@ -151,6 +156,28 @@ impl SettingsWindow {
             field,
             options,
             selected,
+            self.config.ui.font(),
+            window,
+            cx,
+        ));
+        cx.notify();
+    }
+
+    /// Opens a list whose options carry a second, quieter line.
+    pub(super) fn open_dropdown_choices(
+        &mut self,
+        field: DropdownField,
+        choices: Vec<crate::dropdown::Choice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.quitting {
+            return;
+        }
+        self.dropdown = Some(ui::Dropdown::open_choices(
+            field,
+            choices,
+            0,
             self.config.ui.font(),
             window,
             cx,
@@ -202,6 +229,11 @@ impl SettingsWindow {
             }
             DropdownField::TranscriptionModel => {
                 self.pick_transcription_model(index, cx);
+                return;
+            }
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            DropdownField::NewMachine => {
+                self.pick_new_machine(index, cx);
                 return;
             }
             DropdownField::RemoteBind => {

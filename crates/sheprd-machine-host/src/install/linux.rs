@@ -4,6 +4,10 @@
 //! `.install-*` staging/publication pure safe Rust so they are unit-testable
 //! without touching Virtualization.framework.
 
+mod provision;
+
+pub use provision::{Stage, provision};
+
 use super::{Error, STAGING, forget_abandoned, qcow2, seed};
 use crate::{
     Display, Limits, Name, Result, Settings,

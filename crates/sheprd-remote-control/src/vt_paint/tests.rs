@@ -12,31 +12,51 @@ use sheprd_terminal::{
 use unicode_width::UnicodeWidthChar;
 
 const COLUMNS: u16 = 48;
+const WIDTH: usize = COLUMNS as usize;
 
 type Cells = Vec<Vec<(String, Style)>>;
 
 /// A viewer that starts from a full paint of `first`.
 fn viewer(first: &Screen) -> Emulator {
+    viewer_at(COLUMNS, first)
+}
+
+/// A viewer `columns` wide that starts from a full paint of `first`.
+fn viewer_at(columns: u16, first: &Screen) -> Emulator {
     let rows = u16::try_from(first.lines.len()).unwrap();
-    let mut emulator = Emulator::new(Size::new(COLUMNS, rows).unwrap(), 0);
-    emulator.feed(&paint(None, first));
+    let mut emulator = Emulator::new(Size::new(columns, rows).unwrap(), 0);
+    emulator.feed(&paint(None, first, usize::from(columns)));
     emulator
 }
 
 /// What `screen` should look like, a row of cells per line: no wide-char
 /// spacers, no trailing default blanks.
 fn expected(screen: &Screen) -> Cells {
+    expected_at(COLUMNS, screen)
+}
+
+/// What `screen` should look like on a viewer `columns` wide: each row
+/// cut before the first cell that crosses the right edge.
+fn expected_at(columns: u16, screen: &Screen) -> Cells {
     screen
         .lines
         .iter()
         .map(|line| {
             let mut cells: Vec<(String, Style)> = Vec::new();
-            for (style, text) in line {
+            let mut used = 0;
+            'runs: for (style, text) in line {
                 for c in text.chars() {
-                    match (c.width().unwrap_or(0), cells.last_mut()) {
+                    let width = c.width().unwrap_or(0);
+                    match (width, cells.last_mut()) {
                         (0, Some((symbol, _))) => symbol.push(c),
                         (0, None) => {}
-                        _ => cells.push((c.to_string(), *style)),
+                        _ => {
+                            used += width;
+                            if used > usize::from(columns) {
+                                break 'runs;
+                            }
+                            cells.push((c.to_string(), *style));
+                        }
                     }
                 }
             }
@@ -110,19 +130,32 @@ fn assert_shows(emulator: &Emulator, screen: &Screen) {
 
 /// Paints each screen after the first as a diff and checks every step.
 fn round_trip(texts: &[&str]) {
+    round_trip_at(COLUMNS, texts);
+}
+
+/// [`round_trip`] on a viewer `columns` wide; every step must be a diff.
+fn round_trip_at(columns: u16, texts: &[&str]) {
     let screens: Vec<Screen> = texts.iter().map(|text| ansi::parse(text)).collect();
-    let mut emulator = viewer(&screens[0]);
-    assert_shows(&emulator, &screens[0]);
-    for pair in screens.windows(2) {
-        emulator.feed(&paint(Some(&pair[0]), &pair[1]));
-        assert_shows(&emulator, &pair[1]);
+    let mut emulator = viewer_at(columns, &screens[0]);
+    assert_eq!(shown(&emulator), expected_at(columns, &screens[0]));
+    for (step, pair) in screens.windows(2).enumerate() {
+        let bytes = paint(Some(&pair[0]), &pair[1], usize::from(columns));
+        if pair[0].columns == pair[1].columns && pair[0].lines.len() == pair[1].lines.len() {
+            assert!(!bytes.starts_with(FULL_PAINT), "step {step}");
+        }
+        emulator.feed(&bytes);
+        assert_eq!(
+            shown(&emulator),
+            expected_at(columns, &pair[1]),
+            "step {step}"
+        );
     }
 }
 
 #[test]
 fn the_term_screen_fixture_round_trips() {
     let screen = ansi::parse(SCREEN);
-    let bytes = paint(None, &screen);
+    let bytes = paint(None, &screen, WIDTH);
     assert!(bytes.starts_with(FULL_PAINT));
     assert_shows(&viewer(&screen), &screen);
 }
@@ -169,7 +202,7 @@ fn wide_cells_and_marks_round_trip() {
 #[test]
 fn unchanged_screens_paint_nothing() {
     let screen = ansi::parse(SCREEN);
-    assert!(paint(Some(&screen), &ansi::parse(SCREEN)).is_empty());
+    assert!(paint(Some(&screen), &ansi::parse(SCREEN), WIDTH).is_empty());
 }
 
 #[test]
@@ -177,12 +210,12 @@ fn a_row_count_or_width_change_repaints_in_full() {
     let first = ansi::parse("one\ntwo\nthree");
     let mut emulator = viewer(&first);
     let wider = ansi::parse("one\ntwo\nthree and four");
-    let bytes = paint(Some(&first), &wider);
+    let bytes = paint(Some(&first), &wider, WIDTH);
     assert!(bytes.starts_with(FULL_PAINT));
     emulator.feed(&bytes);
     assert_shows(&emulator, &wider);
     let taller = ansi::parse("one\ntwo\nthree and four\nfive");
-    assert!(paint(Some(&wider), &taller).starts_with(FULL_PAINT));
+    assert!(paint(Some(&wider), &taller, WIDTH).starts_with(FULL_PAINT));
 }
 
 #[test]
@@ -199,11 +232,11 @@ fn the_cursor_ends_after_the_last_text() {
 fn attributes_switch_by_the_shorter_route() {
     let first = ansi::parse("\x1b[1;3;4;31mx");
     let next = ansi::parse("\x1b[1;3;4;31mx\x1b[0;34my");
-    let bytes = paint(Some(&first), &next);
+    let bytes = paint(Some(&first), &next, WIDTH);
     let text = String::from_utf8(bytes).unwrap();
     assert!(text.contains("\x1b[0;34my"), "{text:?}");
     let next = ansi::parse("\x1b[1;3;4;31mx\x1b[1;3;4;32my");
-    let text = String::from_utf8(paint(Some(&first), &next)).unwrap();
+    let text = String::from_utf8(paint(Some(&first), &next, WIDTH)).unwrap();
     assert!(text.contains("\x1b[32my"), "{text:?}");
 }
 
@@ -230,8 +263,8 @@ fn diffs_of_agent_output_are_far_smaller_than_full_paints() {
     let mut emulator = viewer(&previous);
     for frame in 1..8 {
         let next = ansi::parse(&agent_screen(frame, 1200 + frame * 37));
-        let diff = paint(Some(&previous), &next);
-        let full = paint(None, &next);
+        let diff = paint(Some(&previous), &next, WIDTH);
+        let full = paint(None, &next, WIDTH);
         assert!(
             diff.len() * 20 < full.len(),
             "{} vs {}",
@@ -316,10 +349,57 @@ fn random_screen_sequences_round_trip() {
             lines[row] = random_screen(&mut rng, 1);
         }
         let next = ansi::parse(&lines.join("\n"));
-        let bytes = paint(Some(&previous), &next);
+        let bytes = paint(Some(&previous), &next, WIDTH);
         assert!(!bytes.starts_with(FULL_PAINT), "step {step}");
         emulator.feed(&bytes);
         assert_eq!(shown(&emulator), expected(&next), "step {step}");
         previous = next;
     }
+}
+
+#[test]
+fn rows_wider_than_the_viewer_round_trip() {
+    round_trip_at(
+        4,
+        &[
+            "abcde\n------",
+            // Shorter, but still at least as wide as the viewer.
+            "abcd\n------",
+            // A change past the edge only, then one at the edge.
+            "abcdXf\n------",
+            "abcdYf\n------",
+            "abcZYf\n------",
+            // A wide cell straddling the edge is cut with what follows.
+            "abc中\n------",
+            "ab中d\n------",
+            "a\n------",
+        ],
+    );
+}
+
+#[test]
+fn random_screens_wider_than_the_viewer_round_trip() {
+    const NARROW: u16 = 7;
+    let mut rng = Lcg(11);
+    let rows = 6;
+    // A full-width first row keeps the screen's width, so every step is a
+    // diff; every row may run past the narrow viewer's edge.
+    let ruler = "-".repeat(usize::from(COLUMNS));
+    let mut lines: Vec<String> = std::iter::once(ruler)
+        .chain(
+            random_screen(&mut rng, rows - 1)
+                .split('\n')
+                .map(str::to_owned),
+        )
+        .collect();
+    let mut texts = vec![lines.join("\n")];
+    for _ in 0..300 {
+        for _ in 0..=rng.next(3) {
+            let row = 1 + rng.next(rows - 1);
+            lines[row] = random_screen(&mut rng, 1);
+        }
+        texts.push(lines.join("\n"));
+    }
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    round_trip_at(NARROW, &texts);
 }

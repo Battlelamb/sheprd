@@ -10,6 +10,11 @@
 //! ever holds SGR, cursor moves, erases, and the screen's own printable text,
 //! which [`ansi::parse`] already stripped of every control character.
 //!
+//! Rows are clipped to the viewer's width (the `columns` of its
+//! `term_attach`), so nothing is ever drawn or erased past its right edge:
+//! with autowrap off a terminal clamps such moves to the last column, and
+//! a diff that relied on them would overwrite or erase what shows there.
+//!
 //! The screen carries no cursor, so a paint leaves it after the last
 //! non-blank row's text, where a shell prompt waits.
 
@@ -25,16 +30,20 @@ mod tests;
 /// cursor home, and the screen cleared.
 const FULL_PAINT: &[u8] = b"\x1b[0m\x1b[?7l\x1b[H\x1b[2J";
 
-/// The bytes that turn `prev` (what the viewer shows) into `next`, or a full
-/// paint of `next` without one. A row count or width change repaints in
-/// full. Identical screens give no bytes.
-pub(crate) fn paint(prev: Option<&ansi::Screen>, next: &ansi::Screen) -> Vec<u8> {
-    let rows: Vec<Row> = next.lines.iter().map(|line| Row::new(line)).collect();
+/// The bytes that turn `prev` (what a viewer `columns` wide shows) into
+/// `next`, or a full paint of `next` without one. A row count or width
+/// change repaints in full. Identical screens give no bytes.
+pub(crate) fn paint(prev: Option<&ansi::Screen>, next: &ansi::Screen, columns: usize) -> Vec<u8> {
+    let rows: Vec<Row> = next
+        .lines
+        .iter()
+        .map(|line| Row::new(line, columns))
+        .collect();
     let mut painter = Painter::default();
     match prev {
         Some(prev) if prev.lines.len() == next.lines.len() && prev.columns == next.columns => {
             for (index, (old, new)) in prev.lines.iter().zip(&rows).enumerate() {
-                painter.update(index, &Row::new(old), new);
+                painter.update(index, &Row::new(old, columns), new);
             }
             if painter.out.is_empty() {
                 return painter.out;
@@ -68,15 +77,19 @@ struct Cell<'a> {
     width: usize,
 }
 
-/// A row's cells, without the trailing default blanks an erase leaves.
+/// A row's cells that fit the viewer, without the trailing default blanks
+/// an erase leaves.
 struct Row<'a> {
     cells: Vec<Cell<'a>>,
 }
 
 impl<'a> Row<'a> {
-    fn new(runs: &'a [(Style, String)]) -> Self {
+    /// The cells of `runs` up to `columns`: the first cell that would cross
+    /// the viewer's edge (a wide one in its last column, too) ends the row.
+    fn new(runs: &'a [(Style, String)], columns: usize) -> Self {
         let mut cells: Vec<Cell<'a>> = Vec::new();
-        for (style, text) in runs {
+        let mut used = 0;
+        'runs: for (style, text) in runs {
             for (start, c) in text.char_indices() {
                 let width = c.width().unwrap_or(0);
                 if width == 0 {
@@ -86,6 +99,10 @@ impl<'a> Row<'a> {
                         cell.text.to_mut().push(c);
                     }
                     continue;
+                }
+                used += width;
+                if used > columns {
+                    break 'runs;
                 }
                 cells.push(Cell {
                     style: *style,

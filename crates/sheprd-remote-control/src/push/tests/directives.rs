@@ -136,7 +136,7 @@ fn an_earlier_turns_wizz_does_not_nudge_again() {
         Privacy::Excerpt,
     );
     assert!(!later.wizz);
-    assert_eq!(later.title, "plan", "never reuse an earlier reply");
+    assert_eq!(later.body, "Task: plan", "never reuse an earlier reply");
     assert_eq!(later.urgency, Urgency::Normal);
 }
 
@@ -156,9 +156,9 @@ fn a_turn_ending_in_a_wizz_is_urgent_whatever_the_privacy() {
 #[test]
 fn a_finished_turns_excerpt_leaves_out_its_directives() {
     let wizz = ended(":::slam\nCome look\n:::\n::wizz", Privacy::Excerpt);
-    assert_eq!(wizz.title, "Come look");
+    assert_eq!(wizz.body, "Come look");
     let sized = ended(":big[All clean.] On `main`\n::confetti", Privacy::Excerpt);
-    assert_eq!(sized.title, "All clean.");
+    assert_eq!(sized.body, "All clean.");
 }
 
 #[test]
@@ -320,4 +320,21 @@ fn the_web_app_draws_rows_of_openable_buttons() {
         got[1],
         Segment::Markdown("[8](https://x.test/8)\n[9](https://x.test/9)".to_owned())
     );
+}
+
+#[test]
+fn a_separate_suggestion_keeps_the_adjacent_result() {
+    let alert = ended_after(
+        vec![
+            EntryKind::Agent {
+                text: "Moved GitHub sign-in to Settings.".into(),
+            },
+            EntryKind::Agent {
+                text: "::next Commit".into(),
+            },
+        ],
+        Privacy::Excerpt,
+    );
+    assert_eq!(alert.body, "Moved GitHub sign-in to Settings.");
+    assert_eq!(alert.next, ["Commit"]);
 }

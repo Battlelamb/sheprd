@@ -18,7 +18,6 @@ const WAIT: Duration = Duration::from_secs(2);
 pub(super) fn tell(
     state: &Arc<State>,
     finished: Notification,
-    workspace: String,
     told: mpsc::UnboundedSender<Notification>,
 ) {
     let state = Arc::clone(state);
@@ -33,7 +32,7 @@ pub(super) fn tell(
             Err(_) => None,
         };
         let finished = match recap {
-            Some(recap) => recapped(finished, &workspace, &recap),
+            Some(recap) => recapped(finished, &recap),
             None => finished,
         };
         let _ = told.send(finished);

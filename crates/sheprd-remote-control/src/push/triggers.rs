@@ -111,6 +111,10 @@ pub(crate) struct Notification {
 impl Notification {
     pub(super) fn outcome(chat: &Chat<'_>, kind: Kind, headline: &str, status: &str) -> Self {
         let (title, body) = summary(chat.workspace, headline, status);
+        Self::alert(chat, kind, title, body)
+    }
+
+    pub(super) fn alert(chat: &Chat<'_>, kind: Kind, title: String, body: String) -> Self {
         Self {
             body,
             clear: false,
@@ -356,7 +360,11 @@ fn turn_ended(
         TurnEnd::Other => "Stopped",
     };
     let shown = privacy == Privacy::Excerpt;
-    let this_turn = this_turns_answer(before);
+    let mut entries = this_turn_entries(before);
+    let this_turn = entries.find_map(|kind| match kind {
+        EntryKind::Agent { text } if !text.trim().is_empty() => Some(text.as_str()),
+        _ => None,
+    });
     let wizz = this_turn.is_some_and(wizzes);
     let next = this_turn
         .filter(|_| shown)
@@ -366,15 +374,31 @@ fn turn_ended(
         .filter(|_| shown)
         .map(|text| verdict(&without_directives(text)))
         .unwrap_or_default();
-    let headline = if shown && answer.is_empty() {
-        chat.task_title()
+    let mut ended = if shown && summary.end == TurnEnd::Done {
+        let result = if answer.is_empty() {
+            // The final message can be just a separate suggestion or
+            // effect. Only look back through adjacent reply fragments.
+            entries
+                .take(3)
+                .map_while(|kind| match kind {
+                    EntryKind::Agent { text } => Some(verdict(&without_directives(text))),
+                    _ => None,
+                })
+                .find(|line| !line.is_empty())
+                .unwrap_or_else(|| super::finish::last_edit(before))
+        } else {
+            answer
+        };
+        Notification::finished(chat, Kind::TurnEnded, chat.task_title(), &result)
     } else {
-        &answer
+        let headline = if shown && answer.is_empty() {
+            chat.task_title()
+        } else {
+            &answer
+        };
+        Notification::outcome(chat, Kind::TurnEnded, headline, status)
     };
-    let ended = Notification {
-        next,
-        ..Notification::outcome(chat, Kind::TurnEnded, headline, status)
-    };
+    ended.next = next;
     // Whether it asked is no part of what was said: a generic push buzzes too.
     Some(if wizz {
         Notification {
@@ -387,18 +411,14 @@ fn turn_ended(
     })
 }
 
-/// The agent's last answer since the user last spoke, if the turn that
-/// ends wrote one.
-fn this_turns_answer(transcript: &Transcript) -> Option<&str> {
+/// Newest first, never crossing into another prompt or turn.
+pub(super) fn this_turn_entries(transcript: &Transcript) -> impl Iterator<Item = &EntryKind> {
     transcript
         .entries
         .iter()
         .rev()
-        .take_while(|entry| !matches!(entry.kind, EntryKind::User { .. } | EntryKind::Turn(_)))
-        .find_map(|entry| match &entry.kind {
-            EntryKind::Agent { text } if !text.trim().is_empty() => Some(text.as_str()),
-            _ => None,
-        })
+        .map(|entry| &entry.kind)
+        .take_while(|kind| !matches!(kind, EntryKind::User { .. } | EntryKind::Turn(_)))
 }
 
 impl Chat<'_> {
@@ -413,15 +433,19 @@ impl Chat<'_> {
     }
 }
 
-/// Keep status visible even when the workspace is long. A private or
-/// empty result falls back to the workspace and status alone.
-pub(super) fn summary(workspace: &str, headline: &str, status: &str) -> (String, String) {
+pub(super) fn workspace_name(workspace: &str) -> String {
     let workspace = workspace.trim();
-    let name = if sheprd_chat_protocol::naming::generated_workspace(workspace) {
+    if sheprd_chat_protocol::naming::generated_workspace(workspace) {
         String::new()
     } else {
         sheprd_chat_protocol::naming::prompt_title(workspace, 32).unwrap_or_default()
-    };
+    }
+}
+
+/// Keep status visible even when the workspace is long. A private or
+/// empty result falls back to the workspace and status alone.
+fn summary(workspace: &str, headline: &str, status: &str) -> (String, String) {
+    let name = workspace_name(workspace);
     let title = sentences(headline);
     if title.is_empty() || title == name || title.eq_ignore_ascii_case(status) {
         return if name.is_empty() {

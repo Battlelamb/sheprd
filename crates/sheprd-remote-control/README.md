@@ -566,11 +566,14 @@ HTTPS post to the phone's push service, the triggers that turn chat changes
 into questions, finished turns, and errors, and a per-device throttle. The
 service worker receives `push::Message` as JSON.
 
-With excerpt previews, an agent alert leads with the outcome, question or
-error. The next line gives the workspace and status, omitting generated
-workspace names. A chat finish takes the sentence the agent emphasized or
-the first sentence of this turn's reply, falling back to the task title.
-Generic previews show only the workspace and status.
+With excerpt previews, a successful turn puts the result in the notification
+body so it can wrap. The title identifies the workspace or task, skipping
+generated workspace names. A chat uses the emphasized sentence or the first
+substantive sentence of the final reply. If the agent only says “Done”, the
+alert can name the last file edited successfully this turn. A terminal uses
+its final screen recap. Without a result, the alert labels the task when
+available. Questions and errors still lead with their text. Generic previews
+show only the workspace and status.
 
 Agents in plain terminal tabs, Herdr 1 or Herdr 2, have no transcript, so
 `push::terminals` follows their status in the layout on the notifier's

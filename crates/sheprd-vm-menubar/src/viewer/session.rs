@@ -450,9 +450,7 @@ impl InputLoop {
             };
             let mut batch = vec![first];
             batch.extend(rx.try_iter());
-            for request in coalesce(batch) {
-                self.post(&mut client, request);
-            }
+            deliver(batch, &self.stop, |request| self.post(&mut client, request));
         }
     }
 
@@ -494,6 +492,18 @@ impl InputLoop {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .input_error = error;
+    }
+}
+
+/// Posts a batch of queued input in order. Closing the window drops whatever
+/// it had not sent yet, even mid-batch: the human lease outlives the window,
+/// so late input would still reach the guest.
+fn deliver(batch: Vec<AgentRequest>, stop: &AtomicBool, mut post: impl FnMut(AgentRequest)) {
+    for request in coalesce(batch) {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        post(request);
     }
 }
 

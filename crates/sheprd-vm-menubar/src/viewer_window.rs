@@ -8,23 +8,33 @@
 
 use crate::viewer::{
     HumanLeases, ViewerSession,
-    input::{ScrollAccumulator, fit_rect, key_request, pointer_release, to_guest},
+    input::{
+        ClickSequencer, ScrollAccumulator, direct_key, fit_rect, named_key, pointer_release,
+        to_guest, to_guest_clamped, typed_text,
+    },
     window_title,
 };
 use objc2::{
-    DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
+    DefinedClass, MainThreadOnly, define_class, msg_send,
+    rc::Retained,
+    runtime::{AnyObject, ProtocolObject, Sel},
     sel,
 };
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSColor, NSEvent, NSEventModifierFlags, NSImage, NSRectFill,
-    NSResponder, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSResponder, NSTextInputClient, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSData, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect,
-    NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
+    MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSData, NSNotFound,
+    NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect,
+    NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSUInteger,
 };
 use sheprd_machine_broker_client::agent::{MachineButton, Request as AgentRequest};
-use std::{cell::RefCell, path::PathBuf, time::Instant};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// How often the window picks up a new frame or title.
 const REFRESH_SECONDS: f64 = 1.0 / 30.0;
@@ -46,7 +56,12 @@ struct ViewState {
     title: String,
     aspect_set: bool,
     press: Option<Press>,
+    clicks: ClickSequencer,
     scroll: ScrollAccumulator,
+    /// Text an input method or dead key is still composing.
+    marked: String,
+    /// The key being interpreted, for `doCommandBySelector:`.
+    command_key: Option<AgentRequest>,
 }
 
 define_class!(
@@ -67,8 +82,10 @@ define_class!(
             if let Some(timer) = state.timer.take() {
                 timer.invalidate();
             }
-            // Stops the session's threads, which release the watcher lease.
+            // Stops the session's threads, which release the watcher lease,
+            // and drops any click still held back.
             state.session = None;
+            state.clicks = ClickSequencer::default();
             state.image = None;
         }
     }
@@ -167,10 +184,105 @@ define_class!(
 
         #[unsafe(method(onTick:))]
         fn on_tick(&self, _timer: &NSTimer) {
+            let due = self.ivars().borrow_mut().clicks.tick(Instant::now());
+            if let Some(click) = due {
+                self.send(click);
+            }
             self.refresh();
         }
     }
+
+    // Lets AppKit compose text (dead keys, input methods) before it goes to
+    // the guest as typed characters. The view keeps no text of its own.
+    unsafe impl NSTextInputClient for ViewerView {
+        #[unsafe(method(insertText:replacementRange:))]
+        unsafe fn insert_text(&self, string: &AnyObject, _replacement: NSRange) {
+            self.ivars().borrow_mut().marked.clear();
+            if let Some(request) = typed_text(&text_of(string)) {
+                self.send(request);
+            }
+        }
+
+        #[unsafe(method(doCommandBySelector:))]
+        unsafe fn do_command(&self, _selector: Sel) {
+            let key = self.ivars().borrow_mut().command_key.take();
+            if let Some(request) = key {
+                self.send(request);
+            }
+        }
+
+        #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
+        unsafe fn set_marked_text(&self, string: &AnyObject, _selected: NSRange, _replacement: NSRange) {
+            self.ivars().borrow_mut().marked = text_of(string);
+        }
+
+        #[unsafe(method(unmarkText))]
+        fn unmark_text(&self) {
+            self.ivars().borrow_mut().marked.clear();
+        }
+
+        #[unsafe(method(selectedRange))]
+        fn selected_range(&self) -> NSRange {
+            NSRange::new(NSNotFound as NSUInteger, 0)
+        }
+
+        #[unsafe(method(markedRange))]
+        fn marked_range(&self) -> NSRange {
+            let length = self.ivars().borrow().marked.encode_utf16().count();
+            if length == 0 {
+                NSRange::new(NSNotFound as NSUInteger, 0)
+            } else {
+                NSRange::new(0, length)
+            }
+        }
+
+        #[unsafe(method(hasMarkedText))]
+        fn has_marked_text(&self) -> bool {
+            !self.ivars().borrow().marked.is_empty()
+        }
+
+        #[unsafe(method_id(attributedSubstringForProposedRange:actualRange:))]
+        unsafe fn attributed_substring(
+            &self,
+            _range: NSRange,
+            _actual: NSRangePointer,
+        ) -> Option<Retained<NSAttributedString>> {
+            None
+        }
+
+        #[unsafe(method_id(validAttributesForMarkedText))]
+        fn valid_attributes(&self) -> Retained<NSArray<NSAttributedStringKey>> {
+            NSArray::new()
+        }
+
+        #[unsafe(method(firstRectForCharacterRange:actualRange:))]
+        unsafe fn first_rect(&self, _range: NSRange, _actual: NSRangePointer) -> NSRect {
+            // Candidate windows open at the view's bottom-left corner.
+            let local = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
+            let in_window = self.convertRect_toView(local, None);
+            match self.window() {
+                Some(window) => window.convertRectToScreen(in_window),
+                None => in_window,
+            }
+        }
+
+        #[unsafe(method(characterIndexForPoint:))]
+        fn character_index(&self, _point: NSPoint) -> NSUInteger {
+            NSNotFound as NSUInteger
+        }
+    }
 );
+
+/// The text of an `NSString` or `NSAttributedString` AppKit passes in.
+fn text_of(string: &AnyObject) -> String {
+    if let Some(attributed) = string.downcast_ref::<NSAttributedString>() {
+        attributed.string().to_string()
+    } else if let Some(plain) = string.downcast_ref::<NSString>() {
+        plain.to_string()
+    } else {
+        String::new()
+    }
+}
 
 impl ViewerView {
     fn new(mtm: MainThreadMarker, session: ViewerSession) -> Retained<Self> {
@@ -271,26 +383,59 @@ impl ViewerView {
             guest,
             button,
         });
-        self.ivars().borrow_mut().press = press;
+        let held = {
+            let mut state = self.ivars().borrow_mut();
+            state.press = press;
+            state.clicks.press(event.clickCount())
+        };
+        if let Some(click) = held {
+            self.send(click);
+        }
     }
 
     fn release(&self, event: &NSEvent) {
         let Some(press) = self.ivars().borrow_mut().press.take() else {
             return;
         };
-        let (view, guest) = match self.locate(event) {
-            Some(located) => located,
-            // Released past the picture's edge: treat it as where it was pressed.
-            None => (press.view, press.guest),
-        };
-        self.send(pointer_release(
+        let point = self.convertPoint_fromView(event.locationInWindow(), None);
+        let size = self.bounds().size;
+        let view = (point.x, point.y);
+        let guest = self
+            .ivars()
+            .borrow()
+            .guest
+            // A drag released past the picture ends on its nearest edge.
+            .and_then(|guest| to_guest_clamped(view, (size.width, size.height), guest))
+            .unwrap_or(press.guest);
+        let gesture = pointer_release(
             press.view,
             view,
             press.guest,
             guest,
             press.button,
             event.clickCount(),
-        ));
+        );
+        let requests: Vec<AgentRequest> = {
+            let mut state = self.ivars().borrow_mut();
+            match gesture {
+                AgentRequest::Click { x, y, button, .. } => state
+                    .clicks
+                    .release(
+                        x,
+                        y,
+                        button,
+                        event.clickCount(),
+                        Instant::now(),
+                        Duration::from_secs_f64(NSEvent::doubleClickInterval()),
+                    )
+                    .into_iter()
+                    .collect(),
+                drag => state.clicks.flush().into_iter().chain([drag]).collect(),
+            }
+        };
+        for request in requests {
+            self.send(request);
+        }
     }
 
     /// Whether a shortcut was handled: while controlling, every shortcut goes
@@ -303,7 +448,11 @@ impl ViewerView {
             .as_ref()
             .is_some_and(ViewerSession::controlling);
         if controlling {
-            self.forward_key(event);
+            // Shortcuts belong to the guest; other keys come back as keyDown.
+            let Some(request) = direct_key(event.keyCode(), event.modifierFlags().0) else {
+                return false;
+            };
+            self.send(request);
             return true;
         }
         let command = event
@@ -322,14 +471,17 @@ impl ViewerView {
     }
 
     fn forward_key(&self, event: &NSEvent) {
-        let characters = event.characters().map(|text| text.to_string());
-        if let Some(request) = key_request(
-            event.keyCode(),
-            event.modifierFlags().0,
-            characters.as_deref(),
-        ) {
+        let (key_code, flags) = (event.keyCode(), event.modifierFlags().0);
+        let composing = !self.ivars().borrow().marked.is_empty();
+        if !composing && let Some(request) = direct_key(key_code, flags) {
             self.send(request);
+            return;
         }
+        // Printable keys compose through AppKit, which calls back with the
+        // committed text (insertText:) or a command (doCommandBySelector:).
+        self.ivars().borrow_mut().command_key = named_key(key_code, flags);
+        self.interpretKeyEvents(&NSArray::from_slice(&[event]));
+        self.ivars().borrow_mut().command_key = None;
     }
 
     fn send(&self, request: AgentRequest) {

@@ -101,3 +101,20 @@ fn only_jpeg_frames_of_a_real_screen_size_are_shown() {
     assert!(!valid_screen_size(0, 1440));
     assert!(!valid_screen_size(2560, 16_385));
 }
+
+#[test]
+fn closing_drops_the_rest_of_a_batch() {
+    let stop = AtomicBool::new(false);
+    let mut posted = Vec::new();
+    let batch = vec![
+        AgentRequest::Type { text: "a".into() },
+        AgentRequest::Type { text: "b".into() },
+        AgentRequest::Type { text: "c".into() },
+    ];
+    deliver(batch, &stop, |request| {
+        posted.push(request);
+        // The window closes while the first request is with the broker.
+        stop.store(true, Ordering::Release);
+    });
+    assert_eq!(posted, vec![AgentRequest::Type { text: "a".into() }]);
+}

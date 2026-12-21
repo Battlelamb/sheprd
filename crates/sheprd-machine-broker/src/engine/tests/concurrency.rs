@@ -675,6 +675,64 @@ mod suite {
     }
 
     #[test]
+    fn watcher_capture_does_not_delay_driver_input() {
+        let mut backend = RaceBackend::default().with_machine("dev", MachineState::Running);
+        backend.slow_agent_delay = Some(Duration::from_millis(300));
+        let engine = Arc::new(BrokerEngine::new(backend));
+
+        let Reply::Claimed { lease: driver } = engine
+            .handle(Request::Claim {
+                target: ClaimTarget::Machine { name: "dev".into() },
+                owner: owner("menubar", OwnerKind::Human),
+                policy: LeasePolicy::default(),
+            })
+            .expect("claim")
+        else {
+            panic!("expected claimed");
+        };
+        let Reply::Watched { lease: watcher } = engine
+            .handle(Request::Watch {
+                machine: "dev".into(),
+                owner: owner("viewer", OwnerKind::Human),
+                ttl_seconds: Some(60),
+            })
+            .expect("watch")
+        else {
+            panic!("expected watched");
+        };
+
+        let e_capture = Arc::clone(&engine);
+        let capture = thread::spawn(move || {
+            e_capture.handle(Request::Agent {
+                lease_id: watcher.lease_id,
+                request: AgentRequest::Screenshot,
+            })
+        });
+        thread::sleep(Duration::from_millis(30));
+
+        // The click takes the backend's own 300 ms, not that plus the rest
+        // of the screenshot.
+        let started = Instant::now();
+        engine
+            .handle(Request::Agent {
+                lease_id: driver.lease_id,
+                request: AgentRequest::Click {
+                    x: 1,
+                    y: 1,
+                    button: sheprd_machine_protocol::MachineButton::Left,
+                    count: 1,
+                },
+            })
+            .expect("click");
+        assert!(
+            started.elapsed() < Duration::from_millis(480),
+            "click waited behind the capture: {:?}",
+            started.elapsed()
+        );
+        capture.join().expect("join").expect("capture finished");
+    }
+
+    #[test]
     fn preserving_human_takeover_prevents_disposable_reap_on_expiry_and_release() {
         let engine = BrokerEngine::new(RaceBackend::default().with_image("golden"));
         let t0 = Instant::now();

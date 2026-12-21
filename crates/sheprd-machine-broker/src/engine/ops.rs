@@ -311,6 +311,7 @@ impl<B: Backend> BrokerEngine<B> {
         mut request: AgentRequest,
         clock: Clock,
     ) -> Result<Reply> {
+        let read_only = request.is_read_only();
         let release_gate_before_io = match &mut request {
             AgentRequest::Exec { timeout_ms, .. } => {
                 *timeout_ms = (*timeout_ms).clamp(1, MAX_EXEC_TIMEOUT_MS);
@@ -324,7 +325,8 @@ impl<B: Backend> BrokerEngine<B> {
                 }
                 true
             }
-            _ => false,
+            // Watching the screen must not hold up the driver's input.
+            _ => read_only,
         };
         let machine = self.lock_state().lookup_machine(lease_id)?;
         let name = parse_name(&machine)?;
@@ -361,6 +363,9 @@ impl<B: Backend> BrokerEngine<B> {
         // once authorized so human `take_over` / `handoff` can preempt
         // immediately without blocking behind guest execution, while
         // `InFlightGuard` still shields the lease from premature expiry.
+        // Read-only captures release it too, so a watcher's screenshot never
+        // delays the driver's clicks (the guest agent serves each connection
+        // on its own thread).
         if release_gate_before_io {
             drop(gate);
         }

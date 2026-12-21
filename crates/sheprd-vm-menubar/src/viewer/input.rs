@@ -7,9 +7,12 @@
 use sheprd_machine_broker_client::agent::{
     MAX_MACHINE_SCROLL_DELTA, MachineButton, MachineModifier, Request as AgentRequest,
 };
+use std::time::{Duration, Instant};
 
 /// Pointer travel, in view points, past which a press and release is a drag.
 const DRAG_THRESHOLD_POINTS: f64 = 4.0;
+/// Longest wait for a click's follow-up before sending it on its own.
+pub const MAX_MULTI_CLICK_WAIT: Duration = Duration::from_millis(300);
 /// Precise (trackpad) scroll points that add up to one wheel notch.
 const PRECISE_POINTS_PER_NOTCH: f64 = 12.0;
 
@@ -66,6 +69,19 @@ pub fn to_guest(point: (f64, f64), view_size: (f64, f64), guest: (u32, u32)) -> 
     Some((x, y))
 }
 
+/// Like [`to_guest`], but a point past the picture's edge lands on the
+/// nearest edge pixel, so a drag released outside the view still ends there.
+pub fn to_guest_clamped(
+    point: (f64, f64),
+    view_size: (f64, f64),
+    guest: (u32, u32),
+) -> Option<(u32, u32)> {
+    let rect = fit_rect(view_size.0, view_size.1, guest)?;
+    let x = point.0.clamp(rect.x, rect.x + rect.width);
+    let y = point.1.clamp(rect.y, rect.y + rect.height);
+    to_guest((x, y), view_size, guest)
+}
+
 /// The guest request for a pointer press at `down` released at `up` (both in
 /// view points, already mapped to guest pixels alongside).
 pub fn pointer_release(
@@ -114,31 +130,33 @@ pub fn modifiers(flags: usize) -> Vec<MachineModifier> {
     held
 }
 
-/// The guest request for a key press: shortcuts and non-printing keys go by
-/// key name with their modifiers; printable text goes as typed characters so
-/// shifted and option-composed characters arrive whatever the guest layout.
-pub fn key_request(key_code: u16, flags: usize, characters: Option<&str>) -> Option<AgentRequest> {
-    let name = key_name(key_code);
+/// The guest request for a key press that skips text input: shortcuts (with
+/// ⌘ or ⌃) and keys that print nothing go by key name with their modifiers.
+/// Everything else goes through AppKit's text input, so dead keys and input
+/// methods compose before [`typed_text`] sends the result.
+pub fn direct_key(key_code: u16, flags: usize) -> Option<AgentRequest> {
+    let name = key_name(key_code)?;
     let shortcut = flags & (FLAG_COMMAND | FLAG_CONTROL) != 0;
-    if let Some(name) = name
-        && (shortcut || !is_printing_key(name))
-    {
-        return Some(AgentRequest::Key {
-            key: name.to_owned(),
-            modifiers: modifiers(flags),
-        });
-    }
-    let text = characters.filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
-    match (text, name) {
-        (Some(text), _) => Some(AgentRequest::Type {
-            text: text.to_owned(),
-        }),
-        (None, Some(name)) => Some(AgentRequest::Key {
-            key: name.to_owned(),
-            modifiers: modifiers(flags),
-        }),
-        (None, None) => None,
-    }
+    (shortcut || !is_printing_key(name)).then(|| AgentRequest::Key {
+        key: name.to_owned(),
+        modifiers: modifiers(flags),
+    })
+}
+
+/// The guest request for a key AppKit's text input could not turn into text
+/// (`doCommandBySelector:`), by name, when it has one.
+pub fn named_key(key_code: u16, flags: usize) -> Option<AgentRequest> {
+    key_name(key_code).map(|name| AgentRequest::Key {
+        key: name.to_owned(),
+        modifiers: modifiers(flags),
+    })
+}
+
+/// The guest request for text committed by AppKit's text input.
+pub fn typed_text(text: &str) -> Option<AgentRequest> {
+    (!text.is_empty() && !text.chars().any(char::is_control)).then(|| AgentRequest::Type {
+        text: text.to_owned(),
+    })
 }
 
 fn is_printing_key(name: &str) -> bool {
@@ -239,6 +257,91 @@ const KEY_NAMES: &[(u16, &str)] = &[
     (125, "down"),
     (126, "up"),
 ];
+
+/// Sends each physical click to the guest exactly once.
+///
+/// The guest agent replays a whole sequence for `count`: a count of 2 posts
+/// two clicks. So a click waits briefly for a follow-up, and a double-click
+/// goes as one request with count 2 rather than as 1 and then 2.
+#[derive(Debug, Default)]
+pub struct ClickSequencer {
+    pending: Option<PendingClick>,
+    /// Clicks of the current sequence already sent.
+    sent: u8,
+}
+
+#[derive(Debug)]
+struct PendingClick {
+    request: AgentRequest,
+    count: u8,
+    due: Instant,
+}
+
+impl ClickSequencer {
+    /// A button went down. A first click starts a new sequence, sending any
+    /// click still held back from the last one.
+    pub fn press(&mut self, click_count: isize) -> Option<AgentRequest> {
+        if click_count > 1 {
+            return None;
+        }
+        self.sent = 0;
+        self.pending.take().map(|pending| pending.request)
+    }
+
+    /// A button came up as a click at `(x, y)`, the sequence's `click_count`th.
+    pub fn release(
+        &mut self,
+        x: u32,
+        y: u32,
+        button: MachineButton,
+        click_count: isize,
+        now: Instant,
+        wait: Duration,
+    ) -> Option<AgentRequest> {
+        if self.sent > 0 {
+            // The sequence's start already went out; this click is one more.
+            self.sent = self.sent.saturating_add(1);
+            return Some(AgentRequest::Click {
+                x,
+                y,
+                button,
+                count: 1,
+            });
+        }
+        let count = u8::try_from(click_count.clamp(1, 3)).unwrap_or(1);
+        self.pending = Some(PendingClick {
+            request: AgentRequest::Click {
+                x,
+                y,
+                button,
+                count,
+            },
+            count,
+            due: now + wait.min(MAX_MULTI_CLICK_WAIT),
+        });
+        None
+    }
+
+    /// The held-back click once no follow-up came in time.
+    pub fn tick(&mut self, now: Instant) -> Option<AgentRequest> {
+        if self
+            .pending
+            .as_ref()
+            .is_none_or(|pending| now < pending.due)
+        {
+            return None;
+        }
+        let pending = self.pending.take()?;
+        self.sent = pending.count;
+        Some(pending.request)
+    }
+
+    /// Sends any held-back click now (before a drag, which ends the sequence).
+    pub fn flush(&mut self) -> Option<AgentRequest> {
+        self.sent = 0;
+        self.pending.take().map(|pending| pending.request)
+    }
+}
 
 /// Adds scroll gesture deltas up into whole wheel notches, keeping the rest
 /// for the next event so slow trackpad swipes still scroll.

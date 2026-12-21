@@ -2,6 +2,8 @@
 
 use super::*;
 
+use std::time::{Duration, Instant};
+
 const SHIFT: usize = 1 << 17;
 const CONTROL: usize = 1 << 18;
 const COMMAND: usize = 1 << 20;
@@ -86,16 +88,16 @@ fn short_press_clicks_and_long_travel_drags() {
 }
 
 #[test]
-fn shortcuts_and_special_keys_go_by_name() {
+fn shortcuts_and_special_keys_skip_text_input() {
     assert_eq!(
-        key_request(12, COMMAND, Some("q")),
+        direct_key(12, COMMAND),
         Some(AgentRequest::Key {
             key: "q".into(),
             modifiers: vec![MachineModifier::Cmd]
         })
     );
     assert_eq!(
-        key_request(36, 0, Some("\r")),
+        direct_key(36, 0),
         Some(AgentRequest::Key {
             key: "return".into(),
             modifiers: vec![]
@@ -103,14 +105,14 @@ fn shortcuts_and_special_keys_go_by_name() {
     );
     // AppKit's own function flag on arrows is not forwarded.
     assert_eq!(
-        key_request(123, SHIFT | FUNCTION, Some("\u{f702}")),
+        direct_key(123, SHIFT | FUNCTION),
         Some(AgentRequest::Key {
             key: "left".into(),
             modifiers: vec![MachineModifier::Shift]
         })
     );
     assert_eq!(
-        key_request(8, CONTROL, Some("\u{3}")),
+        direct_key(8, CONTROL),
         Some(AgentRequest::Key {
             key: "c".into(),
             modifiers: vec![MachineModifier::Control]
@@ -119,21 +121,106 @@ fn shortcuts_and_special_keys_go_by_name() {
 }
 
 #[test]
-fn printable_keys_type_their_characters() {
+fn printable_keys_go_through_text_input() {
+    // Letters, shifted or with option (dead keys), and space compose first.
+    assert_eq!(direct_key(0, SHIFT), None);
+    assert_eq!(direct_key(14, 1 << 19), None);
+    assert_eq!(direct_key(49, 0), None);
+    // Keys outside the ANSI table too.
+    assert_eq!(direct_key(10, 0), None);
+
     assert_eq!(
-        key_request(0, SHIFT, Some("A")),
-        Some(AgentRequest::Type { text: "A".into() })
+        typed_text("é"),
+        Some(AgentRequest::Type { text: "é".into() })
     );
     assert_eq!(
-        key_request(49, 0, Some(" ")),
-        Some(AgentRequest::Type { text: " ".into() })
+        typed_text("日本"),
+        Some(AgentRequest::Type {
+            text: "日本".into()
+        })
     );
-    // A key outside the ANSI table still types what it produced.
+    assert_eq!(typed_text(""), None);
+    assert_eq!(typed_text("\r"), None);
     assert_eq!(
-        key_request(10, 0, Some("§")),
-        Some(AgentRequest::Type { text: "§".into() })
+        named_key(36, 0),
+        Some(AgentRequest::Key {
+            key: "return".into(),
+            modifiers: vec![]
+        })
     );
-    assert_eq!(key_request(10, 0, None), None);
+    assert_eq!(named_key(10, 0), None);
+}
+
+#[test]
+fn drags_released_outside_end_on_the_picture_edge() {
+    let view = (1000.0, 1000.0);
+    let guest = (2000, 1000);
+    assert_eq!(to_guest((1200.0, 500.0), view, guest), None);
+    assert_eq!(
+        to_guest_clamped((1200.0, 500.0), view, guest),
+        Some((1999, 500))
+    );
+    assert_eq!(to_guest_clamped((-50.0, 900.0), view, guest), Some((0, 0)));
+}
+
+fn click(count: u8) -> AgentRequest {
+    AgentRequest::Click {
+        x: 5,
+        y: 6,
+        button: MachineButton::Left,
+        count,
+    }
+}
+
+#[test]
+fn a_single_click_waits_briefly_then_goes_once() {
+    let mut clicks = ClickSequencer::default();
+    let t0 = Instant::now();
+    let wait = Duration::from_millis(200);
+    assert_eq!(clicks.press(1), None);
+    assert_eq!(clicks.release(5, 6, MachineButton::Left, 1, t0, wait), None);
+    assert_eq!(clicks.tick(t0 + Duration::from_millis(100)), None);
+    assert_eq!(clicks.tick(t0 + wait), Some(click(1)));
+    assert_eq!(clicks.tick(t0 + wait * 2), None);
+}
+
+#[test]
+fn a_double_click_is_one_request_of_two_clicks() {
+    let mut clicks = ClickSequencer::default();
+    let t0 = Instant::now();
+    let wait = Duration::from_millis(200);
+    clicks.press(1);
+    clicks.release(5, 6, MachineButton::Left, 1, t0, wait);
+    assert_eq!(clicks.press(2), None);
+    assert_eq!(clicks.release(5, 6, MachineButton::Left, 2, t0, wait), None);
+    assert_eq!(clicks.tick(t0 + wait), Some(click(2)));
+}
+
+#[test]
+fn a_late_second_click_adds_exactly_one_click() {
+    let mut clicks = ClickSequencer::default();
+    let t0 = Instant::now();
+    // A long system interval is capped, so the first click goes on its own.
+    let wait = Duration::from_secs(2);
+    clicks.press(1);
+    clicks.release(5, 6, MachineButton::Left, 1, t0, wait);
+    assert_eq!(clicks.tick(t0 + MAX_MULTI_CLICK_WAIT), Some(click(1)));
+    assert_eq!(clicks.press(2), None);
+    assert_eq!(
+        clicks.release(5, 6, MachineButton::Left, 2, t0, wait),
+        Some(click(1))
+    );
+}
+
+#[test]
+fn a_new_sequence_sends_the_held_click_first() {
+    let mut clicks = ClickSequencer::default();
+    let t0 = Instant::now();
+    let wait = Duration::from_millis(200);
+    clicks.press(1);
+    clicks.release(5, 6, MachineButton::Left, 1, t0, wait);
+    assert_eq!(clicks.press(1), Some(click(1)));
+    assert_eq!(clicks.flush(), None);
 }
 
 #[test]

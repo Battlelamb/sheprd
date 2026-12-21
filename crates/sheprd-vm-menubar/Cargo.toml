@@ -43,15 +43,18 @@ objc2-app-kit = { features = [
     "NSStatusBar",
     "NSStatusBarButton",
     "NSStatusItem",
+    "NSTextInputClient",
     "NSView",
     "NSWindow",
 ], workspace = true }
 objc2-foundation = { features = [
     "NSArray",
+    "NSAttributedString",
     "NSData",
     "NSGeometry",
     "NSNotification",
     "NSObject",
+    "NSRange",
     "NSRunLoop",
     "NSString",
     "NSTimer",

@@ -27,7 +27,10 @@ fn the_section_list_leads_from_the_right_and_resizes_by_its_left_edge(cx: &mut T
     assert!(search.left() > body.right() - px(1.), "{search:?} {body:?}");
     // The edge faces the page, on the list's left.
     let edge = cx.debug_bounds("settings-navigation-resize").unwrap();
-    assert!((edge.left() - px(1200. - 184.)).abs() <= px(1.), "{edge:?}");
+    assert!(
+        (edge.right() - px(1200. - 184.)).abs() <= px(1.),
+        "{edge:?}"
+    );
 
     let thumb = cx.debug_bounds("settings-sections-thumb").unwrap();
     let from = thumb.center();
@@ -41,7 +44,7 @@ fn the_section_list_leads_from_the_right_and_resizes_by_its_left_edge(cx: &mut T
     assert!(navigation_scrolled < px(0.), "{navigation_scrolled:?}");
 
     // Taken on its line, the edge then sits where the pointer goes.
-    let start = point(edge.left() + px(0.5), edge.center().y);
+    let start = point(edge.right() - px(0.5), edge.center().y);
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(
         point(start.x - px(40.), start.y),

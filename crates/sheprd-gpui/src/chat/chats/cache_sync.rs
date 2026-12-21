@@ -31,7 +31,7 @@ pub(in crate::chat) enum CacheLookup {
 impl ChatPane {
     /// Whether this pane is waiting for its initial disk-cache lookup before
     /// dialing so the live connection can send `since: Some(cursor)`.
-    pub(super) fn cache_pending(&self) -> bool {
+    pub(in crate::chat) fn cache_pending(&self) -> bool {
         matches!(
             self.cache_lookup,
             CacheLookup::Pending | CacheLookup::Loading
@@ -121,14 +121,20 @@ impl Chats {
     }
 
     /// Completes a background cache lookup for `target`, seeding its transcript
-    /// on a cache hit if no live snapshot has arrived yet.
+    /// on a cache hit if no live snapshot has arrived yet. The chat may have
+    /// moved to another route of its host meanwhile; it is the same chat, and
+    /// left waiting on the read it would never dial.
     pub(in crate::chat) fn finish_cache_lookup(
         &mut self,
         target: &Target,
         loaded: Option<CachedTranscript>,
         shown: bool,
     ) -> bool {
-        let Some(pane) = self.panes.iter_mut().find(|pane| pane.target == *target) else {
+        let Some(pane) = self
+            .panes
+            .iter_mut()
+            .find(|pane| pane.target.same_chat(target))
+        else {
             return false;
         };
         pane.cache_lookup = CacheLookup::Done;

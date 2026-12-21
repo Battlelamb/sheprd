@@ -685,3 +685,37 @@ fn an_empty_local_cache_waits_for_the_live_transcript() {
     assert!(!pane.available());
     assert!(pane.session.since().is_none());
 }
+
+/// A route switch while the disk cache is read moves the chat; the read still
+/// lands on it, or it would never dial.
+#[test]
+fn a_cache_read_lands_on_a_chat_that_changed_route_meanwhile() {
+    let mut chats = Chats::default();
+    chats.set_cache_enabled(true);
+    let target = remote_target("penso@studio", "w1:p1", EP_A);
+    chats.reconcile(
+        vec![target.clone()],
+        Instant::now(),
+        &mut |_, _, _| unreachable!(),
+    );
+    assert_eq!(chats.take_cache_lookups(), std::slice::from_ref(&target));
+    let to = Route::Ssh("penso@studio.local".into());
+    chats.reroute(
+        &target.route,
+        &to,
+        &crate::core_terminals::Host::Local,
+        false,
+    );
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![agent(1, "Cached")];
+    let cached = CachedTranscript {
+        cursor: cursor(5, 2),
+        transcript,
+        history_loaded: false,
+    };
+    assert!(chats.finish_cache_lookup(&target, Some(cached), true));
+    let pane = chats.pane("w1:p1").unwrap();
+    assert_eq!(pane.target.route, to);
+    assert!(!pane.cache_pending(), "it dials at the next poll");
+    assert_eq!(pane.session.since(), Some(cursor(5, 2)));
+}

@@ -419,7 +419,9 @@ impl SheprdWindow {
             window,
             cx,
         );
-        if self.workspace_dialog_page() != Some(Page::Dialog(WorkspaceAction::NewWorktree)) {
+        // The standalone window moves the form into its own draft, which is
+        // what the edits below fill in.
+        if !self.luau_new_worktree_open() {
             return;
         }
         if !prompt.trim().is_empty() {
@@ -479,8 +481,7 @@ impl SheprdWindow {
                     match self.listed_agent_target(&endpoint, &pane) {
                         Some(target @ crate::sidebar::AgentTarget::Core { .. }) => {
                             self.open_core_agent_menu(&endpoint, &target, anchor, window, cx);
-                            self.menu.opening_right_click =
-                                self.menu.page == Some(Page::CoreMenu);
+                            self.menu.opening_right_click = self.menu.page == Some(Page::CoreMenu);
                         }
                         _ => self.open_agent_menu(&endpoint, &pane, anchor, window, cx),
                     }
@@ -509,8 +510,7 @@ impl SheprdWindow {
                     return;
                 }
                 self.open_workspace_menu(&workspace, anchor, window, cx);
-                self.menu.opening_right_click =
-                    self.menu.page == Some(Page::Workspace);
+                self.menu.opening_right_click = self.menu.page == Some(Page::Workspace);
             }
         }
     }

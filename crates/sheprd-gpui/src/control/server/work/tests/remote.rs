@@ -179,6 +179,7 @@ fn a_remote_caller_creates_a_worktree_without_the_dialog(cx: &mut gpui::TestAppC
                 version: 1,
                 window: None,
                 operation: WorkOp::KeptCreate {
+                    host: None,
                     agent: None,
                     prompt: None,
                     branch: Some("feature".into()),

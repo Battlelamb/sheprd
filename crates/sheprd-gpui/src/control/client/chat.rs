@@ -73,10 +73,12 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             label,
             brief,
             no_push,
+            host,
         } => ChatOp::NewSpace {
             agent: agent.map(|agent| agent.name().to_owned()),
             label,
             no_push,
+            host,
             prompt: brief.map(crate::control::brief::read).transpose()?,
         },
         ChatCommand::Convert { pane } => ChatOp::Convert { pane },

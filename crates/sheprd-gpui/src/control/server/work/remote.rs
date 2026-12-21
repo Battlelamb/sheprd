@@ -215,6 +215,7 @@ impl SheprdWindow {
                 backend,
                 base,
                 cwd,
+                host,
                 yes: true,
             } => {
                 return match worktrees::start_now(
@@ -227,6 +228,7 @@ impl SheprdWindow {
                         backend,
                         base,
                         cwd,
+                        host,
                     }),
                     cx,
                 ) {
@@ -241,6 +243,7 @@ impl SheprdWindow {
                 backend,
                 base,
                 cwd,
+                host,
                 yes: false,
             } => worktrees::dialog(
                 self,
@@ -252,6 +255,7 @@ impl SheprdWindow {
                     backend,
                     base,
                     cwd,
+                    host,
                 }),
                 window,
                 cx,

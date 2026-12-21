@@ -132,6 +132,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             backend,
             base,
             cwd,
+            host,
             yes: false,
         } => {
             return context.act(
@@ -143,6 +144,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
                     backend,
                     base,
                     cwd,
+                    host,
                     yes: false,
                 },
             );
@@ -154,6 +156,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             backend,
             base,
             cwd,
+            host,
             yes: true,
         } => WorkOp::KeptCreate {
             agent,
@@ -162,6 +165,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             backend,
             base,
             cwd,
+            host,
             yes: true,
         },
         WorktreeCommand::Open => return context.act(Request::Work, WorkOp::KeptOpen {}),

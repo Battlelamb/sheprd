@@ -291,7 +291,8 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
 #[derive(Clone)]
 enum Destination {
     Tab(Option<String>),
-    Space(String),
+    /// A new space with this label, on the named host or else the caller's.
+    Space(String, Option<String>),
 }
 
 struct Opening {
@@ -415,8 +416,8 @@ fn start_new(
             .map(|pane| pane.target.endpoint.clone());
         let beside = match destination {
             Destination::Tab(pane) => pane.or(own),
-            Destination::Space(label) => {
-                let space = match spaces::ChatSpace::plan(view, caller, label, cx) {
+            Destination::Space(label, host) => {
+                let space = match spaces::ChatSpace::plan(view, caller, label, host, cx) {
                     Ok(space) => space,
                     Err(response) => return Started::Answered(response),
                 };
@@ -547,7 +548,8 @@ pub(super) fn serve_parked(
             label,
             prompt,
             no_push,
-        } => (agent, Destination::Space(label), prompt, no_push),
+            host,
+        } => (agent, Destination::Space(label, host), prompt, no_push),
         op => {
             incoming.respond(serve(Call { caller, op }, cx));
             return;

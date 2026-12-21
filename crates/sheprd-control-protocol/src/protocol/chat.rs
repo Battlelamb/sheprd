@@ -36,6 +36,9 @@ pub enum ChatOp {
         prompt: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         no_push: bool,
+        /// The host to create on, by ID or label; absent, the caller's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
     },
     /// Moves a pane's terminal agent into a chat in the same pane and
     /// conversation: stops its CLI, then continues its session in the chat.

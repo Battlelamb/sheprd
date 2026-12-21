@@ -15,11 +15,13 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
             label,
             backend,
             focus,
+            host,
         } => WorkOp::SpaceCreate {
             cwd,
             label,
             backend,
             focus,
+            host,
         },
         SpaceCommand::List => WorkOp::SpaceList {},
         SpaceCommand::Close {

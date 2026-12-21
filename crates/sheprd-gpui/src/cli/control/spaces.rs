@@ -20,6 +20,8 @@ pub enum SpaceCommand {
         label: Option<String>,
         backend: Option<TerminalBackend>,
         focus: bool,
+        /// The host to create it on, by ID or label; absent, the caller's.
+        host: Option<String>,
     },
     /// Every space the app keeps on the caller's host, Git or not.
     List,
@@ -90,6 +92,15 @@ fn create(args: &mut Args) -> Result<SpaceCommand, CliError> {
         })
         .transpose()?;
     let label = args.text_option("--label")?.map(valid_label).transpose()?;
+    let host = args
+        .text_option("--host")?
+        .map(|host| {
+            let host = host.trim();
+            (!host.is_empty() && host.len() <= MAX_LABEL && !host.chars().any(char::is_control))
+                .then(|| host.to_owned())
+                .ok_or(CliError::InvalidValue("--host"))
+        })
+        .transpose()?;
     let focus = args.flag("--focus");
     let no_focus = args.flag("--no-focus");
     if focus && no_focus {
@@ -104,6 +115,7 @@ fn create(args: &mut Args) -> Result<SpaceCommand, CliError> {
         label,
         backend,
         focus,
+        host,
     })
 }
 

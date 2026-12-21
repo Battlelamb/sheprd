@@ -148,6 +148,14 @@ impl Job {
                 let workspace = view
                     .keep_workspace_in(&scope, label.as_deref(), Some(Path::new(&path)), cx)
                     .ok_or_else(unavailable)?;
+                // A command-line caller hears what was made, as from a
+                // creation on its own host.
+                self.created = Some(KeptCreated {
+                    host: endpoint_id.clone(),
+                    workspace: workspace.clone(),
+                    path: path.clone(),
+                    branch: job.branch.clone().unwrap_or_default(),
+                });
                 dispatch::History::update(cx, |history| history.record(&job.repo, &endpoint_id));
                 let setup = if let Some(checkout) = checkout {
                     let launch = view
@@ -676,6 +684,38 @@ impl SheprdWindow {
             return Err(unavailable());
         }
         let mut job = self.local_chat_worktree(index, id, branch, base, agent, prompt, cx)?;
+        job.creator = creator;
+        let answer = job.answer.clone();
+        self.chats.home.jobs.push(job);
+        Ok(answer)
+    }
+}
+
+impl SheprdWindow {
+    /// Starts `agent` in a worktree `dispatch` makes on another host, the
+    /// endpoint `host` at `target`, for a command-line caller: the window
+    /// keeps the new workspace there in the background.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_chat_worktree_elsewhere(
+        &mut self,
+        dispatch: dispatch::Job,
+        host: String,
+        target: ConnectTarget,
+        agent: Agent,
+        prompt: Option<String>,
+        creator: Option<EndpointId>,
+    ) -> Result<KeptAnswer, String> {
+        if self.chats.home.jobs.len() >= 16 {
+            return Err(unavailable());
+        }
+        self.check_chat_host(&target, agent)?;
+        let mut job = Job::new(
+            host,
+            target,
+            agent,
+            prompt,
+            Step::Dispatching(Box::new(dispatch)),
+        );
         job.creator = creator;
         let answer = job.answer.clone();
         self.chats.home.jobs.push(job);

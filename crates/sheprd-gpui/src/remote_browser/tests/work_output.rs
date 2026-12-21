@@ -153,6 +153,7 @@ fn remote_worktree_creations_decode_as_the_apps_own() {
     use crate::control::protocol::work::{WorkOp, remote};
     use sheprd_backend::WorktreeBackend;
     let create = |branch: Option<&str>, backend, base: Option<&str>, yes| WorkOp::KeptCreate {
+        host: None,
         agent: None,
         prompt: None,
         branch: branch.map(str::to_owned),
@@ -173,6 +174,7 @@ fn remote_worktree_creations_decode_as_the_apps_own() {
                 "--yes",
             ],
             WorkOp::KeptCreate {
+                host: None,
                 agent: Some("codex".into()),
                 prompt: Some("check tests".into()),
                 branch: None,
@@ -237,6 +239,7 @@ fn remote_worktree_creations_decode_as_the_apps_own() {
     assert_eq!(
         remote::Request::decode(&text).unwrap().operation,
         WorkOp::KeptCreate {
+            host: None,
             agent: None,
             prompt: None,
             branch: None,

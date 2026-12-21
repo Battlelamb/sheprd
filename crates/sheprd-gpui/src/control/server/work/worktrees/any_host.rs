@@ -303,3 +303,132 @@ fn cwd_finds_a_window_for_a_terminal_in_no_tab(cx: &mut gpui::TestAppContext) {
         assert_eq!(found.entity(cx).unwrap(), view);
     });
 }
+
+fn on_host(host: &str, base: Option<&str>, backend: Option<WorktreeBackend>) -> Dialog {
+    Dialog::Create(Create {
+        host: Some(host.into()),
+        base: base.map(str::to_owned),
+        backend,
+        ..Default::default()
+    })
+}
+
+/// `--host` names another host: `--base` is read in the caller's
+/// repository first, then the worktree goes there. A host the caller is
+/// already on is no dispatch at all.
+#[gpui::test]
+fn another_host_reads_the_base_here_before_going_there(cx: &mut gpui::TestAppContext) {
+    use super::CreateNowStep;
+    let (_temp, path) = repository();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let creating = cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            local_workspace(view, &path, window, cx);
+            let caller = in_terminal("t1");
+            let own = view.endpoints[0].label.clone();
+            let here = start_now(
+                view,
+                &caller,
+                on_host(&own, Some("upstream/main"), None),
+                cx,
+            )
+            .unwrap();
+            assert!(matches!(
+                &here.0,
+                Some(CreateNowStep::Resolving { pending, .. }) if pending.elsewhere.is_none()
+            ));
+            let there = start_now(
+                view,
+                &caller,
+                on_host("studio", Some("upstream/main"), None),
+                cx,
+            )
+            .unwrap();
+            assert!(matches!(
+                &there.0,
+                Some(CreateNowStep::Resolving { pending, .. }) if pending.elsewhere.is_some()
+            ));
+            there
+        })
+    });
+    read_in_the_repository(&answer(&view, creating, cx));
+}
+
+/// An unknown host is refused naming the window's hosts, and another host
+/// takes only herdr-core.
+#[gpui::test]
+fn another_host_must_be_known_and_take_herdr_core(cx: &mut gpui::TestAppContext) {
+    let (_temp, path) = repository();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            local_workspace(view, &path, window, cx);
+            let caller = in_terminal("t1");
+            let Err(Response::Error { code, message }) =
+                start_now(view, &caller, on_host("nowhere", None, None), cx)
+            else {
+                panic!("an unknown host is refused");
+            };
+            assert_eq!(code, ErrorCode::NotFound);
+            assert!(message.contains("studio (studio)"), "{message}");
+            let Err(Response::Error { code, message }) = start_now(
+                view,
+                &caller,
+                on_host("studio", None, Some(WorktreeBackend::TMUX)),
+                cx,
+            ) else {
+                panic!("tmux on another host is refused");
+            };
+            assert_eq!(code, ErrorCode::Unsupported);
+            assert!(message.contains("herdr-core"), "{message}");
+            let refused = super::dialog(view, &caller, on_host("studio", None, None), window, cx);
+            assert!(
+                matches!(&refused, Response::Error { code: ErrorCode::InvalidRequest, message } if message.contains("--yes")),
+                "{refused:?}"
+            );
+            assert!(view.menu.page.is_none(), "no dialog opens");
+        })
+    });
+}
+
+/// What a dispatch made on another host is kept there in the background,
+/// with a herdr-core shell, while the window stays on the host it shows.
+#[gpui::test]
+fn a_worktree_made_on_another_host_is_kept_there_in_the_background(cx: &mut gpui::TestAppContext) {
+    use super::{CreateNowStep, elsewhere};
+    let (_temp, path) = repository();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let own = local_workspace(view, &path, window, cx);
+            view.focus_kept_workspace(&own, cx);
+            let made = "/home/me/.herdr/worktrees/tools/lane";
+            let dispatching = elsewhere::Dispatching::finished_for_test(
+                view,
+                1,
+                Ok(crate::dispatch::Dispatched::Kept {
+                    endpoint_id: "studio".into(),
+                    host_identity: "studio.invalid".into(),
+                    path: made.into(),
+                    label: None,
+                    checkout: None,
+                }),
+            );
+            let mut creating = Creating(Some(CreateNowStep::Elsewhere(Box::new(dispatching))));
+            assert!(
+                creating
+                    .poll_with(|advance| advance_creation(view, advance, cx))
+                    .is_none(),
+                "waits for the shell"
+            );
+            assert!(matches!(creating.0, Some(CreateNowStep::Creating(_))));
+            let scope = crate::browser::scope(&view.endpoints[1]);
+            assert!(
+                view.kept_workspace_in(&scope, std::path::Path::new(made), cx)
+                    .is_some()
+            );
+            assert_eq!(view.selected_endpoint, 0);
+            assert_eq!(view.kept_in_front(), Some(own.as_str()));
+        })
+    });
+}

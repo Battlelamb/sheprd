@@ -229,6 +229,51 @@ impl SheprdWindow {
         }
     }
 
+    /// Keeps a workspace on `scope`, the host `endpoint_id`, for `path`, a
+    /// checkout a dispatch made there for a command-line request, in the
+    /// background, starts its herdr-core shell, and tells `answer` as a
+    /// creation on the caller's own host does.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn land_cli_dispatched(
+        &mut self,
+        scope: &crate::browser::Scope,
+        endpoint_id: &str,
+        label: Option<&str>,
+        path: &str,
+        branch: String,
+        answer: &Answer,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workspace) = self.keep_workspace_in(scope, label, Some(Path::new(path)), cx)
+        else {
+            answer.tell(Err(NotMade::Unkept {
+                path: path.to_owned(),
+            }));
+            return;
+        };
+        let rx = self.start_space_program(
+            crate::core_terminals::Purpose::Tab {
+                focus: false,
+                group: None,
+                scope: scope.clone(),
+                workspace: workspace.clone(),
+            },
+            sheprd_backend::Spawn {
+                cwd: Some(path.into()),
+                ..Default::default()
+            },
+            crate::config::TerminalBackend::Core,
+            cx,
+        );
+        answer.completion.borrow_mut().shell = rx;
+        answer.tell(Ok(Created {
+            host: endpoint_id.to_owned(),
+            workspace,
+            path: path.to_owned(),
+            branch,
+        }));
+    }
+
     /// Makes a new worktree of the kept workspace `id` on the host at
     /// `index`, shown or not, with `branch` (else a generated one) from
     /// `base`, landing it in a shell of a new workspace kept in the

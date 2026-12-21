@@ -21,6 +21,7 @@ use std::{
 // The repository is read with Git on this computer.
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod any_host;
+mod elsewhere;
 mod target;
 
 pub(super) enum Dialog {
@@ -42,6 +43,9 @@ pub(super) struct Create {
     /// A folder of the repository to branch, on the caller's host, instead
     /// of the caller's own workspace's.
     pub(super) cwd: Option<String>,
+    /// The host to make the worktree on, by ID or label, when it is not the
+    /// caller's: the same repository there, matched as dispatch matches it.
+    pub(super) host: Option<String>,
 }
 
 impl Create {
@@ -290,6 +294,8 @@ pub(super) struct Pending {
     pub(super) branch: Option<String>,
     pub(super) backend: Option<sheprd_backend::WorktreeBackend>,
     pub(super) base: Option<String>,
+    /// Another host to make the worktree on, once the base is read here.
+    elsewhere: Option<Box<elsewhere::Destination>>,
 }
 
 #[derive(Debug)]
@@ -320,6 +326,8 @@ enum CreateNowStep {
         rx: Receiver<bool>,
         probe: Probe,
     },
+    /// Made on another host by a dispatch job.
+    Elsewhere(Box<elsewhere::Dispatching>),
 }
 
 /// What a background step of a creation found.
@@ -327,6 +335,7 @@ enum Advance {
     Discover(Box<Discovery>),
     Resolved(Pending, target::Resolved),
     Probed(Probe, bool),
+    Arrived(Box<elsewhere::Dispatching>, crate::dispatch::Dispatched),
 }
 
 impl Creating {
@@ -398,6 +407,14 @@ impl Creating {
                 )),
                 Ok(tmux_ok) => self.advance(start(Advance::Probed(probe, tmux_ok))),
             },
+            CreateNowStep::Elsewhere(mut dispatching) => match dispatching.poll() {
+                None => {
+                    self.0 = Some(CreateNowStep::Elsewhere(dispatching));
+                    None
+                }
+                Some(Err(message)) => Some(Response::error(ErrorCode::Failed, message)),
+                Some(Ok(arrival)) => self.advance(start(Advance::Arrived(dispatching, arrival))),
+            },
         }
     }
 }
@@ -422,10 +439,17 @@ fn advance_creation(
     advance: Advance,
     cx: &mut Context<SheprdWindow>,
 ) -> Result<CreateNowStep, Response> {
+    let advance = match advance {
+        Advance::Arrived(dispatching, arrival) => {
+            return elsewhere::land(view, *dispatching, arrival, cx);
+        }
+        advance => advance,
+    };
     let pending = match &advance {
         Advance::Discover(wait) => &wait.pending,
         Advance::Resolved(pending, _) => pending,
         Advance::Probed(probe, _) => &probe.pending,
+        Advance::Arrived(..) => unreachable!(),
     };
     let index = view.endpoints.iter().position(|endpoint| {
         endpoint.id == pending.endpoint_id && endpoint.connection.target == *pending.target
@@ -464,6 +488,7 @@ fn advance_creation(
             pending.base = Some(resolved?);
             prepare(view, index, pending, cx)
         }
+        Advance::Arrived(..) => unreachable!(),
         Advance::Probed(probe, _) => {
             let backend = view.cli_worktree_backend(index, probe.pending.keeper, cx);
             let pending = probe.pending;
@@ -537,11 +562,26 @@ pub(super) fn start_now<'a>(
             "Only a creation runs at once",
         ));
     };
+    let elsewhere = match &create.host {
+        Some(host) => {
+            let destination = super::host_index(view, host)?;
+            (destination != index)
+                .then(|| {
+                    elsewhere::Destination::of(view, destination, create.backend).map(Box::new)
+                })
+                .transpose()?
+        }
+        None => None,
+    };
     let sessions = view.sessions(index);
     let workspace = sessions
         .workspace(&id)
         .ok_or_else(|| not_found("The workspace closed"))?;
-    let agent = create.chat(view, index)?;
+    let agent = match &elsewhere {
+        // The agent must be allowed where it runs: on the other host.
+        Some(destination) => create.chat(view, destination.index(view)?)?,
+        None => create.chat(view, index)?,
+    };
     let pending = Pending {
         chat: agent.map(|agent| (agent, create.prompt)),
         creator: match caller {
@@ -557,6 +597,7 @@ pub(super) fn start_now<'a>(
         branch: create.branch,
         backend: create.backend,
         base: create.base,
+        elsewhere,
     };
     let step = if workspace.worktree.is_none() {
         CreateNowStep::Discovering(Box::new(Discovery {
@@ -592,9 +633,12 @@ fn resolve_or_prepare(
 fn prepare(
     view: &mut SheprdWindow,
     index: usize,
-    pending: Pending,
+    mut pending: Pending,
     cx: &mut Context<SheprdWindow>,
 ) -> Result<CreateNowStep, Response> {
+    if let Some(destination) = pending.elsewhere.take() {
+        return elsewhere::start(view, index, pending, *destination);
+    }
     if let Some((agent, prompt)) = pending.chat {
         let answer = view
             .create_chat_worktree(
@@ -760,6 +804,12 @@ pub(super) fn dialog<'a>(
     window: &mut Window,
     cx: &mut Context<SheprdWindow>,
 ) -> Response {
+    if let Dialog::Create(Create { host: Some(_), .. }) = &dialog {
+        return Response::error(
+            ErrorCode::InvalidRequest,
+            "--host creates without the dialog; pass --yes, or pick the host in the dialog",
+        );
+    }
     let id = match checked(view, caller, &dialog, false, false) {
         Ok((_, id)) => id,
         Err(error) => return error,

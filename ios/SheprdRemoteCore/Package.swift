@@ -25,16 +25,34 @@
 //   relay protocol itself (proofs, the dial's messages) comes from the
 //   relay's own Swift client, `RelayClient`, in `crates/sheprd-relay/swift`.
 // - `SheprdTerminal`: a terminal tab's input and selection: keys, echo,
-//   composition, dictation, handles, cells, and waiting.
+//   composition, dictation, handles, cells, and waiting; and the Labs
+//   renderer's emulator, `TermEmulator`, on upstream libghostty-vt
+//   (`ios/tools/build-ghostty-vt.sh` builds `GhosttyVT.xcframework`). That
+//   framework is optional: without it the package still builds and
+//   `TermEmulator.isAvailable` is false.
 // - `SheprdTunnel`: the end-to-end tunnel inside a relay stream, checked
 //   against the Rust `sheprd-tunnel` crate's vectors.
 // - `SheprdVoice`: voice commands: the parser, names, plan, drafts, and
 //   follow-ups.
 
+import Foundation
 import PackageDescription
 
 /// The relay's own Swift client; SwiftPM names a path package by its folder.
 let relayClient: Target.Dependency = .product(name: "RelayClient", package: "swift")
+
+/// libghostty-vt, linked only once `ios/tools/build-ghostty-vt.sh` built it,
+/// so a checkout without Zig still builds and tests. CI's iOS job builds it
+/// (cached by the pinned commit) and also builds this package without it.
+let ghosttyVT = FileManager.default.fileExists(
+    atPath: Context.packageDirectory + "/Frameworks/GhosttyVT.xcframework/Info.plist"
+)
+let ghosttyTargets: [Target] = ghosttyVT
+    ? [.binaryTarget(name: "GhosttyVT", path: "Frameworks/GhosttyVT.xcframework")]
+    : []
+/// The emulator's simdutf is C++, so its users link the C++ runtime.
+let terminalDependencies: [Target.Dependency] = ["SheprdRemoteCore"] + (ghosttyVT ? ["GhosttyVT"] : [])
+let terminalLinker: [LinkerSetting] = ghosttyVT ? [.linkedLibrary("c++")] : []
 
 let package = Package(
     name: "SheprdRemoteCore",
@@ -62,10 +80,11 @@ let package = Package(
         .target(name: "SheprdNearby", dependencies: ["SheprdRemoteCore"]),
         .target(name: "SheprdRelay", dependencies: ["SheprdRemoteCore", "SheprdTunnel", relayClient]),
         .target(name: "SheprdRemoteCore", dependencies: ["SheprdTunnel"]),
-        .target(name: "SheprdTerminal", dependencies: ["SheprdRemoteCore"]),
+        .target(name: "SheprdTerminal", dependencies: terminalDependencies, linkerSettings: terminalLinker),
         .target(name: "SheprdTunnel"),
         .target(name: "SheprdVoice", dependencies: ["SheprdRemoteCore"]),
         // keep-sorted end
+    ] + ghosttyTargets + [
         // keep-sorted start
         .testTarget(
             name: "SheprdFleetLogTests",
@@ -92,7 +111,11 @@ let package = Package(
             dependencies: ["SheprdRemoteCore"],
             resources: [.copy("Fixtures")]
         ),
-        .testTarget(name: "SheprdTerminalTests", dependencies: ["SheprdRemoteCore", "SheprdTerminal"]),
+        .testTarget(
+            name: "SheprdTerminalTests",
+            dependencies: ["SheprdRemoteCore", "SheprdTerminal"],
+            resources: [.copy("Fixtures")]
+        ),
         .testTarget(
             name: "SheprdTunnelTests",
             dependencies: ["SheprdTunnel"],

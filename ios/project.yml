@@ -55,6 +55,10 @@ targets:
       # What runs a chat's Luau components, shared with Android.
       - path: ../design/components/kit.luau
         buildPhase: resources
+      # Recorded output the Labs terminal renderer's demo plays
+      # (ios/tools/term_fixtures.py), shared with its emulator tests.
+      - path: SheprdRemoteCore/Tests/SheprdTerminalTests/Fixtures/term
+        type: folder
     dependencies:
       - package: MoonKit
         product: MoonKit

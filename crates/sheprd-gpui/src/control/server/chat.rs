@@ -195,7 +195,17 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             };
             let was = chat.autopilot.enabled(&view.chat_recommendations(chat));
             let on = switch.apply(was);
-            if on != was || on {
+            // A chat's own agent may turn Auto off but never on: turning it
+            // off and on again would reset its step limit and stops.
+            if on && !was && callers_pane(&caller).as_deref() == Some(pane_id.as_str()) {
+                return Response::error(
+                    ErrorCode::Unsupported,
+                    "A chat's own agent cannot turn its Auto on; the person does that",
+                );
+            }
+            // Asking again for the state it is in changes nothing, so the
+            // step count and any stop stay.
+            if on != was {
                 view.set_chat_autopilot(&pane_id, on, cx);
             }
             let status = view.chats.pane(&pane_id).and_then(|chat| {

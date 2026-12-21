@@ -39,6 +39,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.sheprd.model.TermScreen
+import org.sheprd.terminal.TermCells
 import org.sheprd.terminal.TermHandleDrag
 import org.sheprd.terminal.TermScroll
 
@@ -88,7 +89,8 @@ internal fun TermView(
                 viewport.height = it.height.toFloat()
             }
             .onGloballyPositioned { gestures.coordinates = it }
-            .semantics { contentDescription = screen.rows.joinToString("\n") { row -> row.joinToString("") { it.text } } }
+            // What screen readers read: hidden text (SGR 8, such as a password prompt's) is blank, as drawn.
+            .semantics { contentDescription = screen.rows.joinToString("\n") { row -> TermCells.laidOut(row).joinToString("") { it.character } } }
             .pointerInput(viewport) {
                 val slop = viewConfiguration.touchSlop
                 val longPress = viewConfiguration.longPressTimeoutMillis

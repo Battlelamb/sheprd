@@ -42,7 +42,8 @@ import PackageDescription
 let relayClient: Target.Dependency = .product(name: "RelayClient", package: "swift")
 
 /// libghostty-vt, linked only once `ios/tools/build-ghostty-vt.sh` built it,
-/// so a checkout without Zig (CI included) still builds and tests.
+/// so a checkout without Zig still builds and tests. CI's iOS job builds it
+/// (cached by the pinned commit) and also builds this package without it.
 let ghosttyVT = FileManager.default.fileExists(
     atPath: Context.packageDirectory + "/Frameworks/GhosttyVT.xcframework/Info.plist"
 )

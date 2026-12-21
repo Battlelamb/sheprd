@@ -178,6 +178,10 @@ public final class TermEmulator: @unchecked Sendable {
         }
     }
 
+    /// Whether a synchronized-output hold is still on: `frame()` releases
+    /// it after `holdLimit`, so the view must keep asking for frames.
+    public var isHolding: Bool { lock.withLock { heldSince != nil } }
+
     // MARK: Size and scrolling
 
     public var columns: Int { lock.withLock { Int(value(GHOSTTY_TERMINAL_DATA_COLS, as: UInt16.self) ?? 0) } }
@@ -256,6 +260,7 @@ public final class TermEmulator: @unchecked Sendable {
     public func scroll(toRow row: Int) {}
     public func scrollToBottom() {}
     public func frame(force: Bool = false) -> TermFrame? { nil }
+    public var isHolding: Bool { false }
     public func row(atScreenRow row: Int) -> TermGridRow? { nil }
     public var selection: TermScreenSelection? { nil }
     public func select(_ selection: TermScreenSelection?) {}

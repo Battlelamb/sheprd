@@ -47,4 +47,81 @@ struct TermFrameStatsTests {
         #expect(summary?.late == 0)
         #expect(summary?.frames == 4)
     }
+
+    @Test func aLongStallCountsEveryMissedRefresh() {
+        var stats = TermFrameStats()
+        let refresh = 1.0 / 120
+        stats.tick(at: 0, interval: refresh)
+        stats.record(at: 0, work: 1)
+        // 50 ms at 120 Hz: six intervals, so five refreshes went by unseen.
+        stats.tick(at: 0.05, interval: refresh)
+        stats.record(at: 0.05, work: 1)
+        #expect(stats.summary(at: 0.05)?.late == 5)
+    }
+}
+
+/// When the Labs renderer's display link pauses and publishes timing.
+struct TermFramePacerTests {
+    private let refresh = 1.0 / 120
+
+    @Test func pausesAfterHalfASecondIdle() {
+        var pacer = TermFramePacer()
+        var paused = false
+        for index in 0...TermFramePacer.idleLimit {
+            paused = pacer.idle(at: Double(index) * refresh, holding: false).pause
+        }
+        #expect(paused)
+    }
+
+    @Test func keepsTickingWhileOutputIsHeld() {
+        var pacer = TermFramePacer()
+        // Two seconds of ticks with a hold on: the emulator's one-second
+        // limit must get a frame read to release it.
+        for index in 0..<240 {
+            #expect(!pacer.idle(at: Double(index) * refresh, holding: true).pause)
+        }
+        #expect(pacer.idle(at: 2, holding: false).pause)
+    }
+
+    @Test func aDrawnFrameRestartsTheIdleCount() {
+        var pacer = TermFramePacer()
+        for index in 0..<TermFramePacer.idleLimit {
+            _ = pacer.idle(at: Double(index) * refresh, holding: false)
+        }
+        _ = pacer.drew(at: 0.5, work: 1)
+        #expect(!pacer.idle(at: 0.51, holding: false).pause)
+    }
+
+    @Test func aQuickRunStillPublishesItsTiming() {
+        var pacer = TermFramePacer()
+        // Everything drawn within the first half second, then idle.
+        for index in 0..<10 {
+            let time = Double(index) * refresh
+            pacer.tick(at: time, interval: refresh)
+            #expect(pacer.drew(at: time, work: 2) == nil)
+        }
+        var published: [TermFrameStats.Summary] = []
+        var index = 10
+        while true {
+            let time = Double(index) * refresh
+            pacer.tick(at: time, interval: refresh)
+            let idle = pacer.idle(at: time, holding: false)
+            if let summary = idle.summary { published.append(summary) }
+            if idle.pause { break }
+            index += 1
+        }
+        #expect(published.count == 1)
+        #expect(published.first?.frames == 10)
+    }
+
+    @Test func publishesEveryHalfSecondWhileDrawing() {
+        var pacer = TermFramePacer()
+        var published = 0
+        for index in 0..<121 {
+            let time = Double(index) * refresh
+            pacer.tick(at: time, interval: refresh)
+            if pacer.drew(at: time, work: 1) != nil { published += 1 }
+        }
+        #expect(published == 2)
+    }
 }

@@ -111,6 +111,40 @@ jobs:
         run: |
           command -v rustup >/dev/null || { curl --retry 3 --retry-delay 5 --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
           sh ios/tools/build-fleet-ffi.sh
+      - name: Terminal package without libghostty-vt
+        # Checkouts without Zig build the stub TermEmulator; keep it compiling
+        # before the real library arrives below. Its own build folder, as
+        # SwiftPM keeps objects built for the other setup.
+        run: cd ios/SheprdRemoteCore && swift build --target SheprdTerminal --scratch-path "$RUNNER_TEMP/no-ghostty"
+      - name: Pinned Ghostty commit
+        id: ghostty
+        run: echo "commit=$(sh ios/tools/build-ghostty-vt.sh --commit)" >> "$GITHUB_OUTPUT"
+      - name: Restore libghostty-vt
+        # The Labs terminal renderer's emulator (ios/tools/build-ghostty-vt.sh).
+        # With it the package tests run TermEmulator on the real library and
+        # the app links it; Zig only runs when the pin or the script moves.
+        id: ghostty-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ios/SheprdRemoteCore/Frameworks/GhosttyVT.xcframework
+          key: ghostty-vt-${{ runner.os }}-${{ steps.ghostty.outputs.commit }}-${{ hashFiles('ios/tools/build-ghostty-vt.sh') }}
+      - name: Build libghostty-vt
+        if: steps.ghostty-cache.outputs.cache-hit != 'true'
+        run: |
+          # Zig 0.16, checked against ziglang.org's published digest.
+          version=0.16.0
+          case $(uname -m) in
+          arm64) arch=aarch64 sum=b23d70deaa879b5c2d486ed3316f7eaa53e84acf6fc9cc747de152450d401489 ;;
+          x86_64) arch=x86_64 sum=0387557ed1877bc6a2e1802c8391953baddba76081876301c522f52977b52ba7 ;;
+          *) echo "::error::no Zig for $(uname -m)"; exit 1 ;;
+          esac
+          dir=$RUNNER_TEMP/zig
+          rm -rf "$dir" && mkdir -p "$dir"
+          curl --retry 3 --retry-delay 5 --proto '=https' --tlsv1.2 -sSfL -o "$dir/zig.tar.xz" \
+            "https://ziglang.org/download/$version/zig-$arch-macos-$version.tar.xz"
+          echo "$sum  $dir/zig.tar.xz" | shasum -a 256 -c -
+          tar -xJf "$dir/zig.tar.xz" -C "$dir" --strip-components 1
+          ZIG=$dir/zig GHOSTTY_CACHE=$RUNNER_TEMP/ghostty sh ios/tools/build-ghostty-vt.sh
       - name: Relay client tests (vectors shared with the relay's Rust tests)
         run: cd crates/sheprd-relay/swift && swift test
       - name: Swift package tests (fixtures shared with the daemon's Rust tests)

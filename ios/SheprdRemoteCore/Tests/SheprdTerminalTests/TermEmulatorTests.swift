@@ -200,9 +200,23 @@ struct TermEmulatorTests {
         // Held: the frame still shows what was there when the hold began.
         let held = try screen(emulator)
         #expect(held[0].text.hasPrefix("before"))
+        #expect(emulator.isHolding)
         emulator.write(Data(" done\u{1B}[?2026l".utf8))
         let done = try screen(emulator)
         #expect(done[0].text.hasPrefix("half done"))
+        #expect(!emulator.isHolding)
+    }
+
+    @Test func aHoldNobodyEndsIsReleasedByTheLimit() async throws {
+        let emulator = try TermEmulator(columns: 10, rows: 2)
+        emulator.write(Data("before".utf8))
+        _ = emulator.frame()
+        emulator.write(Data("\u{1B}[?2026h\r\u{1B}[2Khalf".utf8))
+        #expect(emulator.isHolding)
+        try await Task.sleep(for: .seconds(TermEmulator.holdLimit + 0.1))
+        let released = try screen(emulator)
+        #expect(released[0].text.hasPrefix("half"))
+        #expect(!emulator.isHolding)
     }
 
     @Test func selectsAWordAndCopiesIt() throws {

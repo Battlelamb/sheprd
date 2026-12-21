@@ -29,9 +29,7 @@ final class TermMetalView: UIView {
     private var scene = TermScene()
     private var scrollbar = TermScrollbar(total: 0, offset: 0, visible: 0)
     private var link: CADisplayLink?
-    private var stats = TermFrameStats()
-    private var summarized = CACurrentMediaTime()
-    private var idleTicks = 0
+    private var pacer = TermFramePacer()
     private var needsBuild = true
     private var needsDraw = true
     /// Every row next frame, as after the selection changed.
@@ -88,9 +86,9 @@ final class TermMetalView: UIView {
 
     /// Asks for frames again, after output or a scroll.
     func wake() {
-        idleTicks = 0
+        pacer.woke()
         if link?.isPaused == true {
-            stats.resumed()
+            pacer.resumed()
             link?.isPaused = false
         }
     }
@@ -110,16 +108,18 @@ final class TermMetalView: UIView {
 
     fileprivate func tick(_ link: CADisplayLink) {
         let start = CACurrentMediaTime()
-        stats.tick(at: link.timestamp, interval: link.targetTimestamp - link.timestamp)
+        pacer.tick(at: link.timestamp, interval: link.targetTimestamp - link.timestamp)
         applyScroll()
         if let frame = emulator.frame(force: forceFrame || scene.rows.isEmpty) {
             forceFrame = false
             apply(frame)
         }
         guard needsBuild || needsDraw, let renderer, let layer = layer as? CAMetalLayer else {
-            idleTicks += 1
-            // Half a second without changes: stop until woken.
-            if idleTicks > 60 { link.isPaused = true }
+            // Half a second without changes and no held output: stop until
+            // woken. A hold only ends on a frame read, so keep ticking.
+            let idle = pacer.idle(at: start, holding: emulator.isHolding)
+            if let summary = idle.summary { onStats?(summary) }
+            if idle.pause { link.isPaused = true }
             return
         }
         if needsBuild { renderer.build(scene) }
@@ -129,12 +129,7 @@ final class TermMetalView: UIView {
         guard let encoded = renderer.draw(in: layer, scroll: Float(shown.pixel)) else { return }
         needsBuild = false
         needsDraw = false
-        idleTicks = 0
-        stats.record(at: start, work: (built + encoded) * 1000)
-        if start - summarized >= 0.5 {
-            summarized = start
-            if let summary = stats.summary(at: start) { onStats?(summary) }
-        }
+        if let summary = pacer.drew(at: start, work: (built + encoded) * 1000) { onStats?(summary) }
     }
 
     /// Moves the emulator's viewport to the row the scroll view asks for,

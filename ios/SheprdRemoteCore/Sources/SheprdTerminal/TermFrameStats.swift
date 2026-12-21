@@ -29,12 +29,14 @@ public struct TermFrameStats: Equatable, Sendable {
     public init() {}
 
     /// Records a display link tick, drawn or not: one coming more than a
-    /// refresh and a half after the last missed a refresh, as when the
-    /// main thread was busy. Frames follow the output, so gaps between
-    /// drawn frames alone say nothing.
+    /// refresh and a half after the last missed every refresh in between,
+    /// as when the main thread was busy. Frames follow the output, so gaps
+    /// between drawn frames alone say nothing.
     public mutating func tick(at time: Double, interval: Double) {
         if started == nil { started = time }
-        if let last, interval > 0, time - last > interval * 1.5 { late += 1 }
+        if let last, interval > 0, time - last > interval * 1.5 {
+            late += max(1, Int(((time - last) / interval).rounded()) - 1)
+        }
         last = time
         refresh = interval * 1000
     }

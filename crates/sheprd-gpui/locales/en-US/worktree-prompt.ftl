@@ -17,3 +17,7 @@ worktree-prompt-create = Create and send
 worktree-prompt-where = Where
 worktree-prompt-open = Open and send
 worktree-prompt-choose = Choose a result to edit the name, add a prompt, and pick an agent.
+# A flash when the Settled Stream's composer sends while a New worktree draft is open.
+worktree-prompt-draft-open = Finish or close the open New worktree first. Your message stays in the composer.
+# A flash when the composer's project is closed and opens first.
+worktree-prompt-project-opening = Opening the project. Send again once it shows.

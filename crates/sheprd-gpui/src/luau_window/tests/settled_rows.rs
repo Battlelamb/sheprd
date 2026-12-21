@@ -56,6 +56,13 @@ fn settled_stream(hide_host: bool) -> Workspace {
     if hide_host {
         fields.push(("show_host", false.into()));
     }
+    // The host lists the same checkout again, without the merged list's
+    // project id, as a device's own rows do.
+    let own = fields
+        .iter()
+        .filter(|(key, _)| *key != "project_id")
+        .cloned()
+        .collect::<Vec<_>>();
     let ws = Data::map(fields);
     workspace.set_host(
         "sheprd",
@@ -69,6 +76,7 @@ fn settled_stream(hide_host: bool) -> Workspace {
                 Data::List(vec![Data::map([
                     ("id", "ssh:m4max".into()),
                     ("label", "m4max".into()),
+                    ("workspaces", Data::List(vec![Data::map(own)])),
                 ])]),
             ),
             ("workspaces", Data::List(vec![ws])),
@@ -236,4 +244,63 @@ fn the_composer_opens_new_worktree_for_the_project_with_the_prompt_and_host() {
         !texts.iter().any(|text| text == "Fix the rail"),
         "{texts:?}"
     );
+}
+
+#[test]
+fn the_composer_lists_a_checkout_once_whichever_list_names_it() {
+    let mut workspace = settled_stream(false);
+    let count = |workspace: &Workspace| {
+        slot_texts(workspace, "settled_agents")
+            .iter()
+            .filter(|text| *text == "sheprd")
+            .count()
+    };
+    let closed = count(&workspace);
+    workspace.send(
+        "settled_agents",
+        "settled_agents",
+        Data::map([("composer_menu", "project".into())]),
+    );
+    workspace.flush();
+    // One project, so its chip opens no menu and adds no row.
+    assert_eq!(count(&workspace), closed);
+}
+
+#[test]
+fn sending_while_a_draft_is_open_keeps_the_prompt() {
+    let mut workspace = settled_stream(false);
+    let start = |keep: bool| {
+        Data::map([(
+            "start_new",
+            Data::map([
+                ("workspace", "w-moon".into()),
+                ("endpoint", "ssh:m4max".into()),
+                ("keep", keep.into()),
+            ]),
+        )])
+    };
+    workspace.take_outbox();
+    for message in [
+        Data::map([
+            ("prompt_edit", true.into()),
+            ("value", "Fix the rail".into()),
+        ]),
+        // Refused by the app while a draft is open, so the text stays.
+        start(true),
+        start(false),
+        // Sent, it clears.
+        start(false),
+    ] {
+        workspace.send("settled_agents", "settled_agents", message);
+        workspace.flush();
+    }
+    let prompts = workspace
+        .take_outbox()
+        .into_iter()
+        .filter_map(|(_, _, message)| match action(&message) {
+            Some(Action::NewWorktreeFor { prompt, .. }) => Some(prompt),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(prompts, ["Fix the rail", "Fix the rail", ""]);
 }

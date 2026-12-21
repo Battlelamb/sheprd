@@ -4,7 +4,11 @@
 
 use super::{super::ActivityPanel, panel_id};
 use crate::{controls::Command, navigation::NavigationTarget, window::SheprdWindow};
-use gpui::{Context, Window};
+use crate::{
+    i18n::fl,
+    menu::{Page, WorkspaceAction},
+};
+use gpui::{Context, Point, Window};
 
 /// What a host's layout asks of the window. A device is named by its
 /// endpoint id; none means the selected one.
@@ -368,8 +372,10 @@ impl SheprdWindow {
         }
     }
 
-    /// Shows `workspace` and opens its new worktree dialog, as its menu's
-    /// "New worktree" row does, then writes `prompt` and picks `host` there.
+    /// Opens `workspace`'s new worktree dialog, as its menu's "New worktree"
+    /// row does, then writes `prompt` and picks `host` there. The form is
+    /// opened for that workspace itself, not for whichever one has focus,
+    /// and a draft already open is raised and kept rather than replaced.
     fn new_worktree_for(
         &mut self,
         endpoint: Option<String>,
@@ -379,13 +385,43 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.luau_new_worktree_open() {
+            // Raises the draft, as the New worktree shortcut does.
+            self.open_new_worktree(window, cx);
+            self.show_flash(
+                crate::window::Flash::warning(fl!("worktree-prompt-draft-open")),
+                cx,
+            );
+            return;
+        }
         let Some(endpoint) = self.hosted_endpoint(endpoint) else {
             return;
         };
-        if !self.activate_sidebar_workspace(&endpoint, workspace, window, cx) {
+        // A closed project has no daemon space to make a worktree from until
+        // it opens, which takes a round trip: open it and say so.
+        if self.is_closed_project_row(&endpoint, workspace, cx) {
+            self.activate_sidebar_workspace(&endpoint, workspace, window, cx);
+            self.show_flash(
+                crate::window::Flash::warning(fl!("worktree-prompt-project-opening")),
+                cx,
+            );
             return;
         }
-        self.open_new_worktree(window, cx);
+        // Selecting a host swaps in its live state at once, so the dialog
+        // checks and targets `workspace` from that host's own snapshot.
+        if !self.select_endpoint(&endpoint, cx) {
+            return;
+        }
+        self.open_workspace_dialog_for(
+            workspace,
+            WorkspaceAction::NewWorktree,
+            Point::default(),
+            window,
+            cx,
+        );
+        if self.workspace_dialog_page() != Some(Page::Dialog(WorkspaceAction::NewWorktree)) {
+            return;
+        }
         if !prompt.trim().is_empty() {
             self.hosted_new_worktree_edit(NewWorktreeEdit::Prompt(prompt), window, cx);
         }
@@ -433,7 +469,7 @@ impl SheprdWindow {
     fn hosted_menu(
         &mut self,
         menu: Menu,
-        anchor: gpui::Point<gpui::Pixels>,
+        anchor: Point<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -444,7 +480,7 @@ impl SheprdWindow {
                         Some(target @ crate::sidebar::AgentTarget::Core { .. }) => {
                             self.open_core_agent_menu(&endpoint, &target, anchor, window, cx);
                             self.menu.opening_right_click =
-                                self.menu.page == Some(crate::menu::Page::CoreMenu);
+                                self.menu.page == Some(Page::CoreMenu);
                         }
                         _ => self.open_agent_menu(&endpoint, &pane, anchor, window, cx),
                     }
@@ -474,7 +510,7 @@ impl SheprdWindow {
                 }
                 self.open_workspace_menu(&workspace, anchor, window, cx);
                 self.menu.opening_right_click =
-                    self.menu.page == Some(crate::menu::Page::Workspace);
+                    self.menu.page == Some(Page::Workspace);
             }
         }
     }

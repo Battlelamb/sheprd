@@ -386,7 +386,8 @@ return mod {
 		elseif msg.start_new then
 			local target = msg.start_new
 			local prompt = state.prompt or ""
-			state.prompt, state.composer_menu = "", nil
+			-- An open draft keeps the text here: the app refuses to replace it.
+			state.prompt, state.composer_menu = if target.keep then prompt else "", nil
 			return state, {
 				{ to = SHEPRD, msg = { new_worktree_for = target.workspace, endpoint = target.endpoint, host = target.host, prompt = prompt } },
 			}
@@ -976,6 +977,7 @@ return mod {
 				focused_project = focused_project,
 				host = state.new_host,
 				menu = state.composer_menu,
+				draft_open = app.sheprd_new_worktree ~= nil,
 				theme = theme,
 			},
 			-- Compact footer summary

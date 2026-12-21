@@ -15,34 +15,58 @@ type Props = {
 	host: string?,
 	-- "project" or "host" while that chip's menu is open.
 	menu: string?,
+	-- Whether a New worktree draft is open: sending then keeps the text,
+	-- since the app raises that draft rather than replace it.
+	draft_open: boolean?,
 	theme: any,
 }
 
 type Target = { workspace: string, endpoint: string, linked: boolean }
 
 -- Every project with an open Git checkout, each made from one of them (a
--- main checkout before a linked one), and the hosts listed.
+-- main checkout before a linked one), and the hosts listed. A checkout is
+-- read once, by host and id, under the project id any of its rows gives:
+-- the merged list's rows have one, a host's own rows may not. Closed
+-- projects the sidebar keeps are left out: they have no form to open yet.
 local function choices(sheprd: any): ({ Choice }, { [string]: Target }, { Choice })
+	local checkouts, order = {}, {}
+	local function read(ws: any, endpoint: string)
+		if type(ws) ~= "table" or not ws.repo or not ws.id or ws.retained == true then return end
+		local key = `{ws.endpoint or endpoint}/{ws.id}`
+		local seen = checkouts[key]
+		if seen then
+			seen.project_id = seen.project_id or ws.project_id
+			seen.project_name = seen.project_name or ws.project_name
+			return
+		end
+		checkouts[key] = {
+			id = ws.id, endpoint = ws.endpoint or endpoint, linked = ws.linked == true,
+			project_id = ws.project_id, project_name = ws.project_name, repo_key = ws.repo_key, repo = ws.repo,
+		}
+		table.insert(order, key)
+	end
+	for _, ws in sheprd.workspaces or {} do
+		read(ws, "local")
+	end
+	for _, dev in sheprd.devices or {} do
+		for _, ws in dev.workspaces or {} do
+			read(ws, dev.id or "local")
+		end
+	end
 	local projects, targets = {}, {}
-	local function add(ws: any, endpoint: string)
-		if type(ws) ~= "table" or not ws.repo or not ws.id then return end
-		local id = ws.project_id or ws.repo
+	for _, key in order do
+		local ws = checkouts[key]
+		local id = ws.project_id or ws.repo_key or ws.repo
 		local best = targets[id]
 		if not best then
 			table.insert(projects, { id = id, label = ws.project_name or ws.repo })
 		end
-		if not best or (best.linked and ws.linked ~= true) then
-			targets[id] = { workspace = ws.id, endpoint = ws.endpoint or endpoint, linked = ws.linked == true }
+		if not best or (best.linked and not ws.linked) then
+			targets[id] = { workspace = ws.id, endpoint = ws.endpoint, linked = ws.linked }
 		end
-	end
-	for _, ws in sheprd.workspaces or {} do
-		add(ws, "local")
 	end
 	local hosts = {}
 	for _, dev in sheprd.devices or {} do
-		for _, ws in dev.workspaces or {} do
-			add(ws, dev.id or "local")
-		end
 		if dev.id then table.insert(hosts, { id = dev.id, label = dev.label or dev.id }) end
 	end
 	table.sort(projects, function(a, b) return a.label < b.label end)
@@ -153,7 +177,7 @@ return component {
 		local project = label_of(projects, picked)
 		local host = label_of(hosts, host_id)
 		local ready = target ~= nil
-		local send = if target then { start_new = { workspace = target.workspace, endpoint = target.endpoint, host = host_id } } else nil
+		local send = if target then { start_new = { workspace = target.workspace, endpoint = target.endpoint, host = host_id, keep = props.draft_open == true or nil } } else nil
 		return ui.column {
 			shrink = false,
 			gap = "small",

@@ -44,3 +44,52 @@ fn counts_open_pull_requests_and_open_issues_once() {
     assert_eq!(counts.of(ActivityPanel::Workspaces), None);
     assert_eq!(counts.of(ActivityPanel::Usage), None);
 }
+
+#[gpui::test]
+fn a_count_turned_off_leaves_its_icon_without_a_bubble(cx: &mut gpui::TestAppContext) {
+    use super::sections::{local, show};
+    let repositories = tempfile::tempdir().unwrap();
+    for folder in ["worktrees", "other"] {
+        gix::init(repositories.path().join(folder)).unwrap();
+    }
+    let (view, cx) = local(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.prepare_orchestrator_projects_for_tests(repositories.path(), cx);
+        });
+    });
+    show(&view, cx, ActivityPanel::Issues);
+    cx.update(|_, cx| {
+        let window = view.read(cx);
+        let id = window.activity.section_view.unwrap();
+        let listing = window.orchestrators[&id].view().clone();
+        listing.update(cx, |listing, _| {
+            let mut pull = item("pr/2", "A pull request");
+            pull.pull_request = Some(pull_request(2));
+            listing.repo_mut().snapshot.items =
+                std::sync::Arc::new(vec![item("1", "An issue"), pull]);
+        });
+    });
+    let mut bubbles = |pull_requests: bool, issues: bool| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.config.sidebar_style.pull_requests_count = pull_requests;
+                view.config.sidebar_style.issues_count = issues;
+                cx.notify();
+            });
+            window.refresh();
+            crate::sidebar::layout_tests::full_draw(window, cx).clear(cx);
+        });
+        for icon in ["activity-pull-requests", "activity-issues"] {
+            assert!(cx.debug_bounds(icon).is_some(), "{icon}");
+        }
+        (
+            cx.debug_bounds("activity-pull-requests-bubble").is_some(),
+            cx.debug_bounds("activity-issues-bubble").is_some(),
+        )
+    };
+    assert_eq!(bubbles(true, true), (true, true));
+    assert_eq!(bubbles(false, true), (false, true));
+    assert_eq!(bubbles(true, false), (true, false));
+    assert_eq!(bubbles(false, false), (false, false));
+}

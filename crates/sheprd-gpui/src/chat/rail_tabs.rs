@@ -108,6 +108,17 @@ impl TabsUi {
         }
     }
 
+    /// Takes the agent publishing `id`, changed or not: the tab **+**
+    /// asked for gives way to it once it is open.
+    pub(crate) fn written(&mut self, id: &str, tabs: &RailTabs) {
+        if self.front == Front::Asked && tabs.open.iter().any(|tab| tab.id == id) {
+            self.front = Front::Tab(id.to_owned());
+            if let Some(version) = self.known.get(id) {
+                self.seen.insert(id.to_owned(), *version);
+            }
+        }
+    }
+
     /// Brings `tab` to the front and counts its version as seen.
     pub(crate) fn show(&mut self, tab: &RailTab) {
         self.front = Front::Tab(tab.id.clone());
@@ -261,6 +272,11 @@ impl Sources {
         true
     }
 
+    /// Forgets the loads a lost connection will not answer.
+    pub(crate) fn lost(&mut self) {
+        self.asked.clear();
+    }
+
     /// Forgets the tabs the transcript no longer has.
     fn retain(&mut self, tabs: &RailTabs) {
         self.held.retain(|id, _| tabs.get(id).is_some());
@@ -276,12 +292,16 @@ mod tests;
 /// open, or open at a version whose source is not the one running.
 pub(crate) fn retain(
     ui: &mut TabsUi,
+    written: Option<&str>,
     sources: &mut Sources,
     widgets: &mut super::widgets::State,
     transcript: &sheprd_chat_protocol::Transcript,
 ) {
     let tabs = &transcript.rail_tabs;
     ui.sync(tabs);
+    if let Some(id) = written {
+        ui.written(id, tabs);
+    }
     sources.retain(tabs);
     widgets.luau.retain(|at, source| {
         !is_tab(at)

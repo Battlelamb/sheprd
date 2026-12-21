@@ -197,3 +197,26 @@ fn a_refused_load_fails_and_an_unrelated_answer_is_ignored() {
     assert!(sources.acked(command, Some(Rejection::Other)));
     assert!(sources.failed(&one));
 }
+
+#[test]
+fn a_load_lost_with_its_connection_is_asked_again() {
+    let mut sources = Sources::default();
+    let one = tab("bench", 1);
+    asked(&mut sources, &one);
+    assert!(sources.request(&one).is_none());
+    sources.lost();
+    asked(&mut sources, &one);
+}
+
+#[test]
+fn an_unchanged_publish_still_replaces_the_placeholder() {
+    let mut ui = TabsUi::default();
+    let logo = tab("logo", 1);
+    let tabs = open(std::slice::from_ref(&logo));
+    ui.sync(&tabs);
+    ui.asked(sheprd_chat_protocol::CommandId::random());
+    ui.sync(&tabs);
+    assert_eq!(ui.front, Front::Asked, "no new version");
+    ui.written("logo", &tabs);
+    assert_eq!(ui.front, Front::Tab("logo".to_owned()));
+}

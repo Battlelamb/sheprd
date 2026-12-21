@@ -95,6 +95,8 @@ pub(crate) struct Session {
     rejection: Option<Rejection>,
     /// The rail tabs' Luau loaded so far.
     tab_sources: super::rail_tabs::Sources,
+    /// The tab the agent last published, until the rail takes it.
+    tab_written: Option<String>,
     /// The revision each entry last changed at, so the view redraws only
     /// the entries that did.
     revisions: HashMap<EntryId, u64>,
@@ -182,6 +184,8 @@ impl Session {
             self.history_state = HistoryState::Available;
         }
         self.outline.lost();
+        // A load the connection dropped is asked again on the next one.
+        self.tab_sources.lost();
         if error.desynced() {
             self.cursor = None;
         }
@@ -340,6 +344,11 @@ impl Session {
     /// Cancels an unsent `Command::LoadMedia` slot.
     pub(crate) fn cancel_media_request(&mut self, media_id: &str) {
         self.in_flight_media.remove(media_id);
+    }
+
+    /// The tab the agent published since the last call, even unchanged.
+    pub(crate) fn take_tab_written(&mut self) -> Option<String> {
+        self.tab_written.take()
     }
 
     /// The rail tabs' Luau loaded so far.
@@ -936,6 +945,9 @@ impl Session {
 
     fn touch(&mut self, change: &Change) {
         self.revision += 1;
+        if let Change::RailTabWrite { tab } = change {
+            self.tab_written = Some(tab.id.clone());
+        }
         if self.affects_summary(change) {
             self.summary_revision += 1;
         }

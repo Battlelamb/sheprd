@@ -90,9 +90,8 @@ impl<R: FnMut(Update)> Session<R> {
         if known.is_none() && tabs.open.len() >= rail_tab::MAX_OPEN {
             return Err(Rejection::TooManyRailPanels);
         }
-        if known == Some(&tab) {
-            return Ok(());
-        }
+        // An unchanged tab is still announced: the agent finished it, and
+        // the tab **+** asked for comes to the front.
         if known.is_none_or(|known| known.version != version) {
             keep_version(&rail_tab::version_file(&dir, &tab.id, version), &source)
                 .map_err(|_| Rejection::Other)?;

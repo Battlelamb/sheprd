@@ -569,11 +569,13 @@ impl ChatPane {
             self.sync_view();
         }
         if changed {
+            let written = self.session.take_tab_written();
             let (sources, transcript) = self.session.tab_sources();
             self.rail_state
                 .retain_panels(&transcript.rail_panels, &transcript.worktree_rail_panels);
             super::rail_tabs::retain(
                 &mut self.rail_state.tabs,
+                written.as_deref(),
                 sources,
                 &mut self.widgets,
                 transcript,

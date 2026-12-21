@@ -250,3 +250,26 @@ fn turning_tabs_off_before_any_is_written_is_told_once() {
     let (_, note) = ask(&mut harness, "again");
     assert!(!note.contains("right pane"), "said once: {note}");
 }
+
+#[test]
+fn an_unchanged_publish_is_still_announced() {
+    let (mut harness, dir) = with_tabs();
+    let receiver = harness.subscribe(7, true, None);
+    write(&mut harness, &dir, "bench", "one");
+    drain(&receiver);
+    write(&mut harness, &dir, "bench", "one");
+    let announced = drain(&receiver).into_iter().any(|msg| {
+        matches!(
+            msg,
+            ServerMessage::Change {
+                change: Change::RailTabWrite { .. },
+                ..
+            }
+        )
+    });
+    assert!(
+        announced,
+        "the agent finished the tab even if it did not change"
+    );
+    assert_eq!(harness.transcript().rail_tabs.open[0].version, 1);
+}

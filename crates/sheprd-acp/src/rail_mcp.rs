@@ -46,7 +46,8 @@ pub(crate) fn args(id: &EndpointId) -> Vec<String> {
 /// Serves right-sidebar panel tools for chat endpoint `id` on stdio.
 pub(crate) fn run(id: EndpointId) -> anyhow::Result<()> {
     let address = endpoint_address(&id).ok_or_else(|| anyhow::anyhow!("no chat endpoint dir"))?;
-    let handler = RailHandler { address };
+    let tabs = sheprd_chat_protocol::rail_tab::dir(&id);
+    let handler = RailHandler { address, tabs };
     let info = ServerInfo {
         name: NAME.to_owned(),
         title: Some("Sheprd chat views and right sidebar".to_owned()),
@@ -58,6 +59,8 @@ pub(crate) fn run(id: EndpointId) -> anyhow::Result<()> {
 
 pub(crate) struct RailHandler {
     pub(crate) address: PathBuf,
+    /// The chat's tab folder (`rail_tab::dir`).
+    pub(crate) tabs: Option<PathBuf>,
 }
 
 impl Handler for RailHandler {
@@ -97,7 +100,7 @@ impl Handler for RailHandler {
         });
         vec![
             show::tool(),
-            tab::tool(),
+            tab::tool(self.tabs.as_deref()),
             merge::tool(),
             Tool {
                 name: UPSERT.to_owned(),

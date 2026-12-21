@@ -55,6 +55,9 @@ impl<R: FnMut(Update)> Session<R> {
             );
             return;
         }
+        if let Command::LoadRailTab { id: tab } = command {
+            return self.load_rail_tab(conn, id, tab);
+        }
         if let Command::LoadMedia { id: media_id } = command {
             self.load_media(conn, id, media_id);
             return;
@@ -228,6 +231,7 @@ impl<R: FnMut(Update)> Session<R> {
             // Answered above.
             Command::LoadHistory { .. }
             | Command::LoadMedia { .. }
+            | Command::LoadRailTab { .. }
             | Command::LoadOutline { .. }
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
@@ -394,8 +398,10 @@ impl<R: FnMut(Update)> Session<R> {
         let mut hook_parts = Vec::with_capacity(prepared.len() + 3);
         self.context
             .running(crate::context::Running::of(&self.transcript));
-        self.context
-            .rail_tabs(super::rail_tabs::note(&self.transcript.rail_tabs));
+        self.context.rail_tabs(super::rail_tabs::note(
+            &self.transcript.rail_tabs,
+            self.rail_tabs_dir.as_deref(),
+        ));
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
         // An agent runs one of its slash commands only when the prompt
         // starts with it: the note and handoff wait for the next prompt.

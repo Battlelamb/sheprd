@@ -1,15 +1,21 @@
 //! Tabs an agent opens in the chat right sidebar (revision 19).
 //!
-//! A tab holds one Luau component, the same `sheprd.mod { init, update, view }`
-//! the `show` tool puts in a message, and every write of it is a new version.
-//! The person closes tabs; a closed tab is kept, source and all, so it can be
-//! reopened, and the agent is told not to open it again unless asked. The
-//! person turns the tabs on for a chat with the rail's **+** button: while on,
-//! the agent is told to show results in tabs.
+//! A tab shows one Luau component, the same `sheprd.mod { init, update, view }`
+//! the `show` tool puts in a message. Its source is a file the agent writes
+//! in the chat's own folder ([`dir`], [`file`]), never part of the
+//! conversation: the transcript names each tab's version and the hash of its
+//! source, and a client loads the source when it shows the tab
+//! (`Command::LoadRailTab`). The chat program keeps each version as a file of
+//! its own ([`version_file`]). The person closes tabs; a closed tab is kept
+//! so it can be reopened, and the agent is told not to open it again unless
+//! asked. The person turns the tabs on for a chat with the rail's **+**
+//! button: while on, the agent is told to show results in tabs.
+
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::component::MAX_SOURCE;
+use crate::EndpointId;
 
 /// The most tabs open at once.
 pub const MAX_OPEN: usize = 8;
@@ -17,8 +23,28 @@ pub const MAX_OPEN: usize = 8;
 pub const MAX_CLOSED: usize = 4;
 /// The longest tab title, in bytes.
 pub const MAX_TITLE: usize = 48;
+/// Versions kept of each tab; an older one's file is removed.
+pub const MAX_VERSIONS: u32 = 4;
+/// The longest source, in bytes, as for a component in a message.
+pub const MAX_SOURCE: usize = crate::component::MAX_SOURCE;
 
-/// One tab: a Luau component under a title.
+/// The folder holding chat `chat`'s tab files: private to the person, on the
+/// machine that runs the chat.
+pub fn dir(chat: &EndpointId) -> Option<PathBuf> {
+    crate::endpoint_dir().map(|dir| dir.join(format!("{chat}.tabs")))
+}
+
+/// The file the agent writes tab `id`'s source to.
+pub fn file(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.luau"))
+}
+
+/// The chat program's copy of tab `id` at `version`.
+pub fn version_file(dir: &Path, id: &str, version: u32) -> PathBuf {
+    dir.join(".versions").join(format!("{id}.{version}.luau"))
+}
+
+/// One tab: a Luau component under a title, named by its source's hash.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RailTab {
@@ -26,20 +52,19 @@ pub struct RailTab {
     /// a version.
     pub id: String,
     pub title: String,
-    /// The component's Luau, ending in `return sheprd.mod { ... }`.
-    pub source: String,
     /// 1 for the first write, one more for each later one.
     pub version: u32,
+    /// The SHA-256 of this version's source, in lowercase hex.
+    pub hash: String,
 }
 
 impl RailTab {
-    /// Whether the id, title, and source fit.
+    /// Whether the id, title, version, and hash fit.
     pub fn fits(&self) -> bool {
         valid_title(&self.title)
             && crate::rail::valid_id(&self.id)
-            && !self.source.trim().is_empty()
-            && self.source.len() <= MAX_SOURCE
             && self.version > 0
+            && crate::valid_media_id(&self.hash)
     }
 }
 

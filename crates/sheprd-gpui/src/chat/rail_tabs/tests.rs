@@ -1,15 +1,17 @@
 use std::time::{Duration, Instant};
 
-use sheprd_chat_protocol::{RailTab, RailTabs};
+use sheprd_chat_protocol::{ClientMessage, Command, RailTab, RailTabs, Rejection, sha256_hex};
 
-use super::{Front, TabsUi, UNDO, is_tab, key};
+use super::{Front, Sources, TabsUi, UNDO, is_tab, key};
+
+const SOURCE: &str = "return sheprd.mod {}";
 
 fn tab(id: &str, version: u32) -> RailTab {
     RailTab {
         id: id.to_owned(),
         title: id.to_owned(),
-        source: "return sheprd.mod {}".to_owned(),
         version,
+        hash: sha256_hex(format!("{SOURCE}{version}").as_bytes()),
     }
 }
 
@@ -83,4 +85,68 @@ fn tab_keys_are_stable_and_apart_from_messages() {
     assert_ne!(key("logo"), key("bench"));
     assert!(is_tab(key("logo")));
     assert!(!is_tab((sheprd_chat_protocol::EntryId(3), 0)));
+}
+
+/// The command id `sources` sent to load `tab`.
+fn asked(sources: &mut Sources, tab: &RailTab) -> sheprd_chat_protocol::CommandId {
+    match sources.request(tab) {
+        Some(ClientMessage::Command {
+            command: Command::LoadRailTab { id: asked },
+            id,
+        }) if asked == tab.id => id,
+        other => panic!("expected a LoadRailTab, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_tab_source_is_asked_once_per_version_and_kept_by_hash() {
+    let mut sources = Sources::default();
+    let one = tab("bench", 1);
+    let command = asked(&mut sources, &one);
+    assert!(sources.request(&one).is_none(), "already asked");
+    let text = format!("{SOURCE}1");
+    assert!(sources.receive(
+        command,
+        one.id.clone(),
+        one.hash.clone(),
+        Some(text.clone())
+    ));
+    assert_eq!(
+        sources.get(&one).map(|source| source.to_string()),
+        Some(text)
+    );
+    assert!(sources.request(&one).is_none(), "already held");
+    let two = tab("bench", 2);
+    assert!(
+        sources.get(&two).is_none(),
+        "a new version is not the old source"
+    );
+    asked(&mut sources, &two);
+}
+
+#[test]
+fn a_source_that_does_not_match_its_hash_fails_without_asking_again() {
+    let mut sources = Sources::default();
+    let one = tab("bench", 1);
+    let command = asked(&mut sources, &one);
+    let other = Some("return sheprd.mod { tampered = true }".to_owned());
+    assert!(sources.receive(command, one.id.clone(), one.hash.clone(), other));
+    assert!(sources.get(&one).is_none());
+    assert!(sources.failed(&one));
+    assert!(
+        sources.request(&one).is_none(),
+        "a failed version is not retried"
+    );
+}
+
+#[test]
+fn a_refused_load_fails_and_an_unrelated_answer_is_ignored() {
+    let mut sources = Sources::default();
+    let one = tab("bench", 1);
+    let command = asked(&mut sources, &one);
+    let stray = sheprd_chat_protocol::CommandId::random();
+    assert!(!sources.receive(stray, one.id.clone(), one.hash.clone(), None));
+    assert!(!sources.failed(&one));
+    assert!(sources.acked(command, Some(Rejection::Other)));
+    assert!(sources.failed(&one));
 }

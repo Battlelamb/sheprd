@@ -140,9 +140,6 @@ pub(super) fn change_size(change: &Change) -> usize {
             draft: Draft { text, .. },
         } => text.len(),
         Change::RailPanelUpsert { panel } => 64usize.saturating_add(rail_panel_size(panel)),
-        Change::RailTabWrite { tab } => 64usize
-            .saturating_add(tab.source.len())
-            .saturating_add(tab.title.len()),
         Change::WorktreeRailPanels { panels } => {
             64usize.saturating_add(panels.iter().map(worktree_rail_panel_size).sum::<usize>())
         }

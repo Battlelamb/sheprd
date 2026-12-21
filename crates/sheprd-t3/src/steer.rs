@@ -325,6 +325,7 @@ pub fn dispatch(
         Command::SyncHandoff { .. }
         | Command::LoadHistory { .. }
         | Command::LoadMedia { .. }
+        | Command::LoadRailTab { .. }
         | Command::LoadOutline { .. } => {
             return Err(Rejection::Unsupported);
         }

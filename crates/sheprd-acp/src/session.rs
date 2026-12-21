@@ -350,6 +350,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     pictures: pictures::Pictures,
     pod: Option<crate::pod::Pod>,
     pod_chat: Option<sheprd_chat_protocol::EndpointId>,
+    /// Where tab files live (`rail_tab::dir`); `None` keeps no tabs.
+    rail_tabs_dir: Option<PathBuf>,
     pod_opted_out: bool,
     projector: Projector,
     /// Where each queued prompt was typed, by its command; the transcript's
@@ -547,6 +549,7 @@ impl<R: FnMut(Update)> Session<R> {
             pictures: pictures::Pictures::default(),
             pod: None,
             pod_chat: None,
+            rail_tabs_dir: None,
             pod_opted_out: false,
             projector,
             queued_origins: HashMap::new(),

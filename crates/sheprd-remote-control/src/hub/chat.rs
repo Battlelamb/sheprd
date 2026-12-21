@@ -683,7 +683,9 @@ impl Chat {
                 }
                 true
             }
-            ServerMessage::Media { .. } | ServerMessage::Outline { .. } => false,
+            ServerMessage::Media { .. }
+            | ServerMessage::RailTabSource { .. }
+            | ServerMessage::Outline { .. } => false,
             ServerMessage::Ack { id, rejected } => {
                 if let Some(sender) = lock(&self.replies).remove(&id) {
                     let _ = sender.send(Reply::Ack(rejected));

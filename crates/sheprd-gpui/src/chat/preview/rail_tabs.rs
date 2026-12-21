@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use sheprd_chat_protocol::{Entry, EntryId, EntryKind, RailTab, RailTabs, Transcript};
+use sheprd_chat_protocol::{Entry, EntryId, EntryKind, RailTab, RailTabs, Transcript, sha256_hex};
 
 use crate::chat::{chats::ChatPane, rail_tabs::Front};
 
@@ -38,8 +38,8 @@ fn tab(id: &str, title: &str, version: u32) -> RailTab {
     RailTab {
         id: id.to_owned(),
         title: title.to_owned(),
-        source: BENCH.to_owned(),
         version,
+        hash: sha256_hex(BENCH.as_bytes()),
     }
 }
 
@@ -73,6 +73,10 @@ pub(super) fn apply(transcript: &mut Transcript) {
 }
 
 pub(super) fn seed(pane: &mut ChatPane, case: &str) {
+    let (sources, transcript) = pane.session.tab_sources();
+    for tab in &transcript.rail_tabs.open {
+        sources.hold(tab, BENCH);
+    }
     let transcript = pane.session.transcript();
     pane.rail_state.tabs.sync(&transcript.rail_tabs);
     match case {
@@ -100,11 +104,13 @@ pub(super) fn ready(view: &crate::SheprdWindow, pane: &str) -> bool {
     let Some(tab) = chat.session.transcript().rail_tabs.get(id) else {
         return true;
     };
-    let source = std::sync::Arc::<str>::from(tab.source.as_str());
+    let Some(source) = chat.session.loaded_tabs().get(tab) else {
+        return true;
+    };
     !matches!(
         chat.widgets
             .luau
-            .show(crate::chat::rail_tabs::key(id), &source),
+            .show(crate::chat::rail_tabs::key(id), source),
         crate::chat::widgets::luau::Shown::Starting
     )
 }

@@ -8,7 +8,7 @@ use super::{
     *,
 };
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
-use sheprd_chat_protocol::{Command, RailTab, RailTabs};
+use sheprd_chat_protocol::{Command, RailTab, RailTabs, sha256_hex};
 use sheprd_client::ConnectTarget;
 
 const SOURCE: &str = "local ui = require(\"@sheprd/ui\")\n\
@@ -35,8 +35,8 @@ fn with_tab() -> ServerMessage {
         open: vec![RailTab {
             id: "bench".to_owned(),
             title: "Bench".to_owned(),
-            source: SOURCE.to_owned(),
             version: 1,
+            hash: sha256_hex(SOURCE.as_bytes()),
         }],
         closed: Vec::new(),
     };
@@ -84,6 +84,31 @@ fn a_tab_runs_its_component_in_front_and_closes_with_an_undo(cx: &mut TestAppCon
     );
 
     click("chat-rail-tab-bench", cx);
+    poll(&view, &program, cx);
+    assert!(
+        cx.debug_bounds("tab-add").is_none(),
+        "the tab waits for its source"
+    );
+    let load = std::iter::from_fn(|| read(&mut stream)).find_map(|message| match message {
+        ClientMessage::Command {
+            command: Command::LoadRailTab { id: tab },
+            id,
+        } => Some((tab, id)),
+        _ => None,
+    });
+    let Some((tab, id)) = load else {
+        panic!("the front tab's source is asked for");
+    };
+    assert_eq!(tab, "bench");
+    send(
+        &mut stream,
+        &ServerMessage::RailTabSource {
+            id,
+            tab,
+            hash: sha256_hex(SOURCE.as_bytes()),
+            source: Some(SOURCE.to_owned()),
+        },
+    );
     until(&view, &program, cx, |cx| {
         cx.debug_bounds("tab-add").is_some()
     });

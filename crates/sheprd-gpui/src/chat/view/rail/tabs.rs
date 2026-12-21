@@ -150,9 +150,17 @@ impl SheprdWindow {
                     .open
                     .iter()
                     .find(|tab| tab.id == *id)?;
+                let sources = chat.session.loaded_tabs();
+                let Some(source) = sources.get(tab) else {
+                    let text = if sources.failed(tab) {
+                        fl!("chat-rail-tabs-missing")
+                    } else {
+                        fl!("chat-rail-tabs-loading")
+                    };
+                    return Some(note(text));
+                };
                 let key = rail_tabs::key(&tab.id);
-                let source = std::sync::Arc::<str>::from(tab.source.as_str());
-                let shown = chat.widgets.luau.show(key, &source);
+                let shown = chat.widgets.luau.show(key, source);
                 let pane = &chat.target.pane_id;
                 Some(self.render_luau_body(pane, key, shown, cx))
             }
@@ -187,6 +195,7 @@ impl SheprdWindow {
                 cx.stop_propagation();
                 if let Some(chat) = this.chats.pane_mut(&pane) {
                     chat.rail_state.tabs.show(&shown);
+                    chat.flush_tab_source();
                 }
                 cx.notify();
             }));

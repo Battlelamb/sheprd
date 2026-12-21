@@ -1,12 +1,25 @@
 use super::*;
+use sheprd_chat_protocol::rail_tab;
 
-fn write(harness: &mut Harness, id: &str, source: &str) {
+/// A ready chat keeping tab files in a fresh folder.
+fn with_tabs() -> (Harness, tempfile::TempDir) {
+    let dir = tempfile::Builder::new()
+        .prefix("tabs")
+        .tempdir()
+        .expect("a temporary folder");
+    let mut harness = ready();
+    harness.session.keep_rail_tabs(dir.path().to_owned());
+    (harness, dir)
+}
+
+/// Writes tab `id`'s file as the agent does, then publishes it.
+fn write(harness: &mut Harness, dir: &tempfile::TempDir, id: &str, source: &str) {
+    std::fs::write(rail_tab::file(dir.path(), id), source).expect("the tab file");
     harness.command(
         1,
         Command::WriteRailTab {
             id: id.to_owned(),
             title: format!("Tab {id}"),
-            source: source.to_owned(),
         },
     );
 }
@@ -35,36 +48,81 @@ fn ask(harness: &mut Harness, text: &str) -> (i64, String) {
 }
 
 #[test]
-fn writes_version_tabs_and_closing_tells_the_agent_once() {
-    let mut harness = ready();
-    let turn = prompt(&mut harness, 1, "bench it");
-    write(&mut harness, "bench", "one");
-    write(&mut harness, "bench", "two");
-    let tabs = &harness.transcript().rail_tabs;
-    assert_eq!(tabs.open.len(), 1);
+fn a_tab_is_its_file_and_each_change_is_a_kept_version() {
+    let (mut harness, dir) = with_tabs();
+    write(&mut harness, &dir, "bench", "one");
+    write(&mut harness, &dir, "bench", "one");
     assert_eq!(
-        (tabs.open[0].source.as_str(), tabs.open[0].version),
-        ("two", 2)
+        harness.transcript().rail_tabs.open[0].version,
+        1,
+        "unchanged"
     );
-    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    write(&mut harness, &dir, "bench", "two");
+    let tab = harness.transcript().rail_tabs.open[0].clone();
+    assert_eq!(tab.version, 2);
+    assert_eq!(tab.hash, sheprd_chat_protocol::sha256_hex(b"two"));
+    let json = serde_json::to_string(harness.transcript()).unwrap_or_default();
+    assert!(!json.contains("\"two\""), "the transcript holds no source");
+    for (version, source) in [(1, "one"), (2, "two")] {
+        let kept = std::fs::read_to_string(rail_tab::version_file(dir.path(), "bench", version));
+        assert_eq!(kept.ok().as_deref(), Some(source));
+    }
+}
 
+#[test]
+fn old_versions_are_removed() {
+    let (mut harness, dir) = with_tabs();
+    for version in 1..=rail_tab::MAX_VERSIONS + 1 {
+        write(&mut harness, &dir, "bench", &format!("v{version}"));
+    }
+    assert!(!rail_tab::version_file(dir.path(), "bench", 1).exists());
+    assert!(rail_tab::version_file(dir.path(), "bench", 2).exists());
+}
+
+#[test]
+fn a_tab_without_its_file_is_refused() {
+    let (mut harness, _dir) = with_tabs();
+    harness.command(
+        1,
+        Command::WriteRailTab {
+            id: "bench".to_owned(),
+            title: "Bench".to_owned(),
+        },
+    );
+    assert!(harness.transcript().rail_tabs.open.is_empty());
+}
+
+#[test]
+fn closing_tells_the_agent_once_and_names_the_files() {
+    let (mut harness, dir) = with_tabs();
+    write(&mut harness, &dir, "bench", "one");
+    write(&mut harness, &dir, "logo", "two");
     harness.command(1, Command::SetRailTabs { on: true });
+    harness.command(
+        1,
+        Command::CloseRailTab {
+            id: "logo".to_owned(),
+        },
+    );
+    let (turn, note) = ask(&mut harness, "thanks");
+    assert!(note.contains("pressed +"), "{note}");
+    assert!(note.contains("ID.luau"), "{note}");
+    assert!(note.contains("closed: `logo` (Tab logo)"), "{note}");
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
     harness.command(
         1,
         Command::CloseRailTab {
             id: "bench".to_owned(),
         },
     );
-    let tabs = &harness.transcript().rail_tabs;
-    assert!(!tabs.on, "closing the last tab turned the tabs off");
-    assert_eq!(tabs.closed[0].id, "bench");
-
-    let (turn, note) = ask(&mut harness, "thanks");
+    assert!(
+        !harness.transcript().rail_tabs.on,
+        "the last close turned them off"
+    );
+    let (turn, note) = ask(&mut harness, "and now");
     assert!(note.contains("turned the right pane's tabs off"), "{note}");
-    assert!(note.contains("closed: `bench` (Tab bench)"), "{note}");
     harness.respond(turn, json!({"stopReason": "end_turn"}));
-
-    let (_, note) = ask(&mut harness, "and now");
+    let (_, note) = ask(&mut harness, "again");
     assert!(
         !note.contains("right pane"),
         "an unchanged state is not said again"
@@ -73,18 +131,18 @@ fn writes_version_tabs_and_closing_tells_the_agent_once() {
 
 #[test]
 fn a_write_to_a_closed_tab_keeps_it_closed_until_reopened() {
-    let mut harness = ready();
-    write(&mut harness, "logo", "one");
+    let (mut harness, dir) = with_tabs();
+    write(&mut harness, &dir, "logo", "one");
     harness.command(
         1,
         Command::CloseRailTab {
             id: "logo".to_owned(),
         },
     );
-    write(&mut harness, "logo", "two");
+    write(&mut harness, &dir, "logo", "two");
     let tabs = &harness.transcript().rail_tabs;
     assert!(tabs.open.is_empty());
-    assert_eq!(tabs.closed[0].source, "two");
+    assert_eq!(tabs.closed[0].version, 2);
     harness.command(
         1,
         Command::ReopenRailTab {
@@ -97,15 +155,46 @@ fn a_write_to_a_closed_tab_keeps_it_closed_until_reopened() {
 }
 
 #[test]
-fn a_tab_that_does_not_fit_is_refused() {
-    let mut harness = ready();
-    harness.command(
-        1,
-        Command::WriteRailTab {
-            id: "a b".to_owned(),
-            title: "Bad".to_owned(),
-            source: "x".to_owned(),
+fn a_client_loads_the_current_source_on_its_own_connection() {
+    let (mut harness, dir) = with_tabs();
+    let receiver = harness.subscribe(7, true, None);
+    write(&mut harness, &dir, "bench", "one");
+    write(&mut harness, &dir, "bench", "two");
+    std::fs::write(rail_tab::file(dir.path(), "bench"), "edited, unpublished").ok();
+    drain(&receiver);
+    let load = harness.command(
+        7,
+        Command::LoadRailTab {
+            id: "bench".to_owned(),
         },
     );
-    assert!(harness.transcript().rail_tabs.open.is_empty());
+    let source = drain(&receiver).into_iter().find_map(|msg| match msg {
+        ServerMessage::RailTabSource {
+            id,
+            tab,
+            hash,
+            source,
+        } if id == load => Some((tab, hash, source)),
+        _ => None,
+    });
+    assert_eq!(
+        source,
+        Some((
+            "bench".to_owned(),
+            sheprd_chat_protocol::sha256_hex(b"two"),
+            Some("two".to_owned()),
+        )),
+        "the published version, not the file being edited"
+    );
+    let missing = harness.command(
+        7,
+        Command::LoadRailTab {
+            id: "nope".to_owned(),
+        },
+    );
+    let answer = drain(&receiver).into_iter().find_map(|msg| match msg {
+        ServerMessage::RailTabSource { id, source, .. } if id == missing => Some(source),
+        _ => None,
+    });
+    assert_eq!(answer, Some(None));
 }

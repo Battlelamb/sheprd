@@ -6,10 +6,13 @@
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-use sheprd_chat_protocol::{EntryId, RailTab, RailTabs};
+use sheprd_chat_protocol::{
+    ClientMessage, Command, CommandId, EntryId, RailTab, RailTabs, Rejection, sha256_hex,
+};
 
 use super::widgets::luau::Key;
 
@@ -128,23 +131,128 @@ impl TabsUi {
     }
 }
 
+/// The Luau of the tabs this client has loaded. The transcript names each
+/// tab's version by hash only; the source is fetched with
+/// [`Command::LoadRailTab`] when the tab comes to the front.
+#[derive(Debug, Default)]
+pub(crate) struct Sources {
+    /// Each tab's loaded source, under its hash.
+    held: HashMap<String, (String, Arc<str>)>,
+    /// The hash each tab was asked for, and the command asking.
+    asked: HashMap<String, (String, CommandId)>,
+    /// The hash each tab could not be loaded at, so it is not asked again.
+    failed: HashMap<String, String>,
+}
+
+impl Sources {
+    /// `tab`'s source, once loaded at its current version.
+    pub(crate) fn get(&self, tab: &RailTab) -> Option<&Arc<str>> {
+        self.held
+            .get(&tab.id)
+            .filter(|(hash, _)| *hash == tab.hash)
+            .map(|(_, source)| source)
+    }
+
+    /// Holds `source` as `tab`'s, as a preview does without a program.
+    #[cfg(feature = "integration-test")]
+    pub(crate) fn hold(&mut self, tab: &RailTab, source: &str) {
+        self.held
+            .insert(tab.id.clone(), (tab.hash.clone(), Arc::from(source)));
+    }
+
+    /// Whether `tab`'s current version could not be loaded.
+    pub(crate) fn failed(&self, tab: &RailTab) -> bool {
+        self.failed.get(&tab.id) == Some(&tab.hash)
+    }
+
+    /// The command loading `tab`, unless it is loaded, asked for, or failed.
+    pub(crate) fn request(&mut self, tab: &RailTab) -> Option<ClientMessage> {
+        let asked = self.asked.get(&tab.id).map(|(hash, _)| hash);
+        if self.get(tab).is_some() || self.failed(tab) || asked == Some(&tab.hash) {
+            return None;
+        }
+        let id = CommandId::random();
+        self.asked.insert(tab.id.clone(), (tab.hash.clone(), id));
+        Some(ClientMessage::Command {
+            command: Command::LoadRailTab { id: tab.id.clone() },
+            id,
+        })
+    }
+
+    /// Forgets an ask that could not be sent.
+    pub(crate) fn unsent(&mut self, tab: &RailTab) {
+        self.asked.remove(&tab.id);
+    }
+
+    /// Takes the program's answer: a source that matches its hash, or none.
+    pub(crate) fn receive(
+        &mut self,
+        command: CommandId,
+        tab: String,
+        hash: String,
+        source: Option<String>,
+    ) -> bool {
+        let asked = self.asked.get(&tab).map(|(hash, id)| (hash.clone(), *id));
+        let Some((wanted, _)) = asked.filter(|(_, id)| *id == command) else {
+            return false;
+        };
+        self.asked.remove(&tab);
+        match source.filter(|source| hash == wanted && sha256_hex(source.as_bytes()) == hash) {
+            Some(source) => {
+                self.failed.remove(&tab);
+                self.held.insert(tab, (hash, Arc::from(source)));
+            }
+            None => {
+                self.failed.insert(tab, wanted);
+            }
+        }
+        true
+    }
+
+    /// Takes the acknowledgement of a load: a refusal fails it. Returns
+    /// whether `command` was one.
+    pub(crate) fn acked(&mut self, command: CommandId, rejected: Option<Rejection>) -> bool {
+        let Some(tab) = self
+            .asked
+            .iter()
+            .find_map(|(tab, (_, id))| (*id == command).then(|| tab.clone()))
+        else {
+            return false;
+        };
+        if rejected.is_some()
+            && let Some((hash, _)) = self.asked.remove(&tab)
+        {
+            self.failed.insert(tab, hash);
+        }
+        true
+    }
+
+    /// Forgets the tabs the transcript no longer has.
+    fn retain(&mut self, tabs: &RailTabs) {
+        self.held.retain(|id, _| tabs.get(id).is_some());
+        self.asked.retain(|id, _| tabs.get(id).is_some());
+        self.failed.retain(|id, _| tabs.get(id).is_some());
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
 /// Follows the transcript's tabs and stops the components of tabs no longer
-/// open, or open with other source.
+/// open, or open at a version whose source is not the one running.
 pub(crate) fn retain(
     ui: &mut TabsUi,
+    sources: &mut Sources,
     widgets: &mut super::widgets::State,
     transcript: &sheprd_chat_protocol::Transcript,
 ) {
     let tabs = &transcript.rail_tabs;
     ui.sync(tabs);
+    sources.retain(tabs);
     widgets.luau.retain(|at, source| {
         !is_tab(at)
-            || tabs
-                .open
-                .iter()
-                .any(|tab| key(&tab.id) == at && *tab.source == *source)
+            || tabs.open.iter().any(|tab| {
+                key(&tab.id) == at && sources.get(tab).is_some_and(|held| **held == *source)
+            })
     });
 }

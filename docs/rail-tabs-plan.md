@@ -24,19 +24,30 @@ throughout.
 ## Shape
 
 ```text
-agent ──rail_tab_write(id, kind, name, source)──► sheprd-acp rail MCP
-                                                    │ (validates, bounds,
-                                                    │  versions, per-tab state)
+agent writes <chat>.tabs/ID.luau, then rail_tab_write(id, title)
+                                                    │ sheprd-acp checks the file,
+                                                    │ keeps it as .versions/ID.N.luau
                                                     ▼
-                         chat rail state ──► rail tab bar + tab body
+          transcript: id, title, version, hash ──► rail tab bar
+          LoadRailTab when a tab comes to the front ──► tab body
                                                     │
          Luau: chat widget runtime   HTML static: litehtml → GPUI   HTML live: wry, only while in front
 ```
 
+- **Files.** A tab is a file, not part of the transcript: the agent writes
+  `ID.luau` in the chat's own folder (`<endpoint dir>/<chat>.tabs`, mode
+  0700), and the note names that folder. `rail_tab_write(id, title)` checks the
+  file and runs it once; the chat program copies each changed source to
+  `.versions/ID.N.luau`, keeps the last four, and records only `id`, `title`,
+  `version`, and the SHA-256 of the source. An unchanged file keeps its version.
+- **Loading.** Clients send `Command::LoadRailTab { id }` when a tab comes to
+  the front and get `ServerMessage::RailTabSource` on their own connection,
+  like `LoadMedia`. The GUI keeps sources by hash, shows "Loading this tab…"
+  until one arrives, and does not ask again for a version that failed.
 - **Tool.** Add `rail_tab_write`, `rail_tab_state`, and `rail_tab_close` beside
-  `rail_upsert` and `show` in `crates/sheprd-acp/src/rail_mcp`. Writing the
-  same `id` again adds a version. Bounds follow the existing rail and widget
-  limits (source size, tabs per chat, versions kept per tab).
+  `rail_upsert` and `show` in `crates/sheprd-acp/src/rail_mcp`. Bounds follow
+  the existing rail and widget limits (source size, tabs per chat, versions
+  kept per tab).
 - **Note.** `crates/sheprd-acp/src/context/note.rs` gains the `rail-tabs`
   section, sent only when the mode or the set of tabs changed since the last
   note, as other sections are.
@@ -80,12 +91,14 @@ tabs wait for these crates.
 
 1. Done (with step 2): protocol revision 19 (`Transcript::rail_tabs`,
    `Change::RailTab*`, `Command::{Write,Close,Reopen}RailTab`,
-   `Command::SetRailTabs`), `rail_tab_write`, the note section, and the rail's
+   `Command::SetRailTabs`, `Command::LoadRailTab`), tabs as files with kept
+   versions, `rail_tab_write`, the note section, and the rail's
    tab row with Context, agent Luau tabs, close, undo, recently closed, and
    the mode bar.
 2. Done: **+** (behavior 3) with its placeholder tab.
    Still owed: a `sheprd chat rail` command for tabs, the phone, and the
-   custom Luau rail layout (it shows no tabs yet).
+   custom Luau rail layout (it shows no tabs yet), and removing a chat's tab
+   folder when the chat is deleted.
 3. Shared state (`rail_tab_state`, `sheprd.state`) and versions.
 4. HTML live tabs.
 5. In Moonframe: `moonframe-html` and `moonframe-html-view`, with Moonmail

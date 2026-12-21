@@ -5,8 +5,8 @@ fn tab(id: &str, version: u32) -> RailTab {
     RailTab {
         id: id.to_owned(),
         title: format!("Tab {id}"),
-        source: "return sheprd.mod {}".to_owned(),
         version,
+        hash: crate::sha256_hex(format!("{id}{version}").as_bytes()),
     }
 }
 
@@ -88,11 +88,22 @@ fn a_tab_that_does_not_fit_is_refused() {
     let mut long = tab("a", 1);
     long.title = "x".repeat(super::MAX_TITLE + 1);
     assert!(tabs.write(&long).is_err());
-    let mut bad_id = tab("a b", 1);
-    bad_id.title = "Fine".to_owned();
-    assert!(tabs.write(&bad_id).is_err());
+    assert!(tabs.write(&tab("a b", 1)).is_err(), "not an id");
     assert!(tabs.write(&tab("a", 0)).is_err(), "versions start at 1");
+    let mut unhashed = tab("a", 1);
+    unhashed.hash = "source".to_owned();
+    assert!(tabs.write(&unhashed).is_err(), "names a hash, never source");
     assert!(tabs.open.is_empty());
+}
+
+#[test]
+fn files_live_in_the_chat_folder() {
+    let dir = std::path::Path::new("/state/chats/c1.tabs");
+    assert_eq!(super::file(dir, "bench"), dir.join("bench.luau"));
+    assert_eq!(
+        super::version_file(dir, "bench", 3),
+        dir.join(".versions").join("bench.3.luau")
+    );
 }
 
 #[test]

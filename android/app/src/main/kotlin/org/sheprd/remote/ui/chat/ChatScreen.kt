@@ -96,6 +96,7 @@ import org.sheprd.model.SharedFileLink
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.terminal.TermInput
 import org.sheprd.remote.data.ChatCreditFeed
 import org.sheprd.model.displayName
 import org.sheprd.remote.data.FleetController
@@ -325,9 +326,7 @@ fun ChatScreen(
             } else if (transcript?.readOnly == true && chatState.stale) {
                 "Wait for the terminal to reconnect."
             } else if (transcript?.readOnly == true) {
-                fleet.sendTermPaste(key, text)
-                fleet.sendTermKeys(key, listOf("Enter"))
-                null
+                fleet.sendTerm(key, TermInput.pastes(text) + TermInput.Send.Keys(listOf("enter")))
             } else {
                 val imgs = try {
                     org.sheprd.remote.data.readPictures(context, uris)

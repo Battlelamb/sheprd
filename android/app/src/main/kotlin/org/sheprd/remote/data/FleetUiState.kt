@@ -82,8 +82,11 @@ data class ChatViewState(
 data class TermViewState(
     val key: PaneKey,
     val screen: TermScreen? = null,
+    /** The size this phone asked the terminal to take, kept for resubscribing. */
     val size: TermSize? = null,
     val problem: String? = null,
+    /** When this phone last asked for the screen (`SystemClock.elapsedRealtime`), which times the wait for it. */
+    val askedAtMs: Long = 0,
 )
 
 sealed class PairingState {

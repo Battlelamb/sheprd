@@ -100,13 +100,44 @@ Herdr 1 pane ──screens → VT──────┘        term_attach / term
 - `term_attach {pane, columns, rows}`: the phone asks for a byte
   stream. The Mac answers with a first paint (VT bytes that reproduce
   the screen) and then live output.
-- `term_bytes {pane, seq, data}`: data goes in a binary frame (the
-  socket already carries compressed frames), never base64 JSON.
+- `term_bytes {pane, seq, reset, data}`: `reset` marks a first paint
+  or a resync; the phone resets its emulator before applying `data`.
 - `term_ack {pane, seq}`: returns credit, mirroring herdr-core's
   256 KiB window. When the phone falls too far behind, the Mac sends a
   fresh paint instead of the backlog.
-- Keys, paste, resize and scroll keep their current messages, so input
+- Keys, paste and resize keep their current messages, so input
   doesn't change in this spike.
+
+**Frames.** Today every binary frame on the live socket is part of one
+DEFLATE stream that the phone inflates and reads as JSON (`LiveInflater`;
+`crates/sheprd-remote-control/src/native/frames.rs`). Terminal output
+must never join that stream: compressing a secret on screen beside text
+an attacker chooses leaks it through frame sizes (CRIME, BREACH). So:
+
+- **Spike:** `term_bytes` is a JSON text frame with `data` in base64,
+  never compressed. This needs no reader change and costs about a third
+  more bytes.
+- **After the spike, if bandwidth calls for it:** a phone that connects
+  with `?frames=tagged` gets a type byte at the start of every binary
+  frame. `0` means the rest continues the DEFLATE list stream as today.
+  `1` means uncompressed terminal bytes, laid out as
+  `[1][pane length u16][pane][seq u64][reset u8][data]`. `LiveSocket`
+  dispatches on that byte before inflating. Phones that don't ask keep
+  untagged frames.
+
+**Scrolling.** One gesture goes to one place, never both:
+
+- On the primary screen, the new view scrolls its own scrollback and
+  sends nothing to the Mac.
+- When the program uses the alternate screen or asked for mouse
+  reports (as `less`, `vim` and full-screen agents do), a swipe sends
+  `term_scroll` as wheel notches, the same as today, and the local view
+  doesn't move.
+- When the phone's scrollback runs out at the top, it stops there. It
+  doesn't fall back to the Mac's history view; fetching older history
+  is later work.
+- The current view, used without the capability, keeps today's
+  `term_scroll` behavior unchanged.
 - A computer without the capability keeps `term_screen`, and the
   current view stays as the fallback.
 
@@ -136,10 +167,10 @@ Herdr 1 pane ──screens → VT──────┘        term_attach / term
   atlas and drawn as instanced quads: backgrounds, glyphs, then
   decorations, with wide characters and emoji included. It draws a real
   cursor.
-- **Scrolling.** A `UIScrollView` sized to the scrollback sends
-  row + pixel offsets, so scrolling is pixel-smooth on the phone. The
-  only history is what came in since attach (fetching older history is
-  later work).
+- **Scrolling.** On the primary screen, a `UIScrollView` sized to the
+  scrollback sends row + pixel offsets to the renderer, so scrolling is
+  pixel-smooth on the phone (see the scrolling rule above for the
+  alternate screen). The only history is what came in since attach.
 - **Settings > Labs switch** "New terminal renderer", off by default.
   Selection, key rows, the IME strip and dictation stay as they are.
   Selection maps onto libghostty-vt's selection API.

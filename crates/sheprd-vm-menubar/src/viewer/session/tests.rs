@@ -90,3 +90,14 @@ fn only_an_agent_refusing_the_op_falls_back_to_screenshots() {
         &sheprd_machine_broker_client::Error::Protocol("x")
     ));
 }
+
+#[test]
+fn only_jpeg_frames_of_a_real_screen_size_are_shown() {
+    assert!(is_jpeg(&[0xFF, 0xD8, 0xFF, 0xE0, 0]));
+    assert!(!is_jpeg(b"\x89PNG\r\n\x1a\n"));
+    assert!(!is_jpeg(b"II*\0")); // TIFF
+    assert!(!is_jpeg(&[0xFF, 0xD8]));
+    assert!(valid_screen_size(2560, 1440));
+    assert!(!valid_screen_size(0, 1440));
+    assert!(!valid_screen_size(2560, 16_385));
+}

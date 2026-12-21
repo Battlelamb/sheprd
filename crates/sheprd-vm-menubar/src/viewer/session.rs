@@ -298,12 +298,21 @@ impl FrameLoop {
                 watch.since.clone(),
             )
             .map_err(FrameError::from_client)?;
+        if !valid_screen_size(frame.width, frame.height) {
+            return Err(FrameError::retry("guest sent an impossible screen size"));
+        }
         let jpeg = match frame.jpeg {
-            Some(encoded) => Some(
-                base64::engine::general_purpose::STANDARD
+            Some(encoded) => {
+                let bytes = base64::engine::general_purpose::STANDARD
                     .decode(encoded)
-                    .map_err(|error| FrameError::retry(format!("bad frame: {error}")))?,
-            ),
+                    .map_err(|error| FrameError::retry(format!("bad frame: {error}")))?;
+                // AppKit picks a decoder from the bytes themselves; only let
+                // the format the guest promised reach it.
+                if !is_jpeg(&bytes) {
+                    return Err(FrameError::retry("guest sent a frame that is not a JPEG"));
+                }
+                Some(bytes)
+            }
             None => None,
         };
         watch.since = Some(frame.hash);
@@ -316,6 +325,8 @@ impl FrameLoop {
             .client
             .agent_screenshot(&watch.lease)
             .map_err(FrameError::from_client)?;
+        // Checks the PNG signature and that its header matches the declared,
+        // bounded size, so only a PNG reaches AppKit's decoder.
         let png = picture
             .decode_png()
             .map_err(|error| FrameError::retry(error.to_string()))?;
@@ -340,6 +351,19 @@ impl FrameLoop {
             state.generation = state.generation.wrapping_add(1);
         }
     }
+}
+
+/// Largest guest screen side accepted, as for screenshots.
+const MAX_SCREEN_SIDE: u32 = 16_384;
+
+/// Whether a guest-reported screen size is one a real display could have.
+pub fn valid_screen_size(width: u32, height: u32) -> bool {
+    (1..=MAX_SCREEN_SIDE).contains(&width) && (1..=MAX_SCREEN_SIDE).contains(&height)
+}
+
+/// Whether `bytes` start like a JPEG (SOI marker followed by another marker).
+pub fn is_jpeg(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xFF, 0xD8, 0xFF])
 }
 
 fn release(mut watch: Watch) {

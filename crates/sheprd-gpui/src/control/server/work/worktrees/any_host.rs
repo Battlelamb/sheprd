@@ -387,6 +387,14 @@ fn another_host_must_be_known_and_take_herdr_core(cx: &mut gpui::TestAppContext)
                 "{refused:?}"
             );
             assert!(view.menu.page.is_none(), "no dialog opens");
+            // Without --base, the commit the caller's own worktree has
+            // checked out is read here first, not the main checkout's HEAD.
+            let headless = start_now(view, &caller, on_host("studio", None, None), cx).unwrap();
+            assert!(matches!(
+                &headless.0,
+                Some(super::CreateNowStep::Resolving { pending, .. })
+                    if pending.elsewhere.is_some() && pending.base.is_none()
+            ));
         })
     });
 }

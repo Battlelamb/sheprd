@@ -175,11 +175,11 @@ fn a_remote_caller_creates_a_worktree_without_the_dialog(cx: &mut gpui::TestAppC
                 terminal: &terminal,
                 workspace: &id,
             };
-            let create = |backend| Request {
+            let create_on = |backend, host: Option<&str>| Request {
                 version: 1,
                 window: None,
                 operation: WorkOp::KeptCreate {
-                    host: None,
+                    host: host.map(str::to_owned),
                     agent: None,
                     prompt: None,
                     branch: Some("feature".into()),
@@ -189,6 +189,21 @@ fn a_remote_caller_creates_a_worktree_without_the_dialog(cx: &mut gpui::TestAppC
                     yes: true,
                 },
             };
+            let create = |backend| create_on(backend, None);
+            // A program on the SSH host cannot start work on another host
+            // through this window, not even on this computer.
+            let refused = view.serve_remote_work_deferred(
+                caller,
+                create_on(None, Some("Local")),
+                None,
+                window,
+                cx,
+            );
+            assert!(
+                matches!(&refused, RemoteServed::Now(response)
+                    if error_code(response) == Some(ErrorCode::Unsupported)),
+                "{refused:?}"
+            );
             // Requesting Herdr 1 on a host without a connected Herdr 1 daemon
             // fails immediately, as it does locally.
             let refused = view.serve_remote_work_deferred(

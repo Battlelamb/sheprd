@@ -94,12 +94,15 @@ fn holds(folder: &str, path: &str) -> bool {
 
 /// Reads `base` in workspace `id`'s repository on the host at `index`, in
 /// the background; the answer is its revision or a refusal naming the
-/// repository, with the local branch it probably meant.
+/// repository, with the local branch it probably meant. With
+/// `own_checkout`, the commit checked out in the workspace's own folder
+/// instead, which a linked worktree's main checkout does not share.
 pub(super) fn resolve(
     view: &SheprdWindow,
     index: usize,
     id: &str,
     base: &str,
+    own_checkout: bool,
 ) -> Result<Receiver<Resolved>, Response> {
     let sessions = view.sessions(index);
     let workspace = sessions
@@ -107,8 +110,10 @@ pub(super) fn resolve(
         .ok_or_else(|| super::not_found(format!("No window shows workspace {id}")))?;
     let tree = workspace.worktree.as_ref();
     // The repository's main checkout, which a Herdr 1 shell may have left,
-    // else the workspace's own folder.
+    // else the workspace's own folder; `own_checkout` reads the commit
+    // checked out in the workspace's folder instead of `base`.
     let checkout = tree
+        .filter(|_| !own_checkout)
         .and_then(|tree| crate::worktree::checkout_root(&tree.key))
         .unwrap_or(&workspace.cwd)
         .to_owned();
@@ -121,7 +126,12 @@ pub(super) fn resolve(
     std::thread::Builder::new()
         .name("worktree-base".into())
         .spawn(move || {
-            let resolved = work::resolve_base(&host, &checkout, &base, &AtomicBool::new(false));
+            let cancelled = AtomicBool::new(false);
+            let resolved = if own_checkout {
+                work::head_commit(&host, &checkout, &cancelled)
+            } else {
+                work::resolve_base(&host, &checkout, &base, &cancelled)
+            };
             let _ = send.send(answer(resolved, &base, &repository, &checkout));
         })
         .map_err(|error| {

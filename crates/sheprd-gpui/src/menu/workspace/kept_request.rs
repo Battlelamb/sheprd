@@ -265,7 +265,15 @@ impl SheprdWindow {
             crate::config::TerminalBackend::Core,
             cx,
         );
-        answer.completion.borrow_mut().shell = rx;
+        let Some(rx) = rx else {
+            self.forget_empty_unshown_kept_workspace(scope, &workspace, cx);
+            answer.tell(Err(NotMade::Refused(format!(
+                // i18n: data
+                "The checkout exists at {path}, but its Sheprd terminal did not start"
+            ))));
+            return;
+        };
+        answer.completion.borrow_mut().shell = Some(rx);
         answer.tell(Ok(Created {
             host: endpoint_id.to_owned(),
             workspace,

@@ -258,4 +258,7 @@ fn remote_worktree_creations_decode_as_the_apps_own() {
     ] {
         assert!(request(args).is_err(), "{args:?}");
     }
+    // Another host is named only from a terminal on the desktop.
+    let refused = request(&["worktree", "create", "x", "--yes", "--host", "studio"]).unwrap_err();
+    assert!(refused.contains("--host works only"), "{refused}");
 }

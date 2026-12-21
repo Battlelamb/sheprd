@@ -619,9 +619,16 @@ fn resolve_or_prepare(
 ) -> Result<CreateNowStep, Response> {
     // A base other than `HEAD` is read in the repository first, so a remote
     // branch, tag, or commit works and a missing one is named clearly.
+    // Another host has no checkout of the caller's, so its `HEAD` is read
+    // here, in the caller's own worktree rather than the main checkout.
+    let elsewhere = pending.elsewhere.is_some();
     match pending.base.as_deref() {
         Some(base) if base != "HEAD" => {
-            let rx = target::resolve(view, index, &pending.id, base)?;
+            let rx = target::resolve(view, index, &pending.id, base, false)?;
+            Ok(CreateNowStep::Resolving { rx, pending })
+        }
+        _ if elsewhere => {
+            let rx = target::resolve(view, index, &pending.id, "HEAD", true)?;
             Ok(CreateNowStep::Resolving { rx, pending })
         }
         _ => prepare(view, index, pending, cx),

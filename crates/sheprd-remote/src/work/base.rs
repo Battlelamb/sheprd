@@ -104,3 +104,18 @@ pub fn resolve_base(
         .and_then(|meant| meant.strip_prefix("refs/heads/").map(str::to_owned));
     Ok(Base::Missing { local })
 }
+
+/// The commit checked out in the worktree of `checkout` on `host`: a linked
+/// worktree's own `HEAD`, not its main checkout's, for a branch made from it
+/// in another clone. Blocking.
+pub fn head_commit(host: &Host, checkout: &str, cancelled: &AtomicBool) -> Result<Base> {
+    let found = git(
+        host,
+        checkout,
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        cancelled,
+    )
+    .ok()
+    .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit()));
+    Ok(found.map_or(Base::Missing { local: None }, Base::Found))
+}

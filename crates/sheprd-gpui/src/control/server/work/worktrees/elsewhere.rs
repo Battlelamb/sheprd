@@ -205,7 +205,7 @@ pub(super) fn land(
     Ok(CreateNowStep::Creating(answer))
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 impl Dispatching {
     /// A dispatch to the host at `index` already done with `result`.
     pub(super) fn finished_for_test(

@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 
+mod auto;
 mod brief;
 mod core_routing;
 mod favorite;

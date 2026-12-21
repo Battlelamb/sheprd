@@ -186,6 +186,29 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 },
             }
         }),
+        ChatOp::Auto { switch, pane } => in_window(&caller, cx, |view, window, cx| {
+            let Some(pane_id) = target_pane(&caller, pane, view, window, cx) else {
+                return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
+            };
+            let Some(chat) = view.chats.pane(&pane_id).filter(|chat| chat.available()) else {
+                return not_found(format!("Pane {pane_id} has no available chat"));
+            };
+            let was = chat.autopilot.enabled(&view.chat_recommendations(chat));
+            let on = switch.apply(was);
+            if on != was || on {
+                view.set_chat_autopilot(&pane_id, on, cx);
+            }
+            let status = view.chats.pane(&pane_id).and_then(|chat| {
+                crate::chat::autopilot_status(&chat.autopilot.phase(), chat.autopilot.steps())
+            });
+            Response::Chat {
+                reply: Reply::Auto {
+                    pane_id,
+                    on,
+                    status,
+                },
+            }
+        }),
         ChatOp::Unread { switch, pane } => in_window(&caller, cx, |view, window, cx| {
             let pane = pane
                 .or_else(|| callers_pane(&caller))

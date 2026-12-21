@@ -83,6 +83,14 @@ pub enum ChatOp {
         #[serde(default)]
         pane: Option<String>,
     },
+    /// Turns Auto on or off in a pane's chat: it sends the Next suggestions
+    /// itself after each turn until the pull request is ready.
+    Auto {
+        switch: Switch,
+        /// The pane, else the caller's own, else the focused one.
+        #[serde(default)]
+        pane: Option<String>,
+    },
     /// Marks a pane's agent unread (`on`), as if it had replied since anyone
     /// read it, or read (`off`), on every device its host's daemon serves.
     Unread {
@@ -242,6 +250,13 @@ pub enum Reply {
     Favorite {
         pane_id: String,
         favorite: bool,
+    },
+    /// Whether Auto is on in the pane's chat now, and what its band says.
+    Auto {
+        pane_id: String,
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
     },
     /// Whether the pane's agent is unread now.
     Unread {

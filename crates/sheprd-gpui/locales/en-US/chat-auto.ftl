@@ -1,0 +1,15 @@
+chat-auto-switch = Auto
+chat-auto-watching = Auto · follows the suggestions when this turn ends
+chat-auto-working = Auto · sent “{ $step }” · step { $count } of { $limit }
+chat-auto-checks = Auto · waiting for the checks to finish
+chat-auto-settling = Auto · waiting for new results
+chat-auto-ready = Auto · PR #{ $number } is ready to merge
+chat-auto-ready-plain = Auto · ready to merge
+chat-auto-idle = Auto · nothing left to do
+chat-auto-stopped-limit = Auto stopped after { $limit } steps. Send a message or resume to carry on.
+chat-auto-stopped-stuck = Auto stopped: the last turn left the same problem.
+chat-auto-off = Turn off
+chat-auto-resume = Resume
+chat-auto-ready-title = PR #{ $number } is ready to merge
+chat-auto-ready-title-plain = Ready to merge
+chat-auto-ready-body = Auto worked through the suggestions. Merge when you are ready.

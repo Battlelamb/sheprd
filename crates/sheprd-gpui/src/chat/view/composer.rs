@@ -471,6 +471,7 @@ impl SheprdWindow {
             .children(self.render_chat_agent_advice(chat, small, cx))
             .children(self.render_chat_model_advice(chat, small, cx))
             .children(self.render_chat_automation_strip(chat, cx))
+            .children(self.render_chat_autopilot(chat, cx))
             .children(self.render_chat_next_steps(chat, cx))
             .children(self.render_chat_dictation_status(chat, cx))
             .child(card)

@@ -8,6 +8,7 @@ mod activity;
 mod automations;
 mod buttons;
 pub(crate) use automations::chat_cwd;
+pub(crate) mod autopilot;
 mod composer;
 mod copy;
 mod credit;

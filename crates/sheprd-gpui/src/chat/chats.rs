@@ -78,6 +78,8 @@ pub(crate) struct ChatPane {
     /// The agent message whose `::next` suggestions the person put away.
     pub(crate) next_dismissed: Option<EntryId>,
     pub(crate) hidden_hints: Vec<String>,
+    /// Auto: follows the Next suggestions until the pull request is ready.
+    pub(crate) autopilot: sheprd_remote_control::control::autopilot::Autopilot,
     pub(crate) composer: Option<Entity<MultilineInput>>,
     /// The composer grown into a long-form Markdown editor.
     pub(crate) long_form: super::long_form::LongForm,
@@ -292,6 +294,7 @@ impl ChatPane {
             palette: Default::default(),
             next_dismissed: None,
             hidden_hints: Vec::new(),
+            autopilot: Default::default(),
             composer: None,
             long_form: Default::default(),
             composer_typed: None,
@@ -631,6 +634,8 @@ pub(crate) struct Chats {
     /// Stream epochs already offered the opt-in policy. Kept across detach
     /// and reconnect so a later manual toggle wins for that session.
     auto_accepted: HashSet<uuid::Uuid>,
+    /// When Auto last looked at the chats.
+    pub(super) autopilot_at: Option<Instant>,
     /// Stream epochs already asked to list their checkout's pull request.
     origin_pulls: HashSet<uuid::Uuid>,
     /// New terminal agents `[chat] auto_convert` moves into chats.

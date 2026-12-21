@@ -106,6 +106,7 @@ impl SheprdWindow {
                     }
                 }
                 pane.error = None;
+                pane.autopilot.person_sent();
                 pane.attachments.clear();
                 if matches!(
                     pane.menu,

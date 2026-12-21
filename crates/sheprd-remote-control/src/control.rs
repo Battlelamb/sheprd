@@ -10,6 +10,7 @@
 pub use sheprd_chat_protocol::{SlashCommand, inbox};
 use sheprd_chat_protocol::{read_frame, write_frame};
 pub mod app_update;
+pub mod autopilot;
 pub mod browser_live;
 pub mod browser_tabs;
 pub mod changes;

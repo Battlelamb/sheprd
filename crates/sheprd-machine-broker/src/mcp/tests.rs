@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod parity;
+
 use super::{
     BrokerMcpHandler, InProcessTransport,
     http::{HttpMcpConfig, serve_http},
@@ -106,6 +108,15 @@ impl Backend for MockBackend {
         })
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn configure(
+        &self,
+        _: &Name,
+        patch: sheprd_machine_host::Patch,
+    ) -> Result<sheprd_machine_host::Settings> {
+        Ok(patch.apply(sheprd_machine_host::Settings::default()))
+    }
+
     fn start(&self, name: &Name) -> Result<MachineState> {
         let mut map = self.machines.lock().unwrap();
         let machine = map
@@ -207,12 +218,23 @@ impl Backend for MockBackend {
                 "width": 2560,
                 "height": 1440
             }),
-            AgentRequest::Frame { .. } => json!({
-                "ok": true,
-                "hash": "stable-hash-1",
-                "width": 320,
-                "height": 180
-            }),
+            AgentRequest::Frame { since, .. } => {
+                let mut payload =
+                    json!({"ok":true,"hash":"stable-hash-1","width":2560,"height":1440});
+                if since.is_none() {
+                    let mut jpeg = Vec::new();
+                    image::DynamicImage::new_rgb8(640, 360)
+                        .write_to(
+                            &mut std::io::Cursor::new(&mut jpeg),
+                            image::ImageFormat::Jpeg,
+                        )
+                        .unwrap();
+                    payload["jpeg"] = base64::engine::general_purpose::STANDARD
+                        .encode(jpeg)
+                        .into();
+                }
+                payload
+            }
             AgentRequest::Exec { .. } => json!({
                 "ok": true,
                 "status": 0,
@@ -468,9 +490,14 @@ fn http_mcp_enforces_bearer_auth_origin_sessions_and_teardown() {
         .to_owned();
     assert!(clone_name.starts_with("ci-"));
 
+    let mut watch = parity::watch(addr, &raw_token, &session_id, &clone_name);
+
     // Revoking the token triggers background reaping and deletes the disposable clone
     // without requiring any further HTTP traffic.
     assert!(tokens.revoke(&summary.id).unwrap());
+    let mut rest = Vec::new();
+    watch.read_to_end(&mut rest).unwrap();
+    assert!(rest.ends_with(b"--sheprd-frame--\r\n"));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     loop {
         let list = engine.handle(Request::ListMachines).unwrap();

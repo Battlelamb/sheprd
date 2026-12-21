@@ -34,6 +34,7 @@ mod fleet_copy;
 mod github;
 mod handoff;
 mod home_folder;
+mod host_sharing;
 mod hosts;
 mod indicators;
 mod layout;
@@ -147,6 +148,7 @@ pub(crate) fn state_lending(
         pull_requests,
         browser_tabs,
         machines: tokio::sync::watch::channel(Arc::new(Default::default())).0,
+        host_sharing: Default::default(),
         machine_frames: Default::default(),
         displays: tokio::sync::watch::channel(Arc::new(Default::default())).0,
         display_frames: Default::default(),

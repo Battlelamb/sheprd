@@ -46,6 +46,15 @@ pub trait Backend: Send + Sync {
     fn fork_machine(&self, source: &Name, name: &Name) -> Result<()>;
     fn delete_machine(&self, name: &Name) -> Result<()>;
     fn save_image(&self, machine: &Name, image: &Name) -> Result<ImageInfo>;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    /// An empty patch reads the persisted settings without writing them.
+    fn configure(
+        &self,
+        _name: &Name,
+        _patch: sheprd_machine_host::Patch,
+    ) -> Result<sheprd_machine_host::Settings> {
+        Err(crate::Error::Unsupported("VM settings unavailable".into()))
+    }
     fn start(&self, name: &Name) -> Result<MachineState>;
     fn suspend(&self, name: &Name) -> Result<MachineState>;
     fn stop(&self, name: &Name, force: bool) -> Result<MachineState>;

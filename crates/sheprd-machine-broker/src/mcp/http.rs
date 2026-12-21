@@ -14,8 +14,13 @@
 //! - Periodic background pruning of idle or revoked sessions so token
 //!   revocation releases VM leases without waiting for another client request.
 
+mod credentials;
+pub mod host;
+mod watch;
+
 use super::{BrokerMcpHandler, InProcessTransport, server_info};
 use crate::{Error, Result, auth::TokenStore, backend::Backend, engine::BrokerEngine};
+use credentials::Credentials;
 use serde_json::{Value, json};
 use sheprd_mcp::Dispatcher;
 use std::{
@@ -64,11 +69,27 @@ impl HttpMcpConfig {
 struct ActiveSession<B: Backend> {
     token_id: String,
     last_used: Instant,
+    viewer: Arc<Mutex<()>>,
     dispatcher: Dispatcher,
-    handler: BrokerMcpHandler<InProcessTransport<B>>,
+    handler: Endpoint<B>,
+}
+
+enum Endpoint<B: Backend> {
+    Vm(BrokerMcpHandler<InProcessTransport<B>>),
+    Host(host::Session),
+}
+
+impl<B: Backend> Endpoint<B> {
+    fn release_all_leases(&mut self) {
+        match self {
+            Self::Vm(handler) => handler.release_all_leases(),
+            Self::Host(handler) => handler.release(),
+        }
+    }
 }
 
 struct SessionTable<B: Backend> {
+    host: Option<Arc<host::Bridge>>,
     sessions: Mutex<HashMap<String, Arc<Mutex<ActiveSession<B>>>>>,
 }
 
@@ -76,12 +97,13 @@ impl<B: Backend> Default for SessionTable<B> {
     fn default() -> Self {
         Self {
             sessions: Mutex::new(HashMap::new()),
+            host: None,
         }
     }
 }
 
 impl<B: Backend> SessionTable<B> {
-    fn prune(&self, tokens: &TokenStore, now: Instant) {
+    fn prune(&self, tokens: &Credentials, now: Instant) {
         let candidates: Vec<(String, Arc<Mutex<ActiveSession<B>>>)> = {
             let map = self
                 .sessions
@@ -215,6 +237,15 @@ pub fn serve_http<B: Backend + 'static>(
     engine: Arc<BrokerEngine<B>>,
     tokens: Arc<TokenStore>,
 ) -> Result<HttpMcpHandle<B>> {
+    serve_endpoint(config, engine, Arc::new(Credentials::single(tokens)), None)
+}
+
+fn serve_endpoint<B: Backend + 'static>(
+    config: HttpMcpConfig,
+    engine: Arc<BrokerEngine<B>>,
+    tokens: Arc<Credentials>,
+    host: Option<Arc<host::Bridge>>,
+) -> Result<HttpMcpHandle<B>> {
     if !config.bind.ip().is_loopback() {
         return Err(Error::InvalidRequest(format!(
             "refusing non-loopback HTTP MCP bind {}; bind a loopback address and tunnel remote clients over SSH or a relay so bearer tokens are never sent in cleartext",
@@ -226,7 +257,10 @@ pub fn serve_http<B: Backend + 'static>(
     let request_deadline = config.request_deadline.max(Duration::from_millis(100));
     let reap_interval = config.reap_interval.max(Duration::from_millis(50));
     let shutdown = Arc::new(AtomicBool::new(false));
-    let sessions = Arc::new(SessionTable::default());
+    let sessions = Arc::new(SessionTable {
+        host,
+        ..SessionTable::default()
+    });
 
     let reaper_shutdown = Arc::clone(&shutdown);
     let reaper_sessions = Arc::clone(&sessions);
@@ -323,7 +357,7 @@ struct ParsedHttpRequest {
 fn handle_connection<B: Backend + 'static>(
     mut stream: TcpStream,
     engine: &Arc<BrokerEngine<B>>,
-    tokens: &Arc<TokenStore>,
+    tokens: &Arc<Credentials>,
     sessions: &Arc<SessionTable<B>>,
     request_deadline: Duration,
 ) {
@@ -381,8 +415,11 @@ fn handle_connection<B: Backend + 'static>(
                 200,
                 "OK",
                 None,
-                &json!({ "ok": true, "host_control": "impossible" }),
+                &json!({ "ok": true, "host_control": if sessions.host.is_some(){"requires_grant"}else{"impossible"} }),
             );
+        }
+        ("GET", "/mcp/watch") if sessions.host.is_none() => {
+            let _ = watch::serve(&mut stream, &request, engine, tokens, sessions);
         }
         ("POST", "/mcp") => {
             handle_mcp_post(&mut stream, &request, engine, tokens, sessions);
@@ -415,7 +452,7 @@ fn handle_mcp_post<B: Backend + 'static>(
     stream: &mut TcpStream,
     request: &ParsedHttpRequest,
     engine: &Arc<BrokerEngine<B>>,
-    tokens: &Arc<TokenStore>,
+    tokens: &Arc<Credentials>,
     sessions: &Arc<SessionTable<B>>,
 ) {
     let Some(token) = authenticate(request, tokens) else {
@@ -487,16 +524,29 @@ fn handle_mcp_post<B: Backend + 'static>(
                 return;
             }
         };
-        let handler = BrokerMcpHandler::new(
-            InProcessTransport::new(Arc::clone(engine)),
-            owner,
-            false,
-            None,
-        );
+        let mut info = server_info();
+        let handler = if let Some(host) = &sessions.host {
+            info.name = "sheprd-host-sharing".into();
+            info.title = Some("Sheprd Host Sharing".into());
+            Endpoint::Host(host::Session::new(
+                host.clone(),
+                token.id.clone(),
+                session_id.clone(),
+                owner,
+            ))
+        } else {
+            Endpoint::Vm(BrokerMcpHandler::new(
+                InProcessTransport::new(Arc::clone(engine)),
+                owner,
+                false,
+                None,
+            ))
+        };
         let entry = Arc::new(Mutex::new(ActiveSession {
             token_id: token.id.clone(),
             last_used: now,
-            dispatcher: Dispatcher::new(server_info()),
+            viewer: Arc::new(Mutex::new(())),
+            dispatcher: Dispatcher::new(info),
             handler,
         }));
         {
@@ -520,9 +570,17 @@ fn handle_mcp_post<B: Backend + 'static>(
     };
 
     let (reply, keep_session) = {
-        let mut guard = session_arc
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = if sessions.host.is_some() {
+            let Ok(guard) = session_arc.try_lock() else {
+                let _ = write_empty_response(stream, 409, "Conflict", None);
+                return;
+            };
+            guard
+        } else {
+            session_arc
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
         let active = &mut *guard;
         if active.token_id != token.id {
             let _ = write_json_response(
@@ -560,9 +618,10 @@ fn handle_mcp_post<B: Backend + 'static>(
             );
             return;
         }
-        let reply = active
-            .dispatcher
-            .handle_bytes(&request.body, &mut active.handler);
+        let reply = match &mut active.handler {
+            Endpoint::Vm(handler) => active.dispatcher.handle_bytes(&request.body, handler),
+            Endpoint::Host(handler) => active.dispatcher.handle_bytes(&request.body, handler),
+        };
         active.last_used = Instant::now();
         let keep = active.dispatcher.initialized()
             && sessions.contains(&session_id)
@@ -570,7 +629,14 @@ fn handle_mcp_post<B: Backend + 'static>(
         if !keep {
             active.handler.release_all_leases();
         }
-        (reply, keep)
+        (
+            if !keep && sessions.host.is_some() {
+                None
+            } else {
+                reply
+            },
+            keep,
+        )
     };
 
     if !keep_session {
@@ -595,7 +661,7 @@ fn handle_mcp_post<B: Backend + 'static>(
 fn handle_mcp_delete<B: Backend + 'static>(
     stream: &mut TcpStream,
     request: &ParsedHttpRequest,
-    tokens: &Arc<TokenStore>,
+    tokens: &Arc<Credentials>,
     sessions: &Arc<SessionTable<B>>,
 ) {
     let Some(token) = authenticate(request, tokens) else {
@@ -661,7 +727,7 @@ fn handle_mcp_delete<B: Backend + 'static>(
 
 fn authenticate(
     request: &ParsedHttpRequest,
-    tokens: &TokenStore,
+    tokens: &Credentials,
 ) -> Option<crate::auth::TokenSummary> {
     let header = request.headers.get("authorization")?;
     let raw = header

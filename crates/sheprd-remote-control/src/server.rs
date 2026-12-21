@@ -285,6 +285,7 @@ pub async fn run(options: Options) -> Result<()> {
         pull_requests,
         browser_tabs,
         machines,
+        host_sharing: Default::default(),
         machine_frames: Default::default(),
         displays,
         display_frames: Default::default(),

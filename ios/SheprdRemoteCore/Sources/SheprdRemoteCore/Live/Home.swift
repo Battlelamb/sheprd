@@ -38,6 +38,7 @@ public struct Home: Codable, Hashable, Sendable {
     /// The commits there waiting for this phone's signature, by id; older
     /// computers leave them out.
     public var signatures: [String]?
+    public var hostRequest: UUID?
     /// What the last workspace a phone made here was made with; nil until
     /// one is, and from older computers.
     public var recentWorkspace: RecentWorkspace?
@@ -98,6 +99,7 @@ public struct Home: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case api, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines, displays, secrets, signatures
+        case hostRequest = "host_request"
         case shortcutsMs = "shortcuts_ms"
         case recapSeen = "recap_seen"
         case recentWorkspace = "recent_workspace"

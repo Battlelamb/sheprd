@@ -19,6 +19,7 @@ pub(crate) mod files;
 pub(crate) mod frames;
 pub(crate) mod github;
 mod home_changes;
+pub(crate) mod host_sharing;
 mod live;
 pub(crate) mod machines;
 mod model;
@@ -133,6 +134,7 @@ fn home(state: &Shared, device: &DeviceId) -> Home {
     home.recent_workspace = Some(state.recent_workspace.current()).filter(|made| made.is_usable());
     home.github = Some(state.github.enabled());
     home.github_hosts = github::lent_hosts(state, device);
+    home.host_request = state.host_sharing.pending(device);
     home.signatures = crate::signing::waiting(state, device);
     home
 }

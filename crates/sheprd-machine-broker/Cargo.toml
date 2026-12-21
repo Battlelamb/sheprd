@@ -25,6 +25,7 @@ sha2.workspace = true
 sheprd-machine-broker-client.workspace = true
 sheprd-machine-host.workspace = true
 sheprd-machine-protocol.workspace = true
+sheprd-machine-screen.workspace = true
 sheprd-mcp.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true
@@ -34,7 +35,9 @@ tracing-subscriber = { features = ["fmt"], workspace = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2.workspace = true
 objc2-foundation = { features = ["NSRunLoop"], workspace = true }
+sheprd-remote-control.workspace = true
 sheprd-vm.workspace = true
 
 [dev-dependencies]
+sheprd-client.workspace = true
 tempfile.workspace = true

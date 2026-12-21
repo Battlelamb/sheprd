@@ -264,7 +264,13 @@ struct ZoomableImage: UIViewRepresentable {
     }
 
     func updateUIView(_ scroll: FittingScrollView, context: Context) {
-        context.coordinator.parent = self
+        let coordinator = context.coordinator
+        let resized = coordinator.parent.image.size != image.size
+        coordinator.parent = self
+        if coordinator.imageView?.image !== image {
+            coordinator.imageView?.image = image
+            if resized { coordinator.fit(scroll) }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }

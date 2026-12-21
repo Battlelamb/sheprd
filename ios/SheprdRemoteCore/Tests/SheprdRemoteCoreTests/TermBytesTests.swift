@@ -162,11 +162,13 @@ struct TermBytesTests {
         let link = ComputerLink(fingerprint: mac, origins: ["https://lan"], io: await computer.io())
         await link.start()
         await until { await computer.connects.count == 1 }
-        _ = await link.attachBytes(pane: "core:t1", size: TermSize(cols: 46, rows: 30))
+        // Held until the end: a stream let go detaches.
+        let events = await link.attachBytes(pane: "core:t1", size: TermSize(cols: 46, rows: 30))
         await link.scroll(pane: "core:t1", lines: -3)
         await until { await computer.sent.count == 2 }
         #expect(await computer.sent.last == .termScroll(pane: "core:t1", lines: -3))
         await link.stop()
+        withExtendedLifetime(events) {}
     }
 
     @Test func aReplacedStreamEndsAndLettingGoDetaches() async {

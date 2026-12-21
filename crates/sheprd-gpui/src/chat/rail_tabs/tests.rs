@@ -65,8 +65,55 @@ fn closing_the_tab_in_front_returns_to_the_context_and_offers_undo() {
     assert_eq!(ui.front, Front::Context);
     assert_eq!(ui.undoable(now + Duration::from_secs(1)), Some("logo"));
     assert_eq!(ui.undoable(now + UNDO), None);
-    ui.undone();
+    ui.reopening("logo");
     assert_eq!(ui.undoable(now), None);
+}
+
+/// Tabs with `open` open and `closed` closed.
+fn with_closed(open: &[RailTab], closed: &[RailTab]) -> RailTabs {
+    RailTabs {
+        on: true,
+        open: open.to_vec(),
+        closed: closed.to_vec(),
+    }
+}
+
+#[test]
+fn a_front_tab_closed_on_another_client_gives_way_to_the_context() {
+    let mut ui = TabsUi::default();
+    let logo = tab("logo", 1);
+    ui.sync(&open(std::slice::from_ref(&logo)));
+    ui.show(&logo);
+    ui.sync(&with_closed(&[], std::slice::from_ref(&logo)));
+    assert_eq!(ui.front, Front::Context);
+}
+
+#[test]
+fn a_reopened_tab_stays_in_front_until_the_program_reopens_it() {
+    let mut ui = TabsUi::default();
+    let logo = tab("logo", 1);
+    let closed = with_closed(&[], std::slice::from_ref(&logo));
+    ui.sync(&closed);
+    ui.reopening("logo");
+    ui.sync(&closed);
+    assert_eq!(ui.front, Front::Tab("logo".to_owned()), "still on its way");
+    ui.sync(&open(std::slice::from_ref(&logo)));
+    ui.sync(&closed);
+    assert_eq!(ui.front, Front::Context, "closed again after the reopen");
+}
+
+#[test]
+fn a_refused_plus_drops_its_placeholder() {
+    let mut ui = TabsUi::default();
+    let command = sheprd_chat_protocol::CommandId::random();
+    ui.asked(command);
+    assert_eq!(ui.asking(), Some(command));
+    ui.answered(None);
+    assert_eq!(ui.front, Front::Asked, "accepted: the agent is building it");
+    ui.asked(command);
+    ui.answered(Some(Rejection::NotReady));
+    assert_eq!(ui.front, Front::Context);
+    assert_eq!(ui.asking(), None);
 }
 
 #[test]

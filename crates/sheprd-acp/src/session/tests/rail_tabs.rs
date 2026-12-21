@@ -229,3 +229,24 @@ fn links_in_the_tab_folder_are_not_followed() {
     let kept = rail_tab::version_file(dir.path(), "bench", 1);
     assert!(std::fs::symlink_metadata(&kept).is_ok_and(|meta| meta.is_file()));
 }
+
+#[test]
+fn turning_tabs_off_before_any_is_written_is_told_once() {
+    let (mut harness, _dir) = with_tabs();
+    let (turn, note) = ask(&mut harness, "hello");
+    assert!(
+        !note.contains("right pane"),
+        "a fresh chat hears nothing: {note}"
+    );
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    harness.command(1, Command::SetRailTabs { on: true });
+    let (turn, note) = ask(&mut harness, "show me");
+    assert!(note.contains("pressed +"), "{note}");
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    harness.command(1, Command::SetRailTabs { on: false });
+    let (turn, note) = ask(&mut harness, "never mind");
+    assert!(note.contains("turned the right pane's tabs off"), "{note}");
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    let (_, note) = ask(&mut harness, "again");
+    assert!(!note.contains("right pane"), "said once: {note}");
+}

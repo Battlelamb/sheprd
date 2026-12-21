@@ -62,6 +62,25 @@ impl SheprdWindow {
             self.rail_tab_chip("chat-rail-tab-asked", true, cx)
                 .child(div().truncate().child(fl!("chat-rail-tabs-new")))
         });
+        // Only Sheprd's own chat program writes tabs: T3 Code threads cannot.
+        let add = chat
+            .session
+            .transcript()
+            .service
+            .is_none()
+            .then(|| self.render_rail_tab_add(chat, cx).flex_none());
+        // The agent's tabs scroll between Context and +, so both stay in
+        // reach however narrow the rail is.
+        let scroller = div()
+            .id("chat-rail-tabs-scroll")
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(2.))
+            .overflow_x_scroll()
+            .children(agent_tabs)
+            .children(asked);
         div()
             .flex()
             .flex_1()
@@ -69,10 +88,9 @@ impl SheprdWindow {
             .items_center()
             .gap(px(2.))
             .overflow_hidden()
-            .child(context)
-            .children(agent_tabs)
-            .children(asked)
-            .child(self.render_rail_tab_add(chat, cx))
+            .child(context.flex_none())
+            .child(scroller)
+            .children(add)
     }
 
     /// The **▾** that lists closed tabs, when there are any.
@@ -420,10 +438,16 @@ impl SheprdWindow {
         if chat.rail_state.tabs.front == Front::Asked {
             return;
         }
-        chat.rail_state.tabs.front = Front::Asked;
         chat.rail_state.pinned_open = true;
+        match chat.send(Command::SetRailTabs { on: true }) {
+            Ok(id) => chat.rail_state.tabs.asked(id),
+            Err(error) => {
+                chat.error = Some(crate::i18n::errors::Localize::localize(&error));
+                cx.notify();
+                return;
+            }
+        }
         cx.notify();
-        self.chat_send(pane_id, Command::SetRailTabs { on: true }, cx);
         self.send_rail_prompt(pane_id, &fl!("chat-rail-tabs-ask"), cx);
     }
 
@@ -444,9 +468,7 @@ impl SheprdWindow {
     /// Opens the closed tab `id` again and brings it to the front.
     pub(crate) fn reopen_rail_tab(&mut self, pane_id: &str, id: &str, cx: &mut Context<Self>) {
         if let Some(chat) = self.chats.pane_mut(pane_id) {
-            chat.rail_state.tabs.undone();
-            chat.rail_state.tabs.closed_open = false;
-            chat.rail_state.tabs.front = Front::Tab(id.to_owned());
+            chat.rail_state.tabs.reopening(id);
         }
         self.chat_send(pane_id, Command::ReopenRailTab { id: id.to_owned() }, cx);
     }

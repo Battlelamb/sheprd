@@ -59,6 +59,10 @@ pub(crate) struct TabsUi {
     seen: HashMap<String, u32>,
     /// Each open tab's version at the last sync, to tell what the agent wrote.
     known: HashMap<String, u32>,
+    /// The command turning the tabs on for **+**, until it is answered.
+    asking: Option<CommandId>,
+    /// The closed tab brought to the front, until the program reopens it.
+    reopening: Option<String>,
 }
 
 impl TabsUi {
@@ -75,9 +79,16 @@ impl TabsUi {
         {
             self.front = Front::Tab(tab.id.clone());
         }
-        // A closed tab may be on its way back from a reopen.
+        if let Some(id) = &self.reopening
+            && tabs.open.iter().any(|tab| tab.id == *id)
+        {
+            self.reopening = None;
+        }
+        // A tab in front that closed, here or on another client, gives way
+        // to the Context, unless it is on its way back from a reopen.
         if let Front::Tab(id) = &self.front
-            && tabs.get(id).is_none()
+            && !tabs.open.iter().any(|tab| tab.id == *id)
+            && !(self.reopening.as_ref() == Some(id) && tabs.get(id).is_some())
         {
             self.front = Front::Context;
         }
@@ -109,6 +120,34 @@ impl TabsUi {
         self.front != Front::Tab(tab.id.clone()) && self.seen.get(&tab.id) != Some(&tab.version)
     }
 
+    /// Shows the tab **+** asks for while `command` turns the tabs on.
+    pub(crate) fn asked(&mut self, command: CommandId) {
+        self.front = Front::Asked;
+        self.asking = Some(command);
+    }
+
+    /// The command turning the tabs on for **+**, while unanswered.
+    pub(crate) fn asking(&self) -> Option<CommandId> {
+        self.asking
+    }
+
+    /// Takes the answer to [`Self::asking`]: a refusal drops the placeholder.
+    pub(crate) fn answered(&mut self, rejected: Option<Rejection>) {
+        self.asking = None;
+        if rejected.is_some() && self.front == Front::Asked {
+            self.front = Front::Context;
+        }
+    }
+
+    /// Brings the closed tab `id` to the front ahead of its reopen.
+    pub(crate) fn reopening(&mut self, id: &str) {
+        // Reopening undoes the close on offer.
+        self.undo = None;
+        self.closed_open = false;
+        self.front = Front::Tab(id.to_owned());
+        self.reopening = Some(id.to_owned());
+    }
+
     /// Records closing `id` at `now`, for its undo.
     pub(crate) fn closed(&mut self, id: &str, now: Instant) {
         if self.front == Front::Tab(id.to_owned()) {
@@ -123,11 +162,6 @@ impl TabsUi {
             .as_ref()
             .filter(|(_, at)| now.saturating_duration_since(*at) < UNDO)
             .map(|(id, _)| id.as_str())
-    }
-
-    /// Forgets the close on offer, once undone.
-    pub(crate) fn undone(&mut self) {
-        self.undo = None;
     }
 }
 

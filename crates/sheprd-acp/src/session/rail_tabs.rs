@@ -199,10 +199,7 @@ pub(crate) fn note(tabs: &RailTabs, dir: Option<&Path>) -> Option<String> {
              updating a tab by its id rather than opening a new one for the same thing.",
         )
     } else {
-        String::from(
-            "The person turned the right pane's tabs off: answer in the chat, and write a tab \
-             only when they ask for one.",
-        )
+        String::from(crate::context::RAIL_TABS_OFF)
     };
     if !tabs.open.is_empty() {
         text.push_str(&format!("\nOpen tabs: {}.", names(&tabs.open)));

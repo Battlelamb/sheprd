@@ -581,6 +581,7 @@ impl ChatPane {
         }
         changed &= !hidden_text_only;
         changed |= self.apply_received_media();
+        changed |= self.follow_tab_ask();
         self.flush_media_requests();
         self.flush_tab_source();
         if shown {

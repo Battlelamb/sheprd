@@ -162,6 +162,10 @@ fn quoted(path: &Path) -> String {
     }
 }
 
+/// What the note says once the person turns the right pane's tabs off.
+pub(crate) const RAIL_TABS_OFF: &str = "The person turned the right pane's tabs off: answer in \
+     the chat, and write a tab only when they ask for one.";
+
 /// What the agent has been told in this conversation.
 #[derive(Debug, Default)]
 pub(crate) struct Context {
@@ -452,12 +456,16 @@ impl Context {
             .and_then(|recall| recall.recall(prompt))
             .map(|lines| note::escape(&lines));
         let find = self.find.take();
-        let rail_tabs = self
-            .rail_tabs
-            .as_deref()
-            .filter(|_| guest.is_none())
-            .map(note::escape)
-            .filter(|text| self.told.rail_tabs.as_ref() != Some(text));
+        // Tabs turned off with none written leave nothing to list, yet an
+        // agent told they were on must hear they are off; a fresh chat hears
+        // nothing.
+        let rail_tabs = match self.rail_tabs.as_deref() {
+            Some(text) => Some(text),
+            None => self.told.rail_tabs.as_ref().map(|_| RAIL_TABS_OFF),
+        }
+        .filter(|_| guest.is_none())
+        .map(note::escape)
+        .filter(|text| self.told.rail_tabs.as_ref() != Some(text));
         let moved = origin
             .as_ref()
             .filter(|origin| self.told.place != Some(Place::from((*origin).clone())));

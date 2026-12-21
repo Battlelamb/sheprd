@@ -154,3 +154,28 @@ fn plus_turns_the_tabs_on_and_asks_the_agent(cx: &mut TestAppContext) {
         "{sent:?}"
     );
 }
+
+#[gpui::test]
+fn a_t3_chat_offers_no_plus(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = with_tab()
+    else {
+        panic!("with_tab is a snapshot");
+    };
+    transcript.service = Some(sheprd_chat_protocol::ChatService::T3Code);
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+    assert!(cx.debug_bounds("chat-rail-tab-bench").is_some());
+    assert!(
+        cx.debug_bounds("chat-rail-tab-add").is_none(),
+        "T3 Code threads cannot write tabs"
+    );
+}

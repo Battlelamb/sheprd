@@ -9,7 +9,7 @@ use super::{
 use crate::control::shortcuts::TextShortcuts;
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
-    Change, EntryKind, NoticeLevel, Permission, Status, Transcript, TurnEnd, TurnSummary,
+    Author, Change, EntryKind, NoticeLevel, Permission, Status, Transcript, TurnEnd, TurnSummary,
     next_step, shortcut_hint,
 };
 
@@ -379,6 +379,16 @@ fn turn_ended(
             // The final message can be just a separate suggestion or
             // effect. Only look back through adjacent reply fragments.
             entries
+                // pictures_before inserts linked images after their reply.
+                .filter(|kind| {
+                    !matches!(
+                        kind,
+                        EntryKind::Image {
+                            author: Author::Agent,
+                            ..
+                        }
+                    )
+                })
                 .take(3)
                 .map_while(|kind| match kind {
                     EntryKind::Agent { text } => Some(verdict(&without_directives(text))),

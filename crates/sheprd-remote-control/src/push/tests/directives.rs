@@ -338,3 +338,24 @@ fn a_separate_suggestion_keeps_the_adjacent_result() {
     assert_eq!(alert.body, "Moved GitHub sign-in to Settings.");
     assert_eq!(alert.next, ["Commit"]);
 }
+
+#[test]
+fn linked_images_do_not_hide_the_result_before_a_suggestion() {
+    use sheprd_chat_protocol::{Author, Image};
+    let picture = EntryKind::Image {
+        author: Author::Agent,
+        image: Image::new("image/png", "YQ==".into()).unwrap(),
+        caption: Some("Preview".into()),
+    };
+    let mut entries = vec![EntryKind::Agent {
+        text: "Restored scroll position.\n![Preview](/tmp/preview.png)".into(),
+    }];
+    // Pictures must not spend the three-fragment search budget.
+    entries.extend(std::iter::repeat_n(picture, 4));
+    entries.push(EntryKind::Agent {
+        text: "::next Commit".into(),
+    });
+    let alert = ended_after(entries, Privacy::Excerpt);
+    assert_eq!(alert.body, "Restored scroll position.");
+    assert_eq!(alert.next, ["Commit"]);
+}

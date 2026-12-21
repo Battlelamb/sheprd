@@ -474,3 +474,34 @@ fn only_a_completed_edit_this_turn_can_replace_a_bare_done() {
     before.entries.insert(1, entry);
     assert_eq!(body(&before, Privacy::Excerpt), "Task: remote plan");
 }
+
+#[test]
+fn codex_edit_uses_only_a_completed_edits_file_name() {
+    let body = |kind: &str, status: &str, privacy| {
+        let mut before = transcript_with_answer("Done.");
+        before.entries.insert(0, Entry {
+            id: EntryId(3),
+            kind: EntryKind::Tool(serde_json::from_value(serde_json::json!({
+                "call_id":"codex", "title":"private title", "kind":kind, "status":status,
+                "content":[{"type":"text","text":"private diff"}],
+                "locations":["/private/first.rs",r"C:\private\scroll.rs","/bad/name\nsecret"]
+            })).unwrap()),
+        });
+        decide(&CHAT, &before, &turn(TurnEnd::Done), privacy)
+            .unwrap()
+            .body
+    };
+    assert_eq!(
+        body("edit", "completed", Privacy::Excerpt),
+        "Edited scroll.rs"
+    );
+    assert_eq!(
+        body("read", "completed", Privacy::Excerpt),
+        "Task: remote plan"
+    );
+    assert_eq!(
+        body("edit", "failed", Privacy::Excerpt),
+        "Task: remote plan"
+    );
+    assert_eq!(body("edit", "completed", Privacy::Generic), "Done");
+}

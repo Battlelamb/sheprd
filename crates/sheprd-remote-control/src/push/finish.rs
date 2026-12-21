@@ -6,7 +6,7 @@ use super::{
     plain::verdict,
     triggers::{sentences, this_turn_entries, workspace_name},
 };
-use sheprd_chat_protocol::{EntryKind, ToolContent, ToolStatus, Transcript};
+use sheprd_chat_protocol::{EntryKind, ToolContent, ToolKind, ToolStatus, Transcript};
 
 impl Notification {
     pub(super) fn finished(chat: &Chat<'_>, kind: Kind, task: &str, result: &str) -> Self {
@@ -40,16 +40,23 @@ pub(super) fn last_edit(before: &Transcript) -> String {
             if tool.status != ToolStatus::Completed {
                 return None;
             }
-            tool.content.iter().rev().find_map(|content| {
-                let ToolContent::Diff { path, .. } = content else {
-                    return None;
-                };
-                let name = path.rsplit(['/', '\\']).next()?;
-                (!name.is_empty() && !name.contains(char::is_control))
-                    .then(|| format!("Edited {name}"))
-            })
+            let diff = tool.content.iter().rev().find_map(|content| match content {
+                ToolContent::Diff { path, .. } => edited(path),
+                _ => None,
+            });
+            // Codex reports the diff as text and keeps file paths in
+            // locations. Reads and searches also carry locations.
+            if diff.is_some() || tool.kind != ToolKind::Edit {
+                return diff;
+            }
+            tool.locations.iter().rev().find_map(|path| edited(path))
         })
         .unwrap_or_default()
+}
+
+fn edited(path: &str) -> Option<String> {
+    let name = path.rsplit(['/', '\\']).next()?;
+    (!name.trim().is_empty() && !name.contains(char::is_control)).then(|| format!("Edited {name}"))
 }
 
 /// Only excerpt mode reads a terminal's final screen.

@@ -125,4 +125,14 @@ fn a_linked_worktree_gives_its_own_head_commit() {
     };
     assert_eq!(head(&linked), Base::Found(lane));
     assert_eq!(head(&fixture.repo), Base::Found(main));
+    // A folder Git cannot read keeps its own error.
+    let gone = fixture.repo.with_file_name("gone");
+    assert!(
+        head_commit(
+            &fixture.host(),
+            &gone.display().to_string(),
+            &AtomicBool::new(false)
+        )
+        .is_err()
+    );
 }

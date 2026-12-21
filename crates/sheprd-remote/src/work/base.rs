@@ -109,13 +109,25 @@ pub fn resolve_base(
 /// worktree's own `HEAD`, not its main checkout's, for a branch made from it
 /// in another clone. Blocking.
 pub fn head_commit(host: &Host, checkout: &str, cancelled: &AtomicBool) -> Result<Base> {
+    // `--ignore-missing` answers nothing, not an error, for a repository
+    // with no commit yet, so a failure to run Git keeps its own cause.
     let found = git(
         host,
         checkout,
-        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        &[
+            "rev-list",
+            "--max-count=1",
+            "--ignore-missing",
+            "HEAD^{commit}",
+            "--",
+        ],
         cancelled,
+    )?;
+    Ok(
+        if !found.is_empty() && found.chars().all(|c| c.is_ascii_hexdigit()) {
+            Base::Found(found)
+        } else {
+            Base::Missing { local: None }
+        },
     )
-    .ok()
-    .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit()));
-    Ok(found.map_or(Base::Missing { local: None }, Base::Found))
 }

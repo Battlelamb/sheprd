@@ -24,7 +24,7 @@ root=$(git rev-parse --show-toplevel)
 # worktree must stay exactly as the developer left it.
 cache=${HERDR_STRESS_CACHE:-${TMPDIR:-/tmp}/herdr-stress}
 mkdir -p "$cache/tree"
-rsync -a --delete --exclude target --exclude .git "$root/" "$cache/tree/"
+rsync -a --delete --exclude /target --exclude /.git "$root/" "$cache/tree/"
 
 cat > "$cache/run.sh" <<'INNER'
 set -uo pipefail

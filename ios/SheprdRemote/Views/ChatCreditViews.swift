@@ -15,11 +15,13 @@ struct CreditLine: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
-            Text(verbatim: credit.line)
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if !credit.line.isEmpty {
+                Text(verbatim: credit.line)
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
             if let pace = credit.pace {
                 Text(verbatim: pace.line)
                     .font(.footnote.monospacedDigit())

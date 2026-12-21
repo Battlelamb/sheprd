@@ -30,17 +30,66 @@ pub struct HourUse {
 /// running.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct DayUse {
-    /// Whether `used` is percent of the window rather than API dollars.
+    /// Whether `used` is percent of the window rather than API dollars or tokens.
     pub percent: bool,
+    /// Whether `used` is processed token counts (when neither plan percent nor
+    /// API dollars apply).
+    #[serde(default)]
+    pub tokens: bool,
     pub hours: Vec<HourUse>,
 }
 
 /// The viewer's offset from UTC at `now`, in milliseconds.
-pub(super) fn local_offset(now: i64) -> i64 {
+pub(crate) fn local_offset(now: i64) -> i64 {
     use chrono::{Local, Offset, TimeZone};
     Local.timestamp_millis_opt(now).single().map_or(0, |at| {
         i64::from(at.offset().fix().local_minus_utc()) * 1000
     })
+}
+
+/// 24 empty clock hours ending in the hour holding `now`.
+pub(crate) fn empty((now, offset): (i64, i64), percent: bool, tokens: bool) -> DayUse {
+    let current = now - (now + offset).rem_euclid(HOUR_MS);
+    let first = current - (HOURS as i64 - 1) * HOUR_MS;
+    DayUse {
+        percent,
+        tokens,
+        hours: (0..HOURS)
+            .map(|slot| HourUse {
+                start: first + slot as i64 * HOUR_MS,
+                used: 0.,
+            })
+            .collect(),
+    }
+}
+
+/// The last 24 clock hours of raw processed tokens for `indices` into `replies`.
+pub(super) fn day_tokens(
+    replies: &[Reply],
+    indices: &[usize],
+    (now, offset): (i64, i64),
+) -> DayUse {
+    let current = now - (now + offset).rem_euclid(HOUR_MS);
+    let first = current - (HOURS as i64 - 1) * HOUR_MS;
+    let slot_of = |at: i64| (((at - first) / HOUR_MS) as usize).min(HOURS - 1);
+    let mut used = [0.; HOURS];
+    for &index in indices {
+        let reply = &replies[index];
+        if reply.at < first || reply.at > now {
+            continue;
+        }
+        used[slot_of(reply.at)] += reply.tokens.processed() as f64;
+    }
+    DayUse {
+        percent: false,
+        tokens: true,
+        hours: (0..HOURS)
+            .map(|slot| HourUse {
+                start: first + slot as i64 * HOUR_MS,
+                used: used[slot].max(0.),
+            })
+            .collect(),
+    }
 }
 
 /// The day before `now` (with the viewer's UTC `offset` in milliseconds)
@@ -56,16 +105,29 @@ pub(super) fn day(
     let current = now - (now + offset).rem_euclid(HOUR_MS);
     let first = current - (HOURS as i64 - 1) * HOUR_MS;
     let slot_of = |at: i64| (((at - first) / HOUR_MS) as usize).min(HOURS - 1);
+    let recent_dollars = mine.iter().any(|&index| {
+        let reply = &replies[index];
+        reply.at >= first && reply.at <= now && reply.dollars() > 0.
+    });
+    let recent_tokens = mine.iter().any(|&index| {
+        let reply = &replies[index];
+        reply.at >= first && reply.at <= now && reply.tokens.processed() > 0
+    });
+    let use_percent = models.is_some() || (!window.is_empty() && !recent_dollars);
+    let use_tokens = !use_percent
+        && !recent_dollars
+        && (recent_tokens || !mine.iter().any(|&index| replies[index].dollars() > 0.));
     let mut used = [0.; HOURS];
     // Stretches between close reads, each with its rise.
-    let stretches: Vec<(i64, i64, f64)> = match models {
-        Some(_) => window
+    let stretches: Vec<(i64, i64, f64)> = if use_percent {
+        window
             .windows(2)
             .filter(|pair| pair[1].at - pair[0].at <= LONGEST_GAP_MS && pair[1].at > pair[0].at)
             .filter(|pair| pair[1].at > first && pair[0].at < now)
             .map(|pair| (pair[0].at, pair[1].at, rise(pair[0], pair[1])))
-            .collect(),
-        None => Vec::new(),
+            .collect()
+    } else {
+        Vec::new()
     };
     for &(from, to, amount) in &stretches {
         let length = (to - from) as f64;
@@ -78,28 +140,31 @@ pub(super) fn day(
             at = end;
         }
     }
-    for &index in mine {
-        let reply = &replies[index];
-        if reply.at < first || reply.at > now {
-            continue;
+    if !(use_percent && models.is_none()) {
+        for &index in mine {
+            let reply = &replies[index];
+            if reply.at < first || reply.at > now {
+                continue;
+            }
+            // Stretches follow one another, so the first ending at or after
+            // the reply is the only one that can hold it.
+            let next = stretches.partition_point(|&(_, to, _)| to < reply.at);
+            let covered = stretches
+                .get(next)
+                .is_some_and(|&(from, _, _)| reply.at > from);
+            if covered {
+                continue;
+            }
+            used[slot_of(reply.at)] += match models {
+                Some(models) => reply.dollars() * weight(models, &reply.model),
+                None if use_tokens => reply.tokens.processed() as f64,
+                None => reply.dollars(),
+            };
         }
-        // Stretches follow one another, so the first ending at or after
-        // the reply is the only one that can hold it.
-        let next = stretches.partition_point(|&(_, to, _)| to < reply.at);
-        let covered = stretches
-            .get(next)
-            .is_some_and(|&(from, _, _)| reply.at > from);
-        if covered {
-            continue;
-        }
-        let dollars = reply.dollars();
-        used[slot_of(reply.at)] += match models {
-            Some(models) => dollars * weight(models, &reply.model),
-            None => dollars,
-        };
     }
     DayUse {
-        percent: models.is_some(),
+        percent: use_percent,
+        tokens: use_tokens,
         hours: (0..HOURS)
             .map(|slot| HourUse {
                 start: first + slot as i64 * HOUR_MS,

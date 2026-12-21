@@ -42,6 +42,14 @@ data class Home(
 ) {
     val needsUpdate: Boolean get() = (api ?: 0) < REQUIRED_API
 
+    /** Resolve on this computer only, even across workspaces. */
+    fun originOf(child: ChatRow): ChatRow? {
+        val target = child.creator ?: child.coordinator ?: return null
+        if (target.isEmpty() || target == child.labelTarget) return null
+        return workspaces.asSequence().flatMap { it.chats.asSequence() }
+            .firstOrNull { it.labelTarget == target && it.pane != child.pane }
+    }
+
     fun machineFor(pane: String, workspaceId: String?): Machine? =
         machines.firstOrNull { pane in it.panes }
             ?: workspaceId?.let { ws -> machines.firstOrNull { ws in it.workspaces } }
@@ -267,6 +275,8 @@ data class Home(
         val summary: Summary? = null,
         val recommendations: Recommendations? = null,
         @SerialName("label_target") val labelTarget: String? = null,
+        val creator: String? = null,
+        val coordinator: String? = null,
     ) {
         /** The backend as the desktop names it, such as `Herdr 2`; one this app does not know shows as sent. */
         val backendName: String?

@@ -234,6 +234,7 @@ private final class StreamRunner: NSObject, SCStreamOutput, SCStreamDelegate, @u
         let config = SCStreamConfiguration()
         config.width = scaled.width
         config.height = scaled.height
+        config.captureResolution = .best
         config.scalesToFit = true
         config.showsCursor = true
         config.pixelFormat = kCVPixelFormatType_32BGRA

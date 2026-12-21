@@ -126,7 +126,7 @@ The native app requires iOS or iPadOS 26 or later.
 
 The app shows which agent needs you, lets you answer it, read its chat, and open its terminal. It pairs with Sheprd on your computer; nothing runs on the phone itself. While the app is open on a chat or terminal, that agent's notifications only update the badge, without a banner or sound.
 
-1. Install [Sheprd Assistant through the TestFlight beta](https://sheprd.org/testflight/). The [App Store](https://sheprd.org/ios/) version gets updates later.
+1. Install [Sheprd through the TestFlight beta](https://sheprd.org/testflight/). The [App Store](https://sheprd.org/ios/) version gets updates later.
 2. In Sheprd on your computer, turn on remote control and open pairing. Scan the QR code with the app, or keep the phone nearby to pair over Bluetooth.
 
 On macOS, pairing over Bluetooth needs Sheprd allowed in System Settings > Privacy & Security > Bluetooth. **Hold phone alerts while I'm here** in Settings > Remote control, on unless you turn it off, keeps a paired iPhone's alerts while it is near this computer over Bluetooth and you are using it, until you step away. The SSH and cloud machines this computer paired the phone with hold theirs too. Nearby pairing and Live Activities are experimental.

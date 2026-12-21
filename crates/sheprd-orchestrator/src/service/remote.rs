@@ -227,6 +227,7 @@ impl Service {
             notices,
             cancelled,
             visible,
+            github_signed_out: Arc::default(),
         })
     }
 }

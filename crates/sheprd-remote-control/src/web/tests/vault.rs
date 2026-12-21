@@ -421,7 +421,7 @@ async fn a_delivery_must_match_what_was_asked() {
 }
 
 #[tokio::test]
-async fn links_and_places_no_agent_reads_are_refused() {
+async fn links_and_workspace_env_are_refused() {
     let computer = Computer::asking(&[("API_KEY", "file:linked/key"), ("API_KEY", "env")]).await;
     let outside = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(outside.path(), computer.file("linked")).unwrap();
@@ -431,6 +431,26 @@ async fn links_and_places_no_agent_reads_are_refused() {
     assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none());
     let env = computer.deliver(&requests[1], |_| {}).await;
     assert_eq!(env["reason"], "invalid_destination");
+    // The phone derives the target from the absence of a workspace.
+    assert!(requests[1].get("workspace").is_none());
+    let written = computer
+        .deliver(&requests[1], |item| {
+            item["target"] = json!({ "kind": "computer" });
+        })
+        .await;
+    assert_eq!(written["status"], "written");
+    assert!(sheprd_credentials::writer::is_receipt_for(
+        written["summary"].as_str().unwrap(),
+        "API_KEY",
+        &sheprd_credentials::writer::Destination::Env
+    ));
+    assert_eq!(computer.requests().await.len(), 1);
+    let again = computer
+        .deliver(&requests[1], |item| {
+            item["target"] = json!({ "kind": "computer" });
+        })
+        .await;
+    assert_eq!(again["reason"], "unknown_request");
 }
 
 #[tokio::test]
@@ -450,6 +470,43 @@ async fn a_file_git_would_commit_needs_write_anyway() {
         .deliver(&request, |item| item["allow_tracked"] = json!(true))
         .await;
     assert_eq!(written["status"], "written");
+}
+
+#[tokio::test]
+async fn conditional_delivery_cannot_overwrite_another_phones_newer_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let (_, first) = signed_in(&state, 4);
+    let (_, second) = signed_in(&state, 5);
+    let write = async |token: &str, value: &str, expected: Option<u64>| {
+        let mut item = json!({
+            "name": "API_KEY", "value": value, "dest": "env", "target": { "kind": "computer" }
+        });
+        if let Some(generation) = expected {
+            item["expected_generation"] = json!(generation);
+        }
+        let mut request = post("/api/v2/vault/deliver", json!({ "items": [item] }));
+        request.headers_mut().insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+        let (status, _, body) = send(&state, request).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!body.contains(value));
+        serde_json::from_str::<Value>(&body).unwrap()["receipts"][0].clone()
+    };
+    let initial = write(&first, VALUE, None).await;
+    let old = initial["generation"].as_u64().unwrap();
+    let replacement = write(&second, "newer-value", Some(old)).await;
+    assert_eq!(replacement["status"], "written");
+    assert!(replacement["generation"].as_u64().unwrap() > old);
+    let stale = write(&first, "stale-value", Some(old)).await;
+    assert_eq!(stale["status"], "refused");
+    assert_eq!(stale["reason"], "superseded");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("vault/env")).unwrap(),
+        "API_KEY=newer-value\n"
+    );
 }
 
 #[tokio::test]

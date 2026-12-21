@@ -315,7 +315,16 @@ On a machine, Sheprd runs `sheprd-remote-control enroll` over SSH, which
 on stdin. No APNs key travels: every computer notifies the phone through the
 push relay. An older Sheprd's `apns` field is ignored, and a key an earlier
 enroll copied to `STATE_DIR/apns/` is left there unused, since the machine
-cannot tell it from one its owner put there. It installs the user service unless one is installed, turns
+cannot tell it from one its owner put there.
+
+On Linux, when the packaged Sheprd service runs an older release, phone
+enrollment switches the generated systemd user unit to the newer SSH copy.
+It keeps the launch arguments, checks the running version after restart and
+restores the previous unit if the switch fails. It leaves custom units and
+the package binary alone. An older desktop keeps the enrolled release when
+reapplying settings until the package catches up.
+
+Enrollment installs the user service if missing, turns
 on `[remote]` in that machine's Sheprd settings when there are any, and
 asks the running daemon to add the phone (`Enroll`). Then it prints the
 machine's fingerprint and addresses. `sheprd-remote-control revoke --device ID`
@@ -497,7 +506,7 @@ Issue-dispatched agents keep explicit issue/PR captions. Old wrapper-only
 The CA, its key, and server certificates/keys live in the daemon's persistent
 `STATE_DIR/tls/` directory (`ca.pem`, `ca-key.pem`, `leaf.pem`, and per-IP
 `leaf-ip4-*.pem` / `leaf-ip6-*.pem` files), under Herdr
-UI's state directory: for example `~/.local/state/herdr/gpui/remote/tls/`.
+UI's state directory: for example `~/.local/state/sheprd/app/remote/tls/`.
 Certificate files are private (`0600` on Unix), written
 atomically, and reused across ordinary restarts and rebuilds. Each IP has its own
 saved server certificate, signed by the same CA: a new LAN IP gets a new leaf

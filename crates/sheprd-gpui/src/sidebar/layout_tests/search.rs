@@ -4,6 +4,7 @@ mod heading;
 mod hidden;
 mod names;
 mod scrolling;
+mod traces_and_sessions;
 
 fn connected(window: &mut Window, cx: &mut Context<SheprdWindow>) -> SheprdWindow {
     crate::bind_keys(cx);

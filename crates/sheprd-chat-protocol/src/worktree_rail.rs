@@ -1,6 +1,6 @@
 //! Host-side persistence for worktree-scoped right-sidebar panels.
 //!
-//! Panels live under `<state>/herdr/acp/worktree-rail/<worktree-uuid>/<id>.json`,
+//! Panels live under `<state>/sheprd/chats/worktree-rail/<worktree-uuid>/<id>.json`,
 //! one private atomic file per panel, so automations (`sheprd-automate`),
 //! agents (`sheprd-acp rail-mcp`), and CLI callers (`sheprd chat rail --worktree`)
 //! can publish findings and progress bars concurrently without lock contention,
@@ -84,7 +84,11 @@ pub fn worktree_rail_dir_with(var: impl Fn(&str) -> Option<OsString>) -> Option<
     let root = var("XDG_STATE_HOME")
         .map(PathBuf::from)
         .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".local").join("state")));
-    Some(root?.join("herdr").join("acp").join("worktree-rail"))
+    Some(
+        crate::state_layout::CHATS
+            .resolve(&root?)
+            .join("worktree-rail"),
+    )
 }
 
 /// Resolves `path` to its Git worktree root (the nearest ancestor holding a

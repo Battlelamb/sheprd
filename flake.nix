@@ -50,31 +50,26 @@
             pkgs.vulkan-loader
             pkgs.wayland
           ];
-          # herdr-core is a prebuilt binary; on Linux it targets FHS and is not patched
-          # for NixOS, so Linux users supply their own daemon or PATH package. On macOS,
-          # Mach-O binaries use system dyld and run natively, so we bundle it into Sheprd.app.
-          herdrCoreTarget = if isDarwin && pkgs.stdenv.hostPlatform.isAarch64 then "macos-aarch64" else null;
+          # The pinned Linux binaries are self-contained and run directly on NixOS.
+          herdrCoreTarget = "${if isDarwin then "macos" else "linux"}-${pkgs.stdenv.hostPlatform.parsed.cpu.name}";
           herdrCore =
-            if herdrCoreTarget != null then
-              let
-                entry = herdrCoreData.targets.${herdrCoreTarget};
-                tarball = pkgs.fetchurl {
-                  inherit (entry) url sha256;
-                };
-              in
-              # The notices drop the page breaks fetch-herdr-core.py drops too.
-              pkgs.runCommand "herdr-core" { } ''
-                mkdir -p $out/bin $out/share notices
-                tar -xzf ${tarball} -C $out/bin herdr-core
-                chmod 755 $out/bin/herdr-core
-                tar -xzf ${tarball} -C notices THIRD-PARTY-NOTICES
-                {
-                  printf 'herdr-core %s (THIRD-PARTY-NOTICES from its release archive)\n\n' '${herdrCoreData.version}'
-                  sed -E '/^\[[0-9]+ more lines in file\. Use offset=[0-9]+ to continue\.\]$/d' notices/THIRD-PARTY-NOTICES
-                } > $out/share/herdr-core-licenses.txt
-              ''
-            else
-              null;
+            let
+              entry = herdrCoreData.targets.${herdrCoreTarget};
+              tarball = pkgs.fetchurl {
+                inherit (entry) url sha256;
+              };
+            in
+            # The notices drop the page breaks fetch-herdr-core.py drops too.
+            pkgs.runCommand "herdr-core" { } ''
+              mkdir -p $out/bin $out/share notices
+              tar -xzf ${tarball} -C $out/bin herdr-core
+              chmod 755 $out/bin/herdr-core
+              tar -xzf ${tarball} -C notices THIRD-PARTY-NOTICES
+              {
+                printf 'herdr-core %s (THIRD-PARTY-NOTICES from its release archive)\n\n' '${herdrCoreData.version}'
+                sed -E '/^\[[0-9]+ more lines in file\. Use offset=[0-9]+ to continue\.\]$/d' notices/THIRD-PARTY-NOTICES
+              } > $out/share/herdr-core-licenses.txt
+            '';
           nearby = pkgs.callPackage ./macos/sheprd-nearby/package.nix { };
           # The Moonframe checkout Cargo.lock pins; its hash is the one Cargo's
           # vendoring checks too.
@@ -82,11 +77,11 @@
             lib.importTOML ./Cargo.lock
           ).package;
           moonframeRev = lib.last (lib.splitString "#" moonframePackage.source);
-          moonframeHashRev = "1cffc75e4d58252e5759de72e1b67ff15a71eeca";
+          moonframeHashRev = "f7da99fd4bfc3fb2dff0f40389dd04a66733b5f8";
           moonframeHash =
             assert lib.assertMsg (moonframeRev == moonframeHashRev)
               "flake.nix moonframeHash is for ${moonframeHashRev}, but Cargo.lock pins ${moonframeRev}";
-            "sha256-hAz414OmMDwzrOMHkPhfhccZJn0dqeJPbkuyeyuhIMk=";
+            "sha256-cVu1x6QbCwNz0IFvmsVyhIQNjJq2/yDjQAKcnrYgdas=";
           moonframeSrc = pkgs.fetchgit {
             url = "https://github.com/moonframehq/moonframe";
             rev = moonframeRev;
@@ -123,8 +118,6 @@
             # All Moonframe crates (including moonframe-diagram) share this
             # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
-            # gpui-kit on the official GPUI, pinned in Cargo.toml and by Moonframe.
-            outputHashes."gpui-component-0.13.0" = "sha256-4eZQT0t+ZcLI8J9oMq4OG0EkR2eqTvo0yJVxH/zJ7C8=";
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };
@@ -218,9 +211,7 @@
                 done
                 install -Dm755 ${nearby}/bin/sheprd-nearby "$app/Contents/MacOS/sheprd-nearby"
 
-                ${lib.optionalString (herdrCore != null) ''
-                  install -Dm755 ${herdrCore}/bin/herdr-core "$app/Contents/MacOS/herdr-core"
-                ''}
+                install -Dm755 ${herdrCore}/bin/herdr-core "$app/Contents/MacOS/herdr-core"
 
                 # Legacy and helper symlinks in bundle
                 ln -s sheprd "$app/Contents/MacOS/herdr-gpui"
@@ -235,9 +226,7 @@
                 cp LICENSE NOTICE "$app/Contents/Resources/"
                 cp crates/sheprd-gpui/SOUND-NOTICE.md "$app/Contents/Resources/"
                 cp assets/icons/LICENSE-octicons "$app/Contents/Resources/"
-                ${lib.optionalString (herdrCore != null) ''
-                  cp ${herdrCore}/share/herdr-core-licenses.txt "$app/Contents/Resources/HERDR-CORE-LICENSES.txt"
-                ''}
+                cp ${herdrCore}/share/herdr-core-licenses.txt "$app/Contents/Resources/HERDR-CORE-LICENSES.txt"
 
                 # Expose binaries on PATH via symlinks pointing into the bundle
                 mkdir -p $out/bin
@@ -248,12 +237,13 @@
                 for helper in acp automate nearby remote-control; do
                   ln -s "$app/Contents/MacOS/sheprd-$helper" "$out/bin/herdr-$helper"
                 done
-                ${lib.optionalString (herdrCore != null) ''
-                  ln -s "$app/Contents/MacOS/herdr-core" "$out/bin/herdr-core"
-                ''}
+                ln -s "$app/Contents/MacOS/herdr-core" "$out/bin/herdr-core"
               ''
             else
               ''
+                ln -s ${herdrCore}/bin/herdr-core "$out/bin/herdr-core"
+                install -Dm644 ${herdrCore}/share/herdr-core-licenses.txt \
+                  "$out/share/licenses/sheprd/HERDR-CORE-LICENSES.txt"
                 install -Dm644 scripts/release/org.sheprd.Sheprd.desktop \
                   $out/share/applications/org.sheprd.Sheprd.desktop
                 install -Dm644 assets/icons/sheprd-linux.svg \

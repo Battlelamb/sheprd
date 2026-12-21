@@ -1,5 +1,5 @@
-//! Choosing how Sheprd connects to a saved SSH host: Auto (fastest ping across
-//! Local, Tailscale, SSH, and Relay) or pinned to a specific route.
+//! Choosing how Sheprd connects to a saved SSH host: Auto (the first
+//! that answers of Local, SSH, Relay, and Tailscale) or pinned to a route.
 
 use super::HostMenu;
 use crate::{
@@ -37,7 +37,7 @@ impl SheprdWindow {
             .find(|endpoint| endpoint.id == id)
             .and_then(|endpoint| endpoint.routes.as_ref())
             .map_or(0, |routes| routes.candidates.len());
-        // Row 0 is "Auto (fastest)", followed by each candidate route.
+        // Row 0 is Auto, followed by each candidate route.
         1 + candidates
     }
 

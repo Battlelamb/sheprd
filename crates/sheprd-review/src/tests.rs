@@ -24,6 +24,8 @@ mod config;
 // The private credential file exists only on POSIX; Windows refuses it.
 #[cfg(unix)]
 mod store;
+#[cfg(unix)]
+mod vault_capture;
 
 mod scope;
 mod titles;

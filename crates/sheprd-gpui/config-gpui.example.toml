@@ -297,6 +297,17 @@ project_roots = []
 # custom notifications (herdr notification show) still appear.
 # finished = true
 
+# The floating inbox: a small panel of the agents waiting for you, over any app.
+# The shortcut is taken from every app, so it needs Ctrl, Alt, or Cmd, or a
+# function key; "" takes none. Defaults: "ctrl-cmd-i" on macOS,
+# "ctrl-alt-shift-i" on Windows, none on Linux, where only X11 lets apps take
+# one (on Wayland, have the desktop run `sheprd run floating_inbox`).
+# [inbox]
+# shortcut = "ctrl-cmd-i"
+# How long an answer given from the Overview or the inbox can be taken back
+# before it goes out, in milliseconds, up to 10000. 0 sends it at once.
+# undo_ms = 1500
+
 # The "copied to clipboard" flash shown after a terminal selection is copied.
 # Left commented out, this follows the daemon config's [ui.toast.clipboard], so
 # setting it there covers both clients. Uncomment a key to override that one
@@ -1003,6 +1014,10 @@ message_effects = true
 # lend = true
 # Hosts, by ID or label, to borrow from without asking each time.
 # borrow_from = []
+# Launch the macOS VM menu bar helper (`SheprdVMMenuBar.app`) when Sheprd starts.
+# vm_menubar = false
+# Run the local `sheprd-machine-broker` user service for external MCP clients.
+# mcp_broker = false
 
 # Zen mode (View > Toggle Zen Mode, or `toggle_zen_mode`) hides the
 # header, sidebar, tab strips, status bar, and notices, and every group but

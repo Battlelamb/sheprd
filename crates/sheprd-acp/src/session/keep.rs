@@ -668,6 +668,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// The session continued or opened: entries from now on are new.
     pub(super) fn keep_opened(&mut self, session: &str) {
+        self.save_creator(session);
         self.keep_entries();
         if let Some(keep) = &mut self.keep {
             keep.recovery.clear();

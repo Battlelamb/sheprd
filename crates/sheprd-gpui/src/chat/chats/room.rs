@@ -71,6 +71,31 @@ impl Resting {
         self.panes.retain(|(pane, _)| known.contains(&pane.target));
     }
 
+    pub(super) fn panes(&self) -> impl Iterator<Item = &ChatPane> {
+        self.panes.iter().map(|(pane, _)| pane)
+    }
+
+    /// Renames the targets `moves` picks, as when their host's route changed.
+    pub(super) fn reroute(
+        &mut self,
+        moves: impl Fn(&Target) -> bool,
+        rerouted: impl Fn(&Target) -> Target,
+    ) {
+        for (pane, _) in &mut self.panes {
+            if moves(&pane.target) {
+                pane.target = rerouted(&pane.target);
+            }
+        }
+    }
+
+    /// The resting chat `target` names, on whichever route it rests.
+    pub(super) fn get_mut(&mut self, target: &Target) -> Option<&mut ChatPane> {
+        self.panes
+            .iter_mut()
+            .map(|(pane, _)| pane)
+            .find(|pane| pane.target.same_chat(target))
+    }
+
     pub(super) fn len(&self) -> usize {
         self.panes.len()
     }
@@ -98,6 +123,32 @@ struct Aside {
 }
 
 impl super::Chats {
+    /// A chat can still be running while the window has set its connection
+    /// aside. Keep it eligible for origin lookups until discovery drops it.
+    pub(crate) fn origin_candidates(&self) -> impl Iterator<Item = &ChatPane> {
+        self.panes().chain(
+            self.resting
+                .panes
+                .iter()
+                .map(|(pane, _)| pane)
+                .filter(|pane| self.is_foreground_target(&pane.target)),
+        )
+    }
+
+    pub(crate) fn launching_chat(&self, key: &str) -> Option<&ChatPane> {
+        self.origin_candidates()
+            .find(|pane| pane.target.pane_id == key)
+    }
+
+    pub(crate) fn creator_of(&self, child: &ChatPane) -> Option<&ChatPane> {
+        let creator = child.session.transcript().creator.as_deref()?;
+        self.origin_candidates().find(|pane| {
+            pane.chat_target == creator
+                && pane.target.route == child.target.route
+                && pane.target.endpoint != child.target.endpoint
+        })
+    }
+
     /// Releases textures/pages of panes outside `targets`, resting those still
     /// in `known` and dropping the rest. Returns whether the pane count fell.
     pub(super) fn detach_unmatched(
@@ -243,6 +294,7 @@ impl ChatPane {
     /// re-downloading the entire transcript on every tab or host switch.
     fn rest(&mut self) {
         self.link = None;
+        self.live_since = None;
         self.retry_at = None;
         self.failures = 0;
         self.dialed = None;

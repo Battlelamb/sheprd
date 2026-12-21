@@ -98,7 +98,7 @@ pub fn launch_agent(plan: &Plan) -> Result<String> {
 /// One `ExecStart=` word: quoted, with backslashes and quotes escaped, `%`
 /// doubled so it is not a specifier, and `$` doubled so it is not a
 /// variable.
-fn systemd_word(word: &str) -> String {
+pub(super) fn systemd_word(word: &str) -> String {
     format!("\"{}\"", systemd_escaped(word))
 }
 
@@ -129,20 +129,23 @@ pub(crate) fn mentions(text: &str, fragment: &str) -> bool {
 /// only after a failure, so a requested shutdown stays down.
 pub fn systemd_unit(plan: &Plan) -> Result<String> {
     let command: Vec<String> = words(plan)?.iter().map(|word| systemd_word(word)).collect();
-    Ok(format!(
+    Ok(systemd_definition(&command.join(" ")))
+}
+
+pub(super) fn systemd_definition(command: &str) -> String {
+    format!(
         "[Unit]\n\
          Description=Sheprd remote control\n\
          \n\
          [Service]\n\
-         ExecStart={}\n\
+         ExecStart={command}\n\
          LimitNOFILE={NOFILE}\n\
          Restart=on-failure\n\
          RestartSec=5\n\
          \n\
          [Install]\n\
-         WantedBy=default.target\n",
-        command.join(" ")
-    ))
+         WantedBy=default.target\n"
+    )
 }
 
 pub use sheprd_client::task_scheduler::{utf16, windows_word};

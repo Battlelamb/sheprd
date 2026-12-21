@@ -266,11 +266,20 @@ class ReleaseTargets(unittest.TestCase):
         self.assertIn('"target/$TARGET/release/sheprd-notify" --version', macos)
         self.assertIn("target/${{ matrix.target }}/release/sheprd-notify\n", macos)
         self.assertIn("-p sheprd-notify ", macos)
+        self.assertIn("-p sheprd-vm ", macos)
+        self.assertIn('"target/$TARGET/release/sheprd-vm" --version', macos)
+        self.assertIn("target/${{ matrix.target }}/release/sheprd-vm\n", macos)
+        self.assertIn("-p sheprd-machine-broker ", macos)
+        self.assertIn('"target/$TARGET/release/sheprd-machine-broker" --version', macos)
+        self.assertIn("target/${{ matrix.target }}/release/sheprd-machine-broker\n", macos)
+        self.assertIn("-p sheprd-vm-menubar ", macos)
+        self.assertIn('"target/$TARGET/release/sheprd-vm-menubar" --version', macos)
+        self.assertIn("target/${{ matrix.target }}/release/sheprd-vm-menubar\n", macos)
         self.assertIn('python3 scripts/release/fetch-herdr-core.py "$TARGET" "target/$TARGET/release"', macos)
         self.assertIn('"target/$TARGET/release/herdr-core" --version', macos)
         self.assertIn("target/${{ matrix.target }}/release/herdr-core\n", macos)
         self.assertIn("binaries/arm64/sheprd-automate binaries/x86_64/sheprd-automate binaries/arm64/herdr-core binaries/x86_64/herdr-core ", jobs["sign"])
-        self.assertIn("binaries/arm64/sheprd-nearby binaries/x86_64/sheprd-nearby binaries/arm64/sheprd-notify binaries/x86_64/sheprd-notify\n", jobs["sign"])
+        self.assertIn("binaries/arm64/sheprd-nearby binaries/x86_64/sheprd-nearby binaries/arm64/sheprd-notify binaries/x86_64/sheprd-notify binaries/arm64/sheprd-vm binaries/x86_64/sheprd-vm binaries/arm64/sheprd-machine-broker binaries/x86_64/sheprd-machine-broker binaries/arm64/sheprd-vm-menubar binaries/x86_64/sheprd-vm-menubar\n", jobs["sign"])
         self.assertIn('"target/$TARGET/release/sheprd-automate.exe" --version', jobs["windows"])
         self.assertIn('"target/$TARGET/release/sheprd-notify.exe" --version', jobs["windows"])
         self.assertIn('"target/$TARGET/release/sheprd-nearby.exe" --version', jobs["windows"])
@@ -339,12 +348,17 @@ class ReleaseTargets(unittest.TestCase):
             self.assertNotIn("secrets.", jobs[name])
             self.assertNotIn("environment:", jobs[name])
         for name, job in jobs.items():
+            if name == "website":
+                # Only dispatches site.yml on main; no checkout or secrets.
+                self.assertNotIn("actions/checkout", job)
+                self.assertNotIn("secrets.", job)
+                continue
             ref = "github.sha" if name in ("audit", "validate") else "needs.validate.outputs.sha"
             self.assertIn("ref: ${{ " + ref + " }}", job)
             # A called workflow checks out in its own file, checked above.
             if "    uses: ./" not in job:
                 self.assertIn("persist-credentials: false", job)
-        for name in ("audit", "validate", "ci-gate", "nix", "sign", "windows-sign", "attest", "publish", "homebrew", "winget", "msstore"):
+        for name in ("audit", "validate", "ci-gate", "nix", "sign", "windows-sign", "attest", "publish", "homebrew", "winget", "msstore", "website"):
             for condition in ("github.repository == 'sheprd-labs/sheprd'",
                               "startsWith(github.ref, 'refs/heads/release/')",
                               "github.actor == 'penso'", "github.triggering_actor == 'penso'"):
@@ -352,7 +366,7 @@ class ReleaseTargets(unittest.TestCase):
             # Main publishes only a merge's beta: a dispatch there is refused,
             # and the stable-only jobs never run on it.
             condition = re.search(r"^    if: >-\n((?:      .*\n)+)", jobs[name], re.M)[1]
-            if name in ("homebrew", "winget", "msstore"):
+            if name in ("homebrew", "winget", "msstore", "website"):
                 self.assertNotIn("refs/heads/main", condition, name)
             else:
                 self.assertIn("((github.event_name == 'push' && github.ref == 'refs/heads/main') ||\n"
@@ -409,7 +423,7 @@ class ReleaseTargets(unittest.TestCase):
         self.assertNotIn("< <(", jobs["changelog"])
 
         promote, promotion = jobs_of("promote.yml")
-        self.assertEqual(list(promotion), ["audit", "validate", "promote", "homebrew", "winget", "msstore"])
+        self.assertEqual(list(promotion), ["audit", "validate", "promote", "homebrew", "winget", "msstore", "website"])
         self.assertEqual(re.findall(r"^  (\w+):", promote.split("permissions:", 1)[0], re.M),
                          ["workflow_dispatch"])
         self.assertIn("group: manual-release\n", promote)
@@ -428,8 +442,8 @@ class ReleaseTargets(unittest.TestCase):
         # Nothing is rebuilt, re-signed or re-uploaded on promotion.
         for word in ("cargo ", "upload", "gh release create", "SIGNING_KEY", "id-token"):
             self.assertNotIn(word, promote)
-        # One winget and Microsoft Store policy too, and betas never reach them.
-        for channel_job in ("winget", "msstore", "homebrew"):
+        # One winget, Microsoft Store, Homebrew and website refresh policy too, and betas never reach them.
+        for channel_job in ("winget", "msstore", "homebrew", "website"):
             self.assertIn("needs.validate.outputs.channel == 'stable'", jobs[channel_job], channel_job)
             self.assertEqual(promotion[channel_job].replace("    needs: [validate, promote]\n", ""),
                              jobs[channel_job].replace(" &&\n      needs.validate.outputs.channel == 'stable'", "")

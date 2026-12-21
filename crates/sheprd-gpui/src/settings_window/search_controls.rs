@@ -160,6 +160,8 @@ impl SettingsWindow {
             "notif-when-closed" => !c.notification_overrides.when_closed(),
             "notif-finished" => c.notifications.finished != d.notifications.finished,
             "notif-quiet-hours" => c.notifications.quiet_hours != d.notifications.quiet_hours,
+            "notif-inbox-shortcut" => c.inbox.shortcut != d.inbox.shortcut,
+            "notif-inbox-undo" => c.inbox.undo_ms != d.inbox.undo_ms,
             "notif-delay" => c.notification_overrides.delay_seconds().is_some(),
             "notif-position" => c.notification_overrides.position().is_some(),
             "notif-sound" => shared.is_some_and(|s| !s.sound_enabled),
@@ -174,6 +176,8 @@ impl SettingsWindow {
             "remote-notifications" => c.remote.notifications != d.remote.notifications,
             "remote-push-relay" => c.remote.push_relay != d.remote.push_relay,
             "remote-idle" => c.remote.device_idle_days != d.remote.device_idle_days,
+            "machine-external-menubar" => c.machine.vm_menubar != d.machine.vm_menubar,
+            "machine-external-broker" => c.machine.mcp_broker != d.machine.mcp_broker,
             _ => false,
         }
     }

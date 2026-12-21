@@ -753,11 +753,40 @@ fn bridge_connected_clears_master_start_backoff() {
 }
 
 #[test]
-fn relay_master_backoff_stays_short() {
+fn relay_master_backoff_starts_short_and_grows_to_minutes() {
     assert_eq!(relay_backoff(1), RELAY_BACKOFF);
     assert_eq!(relay_backoff(2), RELAY_BACKOFF * 2);
-    assert_eq!(relay_backoff(10), MAX_RELAY_BACKOFF);
+    assert_eq!(relay_backoff(10), Duration::from_secs(5 * 60));
+    assert_eq!(relay_backoff(u32::MAX), MAX_RELAY_BACKOFF);
     assert!(MAX_RELAY_BACKOFF < MAX_BACKOFF);
+}
+
+#[test]
+fn an_automatic_reconnect_keeps_a_relay_host_s_backoff() {
+    let refused = |registry: &Arc<Registry>, target: &str| {
+        assert!(matches!(
+            registry.open(target, Lane::Stream, Instant::now() + WAIT, || false),
+            Open::Refused(_)
+        ));
+    };
+    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
+    let (registry, fixture) = fake("relay-reconnect", "exit 255");
+    for _ in 0..3 {
+        registry.bridge_connecting(relay, "default");
+        refused(&registry, relay);
+    }
+    assert_eq!(fixture.starts(), 1, "retries wait out the backoff");
+    registry.forget_failures(relay);
+    registry.bridge_connecting(relay, "default");
+    refused(&registry, relay);
+    assert_eq!(fixture.starts(), 2, "a fresh start dials at once");
+
+    let (registry, fixture) = fake("direct-reconnect", "exit 255");
+    for _ in 0..2 {
+        registry.bridge_connecting("devbox", "default");
+        refused(&registry, "devbox");
+    }
+    assert_eq!(fixture.starts(), 2, "a direct host is tried every time");
 }
 
 #[test]

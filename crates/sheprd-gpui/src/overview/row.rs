@@ -260,7 +260,8 @@ impl SheprdWindow {
             .into_any_element()
     }
 
-    /// Compact prompt + inline quick-reply strip directly under a blocked row.
+    /// What a blocked agent asks, under its row: a chat's question with its
+    /// answers, or a terminal's last line with a field queuing a follow-up.
     fn overview_inline_prompt(
         &self,
         look: &Look,
@@ -268,6 +269,9 @@ impl SheprdWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        if let Some(asks) = self.overview_row_request(look, row, cx) {
+            return Some(asks.pl(px(TEXT_INDENT)).pr_3().py(px(2.)));
+        }
         let line = self.overview_excerpt(row)?.last()?.clone();
         let theme = look.theme;
         let blocked = look.status(AgentStatus::Blocked);
@@ -359,7 +363,7 @@ impl SheprdWindow {
                             }))
                             .text_size(look.small())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(fl!("overview-inline-reply-send"))
+                            .child(fl!("overview-inline-queue"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.submit_inline_overview_reply(&send_row, window, cx);
@@ -391,7 +395,7 @@ impl SheprdWindow {
                                     .border_color(rgb(theme.primary()))
                                     .text_color(rgb(theme.foreground))
                             })
-                            .child(fl!("overview-inline-reply-placeholder"))
+                            .child(fl!("overview-inline-when-free"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.focus_inline_overview_reply(trigger_owner.clone(), window, cx);

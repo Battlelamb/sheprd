@@ -146,7 +146,11 @@ pub(super) fn labeled_input(
 /// Renders a status badge ("Connected", "Not connected", etc.): `color` marks
 /// the dot, while the label keeps the theme's own text color. Tinted text on a
 /// wash of the same tint is unreadable in themes with dark ANSI colors.
-pub(super) fn status_pill(theme: &crate::config::Theme, text: String, color: u32) -> Div {
+pub(in crate::settings_window) fn status_pill(
+    theme: &crate::config::Theme,
+    text: String,
+    color: u32,
+) -> Div {
     let ink = rgb(theme.ink(color));
     div()
         .row()

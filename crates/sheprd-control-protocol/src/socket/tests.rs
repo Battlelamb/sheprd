@@ -243,6 +243,7 @@ fn large_fleet_status_survives_a_slow_reader_across_socket_buffers() {
         follow_parent: None,
         followers: Vec::new(),
         active_relays: Default::default(),
+        full: None,
     };
     let expected = Response::Fleet {
         reply: Reply::Status {

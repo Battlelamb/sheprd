@@ -124,3 +124,57 @@ fn removing_a_saved_host_removes_its_chat_instead_of_attaching_locally(cx: &mut 
         assert!(view.core_chat_targets().is_empty());
     });
 }
+
+#[gpui::test]
+fn a_route_switch_keeps_the_chat_and_its_unsent_files(cx: &mut TestAppContext) {
+    let target = ConnectTarget::Ssh {
+        target: "synthetic-host".into(),
+        session: "default".into(),
+    };
+    let (view, mut stream, program, cx) = attached_on(cx, target);
+    let path = program.path.clone();
+    let key = view.update(cx, |view, cx| {
+        let key = view.core_chat_key(TabId::test(DRIVEN), &id("t1"));
+        let pane = view.chats.pane_mut(&key).unwrap();
+        pane.attachments.push("/tmp/unsent.txt".into());
+        pane.uploading = 1;
+        assert!(pane.attached() && pane.available());
+        let before = view.chats.pane(&key).unwrap().target.clone();
+
+        // The fixture turns the local endpoint into an SSH one, which a saved
+        // host has routes for from the start.
+        let endpoint = &mut view.endpoints[view.selected_endpoint];
+        endpoint.routes = Some(crate::endpoint::routes::HostRoutes::new("synthetic-host"));
+        assert!(endpoint.switch_route("synthetic-host.local".into()));
+        view.follow_route_switches(cx);
+
+        let after = &view.chats.pane(&key).unwrap().target;
+        assert_eq!(after.route, Route::Ssh("synthetic-host.local".into()));
+        assert!(
+            after.same_chat(&before),
+            "an upload begun before still lands"
+        );
+        key
+    });
+    // The old connection is let go, and the next poll dials the same chat
+    // over the new route from where it was.
+    assert_eq!(read(&mut stream), None);
+    let mut dialed = Vec::new();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.poll_chats_with(
+                &mut |target, since, resend| {
+                    dialed.push((target.route.clone(), since.is_some()));
+                    crate::chat::link::Link::start(path.clone(), since, resend)
+                },
+                window,
+                cx,
+            );
+            let pane = view.chats.pane(&key).unwrap();
+            assert!(pane.available(), "its transcript stays up meanwhile");
+            assert_eq!(pane.attachments.len(), 1);
+            assert_eq!(pane.uploading, 1);
+        });
+    });
+    assert_eq!(dialed, [(Route::Ssh("synthetic-host.local".into()), true)]);
+}

@@ -93,6 +93,10 @@ sidebar-rail-collapsed = { $host } (collapsed)
 # what the provider calls its machines; translate each variant, not the keys.
 sidebar-origin-local = This machine
 sidebar-origin-ssh = SSH host
+sidebar-origin-lan = Local network host over SSH
+# $route is the route an SSH host's connection uses now, with its last ping
+# when known, such as "Local · 3 ms" or "Relay (fra1) · 45 ms".
+sidebar-origin-route = Route: { $route }
 sidebar-origin-tailscale = Tailscale host over SSH
 sidebar-origin-relay = Relay host over SSH
 sidebar-origin-wsl = WSL distribution

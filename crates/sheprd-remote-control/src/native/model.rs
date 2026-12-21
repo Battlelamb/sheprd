@@ -188,6 +188,10 @@ pub(crate) struct PullRequest {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Chat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) creator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) coordinator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) recommendations: Option<crate::control::recommendations::Recommendations>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) label_target: String,
@@ -576,7 +580,14 @@ fn chat(
         .filter(|_| !row.named)
         .unwrap_or_else(|| row.title.clone());
     let key = labels::chat_key(row.endpoint.as_str());
+    let creator = summary.as_ref().and_then(|s| s.creator.clone());
+    let coordinator = summary
+        .as_ref()
+        .filter(|_| creator.is_none())
+        .and_then(|s| s.coordinator.clone());
     Chat {
+        creator,
+        coordinator,
         recommendations: None,
         label_target: labels::target_id(&key),
         labels: labels.get(&key).cloned().unwrap_or_default(),

@@ -286,6 +286,12 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
                         command: Command::DevicesOverview,
                     },
                 ),
+                MenuItem::action(
+                    fl!("menus-floating-inbox"),
+                    RunCommand {
+                        command: Command::FloatingInbox,
+                    },
+                ),
                 MenuItem::separator(),
                 MenuItem::action(
                     fl!("menus-toggle-full-screen"),

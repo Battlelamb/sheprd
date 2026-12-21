@@ -132,6 +132,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         next_orchestrator: 0,
         orchestrator_events: Vec::new(),
         orchestrator_sampling: false,
+        inbox_shortcut: None,
         overview: crate::overview::Page::new(cx),
         viewport_width: 0.,
         pr_actions: Default::default(),

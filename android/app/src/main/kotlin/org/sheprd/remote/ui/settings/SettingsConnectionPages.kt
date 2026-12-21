@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -70,6 +71,7 @@ internal fun ComputersSettingsPage(
     machines: List<MachineState>,
     onOpenPair: () -> Unit,
     onOpenDeployServer: () -> Unit = {},
+    onOpenSshInstall: () -> Unit = {},
     onOpenComputer: (String) -> Unit,
 ) {
     val onlineCount = machines.count { it.presentedStatus == MachineLinkState.ONLINE }
@@ -167,6 +169,17 @@ internal fun ComputersSettingsPage(
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Pair Another Computer")
+            }
+            Spacer(Modifier.height(10.dp))
+            FilledTonalButton(
+                onClick = onOpenSshInstall,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(vertical = 14.dp),
+            ) {
+                Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Install on an SSH Host")
             }
             Spacer(Modifier.height(10.dp))
             FilledTonalButton(

@@ -88,21 +88,28 @@ final class ChatStore {
 
     func loadHistory(using fleet: Fleet, reveal: @escaping () -> Void) {
         guard let transcript, let epoch = cursor?.epoch,
-              let request = history.begin(transcript, epoch: epoch) else { return }
+              let first = history.begin(transcript, epoch: epoch) else { return }
         Task { [key] in
-            do {
-                let page: ChatHistory.Page = try await fleet.call(key.device) { client, token in
-                    let path = "/api/v2/chat/\(RemoteClient.segment(key.pane))/history"
-                    return try await client.send(
-                        "GET", path + "?epoch=\(request.epoch.uuidString)&before=\(request.before.value)",
-                        bearer: token, timeout: 30
-                    )
+            var next: ChatHistory.Request? = first
+            while let request = next {
+                do {
+                    let page: ChatHistory.Page = try await fleet.call(key.device) { client, token in
+                        let path = "/api/v2/chat/\(RemoteClient.segment(key.pane))/history"
+                        return try await client.send(
+                            "GET", path + "?epoch=\(request.epoch.uuidString)&before=\(request.before.value)",
+                            bearer: token, timeout: 30
+                        )
+                    }
+                    let result = history.receiveUntilPrompt(page, for: request)
+                    if result.accepted && request == first { reveal() }
+                    next = result.next
+                } catch RemoteError.status(404, _) {
+                    history.fail(request, message: "Update Sheprd on the computer to load older messages.")
+                    return
+                } catch {
+                    history.fail(request, message: error.localizedDescription)
+                    return
                 }
-                if history.receive(page, for: request) { reveal() }
-            } catch RemoteError.status(404, _) {
-                history.fail(request, message: "Update Sheprd on the computer to load older messages.")
-            } catch {
-                history.fail(request, message: error.localizedDescription)
             }
         }
     }
@@ -435,6 +442,15 @@ final class ShortcutStore {
     /// No more fit: computers keep at most `TextShortcuts.maxCount`,
     /// reserved entries included.
     var isFull: Bool { shortcuts.count >= TextShortcuts.maxCount }
+
+    /// How many built-in starter shortcuts are not currently in the list.
+    var missingDefaultsCount: Int { TextShortcuts.missingDefaults(in: shortcuts).count }
+
+    /// Appends any missing built-in starter shortcuts without altering
+    /// existing entries.
+    func addDefaults() {
+        edit(TextShortcuts.addingDefaults(to: shortcuts))
+    }
 
     /// The shortcuts the composer and the shortcut settings show: all but
     /// reserved entries such as the issue prompt template.

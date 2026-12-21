@@ -1,5 +1,7 @@
 package org.sheprd.remote.vault
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,6 +13,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.sheprd.remote.data.FleetController
+import org.sheprd.vault.VaultKey
 import org.sheprd.vault.SecretValue
 import org.sheprd.vault.VaultCryptoException
 import org.sheprd.vault.VaultDraft
@@ -168,6 +172,7 @@ class VaultController(
      */
     suspend fun openForDelivery(id: String, authorizer: VaultAuthorizer): SecretValue = order.withLock {
         val file = state.value.file
+        if (file.entry(id)?.canSend != true) throw NoSuchElementException()
         try {
             keys.withKey(authorizer, VaultPurpose.DELIVER) { key -> VaultEdits.open(file, id, key) }
         } catch (e: VaultAccessException.KeyInvalidated) {
@@ -195,6 +200,45 @@ class VaultController(
             }
             withContext(io) { storage.save(next) }
             mutableState.update { it.copy(file = next) }
+        }
+    }
+
+    /** The calling screen owns cancellation. Never retain a clear value between requests. */
+    internal suspend fun runBatch(
+        jobs: List<VaultDestination>,
+        fleet: FleetController,
+        authorizer: VaultAuthorizer,
+        report: (Int, VaultResult) -> Unit,
+    ) = order.withLock {
+        if (state.value.phase != VaultPhase.Ready || jobs.isEmpty()) return@withLock
+        val batchKey = try {
+            keys.withKey(authorizer, VaultPurpose.DELIVER) { key -> key.withBytes { VaultKey(it) } }
+        } catch (e: VaultAccessException.KeyInvalidated) {
+            mutableState.update { it.copy(phase = invalidated(it.file)) }
+            throw e
+        }
+        batchKey.use { key ->
+            jobs.forEachIndexed { index, job ->
+                report(index, VaultResult.SENDING)
+                val file = state.value.file
+                val result = try {
+                    job.send(fleet, file, key, clock().toULong()) { record ->
+                        val next = file.copy(entries = file.entries.map { entry ->
+                            if (entry.id == record.entryId) entry.record(record) else entry
+                        })
+                        // Once a receipt arrived, finish its local commit even on pause.
+                        withContext(NonCancellable + io) {
+                            storage.save(next)
+                            mutableState.update { it.copy(file = next) }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    VaultResult.FAILED
+                }
+                report(index, result)
+            }
         }
     }
 

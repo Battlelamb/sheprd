@@ -159,9 +159,16 @@ the last open main window. Fullscreen windows restore to their normal rectangle.
 Each window reopens on the display it was on; if that display is disconnected,
 it opens on the primary display, resized and moved to fit. Logs windows
 are not restored. Geometry is stored in `window-state.json` under
-`$XDG_STATE_HOME/herdr/gpui`, or `~/.local/state/herdr/gpui` by default
-(`%LOCALAPPDATA%\herdr\gpui` on Windows when `HOME` is unset). Native
+`$XDG_STATE_HOME/sheprd/app`, or `~/.local/state/sheprd/app` by default
+(`%LOCALAPPDATA%\sheprd\app` on Windows when `HOME` is unset). Native
 test modes skip this state. Up to 64 main windows are restored.
+
+Versions before this kept Sheprd's state in Herdr's folder, `herdr/gpui` and
+`herdr/acp` for chats. On macOS and Linux the first new Sheprd program to run
+moves them to `sheprd/app` and `sheprd/chats` in one step and leaves links at
+the old paths, which running chats, daemons, and older versions still use. On
+Windows, or when they cannot be moved in one step, the folders stay where they
+are and Sheprd keeps using them.
 
 The Rust GitHub updater verifies signed archive manifests. Open the separate,
 resizable **App Updates** window from the status bar version, the sidebar menu,
@@ -1335,7 +1342,9 @@ Custom agent row templates continue to control their own text.
 sidebars or with the activity bar off, the header actions sit in a separate
 row above search. The field follows macOS, Windows, or Linux styling (Breeze
 on KDE Plasma, Adwaita elsewhere on Linux). It finds devices, worktrees,
-branches, pull requests, and notes. While it holds text, results grouped by
+branches, pull requests, notes, live agent sessions, and synced trace history
+(both session metadata and full-text transcript events from all replicated
+hosts, narrowed to the active device tag tab and device scope). While it holds text, results grouped by
 kind replace the spaces list. Type a pull request's number (`2206`, `#2206`, or `PR 2206`)
 to find the space that holds it: the one on its branch, a closed one that was,
 or one whose chat worked on it. The command palette's rows and the Overview's
@@ -1528,6 +1537,19 @@ own summary with `herdr notification show`. It does not change sounds, which
 follow the sound settings, and QA previews still appear. Settings > Notifications
 has the same switch, and `sheprd config set notifications.finished false`
 writes it.
+
+`[inbox] shortcut` is the system-wide shortcut that opens the floating inbox,
+the panel of waiting agents, over any app. It defaults to `ctrl-cmd-i` on macOS,
+`ctrl-alt-shift-i` on Windows, and none on Linux, where only X11 lets apps take
+one; an empty value takes none. Settings > Notifications > Inbox offers common
+shortcuts and says when one cannot be used. `sheprd run floating_inbox` opens the
+same panel.
+
+`[inbox] undo_ms` is how long an answer given from the Overview or the inbox is
+held before it goes out, 1500 by default and at most 10000; 0 sends it at once.
+Undo or Escape takes it back meanwhile. It is dropped, with a notice, when the
+chat's request changes or is answered elsewhere, and silently when its window
+closes or Sheprd quits. Settings > Notifications > Inbox has the same choice.
 
 Delivery defaults off, matching upstream. The delay accepts integer seconds from
 0 through 3600; Custom notifications always bypass the delay. Corners are
@@ -3473,7 +3495,7 @@ shell, so the file's path must not contain a quote, backslash, or control
 character; such a file opens in the system's application instead.
 
 A Neovim editor is started with `--listen` on a socket in this app's private
-state folder (`herdr/gpui/nvim` under `$XDG_STATE_HOME` or `~/.local/state`,
+state folder (`sheprd/app/nvim` under `$XDG_STATE_HOME` or `~/.local/state`,
 created with mode 700), and
 reused with `nvim --server … --remote-expr`, which opens the file with `:drop`,
 so `nvim` must be on the app's `PATH`. If that Neovim has quit, the file opens
@@ -3570,7 +3592,7 @@ tabs. Splitting opens nothing new and moves no tab.
   per workspace. A group's own connection closes with the group, or when the
   window leaves the workspace or host; returning reconnects it.
 - Each workspace's groups, their tabs and widths, and the group in use are
-  saved in `$XDG_STATE_HOME/herdr/gpui/editor-groups.json` and come back
+  saved in `$XDG_STATE_HOME/sheprd/app/editor-groups.json` and come back
   after a restart; the group in use returns to its own tab. Closing a
   workspace in Herdr forgets its groups, and a damaged file starts every
   workspace unsplit. With several windows on one workspace, the last change
@@ -3605,7 +3627,7 @@ workspace's Herdr tabs. Herdr panes are always terminals, so browser tabs
 belong to this app alone: the daemon, the TUI, and other clients never see
 them. Every window lists the same tabs for a workspace, and each window has its
 own page for each one. Tabs are saved in
-`$XDG_STATE_HOME/herdr/gpui/browser-tabs.json` (default `~/.local/state/`) and
+`$XDG_STATE_HOME/sheprd/app/browser-tabs.json` (default `~/.local/state/`) and
 come back after a restart; closing a workspace in Herdr removes its tabs.
 
 **Linux on Wayland.** Enable **Settings → General → Browser tabs on Wayland**
@@ -3693,7 +3715,7 @@ in view from the keyboard; it has no default key.
   looks on screen and without the annotation overlay, shown in the note. It
   comes from WebKit's own snapshot, the one place the app calls WebKit
   directly (`browser/snapshot.rs`). Screenshots are saved when you send, as
-  private files in `$XDG_STATE_HOME/herdr/gpui/annotations/`, removed after a
+  private files in `$XDG_STATE_HOME/sheprd/app/annotations/`, removed after a
   week, and the prompt names each file. Windows notes have no screenshots.
 - Notes are written in the panel beside the page, not in the page, so the
   page never sees them. Queued notes are numbered on the page. Up to 20 wait
@@ -3921,7 +3943,7 @@ created manually in the app still take focus.
 The tab joins the caller's own workspace, which Herdr names in the pane's
 `HERDR_WORKSPACE_ID`, and remembers the caller's `HERDR_PANE_ID` so notes on
 the page go back to it. The command talks to the running app over a socket at
-`$XDG_STATE_HOME/herdr/gpui/control.sock`, readable only by you, and exits with
+`$XDG_STATE_HOME/sheprd/app/control.sock`, readable only by you, and exits with
 3 when the app is not running. On Windows it is a named pipe only your user
 can open ([details](../../docs/cli.md#windows)). Only processes on this
 machine can reach it.
@@ -3998,7 +4020,7 @@ updates. Only files carrying the app's managed-skill marker are rewritten or
 removed; a skill of the same name you wrote yourself is left alone.
 
 - The offer appears in the first window after it connects. **Not now**, or
-  closing it, is remembered in `$XDG_STATE_HOME/herdr/gpui/agent-skill.json`
+  closing it, is remembered in `$XDG_STATE_HOME/sheprd/app/agent-skill.json`
   and it is not asked again.
 - Preferences > Agents installs or removes it at any time; so does the
   palette's **Install Browser Skill for Agents**.
@@ -4238,7 +4260,7 @@ code-tunnel serve-web --host 127.0.0.1 --port <port> \
   use the worker's answer without another probe; a page is made only while
   the process still runs.
 - The connection token is made once and kept in `vscode-token` in the app's
-  state folder (`~/.local/state/herdr/gpui` unless `XDG_STATE_HOME` is set),
+  state folder (`~/.local/state/sheprd/app` unless `XDG_STATE_HOME` is set),
   readable only by you on macOS; on Windows it has your profile folder's
   permissions. It is passed by that file's path,
   never shown, and never logged; messages name only the host and port.
@@ -4498,7 +4520,7 @@ attention can keep the badge visible. This QA setting is not saved.
 ## Logs
 
 The client's own logs are written to
-`$XDG_STATE_HOME/herdr/gpui/logs/herdr-gpui.jsonl` (falling back to
+`$XDG_STATE_HOME/sheprd/app/logs/herdr-gpui.jsonl` (falling back to
 `$HOME/.local/state`, or `%LOCALAPPDATA%` on Windows when `HOME` is unset), one
 JSON record per line, readable only by you on Unix. Windows installations with
 `HOME` set retain their existing state directory after upgrading. If both

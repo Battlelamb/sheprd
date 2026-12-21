@@ -49,6 +49,7 @@ sheprd-review = { optional = true, workspace = true }
 sheprd-i18n.workspace           = true
 sheprd-mcp = { optional = true, features = ["gateway"], workspace = true }
 sheprd-library.workspace        = true
+sheprd-machine-host.workspace = true
 sheprd-machine-protocol.workspace = true
 sheprd-memory.workspace         = true
 sheprd-mods.workspace           = true
@@ -89,11 +90,11 @@ serde_json.workspace           = true
 # The `moonframe` feature: Sheprd in a window Moonframe lays out in Luau.
 # Its developer tools ship with it. Not `syntax`: its
 # SQL grammar pins `cc` to a range the workspace can't share.
-async-channel = { optional = true, workspace = true }
+async-channel = { workspace = true }
 futures-lite  = { optional = true, workspace = true }
 moonframe     = { optional = true, workspace = true }
 # The `diagram` feature: Mermaid and DOT fences in chats drawn as diagrams.
-gpui-component    = { optional = true, workspace = true }
+gpui-kit          = { optional = true, workspace = true }
 moonframe-diagram = { features = ["view"], optional = true, workspace = true }
 sha2.workspace                 = true
 skrifa.workspace               = true
@@ -168,7 +169,7 @@ railway = ["cloud", "sheprd-client/railway", "sheprd-remote/railway"]
 sprites = ["cloud", "sheprd-client/sprites", "sheprd-remote/sprites"]
 # Mermaid and Graphviz DOT fences in chat answers drawn as diagrams in the
 # theme, by Moonframe's diagram crate. Without it they stay code blocks.
-diagram = ["dep:gpui-component", "dep:moonframe-diagram"]
+diagram = ["dep:gpui-kit", "dep:moonframe-diagram"]
 # The Mac App Store build (`docs/mac-app-store.md`): no self-update and no
 # private API. Off by default; the Developer ID release never sets it.
 mas = ["sheprd-updater/mas"]
@@ -188,7 +189,7 @@ mockup = ["gpui_platform/test-support", "sheprd-github/test-support"]
 # Release builds include the compiled layout, with
 # Moonframe's Developer Mode (Inspect Element, the Developer tools) and the
 # sparkles agent (`acp`), which edits the user's copy of the layout.
-moonframe = ["dep:async-channel", "dep:futures-lite", "dep:moonframe", "moonframe/acp", "moonframe/studio"]
+moonframe = ["dep:futures-lite", "dep:moonframe", "moonframe/acp", "moonframe/studio"]
 # Development only, never in release builds: with `moonframe`, the layout is
 # read from `moonframe/app` in this checkout so saving a file reloads it, and
 # the sparkles' agent edits it there. `just run-moonframe` builds it.
@@ -209,6 +210,7 @@ integration-test = [
 ]
 
 [target.'cfg(unix)'.dependencies]
+sheprd-machine-broker-client.workspace = true
 sheprd-terminal.workspace = true
 listeners.workspace = true
 # `system`: nearby pairing host name; `fs`: FICLONE reflinks; `process`: PDEATHSIG.
@@ -217,6 +219,8 @@ rustix = { features = ["fs", "process", "system"], workspace = true }
 # Native web views for embedded browser tabs (macOS WKWebView, Windows WebView2,
 # Linux WebKitGTK on X11/XWayland; Wayland falls back to Phase 1 loopback HTTP).
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+# The system-wide shortcut of the floating inbox (`inbox/shortcut`).
+global-hotkey.workspace = true
 wry.workspace = true
 
 # `windows-sys` sets the window attributes and reads the
@@ -274,6 +278,8 @@ block2.workspace                = true
 dispatch2.workspace             = true
 objc2-core-foundation.workspace = true
 objc2-virtualization.workspace  = true
+objc2-core-graphics.workspace   = true
+sheprd-vm.workspace             = true
 objc2-web-kit.workspace         = true
 objc2-user-notifications.workspace = true
 cocoa                        = { optional = true, workspace = true }
@@ -282,7 +288,7 @@ foreign-types                = { optional = true, workspace = true }
 nix                          = { features = ["signal"], workspace = true }
 objc                         = { optional = true, workspace = true }
 objc2.workspace              = true
-objc2-app-kit.workspace      = true
+objc2-app-kit                = { features = ["NSRunningApplication"], workspace = true }
 objc2-foundation.workspace   = true
 raw-window-handle            = { optional = true, workspace = true }
 

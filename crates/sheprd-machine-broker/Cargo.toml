@@ -1,0 +1,40 @@
+[package]
+description = "Shared virtual machine broker daemon and lease engine for Sheprd, Moltis, and MCP clients"
+edition.workspace = true
+license.workspace = true
+name = "sheprd-machine-broker"
+publish.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "sheprd-machine-broker"
+path = "src/main.rs"
+
+[dependencies]
+base64.workspace = true
+getrandom.workspace = true
+httparse.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sheprd-machine-broker-client.workspace = true
+sheprd-machine-host.workspace = true
+sheprd-machine-protocol.workspace = true
+sheprd-mcp.workspace = true
+sysinfo.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber = { features = ["fmt"], workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2.workspace = true
+objc2-foundation = { features = ["NSRunLoop"], workspace = true }
+sheprd-vm.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

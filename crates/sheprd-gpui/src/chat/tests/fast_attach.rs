@@ -685,3 +685,94 @@ fn an_empty_local_cache_waits_for_the_live_transcript() {
     assert!(!pane.available());
     assert!(pane.session.since().is_none());
 }
+
+/// A route switch while the disk cache is read moves the chat; the read still
+/// lands on it, or it would never dial.
+#[test]
+fn a_cache_read_lands_on_a_chat_that_changed_route_meanwhile() {
+    let mut chats = Chats::default();
+    chats.set_cache_enabled(true);
+    let target = remote_target("penso@studio", "w1:p1", EP_A);
+    chats.reconcile(
+        vec![target.clone()],
+        Instant::now(),
+        &mut |_, _, _| unreachable!(),
+    );
+    assert_eq!(chats.take_cache_lookups(), std::slice::from_ref(&target));
+    let to = Route::Ssh("penso@studio.local".into());
+    chats.reroute(
+        &target.route,
+        &to,
+        &crate::core_terminals::Host::Local,
+        false,
+    );
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![agent(1, "Cached")];
+    let cached = CachedTranscript {
+        cursor: cursor(5, 2),
+        transcript,
+        history_loaded: false,
+    };
+    assert!(chats.finish_cache_lookup(&target, Some(cached), true));
+    let pane = chats.pane("w1:p1").unwrap();
+    assert_eq!(pane.target.route, to);
+    assert!(!pane.cache_pending(), "it dials at the next poll");
+    assert_eq!(pane.session.since(), Some(cursor(5, 2)));
+}
+
+/// Files that finish copying while their chat rests, its host reconnecting
+/// on another route, still reach it, and it can send again once back.
+#[test]
+fn files_finishing_while_a_rerouted_chat_rests_reach_it() {
+    let mut chats = Chats::default();
+    chats.set_cache_enabled(true);
+    let target = remote_target("penso@studio", "w1:p1", EP_A);
+    chats.reconcile(
+        vec![target.clone()],
+        Instant::now(),
+        &mut |_, _, _| unreachable!(),
+    );
+    chats.take_cache_lookups();
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![agent(1, "Cached")];
+    let cached = CachedTranscript {
+        cursor: cursor(5, 2),
+        transcript,
+        history_loaded: false,
+    };
+    assert!(chats.finish_cache_lookup(&target, Some(cached), true));
+    chats.pane_mut("w1:p1").unwrap().uploading = 1;
+    let to = Route::Ssh("penso@studio.local".into());
+    chats.reroute(
+        &target.route,
+        &to,
+        &crate::core_terminals::Host::Local,
+        false,
+    );
+    let moved = Target {
+        route: to,
+        ..target.clone()
+    };
+    // The host lists no chats while it reconnects: this one rests.
+    chats.reconcile_within(
+        Vec::new(),
+        std::slice::from_ref(&moved),
+        Instant::now(),
+        &mut |_, _, _| unreachable!(),
+    );
+    assert!(chats.has_resting("w1:p1"));
+
+    // The copy that started before the switch comes back now.
+    let pane = chats.chat_mut(&target).expect("the resting chat");
+    pane.uploading -= 1;
+    pane.take_files(vec!["/remote/upload.txt".into()]);
+
+    // Back, it attaches again; nothing answers here, which is fine.
+    chats.reconcile(vec![moved.clone()], Instant::now(), &mut |_, _, _| {
+        Err(Error::Closed)
+    });
+    let pane = chats.pane("w1:p1").unwrap();
+    assert_eq!(pane.target, moved);
+    assert_eq!(pane.uploading, 0, "it can send again");
+    assert_eq!(pane.attachments, [PathBuf::from("/remote/upload.txt")]);
+}

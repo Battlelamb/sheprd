@@ -29,9 +29,21 @@ struct ServerDeployTests {
         #expect(DropletSizing.search(sizes, query: "  ") == sizes)
         #expect(DropletSizing.search(sizes, query: "Fast").map(\.slug) == ["c-8"])
         #expect(DropletSizing.search(sizes, query: "120 GB").map(\.slug) == ["c-60"])
-        #expect(DropletSizing.search(sizes, query: "basic").map(\.slug) == ["s-4vcpu-8gb"])
+        #expect(DropletSizing.search(sizes, query: "basic").map(\.slug) == ["s-1vcpu-2gb", "s-2vcpu-4gb", "s-4vcpu-8gb"])
         #expect(DropletSizing.search(sizes, query: "c-4").map(\.slug) == ["c-48"])
         #expect(DropletSizing.search(sizes, query: "nothing").isEmpty)
+    }
+
+    @Test func smallerPresetsAreAvailableBeforeSignInAndMatchRegionalSizes() {
+        let sizes = ServerPreset.allCases.map(\.fallbackSize)
+        let regional = DropletSizing.sizes(in: "nyc3", from: sizes)
+        #expect(sizes.prefix(2) == regional.prefix(2))
+        let starter = DropletSizing.search(regional, query: "Starter").first
+        #expect(starter?.specs == "1 vCPU · 2 GB · 50 GB SSD")
+        #expect(starter?.monthlyPrice == "$12/mo")
+        let small = DropletSizing.search(regional, query: "Small").first
+        #expect(small?.specs == "2 vCPU · 4 GB · 80 GB SSD")
+        #expect(small?.monthlyPrice == "$24/mo")
     }
 
     @Test func sizeNamesItsPresetSpecsAndMonthlyPrice() {

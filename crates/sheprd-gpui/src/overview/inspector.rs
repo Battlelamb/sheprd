@@ -74,8 +74,8 @@ impl SheprdWindow {
 
     /// Moves the peek drawer to the row below, or above, in the exact order
     /// the active view (List or Board) draws them; with none inspected, to the
-    /// first or last.
-    fn step_overview_inspector(&mut self, down: bool, cx: &mut Context<Self>) {
+    /// first or last. `waiting` stops only at agents waiting on the user.
+    fn step_overview_inspector(&mut self, down: bool, waiting: bool, cx: &mut Context<Self>) {
         let sections = self.overview_page_sections(cx);
         let order = self.overview_displayed_active(&sections);
         let Some(last) = order.len().checked_sub(1) else {
@@ -87,13 +87,14 @@ impl SheprdWindow {
             .as_ref()
             .filter(|_| self.overview.inspector.is_open())
             .and_then(|pick| order.iter().position(|row| row.pick() == *pick));
+        let stops = |at: &usize| !waiting || order[*at].state == State::Blocked;
         let next = match (current, down) {
-            (None, true) => 0,
-            (None, false) => last,
-            (Some(at), true) => (at + 1).min(last),
-            (Some(at), false) => at.saturating_sub(1),
+            (None, true) => (0..=last).find(stops),
+            (None, false) => (0..=last).rev().find(stops),
+            (Some(at), true) => (at + 1..=last).find(stops),
+            (Some(at), false) => (0..at).rev().find(stops),
         };
-        if let Some(row) = order.get(next).map(|row| (*row).clone()) {
+        if let Some(row) = next.map(|at| order[at].clone()) {
             self.inspect_overview_row(&row, cx);
         }
     }
@@ -153,13 +154,24 @@ impl SheprdWindow {
                 let focus = self.overview.search.read(cx).focus.clone();
                 window.focus(&focus, cx);
             }
+            // Held, it repeats: one long press must not take back every
+            // answer, then close the drawer.
+            "escape" if event.is_held => {}
+            // Before anything it could close: there is only a moment for it.
+            "escape" if self.undo_overview_answer(None, cx) => {}
             "escape" if self.overview.host_popover.is_some() => {
                 self.overview.host_popover = None;
                 cx.notify();
             }
             "escape" if self.overview.inspector.is_open() => self.close_overview_inspector(cx),
-            "down" => self.step_overview_inspector(true, cx),
-            "up" => self.step_overview_inspector(false, cx),
+            "down" => self.step_overview_inspector(true, false, cx),
+            "up" => self.step_overview_inspector(false, false, cx),
+            "j" => self.step_overview_inspector(true, true, cx),
+            "k" => self.step_overview_inspector(false, true, cx),
+            // A held key repeats: it must not answer what comes up next.
+            key if !event.is_held
+                && self.overview.inspector.is_open()
+                && self.answer_inspected_row(key, window, cx) => {}
             "enter" if self.overview.inspector.is_open() => {
                 let sections = self.overview_page_sections(cx);
                 let Some(row) = self.inspected_row(&sections).map(|(row, _)| row.clone()) else {
@@ -267,7 +279,7 @@ impl SheprdWindow {
             .gap(px(6.))
             .overflow_y_scroll()
             .opacity(shown)
-            .children(self.inspector_asks(look, row))
+            .children(self.inspector_asks(look, row, cx))
             // A failed row's reason is what it asks; saying it again under
             // it only repeats it.
             .when(row.state != State::Failed, |body| {
@@ -394,7 +406,10 @@ impl SheprdWindow {
     }
 
     /// What a blocked agent asks, or why a run failed.
-    fn inspector_asks(&self, look: &Look, row: &Row) -> Option<Div> {
+    fn inspector_asks(&self, look: &Look, row: &Row, cx: &mut Context<Self>) -> Option<Div> {
+        if let Some(asks) = self.overview_drawer_request(look, row, cx) {
+            return Some(asks);
+        }
         let theme = look.theme;
         let lines: Vec<String> = match row.state {
             State::Blocked => self.overview_excerpt(row)?.clone(),
@@ -568,7 +583,7 @@ impl SheprdWindow {
                                 div()
                                     .text_size(look.small())
                                     .text_color(rgb(theme.muted))
-                                    .child(fl!("overview-inline-reply-placeholder")),
+                                    .child(fl!("overview-inline-when-free")),
                             )
                         }),
                 )
@@ -576,7 +591,9 @@ impl SheprdWindow {
                     pill(
                         "overview-inspector-reply".into(),
                         "icons/pencil.svg",
-                        if has_text {
+                        if has_text && row.state == State::Blocked {
+                            fl!("overview-inline-queue")
+                        } else if has_text {
                             fl!("overview-inline-reply-send")
                         } else {
                             fl!("overview-reply")

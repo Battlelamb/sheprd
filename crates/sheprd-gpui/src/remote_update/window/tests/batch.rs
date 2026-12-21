@@ -59,6 +59,7 @@ fn fleet_view() -> View {
         follow_parent: None,
         followers: Vec::new(),
         active_relays: Default::default(),
+        full: None,
         fleet: "f".repeat(64),
         me: "me-id".into(),
         members: vec![

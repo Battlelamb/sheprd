@@ -542,8 +542,7 @@ impl Registry {
     }
 
     /// See `super::bridge_connecting`. True when it is a reconnect, which
-    /// retired the host's masters. Clears failure backoff so the explicit
-    /// connect tries at once.
+    /// retired the host's masters.
     pub(crate) fn bridge_connecting(&self, target: &str, session: &str) -> bool {
         let first = self
             .bridges
@@ -553,14 +552,16 @@ impl Registry {
         if !first {
             self.retire(target);
         }
-        self.clear_failure_for_target(target);
+        if !crate::relay_host::is_relay_target(target) {
+            self.forget_failures(target);
+        }
         !first
     }
 
     /// A bridge to `target` authenticated and connected, proving SSH works
     /// now. Clear any start backoff (unless the user's own master was found).
     pub(crate) fn bridge_connected(&self, target: &str) {
-        self.clear_failure_for_target(target);
+        self.forget_failures(target);
     }
 
     /// Clears failure backoff for `(target, host_keys)` ahead of an explicit
@@ -584,7 +585,8 @@ impl Registry {
         }
     }
 
-    fn clear_failure_for_target(&self, target: &str) {
+    /// See `super::forget_failures`.
+    pub(crate) fn forget_failures(&self, target: &str) {
         let mut hosts = self.lock();
         let mut woke = false;
         for (key, host) in hosts.iter_mut() {

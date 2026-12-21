@@ -192,6 +192,8 @@ impl Options {
                 | "credit-before"
                 | "credit-model"
                 | "credit-thinking"
+                | "credit-plan"
+                | "credit-unsupported"
                 | "steps"
                 | "steps-open"
                 | "state-completed"
@@ -599,10 +601,22 @@ fn install(
         resume::transcript(&mut transcript);
     }
     if options.case.starts_with("credit") {
-        credit::apply(&mut transcript);
-        // Before: the same chat as the app drew it without an estimate.
-        if options.case != "credit-before" {
-            credit::seed(cx);
+        match options.case.as_str() {
+            "credit-plan" => {
+                credit::apply_plan(&mut transcript);
+                credit::seed_plan(cx);
+            }
+            "credit-unsupported" => {
+                credit::apply_unsupported(&mut transcript);
+                credit::seed_unsupported(cx);
+            }
+            _ => {
+                credit::apply(&mut transcript);
+                // Before: the same chat as the app drew it without an estimate.
+                if options.case != "credit-before" {
+                    credit::seed(cx);
+                }
+            }
         }
     }
     if options.case.starts_with("running") {

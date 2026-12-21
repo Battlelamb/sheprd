@@ -37,16 +37,31 @@ pub(super) fn connecting(pane: &ChatPane, resumes: bool, order: usize, total: us
         existing = pane.target.existing.is_some(),
         attempt = pane.generation,
         resumes,
-        shown = pane.available(),
+        available = pane.available(),
         order,
         total,
         "Chat connecting"
     );
 }
 
+/// Joins every `#[source]` in `error`'s chain so protocol read/connect logs
+/// record the underlying JSON or I/O cause rather than only the wrapper text.
+fn error_cause(error: &dyn std::error::Error) -> Option<String> {
+    let mut source = error.source()?;
+    let mut chain = source.to_string();
+    while let Some(next) = source.source() {
+        chain.push_str(": ");
+        chain.push_str(&next.to_string());
+        source = next;
+    }
+    Some(chain)
+}
+
 pub(super) fn ended(pane: &ChatPane, error: &Error, before_live_ms: Option<u64>) {
+    let cause = error_cause(error);
     tracing::debug!(
         %error,
+        cause = cause.as_deref(),
         pane = %pane.target.pane_id,
         transport = pane.target.route.transport_label(),
         welcomed = pane.session.welcomed(),
@@ -316,5 +331,35 @@ mod tests {
             "no_agent_report"
         );
         assert_eq!(untracked_reason(None, "core:t1", &[]), "no_core_chat");
+    }
+
+    #[test]
+    fn error_cause_flattens_nested_protocol_sources() {
+        assert_eq!(error_cause(&Error::Closed), None);
+
+        let connect = Error::Connect(std::io::Error::new(
+            std::io::ErrorKind::ConnectionRefused,
+            "refused",
+        ));
+        assert_eq!(error_cause(&connect).as_deref(), Some("refused"));
+
+        let Err(json_err) =
+            serde_json::from_str::<sheprd_chat_protocol::ServerMessage>("{not json}")
+        else {
+            panic!("invalid JSON should fail to deserialize");
+        };
+        let json_detail = json_err.to_string();
+        let read_json = Error::Read(sheprd_chat_protocol::Error::Json(json_err));
+        let Some(cause) = error_cause(&read_json) else {
+            panic!("expected nested JSON source");
+        };
+        assert!(cause.contains("chat message is not valid JSON for this protocol"));
+        assert!(cause.contains(&json_detail));
+
+        let read_limit = Error::Read(sheprd_chat_protocol::Error::FrameLimit { len: 99 });
+        assert_eq!(
+            error_cause(&read_limit).as_deref(),
+            Some("chat frame of 99 bytes exceeds the limit")
+        );
     }
 }

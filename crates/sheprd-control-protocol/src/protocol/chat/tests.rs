@@ -52,6 +52,7 @@ fn chat_replies_round_trip() {
     for reply in [
         Reply::Chats {
             chats: vec![ChatInfo {
+                creator_pane_id: Some("w2:p2".into()),
                 backend: None,
                 service: None,
                 pane_id: "w1:p1".into(),

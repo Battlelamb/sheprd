@@ -25,6 +25,7 @@
 // i18n: migrated
 
 mod alerts;
+mod answers;
 mod batch;
 mod board;
 mod closed;
@@ -49,20 +50,22 @@ mod selection;
 mod view;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use marks::Marks;
 pub(crate) use model::{Key, Open, Row, Sections, State};
 pub(crate) use replies::MAX_TEXT as MAX_REPLY;
 // What the app badge, built where it is shown, reads of the user's marks.
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
-pub(crate) use {core::core_agent_key, marks::Hold, model::agent_key};
+pub(crate) use {
+    core::core_agent_key, marks::Hold, model::agent_key, presets::elapsed, selection::Pick,
+};
 
 use crate::{SheprdWindow, i18n::fl, sidebar::ActivityPanel};
 use gpui::{prelude::*, *};
 use std::{
     collections::{HashMap, HashSet},
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -93,12 +96,12 @@ pub enum Error {
 /// twin agents sharing a checkout and name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum InlineReplyOwner {
-    Row(selection::Pick),
-    Drawer(selection::Pick),
+    Row(Pick),
+    Drawer(Pick),
 }
 
 impl InlineReplyOwner {
-    pub(super) fn pick(&self) -> &selection::Pick {
+    pub(super) fn pick(&self) -> &Pick {
         match self {
             Self::Row(pick) | Self::Drawer(pick) => pick,
         }
@@ -148,6 +151,8 @@ pub(crate) struct Page {
     alerts_drawn: u64,
     /// The end of each blocked agent's pane, while the page is shown.
     excerpts: Vec<excerpt::Excerpt>,
+    /// What waiting chats ask, and the answers on their way to them.
+    answers: answers::Answers,
     selection: selection::Selection,
     /// Whether the batch bar's snooze menu is open.
     batch_menu: bool,
@@ -161,7 +166,7 @@ pub(crate) struct Page {
     /// The host whose rows alone the page shows, by endpoint id.
     host_filter: Option<String>,
     /// The row the bottom peek drawer shows, kept while it slides away.
-    inspected: Option<selection::Pick>,
+    inspected: Option<Pick>,
     inspector: crate::motion::Toggle,
     /// Whether the peek drawer's snooze menu is open.
     inspector_menu: bool,
@@ -194,7 +199,7 @@ impl Page {
         );
         let inline_reply = cx.new(|cx| {
             let mut input = crate::search_input::SearchInput::new(cx);
-            input.set_placeholder_with(|| fl!("overview-inline-reply-placeholder"), cx);
+            input.set_placeholder_with(|| fl!("overview-inline-when-free"), cx);
             input.set_frameless(cx);
             input
         });
@@ -228,6 +233,7 @@ impl Page {
             alerts_open: false,
             alerts_drawn: 0,
             excerpts: Vec::new(),
+            answers: Default::default(),
             selection: Default::default(),
             batch_menu: false,
             replies: Default::default(),
@@ -333,6 +339,8 @@ impl SheprdWindow {
             self.overview.output_read = second;
             self.refresh_overview_output(cx);
         }
+        // Chats move between snapshots too.
+        self.refresh_overview_answers(Instant::now(), cx);
         if self.overview_inputs(now, cx) == self.overview.inputs {
             self.poll_overview_reopen(cx);
             return;
@@ -530,7 +538,12 @@ impl SheprdWindow {
 
     /// Shows a row's agent: its pane among the terminals, or its herdr-core
     /// terminal.
-    fn open_overview_row(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_overview_row(
+        &mut self,
+        row: &Row,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.overview.menu = None;
         self.overview.selection.clear();
         self.overview.batch_menu = false;

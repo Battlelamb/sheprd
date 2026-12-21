@@ -106,8 +106,11 @@ pub(in crate::settings_window) enum DropdownField {
     Language,
     ToastPosition,
     QuietHours,
+    InboxShortcut,
+    InboxUndo,
     SpeechVoice,
     SpeechModel,
+    TranscriptionModel,
     RemoteBind,
     PiProgram,
 }
@@ -122,7 +125,10 @@ impl DropdownField {
             Self::ToastPosition => "notif-position-control",
             Self::SpeechVoice => "voice-choice",
             Self::SpeechModel => "voice-model-choice",
+            Self::TranscriptionModel => "voice-transcription-model-choice",
             Self::QuietHours => "notif-quiet-hours-control",
+            Self::InboxShortcut => "notif-inbox-shortcut-control",
+            Self::InboxUndo => "notif-inbox-undo-control",
             Self::RemoteBind => "remote-bind-control",
             Self::PiProgram => "chat-pi-program-control",
         }
@@ -194,6 +200,10 @@ impl SettingsWindow {
                 self.pick_model(index, cx);
                 return;
             }
+            DropdownField::TranscriptionModel => {
+                self.pick_transcription_model(index, cx);
+                return;
+            }
             DropdownField::RemoteBind => {
                 self.pick_remote_bind(index, cx);
                 cx.notify();
@@ -217,6 +227,22 @@ impl SettingsWindow {
                     return;
                 };
                 Preference::NotificationQuietHours(*hours)
+            }
+            DropdownField::InboxShortcut => {
+                let choices = super::pages::inbox_shortcuts(&self.config.inbox.shortcut);
+                let Some(shortcut) = choices.into_iter().nth(index) else {
+                    cx.notify();
+                    return;
+                };
+                Preference::InboxShortcut(shortcut)
+            }
+            DropdownField::InboxUndo => {
+                let choices = super::pages::inbox_undos(self.config.inbox.undo_ms);
+                let Some(ms) = choices.get(index).and_then(|ms| u32::try_from(*ms).ok()) else {
+                    cx.notify();
+                    return;
+                };
+                Preference::InboxUndo(ms)
             }
             DropdownField::ClipboardEnabled => Preference::ClipboardEnabled(flag),
             DropdownField::ClipboardPosition => Preference::ClipboardPosition(

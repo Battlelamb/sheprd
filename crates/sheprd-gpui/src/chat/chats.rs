@@ -13,16 +13,19 @@ mod media;
 mod menu;
 mod origin_pull;
 mod remeasure;
+mod reroute;
 mod retry;
 mod room;
 mod schedule;
 mod view_sync;
 
 pub(crate) use connect::connect;
-pub(in crate::chat) use history::HISTORY_PAGE_LIMIT;
+use history::HISTORY_PAGE_LIMIT;
 pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use launcher::{LauncherDeck, Toward};
 pub(crate) use menu::Menu;
+#[cfg(test)]
+pub(in crate::chat) use retry::HEALTHY_AFTER;
 pub(crate) use room::{RowPreview, Seen};
 #[cfg(test)]
 pub(in crate::chat) use schedule::{MAX_REMOTE_BG_CONNECTING, REMOTE_BG_PACE};
@@ -54,6 +57,7 @@ pub(crate) type Connect<'a> =
     dyn FnMut(&Target, Option<Cursor>, Vec<ClientMessage>) -> Result<Link> + 'a;
 
 pub(crate) struct ChatPane {
+    pub(crate) chat_target: String,
     /// Whether each prompt shows what was sent to the agent ahead of it.
     pub(crate) as_sent: bool,
     /// The sign-in method started from this window, until its page opens.
@@ -83,6 +87,7 @@ pub(crate) struct ChatPane {
     /// Closes the open menu once the person types in the composer, as a
     /// click outside it would.
     pub(super) composer_typed: Option<gpui::Subscription>,
+    pub(super) dictation: super::dictation::Dictation,
     /// The version of the kept draft this composer restored or last wrote,
     /// the only one it may clear (`super::drafts`).
     pub(crate) draft_seen: super::drafts::Seen,
@@ -102,6 +107,8 @@ pub(crate) struct ChatPane {
     /// How the list follows a streaming reply.
     pub(crate) glide: super::glide::Glide,
     link: Option<(u64, Link)>,
+    /// When the current connection first reached live state without ending.
+    live_since: Option<Instant>,
     /// When the cold attach began, for the local loading grace threshold.
     loading_since: Option<Instant>,
     /// Last value of [`Self::loading_at`] observed during poll, so crossing
@@ -150,6 +157,8 @@ pub(crate) struct ChatPane {
     pub(crate) running: crate::motion::Toggle,
     /// The prompt the view is paging back to ([`Self::seek`]).
     seek: Option<EntryId>,
+    /// Oldest entry before an explicit history page and pages left for this click.
+    prompt_page: Option<(EntryId, u8)>,
     pub(crate) selection: super::selection::Selection,
     /// What the composer's round button does; the poll keeps it current as
     /// the composer changes, since typing does not redraw the window.
@@ -202,7 +211,7 @@ impl ChatPane {
     /// Whether a callback made for `target` at `cursor` still applies: the
     /// same binding and the same transcript epoch, not a replacement session.
     pub(crate) fn is_current(&self, target: &Target, cursor: Option<Cursor>) -> bool {
-        self.target == *target
+        self.target.same_chat(target)
             && self.session.since().map(|cursor| cursor.epoch) == cursor.map(|cursor| cursor.epoch)
     }
 
@@ -271,6 +280,7 @@ impl ChatPane {
         // Until the window's poll applies `[chat]`, as the default config would.
         prepared.set_long_message(crate::config::chat::ChatConfig::default().long_message());
         Self {
+            chat_target: target.endpoint.chat_target(),
             as_sent: false,
             sign_in: Default::default(),
             attachments: Vec::new(),
@@ -286,6 +296,7 @@ impl ChatPane {
             long_form: Default::default(),
             composer_typed: None,
             dialed: None,
+            dictation: Default::default(),
             draft_seen: None,
             shared_draft: Default::default(),
             effects: Default::default(),
@@ -297,6 +308,7 @@ impl ChatPane {
             glide,
             history: Default::default(),
             link: None,
+            live_since: None,
             loading_since: None,
             loading_shown: false,
             list,
@@ -322,6 +334,7 @@ impl ChatPane {
             retry_at: None,
             running: Default::default(),
             seek: None,
+            prompt_page: None,
             selection: Default::default(),
             send: SendButton::Off,
             session: Session::default(),
@@ -449,7 +462,9 @@ impl ChatPane {
         connect: &mut Connect<'_>,
     ) {
         self.retry_at = None;
+        self.live_since = None;
         self.generation += 1;
+        self.prompt_page = None;
         self.session.begin();
         if !self.session.synced() {
             self.loading_since.get_or_insert(now);
@@ -469,36 +484,6 @@ impl ChatPane {
             Err(error) => self.fail(&error, now),
         }
         self.loading_shown = self.loading_at(now);
-    }
-
-    fn fail(&mut self, error: &Error, now: Instant) {
-        let before_live_ms = self.dialed.take().map(|(at, _)| super::millis_since(at));
-        diagnostics::ended(self, error, before_live_ms);
-        self.link = None;
-        self.syncing = false;
-        self.loading_since = None;
-        self.loading_shown = false;
-        self.session.lost(error);
-        self.menu = None;
-        self.menu_search = None;
-        self.shortcuts.set(false, crate::motion::now(), false);
-        self.drafts_menu.set(false, crate::motion::now(), false);
-        if error.permanent()
-            || (self.target.existing.is_some()
-                && matches!(error, Error::Bye(sheprd_chat_protocol::ByeReason::Exiting)))
-        {
-            self.permanent = true;
-            return;
-        }
-        // A stream that stopped fitting is fetched again at once, as a
-        // snapshot; anything else backs off.
-        let delay = if error.desynced() {
-            Duration::ZERO
-        } else {
-            self.failures = self.failures.saturating_add(1);
-            retry::delay(&self.target.route, self.failures)
-        };
-        self.retry_at = Some(now + delay);
     }
 
     /// Applies what the link read, returning whether anything shown changed.
@@ -551,8 +536,10 @@ impl ChatPane {
                 }
             }
         }
-        if self.session.live() {
-            self.failures = 0;
+        let was_available = self.available();
+        let failed = end.or(polled.end);
+        if failed.is_none() && self.session.live() {
+            self.note_live(now);
             self.syncing = false;
             self.loading_since = None;
             if let Some((at, snapshots)) = self.dialed.take() {
@@ -564,8 +551,14 @@ impl ChatPane {
                 );
             }
         }
-        if let Some(error) = end.or(polled.end) {
+        if !shown || self.list_snapshots != self.session.snapshots() {
+            self.prompt_page = None;
+        }
+        if let Some(error) = failed {
             self.fail(&error, now);
+            hidden_text_only = false;
+            changed = true;
+        } else if was_available != self.available() {
             hidden_text_only = false;
             changed = true;
         }
@@ -587,7 +580,9 @@ impl ChatPane {
             if changed || caught_up {
                 self.continue_seek();
             }
-            if self.should_auto_load_history() {
+            if self.continue_to_prompt() {
+                changed = true;
+            } else if self.should_auto_load_history() {
                 changed |= self.load_earlier_history(HISTORY_PAGE_LIMIT);
             }
         }
@@ -624,6 +619,8 @@ enum SelectedRoute {
 /// Every chat pane of the window's daemon, in its snapshot's order.
 #[derive(Default)]
 pub(crate) struct Chats {
+    /// Scoped to the synchronous spawn, like the initial brief.
+    pub(crate) creator: Option<sheprd_chat_protocol::EndpointId>,
     pub(super) home: super::home::Cache,
     pub(crate) audio: Option<crate::chat::audio::Playback>,
     pub(crate) opening_file: Option<crate::window::FileLink>,
@@ -923,7 +920,7 @@ impl Chats {
         self.is_foreground_target(&pane.target)
     }
 
-    pub(in crate::chat) fn all_panes(&self) -> impl Iterator<Item = &ChatPane> {
+    pub(crate) fn all_panes(&self) -> impl Iterator<Item = &ChatPane> {
         self.panes.iter()
     }
 

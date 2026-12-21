@@ -9,6 +9,7 @@ private struct DemoOffer: ViewModifier {
     @Binding var pairing: Bool
     @State private var installing = false
     @State private var deployingServer = false
+    @State private var installingSsh = false
 
     /// How to install Sheprd on each platform (website/docs/install.md).
     static let installGuide = URL(string: "https://sheprd.org/docs/install/") ?? URL(filePath: "/")
@@ -20,8 +21,8 @@ private struct DemoOffer: ViewModifier {
                     ContentUnavailableView {
                         Label("Get started with Sheprd", systemImage: "desktopcomputer")
                     } description: {
-                        // Works standalone with a cloud server or paired with an existing computer.
-                        Text("Deploy a Sheprd server on DigitalOcean in ~2 minutes with no existing computer, or pair one that already runs Sheprd.")
+                        // Works standalone with a cloud server, SSH host, or paired with an existing computer.
+                        Text("Deploy a Sheprd server on DigitalOcean, install on an SSH host, or pair a computer that already runs Sheprd.")
                             // A readable measure across an iPad's window.
                             .frame(maxWidth: 420)
                     } actions: {
@@ -31,6 +32,11 @@ private struct DemoOffer: ViewModifier {
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.glassProminent)
+                            Button { installingSsh = true } label: {
+                                Label("Install on an SSH Host", systemImage: "terminal")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.glass)
                             Button { pairing = true } label: {
                                 Label("Pair an Existing Computer", systemImage: "qrcode.viewfinder")
                                     .frame(maxWidth: .infinity)
@@ -56,6 +62,9 @@ private struct DemoOffer: ViewModifier {
             }
             .sheet(isPresented: $deployingServer) {
                 ServerDeployView()
+            }
+            .sheet(isPresented: $installingSsh) {
+                SshInstallView()
             }
             .sheet(isPresented: $installing) {
                 SafariView(url: Self.installGuide).ignoresSafeArea()

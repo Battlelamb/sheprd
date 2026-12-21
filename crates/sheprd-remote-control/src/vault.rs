@@ -1,14 +1,12 @@
-//! Answering agents' secret requests from a paired phone
-//! (`docs/mobile-secret-vault-plan.md`, Delivery): the requests waiting in
-//! this computer's chats, in `:::secret` blocks or run as `sheprd modal
-//! secret`, writing what a phone delivers for one with the
-//! confined writer, and the private record of what was written. Values
-//! pass through memory only; the record and the audit log name keys,
-//! places, and phones, never a value.
+//! Deliveries from a paired phone, either for a pending chat request or
+//! directly to this computer. Only the destination holds the value. The
+//! ledger, receipts and audit log contain metadata alone.
 
 mod audit;
+pub(crate) mod cli;
 mod commands;
 mod deliver;
+mod env_file;
 mod ledger;
 mod receipts;
 mod remove;
@@ -36,6 +34,12 @@ const MAX_ANSWERED: usize = 256;
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     // keep-sorted start
+    #[error("could not start the command")]
+    Exec(#[source] std::io::Error),
+    #[error("no state directory, pass --state-dir")]
+    NoStateDir,
+    #[error("could not print the vault report")]
+    Output(#[source] std::io::Error),
     #[error("could not read what the vault wrote on this computer")]
     Read(#[source] std::io::Error),
     #[error("could not save what the vault wrote on this computer")]

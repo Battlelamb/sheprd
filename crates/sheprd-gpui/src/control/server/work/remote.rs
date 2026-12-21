@@ -151,7 +151,9 @@ impl SheprdWindow {
             }
             _ => {}
         }
+        let pane = self.core_chat_key(tab, terminal);
         let source = Source::Remote {
+            pane: &pane,
             index,
             scope,
             workspace: &workspace,

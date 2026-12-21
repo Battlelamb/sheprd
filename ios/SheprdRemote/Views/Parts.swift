@@ -1,50 +1,54 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// Quiet metadata footer below an agent row's preview: worktree and host
-/// (omitted when grouped by workspace), optional tags, and pull request badge.
-private struct AgentRowFooter: View {
+/// Worktree and PR above the hostname and status, as in HomeRowFooter.
+private struct AgentRowFooter<Status: View>: View {
     @Environment(\.appFont) private var appFont
-    var computerName: String
+    var hostname: String
     var workspace: Home.Workspace
     var tags: [String]
-    var showsComputer: Bool
     var showsWorkspace: Bool
     var showsPullRequest: Bool
-    var line: ChatStatusLine?
-
-    @ViewBuilder private var metadata: some View {
-        if showsWorkspace || showsComputer {
-            HStack(spacing: 0) {
-                if showsWorkspace {
-                    RowPlace.workspace(workspace)
-                        .accessibilityValue(!showsPullRequest && workspace.merged ? "Pull request merged" : "")
-                }
-                if showsComputer {
-                    if showsWorkspace { Text(" · ").foregroundStyle(.tertiary) }
-                    RowPlace.computer(computerName).layoutPriority(1)
-                }
-            }
-            .font(appFont.font(for: .caption))
-            .lineLimit(1)
-        }
-        Spacer(minLength: 0)
-        if showsBadge {
-            WorkspacePullRequestBadge(workspace: workspace).fixedSize()
-        }
-    }
+    @ViewBuilder var status: () -> Status
 
     private var showsBadge: Bool {
         showsPullRequest && WorkspacePullRequestBadge.shows(for: workspace)
     }
 
     var body: some View {
-        if showsWorkspace || showsComputer || showsBadge || line != nil {
+        let showName = showsWorkspace && RowText.showsWorktree(workspace)
+        if showName || showsBadge {
             HStack(spacing: 6) {
-                metadata
-                if let line { StatusLine(line: line).layoutPriority(1) }
+                if showName {
+                    RowPlace.workspace(workspace)
+                        .font(appFont.font(for: .caption))
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityValue(!showsPullRequest && workspace.merged ? "Pull request merged" : "")
+                }
+                Spacer(minLength: 0)
+                if showsBadge { WorkspacePullRequestBadge(workspace: workspace).fixedSize() }
             }
             .padding(.top, 1)
+        }
+        if !hostname.isEmpty {
+            let name = Text(hostname)
+                .font(appFont.font(for: .caption, weight: .semibold))
+                .foregroundStyle(Color.primary.opacity(0.78))
+                .lineLimit(1)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    name
+                    Spacer(minLength: 0)
+                    status()
+                }
+                VStack(spacing: 3) {
+                    name.frame(maxWidth: .infinity, alignment: .leading)
+                    status().frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+        } else {
+            status().frame(maxWidth: .infinity, alignment: .trailing)
         }
         AgentLabels(tags: tags)
     }
@@ -116,7 +120,6 @@ struct ChatRowLabel: View {
     @AppStorage(RowLines.key) private var lines = RowLines.detailDefault
     @AppStorage(RowLines.titleKey) private var titleLines = RowLines.titleDefault
     var item: ChatItem
-    var showsComputer = true
     /// Off on the workspace's own screen, which names it already.
     var showsWorkspace = true
     /// Off on the workspace's own screen, which lists its pull request.
@@ -147,13 +150,12 @@ struct ChatRowLabel: View {
                 .lineLimit(RowLines.clamped(lines))
                 .frame(maxWidth: .infinity, alignment: .leading)
             AgentRowFooter(
-                computerName: item.computer.name,
+                hostname: item.computer.name,
                 workspace: item.workspace,
                 tags: item.workspace.rowLabels(agent: item.chat.labels),
-                showsComputer: showsComputer,
                 showsWorkspace: showsWorkspace,
-                showsPullRequest: showsPullRequest, line: line
-            )
+                showsPullRequest: showsPullRequest
+            ) { StatusLine(line: line) }
             if let action = line.action { StatusActionButton(item: item, action: action) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -177,6 +179,14 @@ struct ChatRowLabel: View {
 /// What a chat's row says, worked out once for the SwiftUI rows and
 /// Home's UIKit list (`HomeRowContent`) alike.
 enum RowText {
+    /// Match generated checkout labels, never the branch. A first prompt
+    /// can rename the workspace while its branch keeps the random slug.
+    static func showsWorktree(_ workspace: Home.Workspace) -> Bool {
+        guard workspace.worktree?.linked != false else { return true }
+        let label = workspace.label.split(separator: "/", omittingEmptySubsequences: false).last
+        return label?.wholeMatch(of: /(?:worktree-)?[a-z]+-[a-z]+-[0-9a-f]{4}/) == nil
+    }
+
     /// The chat's title, else its first prompt, else its agent's name, so a
     /// chat not yet titled still has a row that says what it is.
     static func title(of item: ChatItem) -> String {
@@ -304,7 +314,6 @@ struct AgentTerminalRowLabel: View {
     @AppStorage(RowLines.key) private var lines = RowLines.detailDefault
     @AppStorage(RowLines.titleKey) private var titleLines = RowLines.titleDefault
     var item: TerminalItem
-    var showsComputer = true
     /// Off on the workspace's own screen, which names it already.
     var showsWorkspace = true
     /// Off on the workspace's own screen, which lists its pull request.
@@ -314,16 +323,9 @@ struct AgentTerminalRowLabel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(item.title).lineLimit(RowLines.clamped(titleLines))
-                    .font(appFont.font(for: .body, weight: item.unread ? .semibold : .regular))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let status = item.agent?.status, item.needsYou || item.working {
-                    Text(status.label).font(.footnote).foregroundStyle(status.ink)
-                } else if let date = item.changed {
-                    LastAnswer(date: date, unread: item.unread)
-                }
-            }
+            Text(item.title).lineLimit(RowLines.clamped(titleLines))
+                .font(appFont.font(for: .body, weight: item.unread ? .semibold : .regular))
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text("\(Image(systemName: "apple.terminal")) \(preview)")
                 .font(appFont.font(for: .subheadline))
                 .foregroundStyle(item.unread ? .primary : .secondary)
@@ -331,13 +333,18 @@ struct AgentTerminalRowLabel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel(Text("Terminal: \(preview)"))
             AgentRowFooter(
-                computerName: item.computer.name,
+                hostname: item.computer.name,
                 workspace: item.workspace,
                 tags: item.workspace.rowLabels(agent: item.agent?.labels),
-                showsComputer: showsComputer,
                 showsWorkspace: showsWorkspace,
                 showsPullRequest: showsPullRequest
-            )
+            ) {
+                if let status = item.agent?.status, item.needsYou || item.working {
+                    Text(status.label).font(.footnote).foregroundStyle(status.ink)
+                } else if let date = item.changed {
+                    LastAnswer(date: date, unread: item.unread)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .leadingStatusRail(status: item.agent?.status ?? .unknown, unread: item.unread)

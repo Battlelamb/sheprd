@@ -10,7 +10,7 @@ pub(super) mod apple;
 pub(crate) mod kvm;
 
 /// Why a running VM stopped without a host-initiated force stop.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum StopReason {
     GuestStopped,

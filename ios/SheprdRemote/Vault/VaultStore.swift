@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import UIKit
 import SheprdRemoteCore
 
 /// The vault as Settings > Vault shows it: the records' metadata, read
@@ -109,10 +110,46 @@ final class VaultStore {
     /// The value goes only to the caller's memory, for that delivery; it is
     /// never written, logged, or kept here.
     func openForDelivery(_ id: String, to computer: String) async throws -> VaultSecret {
-        guard let entry = vault.entry(id) else { throw VaultError.notFound }
+        guard let entry = vault.entry(id), entry.canSend else { throw VaultError.notFound }
         let key = try await unlock(reason: String(localized: "Send \(entry.name) to \(computer)"), create: false)
-        // Read again after the prompt, in case the entry changed meanwhile.
+        guard vault.entry(id) == entry else { throw VaultError.notFound }
         return try vault.value(id, key: key)
+    }
+
+    func runBatch(_ jobs: [VaultDeliveryJob], via fleet: Fleet, reason: String,
+                  report: @escaping @MainActor (Int, VaultResult) -> Void) async throws {
+        try await serialized { [self] in
+            guard phase == .ready, !jobs.isEmpty, UIApplication.shared.applicationState == .active else {
+                throw CancellationError()
+            }
+            let key = try await unlock(reason: reason, create: false)
+            // Face ID itself can briefly take the scene inactive.
+            for _ in 0..<10 {
+                if UIApplication.shared.applicationState != .inactive { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            for (index, job) in jobs.enumerated() {
+                guard UIApplication.shared.applicationState == .active else { throw CancellationError() }
+                report(index, .sending)
+                do {
+                    let result = try await deliver(job, via: fleet, key: key)
+                    report(index, result)
+                } catch {
+                    report(index, .failed)
+                }
+            }
+        }
+    }
+
+    /// Called inside the serialized batch. Persist each confirmed receipt
+    /// before advancing, so a later refusal cannot lose an earlier write.
+    func recordDelivery(_ record: VaultDelivery) async throws {
+        var next = vault
+        guard let index = next.entries.firstIndex(where: { $0.id == record.entryID }) else {
+            throw VaultError.notFound
+        }
+        try next.entries[index].record(record)
+        try await write(next)
     }
 
     /// Deletes the vault file and its key, after an enrollment change or a

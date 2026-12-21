@@ -46,6 +46,9 @@ pub struct Auth {
     pub(super) initialized: bool,
     pub(super) signed_out: bool,
     pub(super) reload_pending: bool,
+    /// The last look for the saved sign-in failed without GitHub refusing
+    /// it, so one may still exist.
+    pub(super) load_failed: bool,
     pub(super) store: Store,
     pub(super) account: Account,
     pub(super) profile_incoming: Option<mpsc::Receiver<Result<Option<Profile>>>>,
@@ -117,12 +120,27 @@ impl Auth {
             ..Self::default()
         }
     }
+    /// An account looked for and found to hold no sign-in.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn no_account_fixture() -> Self {
+        Self {
+            initialized: true,
+            ..Self::default()
+        }
+    }
     #[cfg(any(test, feature = "test-support"))]
     pub fn access_recheck_scheduled_fixture(&self) -> bool {
         self.next_session_check.is_some()
     }
     pub fn connected(&self) -> bool {
         self.profile.is_some()
+    }
+    /// Whether it is certain that no account is signed in: none was saved,
+    /// GitHub refused the saved one, or the user signed out. False while the
+    /// saved sign-in is looked for, and after a look that did not reach
+    /// GitHub.
+    pub fn has_no_account(&self) -> bool {
+        self.initialized && self.profile.is_none() && !self.loading_profile() && !self.load_failed
     }
     pub fn loading_profile(&self) -> bool {
         !self.signed_out && (self.reload_pending || self.profile_incoming.is_some())
@@ -156,6 +174,7 @@ impl Auth {
         load: impl FnOnce(Option<Arc<SecretString>>, Store) -> Result<Option<Profile>> + Send + 'static,
     ) {
         self.failed = false;
+        self.load_failed = false;
         let store = self.store;
         let (tx, rx) = mpsc::sync_channel(1);
         match thread::Builder::new()
@@ -167,6 +186,7 @@ impl Auth {
             Err(error) => {
                 tracing::error!(category = "github_worker", error_kind = ?error.kind(), "Could not start GitHub profile worker");
                 self.failed = true;
+                self.load_failed = true;
                 self.message = Some("Could not start GitHub profile worker.".into());
             }
         }
@@ -530,6 +550,7 @@ impl Auth {
                 .is_some_and(|profile| profile.source.github_cli());
         self.github_cli = false;
         self.failed = false;
+        self.load_failed = false;
         self.initialized = true;
         self.signed_out = true;
         self.next_session_check = None;
@@ -727,7 +748,7 @@ impl Auth {
                         Err(error) => {
                             log::failure("profile", &error);
                             self.credential_cleanup = true;
-                            if matches!(
+                            let refused = matches!(
                                 error,
                                 Error::Authentication
                                     | Error::Expired
@@ -738,9 +759,11 @@ impl Auth {
                                             | cli::Error::SignedOut
                                             | cli::Error::Rejected
                                     )
-                            ) {
+                            );
+                            if refused {
                                 self.profile = None;
                             }
+                            self.load_failed = !refused;
                             self.failed = true;
                             self.message = Some(error.to_string());
                         }

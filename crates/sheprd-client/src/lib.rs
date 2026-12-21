@@ -41,6 +41,7 @@ mod options;
 pub mod private_endpoint;
 pub mod private_file;
 mod process;
+pub mod prompts;
 mod queue;
 pub mod relay_host;
 mod remote_host;
@@ -50,6 +51,7 @@ mod session;
 pub mod sessions;
 pub mod settings_files;
 pub mod ssh;
+pub mod state_migration;
 mod surface_images;
 pub mod task_scheduler;
 pub mod terminal_attach;
@@ -78,7 +80,7 @@ pub use catalog::{
     store_saved_host_selection, valid_profile_id,
 };
 pub use clipboard::{ClipboardImageCancellation, ClipboardImageUpload};
-pub use compat::{MIN_HERDR_VERSION, VersionMismatch};
+pub use compat::{MIN_HERDR_VERSION, VersionMismatch, parse_release_version};
 pub use connect::{Transport, connect, connect_with_connector, connect_with_surface_active};
 #[cfg(feature = "cloud")]
 pub use discovery::CloudProvider;
@@ -107,7 +109,7 @@ pub use sessions::{
     LocalSession, RemoteSession, SessionState, delete_local_session, delete_remote_session,
     list_local_sessions, list_remote_sessions, list_running_sessions_in,
 };
-pub use ssh::mux::Lane as SshLane;
+pub use ssh::mux::{Lane as SshLane, forget_failures as forget_ssh_failures};
 pub use ssh::{
     Bridge, SshChannel, connect_command, powershell_command, remote_socket, rides_own_master,
     script_command, serve_command, shared_generation, shared_script_command,

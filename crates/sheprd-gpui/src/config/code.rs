@@ -1,8 +1,9 @@
-//! `[code] token_file`: the connection token of the VS Code server at
-//! `[code] url`, read from a file such as the one `code serve-web` keeps, so
-//! the token stays out of a config file kept in version control.
-use super::{CodeConfig, CodeMode};
+//! `[code]`: the VS Code tabs and the server they show. `token_file` holds
+//! the connection token of the server at `url`, read from a file such as the
+//! one `code serve-web` keeps, so the token stays out of a config file kept
+//! in version control.
 use crate::{browser::WebUrl, i18n::fl};
+use serde::Deserialize;
 use std::{
     io::{self, Read},
     path::{Path, PathBuf},
@@ -13,6 +14,53 @@ const TOKEN: &str = "tkn";
 
 /// A token file is a few dozen bytes; anything past this is not one.
 const MAX_TOKEN_BYTES: u64 = 4096;
+
+/// VS Code as a tab of a space's editor groups, served by
+/// `code serve-web`. Each space that shows it gets
+/// its own page, which starts at the server's address and then goes
+/// wherever it navigates.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CodeConfig {
+    /// Where the server comes from. Unset, it is `address` when `url` is
+    /// set, as before there was a choice, else `start` once VS Code is found.
+    pub(crate) mode: Option<CodeMode>,
+    /// The server to use in `address` mode. `None` leaves the panel empty,
+    /// with a hint to set it.
+    pub(crate) url: Option<WebUrl>,
+    /// The port of the server the app starts, picked once and kept: VS Code
+    /// keeps its settings in the storage of the page's origin.
+    pub(crate) port: Option<std::num::NonZeroU16>,
+    /// The user accepted VS Code's server license in the app. Until then
+    /// the app starts nothing, since it would accept it for them.
+    pub(crate) license_accepted: bool,
+    /// A file holding `url`'s connection token, such as the
+    /// `~/.vscode/cli/serve-web-token` that `code serve-web` keeps, so the
+    /// token stays out of this file. Read at load.
+    pub(crate) token_file: Option<PathBuf>,
+    #[serde(skip)]
+    pub(crate) file_token: FileToken,
+}
+
+/// Where VS Code tabs' server comes from.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum CodeMode {
+    /// The app starts `code serve-web` itself.
+    Start,
+    /// A server the user runs, at `url`.
+    Address,
+}
+
+/// One change to the `[code]` table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CodeEdit {
+    /// Sets the address, or removes it with `None`.
+    Url(Option<WebUrl>),
+    Mode(CodeMode),
+    Port(std::num::NonZeroU16),
+    AcceptLicense,
+}
 
 /// What `token_file` gave, set at load.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

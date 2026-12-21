@@ -20,7 +20,7 @@ settings:
     CURRENT_PROJECT_VERSION: 1
     # Set your own team here or in Xcode (Signing & Capabilities).
     DEVELOPMENT_TEAM: ""
-    MARKETING_VERSION: 1.0.1
+    MARKETING_VERSION: 1.1
     SWIFT_STRICT_CONCURRENCY: complete
     SWIFT_VERSION: "6.0"
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -111,7 +111,7 @@ targets:
         NSPhotoLibraryAddUsageDescription: Sheprd saves usage cards, pictures and videos to Photos when you ask.
         NSSpeechRecognitionUsageDescription: Sheprd transcribes your dictated prompts and spoken commands on your phone.
         NSLocalNetworkUsageDescription: Sheprd talks to Sheprd on your computers over your local network.
-        NSBonjourServices: [_herdr-remote._tcp]
+        NSBonjourServices: [_herdr-remote._tcp, _ssh._tcp]
         NSBluetoothAlwaysUsageDescription: Sheprd finds your computers nearby over Bluetooth when you pair one, and, when you turn it on, tells them you are near so they hold alerts while you are at the desk.
         # Presence reconnects to computers in the background, and an answer
         # given elsewhere clears notifications through a background push.

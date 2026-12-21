@@ -15,6 +15,7 @@ pub(super) use format::Format;
 pub use host::{HOST_TARGETS, download_host_build};
 pub use host_agent::{AGENT_TARGETS, download_host_agent};
 pub use host_chat::download_host_chat;
+pub(super) use sheprd_client::parse_release_version as parse_version;
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},
@@ -110,23 +111,6 @@ impl Offer {
     pub(super) fn same_signed_manifest(&self, other: &Self) -> bool {
         self.manifest_bytes == other.manifest_bytes && self.signature == other.signature
     }
-}
-
-/// Releases are calendar versions: an eight-digit `YYYYMMDD` date and a same-day
-/// counter starting at 1. Both components compare numerically, so publication
-/// order is version order.
-pub(super) fn parse_version(value: &str) -> Option<(u64, u64)> {
-    let (date, counter) = value.split_once('.')?;
-    if date.len() != 8
-        || date.starts_with('0')
-        || !date.bytes().all(|byte| byte.is_ascii_digit())
-        || counter.is_empty()
-        || counter.starts_with('0')
-        || !counter.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return None;
-    }
-    Some((date.parse().ok()?, counter.parse().ok()?))
 }
 
 pub(super) fn target() -> Option<&'static str> {

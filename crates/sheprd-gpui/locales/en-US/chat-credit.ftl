@@ -4,6 +4,8 @@
 chat-credit-per-prompt = { $amount }/prompt
 chat-credit-chat = { $amount } this chat
 chat-credit-hour = { $amount } last hour
+chat-credit-unsupported = usage: provider not supported
+chat-credit-plan-collecting = collecting plan usage
 # The bars of the last 24 hours beside the credit line: the day's total, and
 # while a bar is hovered, its hour ($time, such as 14:00) and amount.
 chat-credit-day = 24h { $amount }
@@ -35,6 +37,7 @@ chat-credit-pace-spent = { $window ->
 # between two plan reads that measured it.
 chat-credit-hint-prompt = About { $amount } per prompt with { $model }
 chat-credit-hint-chat = This chat used { $amount } ({ $dollars } at API prices)
+chat-credit-hint-chat-tokens = This chat used { $amount }
 chat-credit-hint-hour = The last hour used { $amount }
 chat-credit-hint-pace = { $window ->
     [weekly] Using { $rate } your weekly credit pace; lasts until reset in { $resets_in }.
@@ -57,6 +60,9 @@ chat-credit-hint-pace-spent = { $window ->
 chat-credit-hint-measured = Measured from your plan's 5-hour window over { $spans } stretches between reads.
 chat-credit-hint-partly = Your plan's average is measured over { $spans } stretches; this model and thinking level are still estimated.
 chat-credit-hint-estimated = Estimated from API prices until Sheprd has read your plan's usage enough times.
+chat-credit-hint-plan = Read directly from your plan's usage windows.
+chat-credit-hint-tokens = Showing token usage without cost because this model has no API pricing yet.
+chat-credit-hint-unsupported = This provider does not report plan usage yet.
 # Above the composer: a model suggested for the draft. $model is the
 # model's name, such as Sonnet; $factor how much credit it uses against
 # the current one, such as 0.3× or ~2.1× while estimated.

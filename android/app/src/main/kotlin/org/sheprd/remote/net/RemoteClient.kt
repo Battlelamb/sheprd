@@ -179,6 +179,9 @@ class RemoteClient(
     suspend fun getChat(pane: String, bearer: String): ChatSnapshot =
         send("GET", "/api/v2/chat/${seg(pane)}", bearer = bearer)
 
+    suspend fun chatHistory(pane: String, bearer: String, epoch: String, before: Long): org.sheprd.model.ChatHistoryPage =
+        send("GET", "/api/v2/chat/${seg(pane)}/history?epoch=${q(epoch)}&before=$before", bearer = bearer, timeoutSec = 30)
+
     suspend fun browserAction(tab: String, request: org.sheprd.model.BrowserRequest, bearer: String): org.sheprd.model.BrowserReply =
         send("POST", "/api/v2/browser/${seg(tab)}/live", bodyJson = SheprdJson.encodeToString(
             org.sheprd.model.BrowserRequest.serializer(), request), bearer = bearer, timeoutSec = 5)
@@ -834,22 +837,21 @@ class RemoteClient(
         HostState.fromJson(obj)
     }
 
-    /** Pending secret requests on this computer (`GET /api/v2/vault/requests`); a 404 means the daemon predates the vault. */
+    internal suspend fun vaultPost(route: String, body: String, bearer: String) =
+        executeRaw("POST", "/api/v2/vault/$route", body, bearer, 30)
+
     suspend fun vaultRequests(bearer: String): VaultRequestsResponse = withContext(Dispatchers.IO) {
         VaultWire.decodeRequests(executeRaw("GET", "/api/v2/vault/requests", null, bearer, 15))
     }
 
-    /** Writes up to 16 values (`POST /api/v2/vault/deliver`); one receipt per item, in order. The body is never logged. */
     suspend fun vaultDeliver(body: VaultDeliverRequest, bearer: String): VaultDeliverResponse = withContext(Dispatchers.IO) {
         VaultWire.decodeDeliver(executeRaw("POST", "/api/v2/vault/deliver", VaultWire.encodeDeliver(body), bearer, 30))
     }
 
-    /** Removes what earlier deliveries wrote, while each is still the latest (`POST /api/v2/vault/remove`). */
     suspend fun vaultRemove(body: VaultRemoveRequest, bearer: String): VaultRemoveResponse = withContext(Dispatchers.IO) {
         VaultWire.decodeRemove(executeRaw("POST", "/api/v2/vault/remove", VaultWire.encodeRemove(body), bearer, 30))
     }
 
-    /** What this computer holds from this phone (`GET /api/v2/vault/held`). */
     suspend fun vaultHeld(bearer: String): VaultHeldResponse = withContext(Dispatchers.IO) {
         VaultWire.decodeHeld(executeRaw("GET", "/api/v2/vault/held", null, bearer, 15))
     }
@@ -935,7 +937,8 @@ class RemoteClient(
                                 val text = res.body?.string().orEmpty()
                                 if (!res.isSuccessful) {
                                     if (cont.isActive) {
-                                        cont.resumeWithException(RemoteStatusException(res.code, extractRefusal(res.code, text)))
+                                        val reason = if ("/vault/" in path) "Vault request refused" else extractRefusal(res.code, text)
+                                        cont.resumeWithException(RemoteStatusException(res.code, reason))
                                     }
                                     return
                                 }

@@ -55,6 +55,27 @@ async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()
         capture(handle, label, cx).await?;
     }
 
+    // A native chat's question, answered from its row or the drawer.
+    for (theme, label) in [
+        ("Catppuccin Mocha", "answers-dark"),  // i18n: data
+        ("Catppuccin Latte", "answers-light"), // i18n: data
+        ("Catppuccin Mocha", "sending-dark"),  // i18n: data
+        ("Catppuccin Latte", "sending-light"), // i18n: data
+    ] {
+        handle.update(cx, |view, _, cx| -> Result<()> {
+            view.config.theme = theme.into();
+            view.theme = view.config.theme(label.ends_with("light"))?;
+            view.overview.answers = super::answers::Answers::sample("local", "p1");
+            if label.starts_with("sending") {
+                view.overview.answers.hold_sample(cx);
+            }
+            cx.notify();
+            Ok(())
+        })??;
+        capture(handle, label, cx).await?;
+    }
+    handle.update(cx, |view, _, _| view.overview.answers = Default::default())?;
+
     // Group by Repo + Host detail popover open on stressed host (dark).
     handle.update(cx, |view, window, cx| -> Result<()> {
         view.config.theme = "Catppuccin Mocha".into(); // i18n: data

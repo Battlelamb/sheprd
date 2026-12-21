@@ -159,6 +159,7 @@ fn only_a_listed_linked_checkout_can_be_opened() {
         let status = sheprd_client::new_command("git")
             .current_dir(&repository)
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
             .args(args)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

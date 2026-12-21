@@ -108,6 +108,7 @@ fn catalog_has_all_native_commands_and_gpui_shortcuts() {
         (FocusPreviousRegion, &["cmd-shift-f6"]),
         (ToggleZenMode, &["ctrl-cmd-z"]),
         (DevicesOverview, &[]),
+        (FloatingInbox, &[]),
         (NotificationHistory, &[]),
         (ClearAllNotifications, &[]),
         (NewCoreTerminal, &[]),

@@ -211,7 +211,7 @@ impl SheprdWindow {
     /// if typed and sent, counting a use of the shortcut it names. Once
     /// sent, `entry`'s chips go away at once, before the prompt reaches the
     /// transcript, so a second click sends nothing.
-    pub(in crate::chat) fn send_chat_next_step(
+    pub(crate) fn send_chat_next_step(
         &mut self,
         pane_id: &str,
         entry: EntryId,

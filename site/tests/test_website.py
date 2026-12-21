@@ -23,6 +23,15 @@ def docs_pages():
     return {slug for _, slugs in module.NAV for slug in slugs}, module.HOME
 
 
+def download_routes():
+    """sheprd.org/download/* redirects; site/_redirects is generated at deploy time."""
+    spec = importlib.util.spec_from_file_location("download_redirects", ROOT / "website/tools/download_redirects.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return set(module.ROUTES)
+
+
 class Page(HTMLParser):
     def __init__(self, path):
         super().__init__()
@@ -67,6 +76,10 @@ class WebsiteTests(unittest.TestCase):
                     if parsed.path.startswith("/docs/") and not (WEBSITE / "docs/index.html").is_file():
                         slugs, home = docs_pages()
                         self.assertIn(parsed.path.strip("/").removeprefix("docs").strip("/") or home, slugs)
+                        continue
+                    if parsed.path.startswith("/download/"):
+                        slug = parsed.path.strip("/").removeprefix("download/").strip("/")
+                        self.assertIn(slug, download_routes())
                         continue
                     if not parsed.path or parsed.path == "/":
                         target = path if not parsed.path else WEBSITE / "index.html"
@@ -127,6 +140,25 @@ class WebsiteTests(unittest.TestCase):
         self.assertIn("script-src 'self';", policy)
         connect = re.search(r"connect-src ([^;]*)", policy).group(1).split()
         self.assertEqual(connect, ["https://api.digitalocean.com", "https://raw.githubusercontent.com", "https://*.sslip.io"])
+
+    def test_vm_standalone_page_is_static_and_linked_from_homepage(self):
+        """sheprd.org/vm documents standalone SheprdVMMenuBar.app installs with
+        no scripts or inline styles and is linked from the homepage install section."""
+        page = (WEBSITE / "vm/index.html").read_text()
+        self.assertNotIn("<script", page)
+        self.assertNotIn("style=", page)
+        self.assertIn("https://github.com/sheprd-labs/sheprd/releases?q=vm-menubar", page)
+        self.assertIn("https://github.com/sheprd-labs/sheprd/actions/workflows/vm-menubar.yml", page)
+        self.assertIn("SheprdVMMenuBar.app", page)
+        self.assertIn("sheprd-machine-broker", page)
+        rule = (WEBSITE / "_headers").read_text().split("\n/vm/*\n", 1)[1].split("\n\n", 1)[0]
+        policy = re.search(r"Content-Security-Policy: (.*)", rule).group(1)
+        self.assertIn("default-src 'none'", policy)
+        self.assertNotIn("script-src", policy)
+        homepage = (WEBSITE / "index.html").read_text()
+        get_section = homepage.split('id="get"', 1)[1].split("</section>", 1)[0]
+        self.assertIn('href="/vm/"', get_section)
+        self.assertIn('href="/relay/"', get_section)
 
     def test_scripts_are_served_as_text(self):
         headers = (WEBSITE / "_headers").read_text()
@@ -311,6 +343,20 @@ class WebsiteTests(unittest.TestCase):
         bar = re.search(r'<div class="ins-os"[^>]*>(.*?)</div>', html, re.S)
         self.assertIsNotNone(bar)
         self.assertRegex(bar.group(1), r'<a href="/testflight/"[^>]*>iOS</a>')
+
+    def test_direct_desktop_downloads_use_stable_redirects(self):
+        html = (WEBSITE / "index.html").read_text()
+        script = (WEBSITE / "assets/site.js").read_text()
+        headers = (WEBSITE / "_headers").read_text()
+        workflow = (ROOT / ".github/workflows/site.yml").read_text()
+        for slug in ("macos", "windows", "windows-arm64"):
+            route = f"/download/{slug}"
+            with self.subTest(route=route):
+                self.assertIn(f'href="{route}"', html)
+                self.assertIn(f'"{route}"', script)
+        self.assertIn("/download/*\n  Cache-Control: public, max-age=300", headers)
+        self.assertIn("website/tools/download_redirects.py", workflow)
+        self.assertIn("--preserve website/site/_redirects", workflow)
 
 
 if __name__ == "__main__":

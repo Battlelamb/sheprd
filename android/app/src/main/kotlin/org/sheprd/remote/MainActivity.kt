@@ -146,6 +146,17 @@ class MainActivity : FragmentActivity() {
             pendingLink.value = PendingDeepLink(openChat = SheprdApp.from(this).fleet.showSampleChat(AgentViewSamples.chat))
             return
         }
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_OPEN_PAIR, false) == true) {
+            pendingLink.value = PendingDeepLink(openPair = true)
+            return
+        }
+        if (BuildConfig.DEBUG) {
+            intent?.getStringExtra(EXTRA_SSH_INSTALL_STAGE)?.let { stage ->
+                SheprdApp.from(this).sshInstall.applyPreviewStage(stage)
+                pendingLink.value = PendingDeepLink(openSshInstall = true)
+                return
+            }
+        }
         val data = intent?.data?.toString() ?: return
         val app = SheprdApp.from(this)
         when {
@@ -189,6 +200,12 @@ class MainActivity : FragmentActivity() {
 
         /** Debug builds: `--es sampleChat components` opens a chat with a running component, as iOS's `-sampleChat`. */
         const val EXTRA_SAMPLE_CHAT = "sampleChat"
+
+        /** Debug builds: `--ez openPair true` opens the Pair a Computer sheet. */
+        const val EXTRA_OPEN_PAIR = "openPair"
+
+        /** Debug builds: `--es sshInstallStage form|verify|progress` opens the SSH installer preview. */
+        const val EXTRA_SSH_INSTALL_STAGE = "sshInstallStage"
 
         /** The appearance a `catalogAppearance` extra names, or null to keep the saved one. */
         internal fun catalogAppearance(value: String?): AppAppearance? = when (value?.lowercase()) {

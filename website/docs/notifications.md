@@ -72,6 +72,55 @@ On macOS the background service posts through Sheprd itself, so it uses Sheprd's
 
 System notifications are silent: sounds follow the sound settings below.
 
+## Answering from the Overview
+
+When a [native chat](chat.md) waits on a permission or a question, its Overview row shows what it asks with every answer the agent offers. Click one to send it without leaving the page.
+
+With the keyboard, **J** and **K** move between the agents waiting on you. The panel at the foot of the page numbers the answers: press **1** to **9** to send one.
+
+An answer goes only to the request you see. If the chat has moved on since, Sheprd sends nothing and opens the chat. Questions that take several answers, requests that cannot be shown whole (an edit, or a long command), and prompts from guests are answered in the chat itself.
+
+An agent in a terminal names no answers Sheprd can send, so open it to answer. Text typed in the row's **Send when it is free…** field waits until the agent is back at its prompt.
+
+### Taking an answer back
+
+An answer from the Overview or the [floating inbox](#the-floating-inbox) waits a second and a half before it goes to the agent. Until then, click **Undo** or press **Escape** to take it back. Once sent, it cannot be recalled.
+
+If the agent asks something else meanwhile, or is answered in its chat or on your phone, Sheprd drops the answer and says so. Closing the floating inbox does not stop an answer, but closing Sheprd's window or quitting does: nothing is sent, and the agent keeps waiting.
+
+Change the wait, or turn it off, with **Undo answers** under **Settings > Notifications > Inbox**, or in the config, in milliseconds:
+
+```toml
+[inbox]
+undo_ms = 1500
+```
+
+Suggested replies, and answers given in the chat itself or from a notification, are sent at once.
+
+## The floating inbox
+
+The inbox lists every agent waiting on you in a small panel that opens over any app. Press **Ctrl-Cmd-I** on macOS, or **Ctrl+Alt+Shift+I** on Windows, wherever you are. **View > Floating Inbox**, the command palette, and `sheprd run floating_inbox` open it too. The same shortcut closes it.
+
+Agents waiting for you come first, the longest wait on top, then those that finished. The right side shows what the chosen agent last said, what it asks, and its answers:
+
+- **1** to **9** send an answer, or a finished agent's suggested reply. The next agent waiting then comes up.
+- The arrow keys, or **J** and **K**, choose another agent.
+- **Enter** opens the agent in Sheprd. An agent in a terminal, or a request that cannot be shown whole, is answered there.
+- **Escape** [takes back](#taking-an-answer-back) the answer just given. Otherwise it closes the panel, as does clicking elsewhere. On macOS the keyboard goes back to the app you came from.
+
+Answers follow the same rules as [on the Overview](#answering-from-the-overview): one goes only to the request you see.
+
+Pick another shortcut, or none, under **Settings > Notifications > Inbox**, or set your own:
+
+```toml
+[inbox]
+shortcut = "ctrl-cmd-i"
+```
+
+It needs Ctrl, Alt, or Cmd, or a function key, and names the key by its place on a US keyboard. An empty `shortcut` takes none. Settings says when another app already uses it. On macOS it needs no Accessibility permission.
+
+On Linux no shortcut is taken until you pick one, and only X11 lets apps take one. On Wayland, add a shortcut that runs `sheprd run floating_inbox` in your desktop's keyboard settings.
+
 ## Muting a device, workspace, or tab
 
 Right-click to quiet one place instead of everything:

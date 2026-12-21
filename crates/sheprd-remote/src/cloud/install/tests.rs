@@ -159,6 +159,14 @@ fn a_core_that_cannot_be_installed_fails_the_setup_with_why() {
 #[test]
 fn adding_the_core_stops_when_cancelled() {
     let home = machine_without_core_downloads();
+    let marker = home.path().join("ran");
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", &format!("touch '{}' && exit 22; #", marker.display())]);
+    assert!(matches!(
+        add_core(Ok::<_, Error>(command), &|| true),
+        Err(Error::Cancelled)
+    ));
+    assert!(!marker.exists(), "cancelled install should not spawn");
     assert!(matches!(
         add_core(Ok::<_, Error>(on(home.path())), &|| true),
         Err(Error::Cancelled)

@@ -5,7 +5,10 @@
 //! program ends on its own. A chat that is killed, as a reboot kills it,
 //! leaves its record behind; that is the point.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use sheprd_chat_protocol::{Agent, EndpointId, PiProgram, restore, thread::ThreadId};
 
@@ -16,7 +19,6 @@ pub(crate) mod core;
 mod tmux;
 
 pub(crate) trait Continuity: Send {
-    fn copy(&self) -> Box<dyn Continuity>;
     fn agent_started(&self, _pid: u32) -> anyhow::Result<()> {
         Ok(())
     }
@@ -25,6 +27,89 @@ pub(crate) trait Continuity: Send {
     fn hold_for_switch(&self) -> crate::Result<()>;
     fn opened(&self, session: &str);
     fn ended(&self);
+}
+
+/// Shares a [`Continuity`] keeper across the session loop, shutdown, and
+/// delayed attach-socket binding so recovery state can be re-persisted once
+/// disk space returns without racing switches or clean exit.
+#[derive(Clone)]
+pub(crate) struct SharedKeeper(Arc<Mutex<SharedKeeperState>>);
+
+struct SharedKeeperState {
+    ended: bool,
+    keeper: Box<dyn Continuity>,
+    pid: Option<u32>,
+    session: Option<String>,
+}
+
+impl SharedKeeper {
+    pub(crate) fn new(keeper: Box<dyn Continuity>, pid: u32) -> Self {
+        Self(Arc::new(Mutex::new(SharedKeeperState {
+            ended: false,
+            keeper,
+            pid: Some(pid),
+            session: None,
+        })))
+    }
+
+    pub(crate) fn agent_started(&self) -> anyhow::Result<()> {
+        let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(pid) = state.pid else {
+            return Ok(());
+        };
+        state.keeper.agent_started(pid)
+    }
+
+    pub(crate) fn switched(&self, agent: Agent) {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.session = None;
+        state.keeper.switched(agent);
+    }
+
+    pub(crate) fn agent_switched(&self, pid: u32) {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.pid = Some(pid);
+        state.keeper.agent_switched(pid);
+    }
+
+    pub(crate) fn opened(&self, session: &str) {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.session = Some(session.to_owned());
+        state.keeper.opened(session);
+    }
+
+    pub(crate) fn hold_for_switch(&self) -> crate::Result<()> {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // The current agent is about to stop (for either a switch or a
+        // same-agent restart); never let a delayed bind repersist its pid or
+        // old session and undo the hold before the replacement opens.
+        state.pid = None;
+        state.session = None;
+        state.keeper.hold_for_switch()
+    }
+
+    /// Re-writes the current child and session recovery state once a delayed
+    /// bind succeeds after startup failed with a full disk.
+    pub(crate) fn repersist(&self) {
+        let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.ended {
+            return;
+        }
+        if let Some(pid) = state.pid {
+            let _ = state.keeper.agent_started(pid);
+        }
+        if let Some(session) = state.session.as_deref() {
+            state.keeper.opened(session);
+        }
+    }
+
+    pub(crate) fn ended(&self) {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.ended = true;
+        state.pid = None;
+        state.session = None;
+        state.keeper.ended();
+    }
 }
 
 pub(crate) fn keeper(
@@ -207,10 +292,6 @@ impl Continuity for Keeper {
             core::agent_started(&self.dir, &self.endpoint, pid)?;
         }
         Ok(())
-    }
-
-    fn copy(&self) -> Box<dyn Continuity> {
-        Box::new(self.clone())
     }
 
     /// The chat switched to `agent`; the session

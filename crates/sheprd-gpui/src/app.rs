@@ -191,6 +191,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         if !demo && primary {
             crate::relay_sharing::RelaySharing::install(cx);
             crate::fleet::Fleet::install(cx);
+            crate::inbox::shortcut::install(cx);
             crate::cli_updater::CliUpdater::install(cx);
             crate::pods::install(cx);
         }
@@ -202,6 +203,9 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         }
         crate::library::service::Service::install(cx);
         crate::text_shortcuts::Store::install(cx);
+        if !demo && primary {
+            crate::text_shortcuts::ensure_prompt_files(cx);
+        }
         #[cfg(feature = "cloud")]
         if !demo && primary {
             crate::cloud::install_idle_checks(cx);
@@ -213,6 +217,11 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         {
             let machine = cx.global::<InitialAppearance>().config.machine.clone();
             crate::machine::install_config(&machine, cx);
+        }
+        #[cfg(target_os = "macos")]
+        if !demo && primary {
+            let vm_menubar = cx.global::<InitialAppearance>().config.machine.vm_menubar;
+            crate::machine::broker::ensure_menubar_at_startup(vm_menubar, cx);
         }
     }
     let language = cx.global::<InitialAppearance>().config.language.clone();
@@ -408,6 +417,8 @@ pub(crate) fn run() -> std::process::ExitCode {
     if let Some(exit) = crate::demo::enter(&mut args) {
         return exit;
     }
+    // Before anything opens a file in the state directory.
+    let migration = sheprd_client::state_migration::migrate_state();
     // A build with the `moonframe` feature opens the Luau window on a plain
     // launch, when the user chose Moonframe; everything else stays
     // the app's own.
@@ -554,6 +565,7 @@ pub(crate) fn run() -> std::process::ExitCode {
     }
     // After the log, which a panic's record goes to.
     crate::crash::install(APP_VERSION);
+    sheprd_client::state_migration::log(&migration);
     // SSH children use the login shell's `ssh` and agent, as the daemon does:
     // launchd's would miss keys such as a security key held by another agent.
     sheprd_client::set_command_environment(crate::login_env::apply);

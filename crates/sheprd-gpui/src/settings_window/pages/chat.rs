@@ -27,13 +27,10 @@ impl SettingsWindow {
             .flex_col()
             .child(ui::section(theme, &fl!("settings-drill-agents-more"), None))
             .child(self.drill_card(
-                &[
-                    ("chat-drill-voice", super::super::Section::Voice),
-                    (
-                        "chat-drill-text-shortcuts",
-                        super::super::Section::TextShortcuts,
-                    ),
-                ],
+                &[(
+                    "chat-drill-text-shortcuts",
+                    super::super::Section::TextShortcuts,
+                )],
                 cx,
             ));
         if !self.config.features.acp_chats {

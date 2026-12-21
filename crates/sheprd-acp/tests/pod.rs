@@ -28,7 +28,7 @@ fn cli_pod_checks_only_other_chats_and_never_changes_the_index() {
     let before = run(&["ls-files", "-s"]);
     let checkout = Checkout::read(cwd).unwrap();
     let state = cwd.join("state");
-    let db = sheprd_memory::path_in(&state.join("herdr/gpui"), &checkout.common_dir)
+    let db = sheprd_memory::path_in(&state.join("sheprd/app"), &checkout.common_dir)
         .with_file_name("pod.sqlite3");
     let disabled = sheprd_client::new_command(env!("CARGO_BIN_EXE_sheprd-acp"))
         .env("XDG_STATE_HOME", &state)
@@ -135,7 +135,7 @@ fn cli_pod_exchange_across_two_host_stores_without_a_shared_checkout() {
             assert!(result.success());
         }
         let checkout = Checkout::read(&root).unwrap();
-        let db = sheprd_memory::path_in(&state.join("herdr/gpui"), &checkout.common_dir)
+        let db = sheprd_memory::path_in(&state.join("sheprd/app"), &checkout.common_dir)
             .with_file_name("pod.sqlite3");
         let mut ledger = Ledger::open(&db).unwrap();
         let id = EndpointId::random();

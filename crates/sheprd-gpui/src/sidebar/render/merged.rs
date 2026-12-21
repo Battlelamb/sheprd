@@ -309,7 +309,7 @@ impl SheprdWindow {
                     let sub_icon = (multi_host
                         && self.config.show_device_icons
                         && self.config.layout.mode.device_icons())
-                    .then(|| crate::endpoint::origin::Origin::of(&sub_endpoint.connection.target));
+                    .then(|| crate::endpoint::origin::Origin::of_endpoint(sub_endpoint));
                     let sub_font_size = (font.size * 0.82).max(9.5);
                     let sub_line_h = (line_height(font) * 0.9).max(14.);
                     let sub_icon_size = (font.size * 0.78).round();

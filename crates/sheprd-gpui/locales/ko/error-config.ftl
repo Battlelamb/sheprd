@@ -14,6 +14,7 @@ error-config-invalid-favorite-themes = favorite_themes는 테마 이름 목록�
 error-config-invalid-font-size = { $table }.size는 8에서 48 논리 픽셀 사이의 유한한 값이어야 합니다
 error-config-invalid-font-weight = { $table }.weight는 "medium" 같은 굵기 이름이거나 100에서 900 사이의 숫자여야 합니다
 error-config-invalid-host-color = sidebar.hosts.{ $host }은(는) #rgb 또는 #rrggbb 색이어야 합니다. 지금 값: { $value }
+error-config-invalid-inbox-undo = inbox.undo_ms는 0에서 10000 사이여야 합니다
 error-config-invalid-line-height = { $table }.line_height는 글꼴 크기의 1배에서 2배 사이의 유한한 숫자여야 합니다
 error-config-invalid-long-text = chat.long_*_chars는 1–99999, chat.long_*_lines는 1–999여야 합니다
 error-config-invalid-scrollbar-grab-width = scrollbar_grab_width는 8–48 논리 픽셀이어야 합니다

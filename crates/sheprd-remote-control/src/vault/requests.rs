@@ -95,7 +95,8 @@ pub(crate) fn pending(state: &State) -> Vec<Pending> {
                     wire: Request {
                         id,
                         pane: row.pane.clone(),
-                        workspace: Some(workspace.id.clone()),
+                        // Phones derive the delivery target from this field.
+                        workspace: (destination != Destination::Env).then(|| workspace.id.clone()),
                         computer: state.computer.clone(),
                         worktree: worktree.map(str::to_owned),
                         repository: repository.clone(),

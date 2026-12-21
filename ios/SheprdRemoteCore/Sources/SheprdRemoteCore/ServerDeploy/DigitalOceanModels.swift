@@ -9,9 +9,11 @@ public enum DigitalOceanConstants {
     public static let dropletImage = "ubuntu-24-04-x64"
 }
 
-/// Instant 1-tap beefy presets (4 vCPU up to 60 vCPU), complemented by the
+/// Suggested sizes available before sign-in, complemented by the
 /// full live DigitalOcean `/v2/sizes` catalog up to the biggest droplets.
 public enum ServerPreset: String, CaseIterable, Identifiable, Codable, Sendable {
+    case starter
+    case small
     case standard
     case fast
     case heavy
@@ -23,6 +25,8 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Codable, Sendable 
 
     public var slug: String {
         switch self {
+        case .starter: "s-1vcpu-2gb"
+        case .small: "s-2vcpu-4gb"
         case .standard: "s-4vcpu-8gb"
         case .fast: "c-8"
         case .heavy: "c-16"
@@ -34,6 +38,8 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Codable, Sendable 
 
     public var title: String {
         switch self {
+        case .starter: "Starter"
+        case .small: "Small"
         case .standard: "Standard"
         case .fast: "Fast"
         case .heavy: "Heavy"
@@ -45,6 +51,8 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Codable, Sendable 
 
     public var vcpus: Int {
         switch self {
+        case .starter: 1
+        case .small: 2
         case .standard: 4
         case .fast: 8
         case .heavy: 16
@@ -56,6 +64,8 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Codable, Sendable 
 
     public var memoryGB: Int {
         switch self {
+        case .starter: 2
+        case .small: 4
         case .standard: 8
         case .fast: 16
         case .heavy: 32
@@ -67,6 +77,8 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Codable, Sendable 
 
     public var diskGB: Int {
         switch self {
+        case .starter: 50
+        case .small: 80
         case .standard: 160
         case .fast: 100
         case .heavy: 200
@@ -78,6 +90,8 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Codable, Sendable 
 
     public var estMonthlyUSD: Int {
         switch self {
+        case .starter: 12
+        case .small: 24
         case .standard: 48
         case .fast: 168
         case .heavy: 336
@@ -101,7 +115,7 @@ public enum ServerPreset: String, CaseIterable, Identifiable, Codable, Sendable 
             priceHourly: Double(estMonthlyUSD) / 672.0,
             regions: [],
             available: true,
-            description: self == .standard ? "Basic" : "CPU-Optimized"
+            description: slug.hasPrefix("s-") ? "Basic" : "CPU-Optimized"
         )
     }
 }
@@ -186,7 +200,8 @@ public struct DropletSize: Codable, Equatable, Identifiable, Sendable {
 
     /// "8 vCPU · 16 GB · 100 GB NVMe".
     public var specs: String {
-        "\(vcpus) vCPU · \(memoryGB) GB · \(diskGB) GB NVMe"
+        let storage = slug.hasPrefix("s-") ? "SSD" : "NVMe"
+        return "\(vcpus) vCPU · \(memoryGB) GB · \(diskGB) GB \(storage)"
     }
 
     /// "$1,008/mo", in dollars as DigitalOcean bills, whatever the phone's locale.

@@ -30,6 +30,8 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
         var pairAgain: () -> Void = {}
         var openServerDeploy: () -> Void = {}
         var dismissFailedDeploy: () -> Void = {}
+        var openSshInstall: () -> Void = {}
+        var dismissFailedSshInstall: () -> Void = {}
     }
 
     var actions = Actions()
@@ -134,7 +136,7 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
         let shown = model.shownComputers
         let showsTagFilter = !ComputerTags.all(in: shown).isEmpty || shown.count > 1
         let hasMachines = !model.fleet.machines.isEmpty
-        let isEmpty = shown.isEmpty && !model.serverDeploy.hasWorkspaceEntry
+        let isEmpty = shown.isEmpty && !model.serverDeploy.hasWorkspaceEntry && !model.sshInstall.hasWorkspaceEntry
 
         apply(next)
         summary?.update(
@@ -311,11 +313,16 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
     }
 
     private func configureDeployingHeader(_ header: WorkspacesDeployingHeaderView, data: DeployingHeaderData) {
+        let isSsh = data.id.hasPrefix("ssh-section/")
         header.show(
             data,
             style: style,
-            onTap: { [weak self] in self?.actions.openServerDeploy() },
-            onDismiss: { [weak self] in self?.actions.dismissFailedDeploy() }
+            onTap: { [weak self] in
+                if isSsh { self?.actions.openSshInstall() } else { self?.actions.openServerDeploy() }
+            },
+            onDismiss: { [weak self] in
+                if isSsh { self?.actions.dismissFailedSshInstall() } else { self?.actions.dismissFailedDeploy() }
+            }
         )
     }
 
@@ -500,8 +507,12 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
         switch item {
         case let .workspace(row):
             actions.openWorkspace(row.key)
-        case .deploying:
-            actions.openServerDeploy()
+        case let .deploying(row):
+            if row.id.hasPrefix("ssh-row/") {
+                actions.openSshInstall()
+            } else {
+                actions.openServerDeploy()
+            }
         case let .emptyMachine(row):
             switch row.action {
             case let .newWorkspace(device):

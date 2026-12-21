@@ -99,7 +99,14 @@ class SettingsFormattingTest {
     @Test
     fun chatsSoundsAndPrivacySummariesFormatCleanly() {
         val base = UserSettings()
-        assertEquals("2L title · 2L detail · No shortcuts", SettingsFormatting.chatsSummary(base))
+        assertEquals(
+            "2L title · 2L detail · ${TextShortcut.DEFAULTS.size} shortcuts",
+            SettingsFormatting.chatsSummary(base),
+        )
+        assertEquals(
+            "2L title · 2L detail · No shortcuts",
+            SettingsFormatting.chatsSummary(base.copy(shortcuts = TextShortcuts())),
+        )
         assertEquals(
             "1L title · 3L detail · 1 shortcut",
             SettingsFormatting.chatsSummary(

@@ -27,7 +27,9 @@ pub struct Paths {
 }
 
 fn worktree_rail_from_state_root(state_root: &Path) -> PathBuf {
-    state_root.join("herdr").join("acp").join("worktree-rail")
+    sheprd_chat_protocol::state_layout::CHATS
+        .resolve(state_root)
+        .join("worktree-rail")
 }
 
 impl Paths {

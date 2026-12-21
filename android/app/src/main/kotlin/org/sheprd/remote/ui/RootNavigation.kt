@@ -129,6 +129,7 @@ class RootNavigation private constructor(saved: Saved) {
 
     var showPair by mutableStateOf(saved.showPair)
     var showDeployServer by mutableStateOf(saved.showDeployServer)
+    var showSshInstall by mutableStateOf(saved.showSshInstall)
     var showVoice by mutableStateOf(saved.showVoice)
     var showAccount by mutableStateOf(saved.showAccount)
         private set
@@ -238,6 +239,7 @@ class RootNavigation private constructor(saved: Saved) {
         nextId = nextId,
         showPair = showPair,
         showDeployServer = showDeployServer,
+        showSshInstall = showSshInstall,
         showVoice = showVoice,
         showAccount = showAccount,
         accountExpanded = accountExpanded,
@@ -259,6 +261,7 @@ class RootNavigation private constructor(saved: Saved) {
         val nextId: Long = 0,
         val showPair: Boolean = false,
         val showDeployServer: Boolean = false,
+        val showSshInstall: Boolean = false,
         val showVoice: Boolean = false,
         val showAccount: Boolean = false,
         val accountExpanded: Boolean = false,

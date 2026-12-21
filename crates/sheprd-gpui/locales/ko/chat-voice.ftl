@@ -20,3 +20,10 @@ chat-voice-stop = 에이전트 멈추기
 chat-voice-retry = 다시 시도
 chat-voice-end = 음성 모드 끝내기
 chat-voice-spoken = 음성으로 보냄
+
+chat-voice-dictation-start = 프롬프트 받아쓰기
+chat-voice-dictation-stop = 받아쓰기 중지
+chat-voice-dictation-recording = 녹음 중 · { $seconds }초 · 클릭하여 중지, Esc로 취소
+chat-voice-dictation-transcribing = 받아쓰는 중…
+chat-voice-dictation-silent = 음성이 감지되지 않았습니다. 다시 녹음해 주세요.
+chat-voice-dictation-dismiss = 닫기

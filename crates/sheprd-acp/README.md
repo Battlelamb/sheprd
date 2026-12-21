@@ -308,8 +308,8 @@ through Herdr's JSON API:
 Herdr does not keep the token, or the program, when it restores a pane after
 a reboot or a server restart. So once the agent's session opens, a chat of a
 built-in agent in a Herdr pane also writes a restore record to
-`restore/<endpoint>.json` beside the attach sockets (`~/.local/state/herdr/acp`,
-or `$XDG_STATE_HOME/herdr/acp`; private to this user): the pane, the Herdr API
+`restore/<endpoint>.json` beside the attach sockets (`~/.local/state/sheprd/chats`,
+or `$XDG_STATE_HOME/sheprd/chats`; private to this user): the pane, the Herdr API
 socket, the agent, whether `--acp` was used, the folder, and the session id.
 It removes the record when it ends on its own, because the user quit or the
 agent ended; a killed chat, as a reboot kills it, leaves it behind for Sheprd
@@ -484,7 +484,7 @@ The same holds for two more agents, each through a translator of its own
   `streamingBehavior: "followUp"`, so one sent while pi is still busy waits
   for that work instead of being refused.
 - **pi** chats load a small extension of Sheprd's (`src/pi/extension/images.js`,
-  written to `$XDG_STATE_HOME/herdr/acp/pi/` and passed with `--extension`).
+  written to `$XDG_STATE_HOME/sheprd/chats/pi/` and passed with `--extension`).
   pi compacts by tokens, but screenshots weigh far more in bytes than in
   tokens, so a long session that reads many of them can outgrow a provider's
   request body limit (`413 request_too_large`) with the context window far
@@ -677,7 +677,7 @@ A custom command (`-- COMMAND`) keeps agent switching off, and passing
 ## Limits
 
 - Sheprd attaches through `sheprd_client::private_endpoint`: on Unix a
-  socket in `$XDG_STATE_HOME/herdr/acp` (or `~/.local/state/herdr/acp`), on
+  socket in `$XDG_STATE_HOME/sheprd/chats` (or `~/.local/state/sheprd/chats`), on
   Windows the named pipe `\\.\pipe\herdr-acp-<id>`, either one reachable by
   this user alone, so only from a Sheprd on the same machine.
 - Sheprd on another machine reaches these endpoints over SSH as this user:

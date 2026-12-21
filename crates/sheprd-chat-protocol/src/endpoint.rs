@@ -32,6 +32,21 @@ pub const AGENT_CHAT_ENV: &str = "SHEPRD_CHAT_ENDPOINT";
 pub struct EndpointId(String);
 
 impl EndpointId {
+    /// The immediate launching chat, independent of the turn that owns a Live Activity.
+    pub const CREATOR_ENV: &str = "SHEPRD_CHAT_CREATOR";
+
+    /// Opaque identity shared with remote-control's chat label targets. A
+    /// creator link must never resolve by a recycled pane number or title.
+    pub fn chat_target(&self) -> String {
+        use base64::Engine as _;
+        use sha2::{Digest as _, Sha256};
+        let digest = Sha256::new()
+            .chain_update(b"label-target:chat:")
+            .chain_update(self.as_str())
+            .finalize();
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+    }
+
     pub fn random() -> Self {
         Uuid::new_v4().into()
     }
@@ -98,7 +113,30 @@ pub fn endpoint_dir_with(var: impl Fn(&str) -> Option<OsString>) -> Option<PathB
     let root = var("XDG_STATE_HOME")
         .map(PathBuf::from)
         .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".local").join("state")))?;
-    Some(root.join("herdr").join("acp"))
+    let dir = crate::state_layout::CHATS.resolve(&root);
+    Some(short_alias(&root, dir))
+}
+
+/// The longest Unix socket path macOS takes, less its terminator.
+const MAX_SOCKET_PATH: usize = 103;
+/// What a chat's socket adds to its directory: `/<32 digits>.sock`.
+const SOCKET_NAME_LEN: usize = 1 + 32 + ".sock".len();
+
+/// `dir`, or the old folder's shorter name for it when a socket in `dir`
+/// would be too long to bind or reach and the old name leads to it, as it
+/// does once the state moved.
+fn short_alias(root: &Path, dir: PathBuf) -> PathBuf {
+    let fits = |dir: &Path| dir.as_os_str().len() + SOCKET_NAME_LEN <= MAX_SOCKET_PATH;
+    if cfg!(windows) || fits(&dir) {
+        return dir;
+    }
+    let legacy = crate::state_layout::CHATS.legacy(root);
+    let same = |a: &Path, b: &Path| matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b);
+    if legacy != dir && fits(&legacy) && same(&legacy, &dir) {
+        legacy
+    } else {
+        dir
+    }
 }
 
 pub fn endpoint_path(dir: &Path, id: &EndpointId) -> PathBuf {

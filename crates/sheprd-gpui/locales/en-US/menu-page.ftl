@@ -43,6 +43,7 @@ menu-page-file-locks = File locks
 menu-page-move-pane = Move pane
 menu-page-move-tab = Move tab
 menu-page-navigation-history = Navigation history
+menu-page-new-space = New space
 menu-page-open-checkout = Open checkout
 menu-page-open-link = Open link
 menu-page-command-palette = Command palette

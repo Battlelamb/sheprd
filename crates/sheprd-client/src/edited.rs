@@ -6,6 +6,12 @@ pub trait Edited: Clone + Default + Eq + Serialize + DeserializeOwned {
     #[must_use]
     fn bounded(self, updated_ms: u64) -> Self;
 
+    /// The unedited initial value when no saved file exists yet.
+    #[must_use]
+    fn initial() -> Self {
+        Self::default()
+    }
+
     /// Latest edit wins; an ahead-of-time offer cannot outlast later edits.
     /// Ties keep the stored copy, as the device settings exchange requires.
     #[must_use]

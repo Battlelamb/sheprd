@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -92,6 +93,7 @@ fun PairSheet(
     fleet: FleetController,
     onDismiss: () -> Unit,
     onOpenDeployServer: () -> Unit = {},
+    onOpenSshInstall: () -> Unit = {},
 ) {
     val pairingState by fleet.pairing.collectAsState()
     val allNearby by fleet.nearby.computers.collectAsState()
@@ -254,6 +256,43 @@ fun PairSheet(
                                 },
                             ) {
                                 Text("Deploy")
+                            }
+                        }
+                    }
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Default.Terminal,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Install on an SSH Host",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    "Install Sheprd on any Linux or macOS machine over SSH and auto-pair.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenSshInstall()
+                                },
+                            ) {
+                                Text("Install")
                             }
                         }
                     }

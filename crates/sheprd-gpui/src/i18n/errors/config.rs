@@ -37,6 +37,7 @@ impl Localize for Error {
                 host = format!("{host:?}"),
                 value = format!("{value:?}")
             ),
+            Self::InvalidInboxUndo => fl!("error-config-invalid-inbox-undo"),
             Self::InvalidLineHeight(table) => {
                 fl!("error-config-invalid-line-height", table = *table)
             }

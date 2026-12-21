@@ -1,6 +1,7 @@
 #!/bin/sh
 # Regenerate the static guest assets embedded in the native relay binary.
 # Pass --css-only to rebuild viewer.css with Tailwind without rebuilding WASM.
+# Pass --luau to also rebuild the Emscripten Luau WASM runtime (requires em++).
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -17,6 +18,12 @@ build_css() {
 }
 
 if [ "${1:-}" = "--css-only" ]; then
+    build_css
+    exit 0
+fi
+
+if [ "${1:-}" = "--luau" ]; then
+    sh scripts/build-share-luau.sh
     build_css
     exit 0
 fi

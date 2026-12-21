@@ -65,6 +65,9 @@ pub struct Transcript {
     /// Parent turn for the initial agent-authored brief.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation: Option<crate::brief::DelegatedTask>,
+    /// Immediate creator's opaque chat target. Remains after the initial turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<String>,
     /// How many attached clients watch, not counting the program's own view.
     #[serde(default)]
     pub clients: u32,

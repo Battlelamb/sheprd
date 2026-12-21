@@ -50,6 +50,7 @@ pub mod saved;
 mod state;
 pub mod sync;
 mod sync_checkpoint;
+mod vault_key;
 mod view;
 mod wire;
 
@@ -63,7 +64,11 @@ pub use error::{Error, Result};
 pub use log::{Inserted, Log};
 pub use op::{Op, Unsigned};
 pub use state::{AccessRegister, Host, Member, State};
-pub use view::{HostView, MemberView, View};
+pub use vault_key::{
+    VAULT_KEY_LEN, VAULT_KEY_LEVEL, VAULT_MLKEM_KEY_LEN, VAULT_X25519_KEY_LEN, VaultKey,
+    check_key as check_vault_key,
+};
+pub use view::{FullView, HostView, MemberView, View};
 
 use sha2::{Digest, Sha256};
 

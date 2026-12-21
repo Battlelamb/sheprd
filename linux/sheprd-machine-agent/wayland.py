@@ -144,6 +144,26 @@ def png_dimensions(data: bytes) -> tuple[int, int] | None:
     return width, height
 
 
+def grim_jpeg_argv(target_width: int, quality: int, display: DisplayInfo) -> list[str]:
+    """Builds the `grim` command to capture `display` at most `target_width`
+    physical pixels wide.
+
+    `grim -s` scales relative to logical coordinates (`display.width / display.scale`),
+    so HiDPI outputs multiply the target ratio by `display.scale`. When capturing at
+    native resolution (`target_width >= display.width`), omit `-s` so `grim` uses the
+    output's exact physical pixels without resampling or rounding overflow.
+    """
+    argv = ["grim", "-t", "jpeg", "-q", str(quality)]
+    if display.width > 0 and target_width < display.width:
+        output_scale = display.scale if math.isfinite(display.scale) and display.scale > 0 else 1.0
+        raw_scale = (target_width / display.width) * output_scale
+        floored = math.floor(raw_scale * 10_000) / 10_000
+        scale = min(output_scale, max(0.1, floored)) if output_scale >= 0.1 else output_scale
+        argv.extend(["-s", f"{scale:.4f}"])
+    argv.append("-")
+    return argv
+
+
 def parse_sway_outputs(raw_json: bytes) -> DisplayInfo | None:
     """Extracts pixel dimensions and scale from `swaymsg -t get_outputs` JSON."""
     try:
@@ -417,11 +437,10 @@ class WaylandBackend:
             raise Refusal("unsupported", "screen capture is unavailable because grim is not installed")
         full_w = state.display.width
         full_h = state.display.height
-        scale = min(1.0, max(0.1, width / full_w)) if full_w > 0 else 1.0
         target_w = min(full_w, width) if full_w > 0 else width
         target_h = max(1, (full_h * target_w) // full_w) if full_w > 0 else 1
 
-        argv = ["grim", "-t", "jpeg", "-q", str(quality), "-s", f"{scale:.4f}", "-"]
+        argv = grim_jpeg_argv(width, quality, state.display)
         res = self._run_tool(argv, state.env)
         if res.returncode != 0:
             detail = res.stderr.decode("utf-8", errors="replace").strip() or "grim failed"

@@ -173,15 +173,15 @@ fn the_restore_directory_sits_beside_the_sockets() {
     };
     assert_eq!(
         restore_dir_with(env(&[("XDG_STATE_HOME", "/state"), ("HOME", "/home/me")])),
-        Some(PathBuf::from("/state/herdr/acp/restore"))
+        Some(PathBuf::from("/state/sheprd/chats/restore"))
     );
     assert_eq!(
         restore_dir_with(env(&[("HOME", "/home/me")])),
-        Some(PathBuf::from("/home/me/.local/state/herdr/acp/restore"))
+        Some(PathBuf::from("/home/me/.local/state/sheprd/chats/restore"))
     );
     assert_eq!(
         restore_dir_with(env(&[("USERPROFILE", "/Users/me")])),
-        Some(PathBuf::from("/Users/me/.local/state/herdr/acp/restore"))
+        Some(PathBuf::from("/Users/me/.local/state/sheprd/chats/restore"))
     );
     assert_eq!(restore_dir_with(env(&[])), None);
 }

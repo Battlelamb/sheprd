@@ -138,6 +138,10 @@ pub(crate) enum Preference {
     Remote(remote::Edit),
     /// `[usage] inline`: whether the sidebar draws the daemon's configured rows.
     UsageInline(bool),
+    /// `[inbox] shortcut`; empty takes none.
+    InboxShortcut(String),
+    /// `[inbox] undo_ms`: how long an answer can be taken back; 0 is off.
+    InboxUndo(u32),
     /// One `[suggestions]` switch.
     Suggestions(crate::suggestions::Switch, bool),
     /// `[updates] auto_update`: whether the updater installs and restarts into new releases on its own.
@@ -172,6 +176,12 @@ pub(crate) enum Preference {
     SidebarAgentTabNames(bool),
     /// `[sidebar] change_counts`: whose line counts a worktree row shows.
     SidebarChangeCounts(ChangeCounts),
+    /// `[machine] vm_menubar`: whether to launch `SheprdVMMenuBar.app` on macOS.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MachineVmMenubar(bool),
+    /// `[machine] mcp_broker`: whether the local `sheprd-machine-broker` user service is enabled.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    MachineMcpBroker(bool),
     /// `None` removes the host's colour.
     HostColor {
         host: String,
@@ -592,7 +602,17 @@ impl Config {
                     }
                     (Some("sound"), "volume", Some(i64::from(value).into()))
                 }
+                Preference::MachineVmMenubar(value) => {
+                    (Some("machine"), "vm_menubar", Some(value.into()))
+                }
+                Preference::MachineMcpBroker(value) => {
+                    (Some("machine"), "mcp_broker", Some(value.into()))
+                }
                 Preference::UsageInline(value) => (Some("usage"), "inline", Some(value.into())),
+                Preference::InboxShortcut(shortcut) => {
+                    (Some("inbox"), "shortcut", Some(shortcut.into()))
+                }
+                Preference::InboxUndo(ms) => (Some("inbox"), "undo_ms", Some(i64::from(ms).into())),
                 Preference::Suggestions(switch, value) => {
                     (Some("suggestions"), switch.key(), Some(value.into()))
                 }

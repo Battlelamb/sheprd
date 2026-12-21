@@ -2,7 +2,7 @@ import AppKit
 import Darwin
 import Foundation
 
-/// Talks to the running Sheprd app over `~/.local/state/herdr/gpui/control.sock`
+/// Talks to the running Sheprd app over `~/.local/state/sheprd/app/control.sock`
 /// and falls back to the cached `share-catalog.json` / `share-inbox/` when
 /// Sheprd is not currently open.
 enum SheprdBridge {
@@ -35,7 +35,19 @@ enum SheprdBridge {
     }
 
     static func stateDirectory() -> URL? {
-        realHomeDirectory()?.appendingPathComponent(".local/state/herdr/gpui", isDirectory: true)
+        guard let root = realHomeDirectory()?.appendingPathComponent(".local/state", isDirectory: true)
+        else { return nil }
+        // The old folder holds the state until Sheprd has moved it. The
+        // sandbox allows looking at the catalog, not at the folder.
+        let current = root.appendingPathComponent("sheprd/app", isDirectory: true)
+        let legacy = root.appendingPathComponent("herdr/gpui", isDirectory: true)
+        let moved = FileManager.default.fileExists(
+            atPath: current.appendingPathComponent("share-catalog.json").path
+        )
+        let waiting = FileManager.default.fileExists(
+            atPath: legacy.appendingPathComponent("share-catalog.json").path
+        )
+        return !moved && waiting ? legacy : current
     }
 
     /// Loads the last cached catalog written by Sheprd (<5ms, works offline).
@@ -62,7 +74,7 @@ enum SheprdBridge {
         }.value
     }
 
-    /// Writes `images` as bounded PNG/JPEG files into `~/.local/state/herdr/gpui/share-uploads/` (0600)
+    /// Writes `images` as bounded PNG/JPEG files into `~/.local/state/sheprd/app/share-uploads/` (0600)
     /// off the main thread and returns their absolute paths.
     static func stageImages(_ images: [NSImage]) async throws -> [String] {
         guard !images.isEmpty else { return [] }

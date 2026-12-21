@@ -32,7 +32,7 @@ async fn shortcuts_need_a_session() {
     let offer =
         json!({"shortcuts": [{"id": "a", "title": "Go", "text": "Carry on."}], "updated_ms": 1});
     assert_eq!(send(&state, put(&offer)).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(state.shortcuts.current(), TextShortcuts::default());
+    assert_eq!(state.shortcuts.current(), TextShortcuts::defaults());
 }
 
 #[tokio::test]

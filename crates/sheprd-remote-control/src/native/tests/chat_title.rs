@@ -9,7 +9,10 @@ fn title(named: bool, first_prompt: Option<&str>) -> String {
     let mut layout = layout(EndpointId::random());
     layout.workspaces[0].chats[0].title = "Tab 2".into();
     layout.workspaces[0].chats[0].named = named;
+    let parent = EndpointId::random();
     let summary = Summary {
+        creator: Some(parent.chat_target()),
+        coordinator: Some(EndpointId::random().chat_target()),
         first_prompt: first_prompt.map(str::to_owned),
         ..Summary::default()
     };
@@ -30,7 +33,11 @@ fn title(named: bool, first_prompt: Option<&str>) -> String {
         unread: &Default::default(),
         waiting: 0,
     });
-    home.workspaces[0].chats[0].title.clone()
+    let row = &home.workspaces[0].chats[0];
+    let key = crate::web::labels::chat_key(parent.as_str());
+    assert_eq!(row.creator, Some(crate::web::labels::target_id(&key)));
+    assert_eq!(row.coordinator, None);
+    row.title.clone()
 }
 
 #[test]

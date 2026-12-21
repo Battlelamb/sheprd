@@ -24,6 +24,8 @@
         <string>/.config/sheprd/</string>
         <string>/.local/state/herdr-core/</string>
         <string>/.local/state/herdr/gpui/</string>
+        <string>/.local/state/sheprd/app/</string>
+        <string>/.local/state/sheprd/chats/</string>
     </array>
 </dict>
 </plist>

@@ -61,14 +61,14 @@ pub(super) fn check_workspace_menu_rows(
             "{label}"
         );
     }
-    // The disabled Delete slot stays between New and Rename on a main checkout.
+    // The disabled Delete slot stays last, after Close, on a main checkout.
     let new = cx.debug_bounds("workspace-menu-New worktree").unwrap();
     let rename = cx.debug_bounds("workspace-menu-Rename").unwrap();
     let close = cx.debug_bounds("workspace-menu-Close group").unwrap();
     let delete = cx
         .debug_bounds("workspace-menu-Delete worktree checkout")
         .unwrap();
-    for pair in [new, delete, rename, close].windows(2) {
+    for pair in [new, rename, close, delete].windows(2) {
         assert_eq!(pair[0].top(), pair[1].top());
         assert!(pair[0].right() <= pair[1].left());
     }

@@ -558,6 +558,15 @@ final class RemoteClient: Sendable {
 
     // MARK: Vault
 
+    private static func vaultRequestLimit(_ path: String) -> Int? {
+        switch path {
+        case "/api/v2/vault/sync": VaultSyncWire.maxPushBytes
+        case "/api/v2/vault/sync/pull", "/api/v2/vault/sync/ack": VaultSyncWire.maxQueryBytes
+        case "/api/v2/vault/lease": VaultSyncWire.maxLeaseBytes
+        default: nil
+        }
+    }
+
     /// Pending secret requests there, as the daemon parsed them. A computer
     /// too old for the vault answers 404.
     func vaultRequests(bearer: String) async throws -> [VaultRequest] {
@@ -921,6 +930,9 @@ final class RemoteClient: Sendable {
         if let timeout { request.timeoutInterval = timeout }
         if let body {
             request.httpBody = try JSONEncoder().encode(body)
+            if let limit = Self.vaultRequestLimit(path), (request.httpBody?.count ?? 0) > limit {
+                throw VaultSyncWire.Failure.invalid
+            }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         if let bearer {
@@ -944,9 +956,13 @@ final class RemoteClient: Sendable {
     private func decode<Answer: Decodable>(_ data: Data, _ response: URLResponse) throws -> Answer {
         guard let http = response as? HTTPURLResponse else { throw RemoteError.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            let text = Refusal.text(status: http.statusCode, body: data)
+            let text = http.url?.path.contains("/vault/") == true
+                ? "Vault request refused" : Refusal.text(status: http.statusCode, body: data)
             log.error("\(PathFailure.route(http.url), privacy: .public) refused with \(http.statusCode): \(text, privacy: .public)")
             throw RemoteError.status(http.statusCode, text)
+        }
+        if Answer.self == LeaseGrant.self, data.count > VaultSyncWire.maxLeaseBytes {
+            throw VaultSyncWire.Failure.invalid
         }
         return try JSONDecoder().decode(Answer.self, from: data)
     }

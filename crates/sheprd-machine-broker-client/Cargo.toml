@@ -1,0 +1,21 @@
+[package]
+description = "Protocol types and blocking client for the shared Sheprd machine broker"
+edition.workspace = true
+license.workspace = true
+name = "sheprd-machine-broker-client"
+publish.workspace = true
+# Consumed alongside sheprd-machine-protocol by Moltis on an older Rust toolchain.
+rust-version = "1.91"
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sheprd-machine-protocol.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix = { features = ["socket", "user"], workspace = true }

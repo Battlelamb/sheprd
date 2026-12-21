@@ -40,7 +40,7 @@ struct Paired {
                         let builder = builders[engine]
                         let a = wall(), b = cpu()
                         let groups = HomeRow.sections(.priority, chats: chats, agents: terminals)
-                        let value = builder.state(groups, sort: .priority, folded: { _ in false }, showsComputer: true, unpaired: [], now: now, pullRequest: { _ in nil })
+                        let value = builder.state(groups, sort: .priority, folded: { _ in false }, unpaired: [], now: now, pullRequest: { _ in nil })
                         let thread = cpu() - b, elapsed = wall() - a
                         precondition(value.contents.count == 4 * scale)
                         if let luau = builder.luau { precondition(luau.rowsDrawn == 4 * scale + (phase == 2 ? 1 : 0) && luau.failures == 0) }

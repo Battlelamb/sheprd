@@ -9,6 +9,7 @@ mod enterprise;
 mod github_cli;
 mod installation;
 mod quota_countdown;
+mod signed_out;
 
 #[gpui::test]
 fn successful_signin_dismisses_only_the_signin_panel_and_restores_focus(cx: &mut TestAppContext) {

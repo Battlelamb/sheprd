@@ -257,6 +257,18 @@ pub(super) const TOOLS: &[Entry] = &[
     ),
     entry(
         Section::Notifications,
+        "notif-inbox-shortcut",
+        "settings-inbox-shortcut",
+        "settings-inbox-shortcut-description",
+    ),
+    entry(
+        Section::Notifications,
+        "notif-inbox-undo",
+        "settings-inbox-undo",
+        "settings-inbox-undo-description",
+    ),
+    entry(
+        Section::Notifications,
         "notif-suggestions-enabled",
         "settings-suggestions-enabled",
         "settings-suggestions-enabled-description",
@@ -367,6 +379,34 @@ pub(super) const TOOLS: &[Entry] = &[
         "settings-cloud-setup-description",
     )
     .only(Availability::CloudProviders),
+    #[cfg(target_os = "macos")]
+    entry(
+        Section::Machines,
+        "machine-external-menubar",
+        "settings-machines-external-menubar",
+        "settings-machines-external-menubar-description",
+    ),
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    entry(
+        Section::Machines,
+        "machine-external-broker",
+        "settings-machines-external-broker",
+        "settings-machines-external-broker-description",
+    ),
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    entry(
+        Section::Machines,
+        "machine-external-config",
+        "settings-machines-external-config",
+        "settings-machines-external-config-description",
+    ),
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    entry(
+        Section::Machines,
+        "machine-external-tokens",
+        "settings-machines-external-tokens",
+        "settings-machines-external-tokens-description",
+    ),
     entry(
         Section::RemoteControl,
         "remote-enabled",
@@ -444,6 +484,30 @@ pub(super) const TOOLS: &[Entry] = &[
         "fleet-create-row",
         "settings-fleet-none",
         "settings-fleet-none-description",
+    ),
+    entry(
+        Section::Vault,
+        "vault-status",
+        "settings-vault-status",
+        "settings-vault-status-description",
+    ),
+    entry(
+        Section::Vault,
+        "vault-entries",
+        "settings-vault-entries",
+        "settings-vault-entries-search",
+    ),
+    entry(
+        Section::Vault,
+        "vault-sync",
+        "settings-vault-sync",
+        "settings-vault-sync-search",
+    ),
+    entry(
+        Section::Vault,
+        "vault-methods",
+        "settings-vault-methods",
+        "settings-vault-methods-description",
     ),
     entry(
         Section::Configuration,

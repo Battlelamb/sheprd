@@ -11,6 +11,8 @@ use std::{sync::Arc, time::Instant};
 
 impl Worker {
     pub(super) fn sync(&mut self, token: Option<&Tokens>) {
+        // A sign-out hides its items before any source is read.
+        self.reload_if_changed();
         if self.unreached {
             let found = Host::new(&self.request.target)
                 .map_err(|_| Error::UnsupportedHost)

@@ -334,3 +334,131 @@ fn a_hidden_list_does_not_drive_window_frames(cx: &mut TestAppContext) {
         assert!(chats.glide(now, true));
     });
 }
+
+#[gpui::test]
+fn gentle_upward_scroll_while_waiting_does_not_snap_back(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let entries = (1..=40)
+        .map(|id| agent(id, "A line of an earlier reply."))
+        .collect();
+    let mut stream = attach_with(&view, &program, snapshot(cursor(1, 0), entries), cx);
+    send(
+        &mut stream,
+        &change(
+            Change::Status {
+                status: Status::Working,
+            },
+            cursor(1, 1),
+        ),
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .pane("w1:p1")
+                .unwrap()
+                .session
+                .transcript()
+                .status
+                == Status::Working
+        })
+    });
+    redraw(&view, cx);
+    assert!(behind(&view, cx) <= 1., "opens at its end");
+
+    // Repeated 1 px upward scroll events with intervening redraws (as happen
+    // when the working indicator animates between trackpad ticks) must
+    // accumulate upward instead of snapping back to the bottom.
+    let chat = cx.debug_bounds("chat-view").unwrap();
+    for _ in 0..20 {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: chat.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1.))),
+            ..Default::default()
+        });
+        redraw(&view, cx);
+        redraw(&view, cx);
+    }
+    let left = behind(&view, cx);
+    assert!(
+        left >= 18.,
+        "gentle upward scroll should accumulate instead of snapping back: {left}"
+    );
+}
+
+#[gpui::test]
+fn scrolling_between_streaming_chunk_and_layout_does_not_teleport_past_reply(
+    cx: &mut TestAppContext,
+) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let tall = (1..=30)
+        .map(|i| format!("Paragraph {i}: tall streaming reply body text.\n"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let entries = vec![
+        agent(
+            1,
+            "Earlier reply one.\n\nEarlier reply two.\n\nEarlier reply three.",
+        ),
+        agent(2, &tall),
+    ];
+    let mut stream = attach_with(&view, &program, snapshot(cursor(1, 0), entries), cx);
+    send(
+        &mut stream,
+        &change(
+            Change::Status {
+                status: Status::Working,
+            },
+            cursor(1, 1),
+        ),
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .pane("w1:p1")
+                .unwrap()
+                .session
+                .transcript()
+                .status
+                == Status::Working
+        })
+    });
+    redraw(&view, cx);
+    assert!(
+        behind(&view, cx) <= 1.,
+        "starts at the end of the tall reply"
+    );
+
+    // Append a chunk and sync the list without drawing yet, then scroll up
+    // 20 px before the next prepaint. Keeping the measured height hint avoids
+    // collapsing scroll_max and teleporting above the streaming reply.
+    send(&mut stream, &change(append(2, " more"), cursor(1, 2)));
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            let entries = &view
+                .chats
+                .pane("w1:p1")
+                .unwrap()
+                .session
+                .transcript()
+                .entries;
+            matches!(&entries[1].kind, EntryKind::Agent { text } if text.ends_with(" more"))
+        })
+    });
+    let chat = cx.debug_bounds("chat-view").unwrap();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: chat.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(20.))),
+        ..Default::default()
+    });
+    redraw(&view, cx);
+    let left = behind(&view, cx);
+    assert!(
+        (10.0..=80.0).contains(&left),
+        "scroll up by 20 px during streaming should move gently, not jump: {left}"
+    );
+}

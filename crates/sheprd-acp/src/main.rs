@@ -62,6 +62,7 @@ fn main() -> ExitCode {
     // immediately so shells and chat workers respond normally to Ctrl-C/SIGTERM.
     #[cfg(unix)]
     pty::unix::unblock_inherited_signals();
+    sheprd_client::state_migration::log(&sheprd_client::state_migration::migrate_state());
 
     let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if raw_args.is_empty() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
@@ -292,13 +293,16 @@ fn main() -> ExitCode {
         }
         #[cfg(feature = "integration-test")]
         Ok(cli::Parsed::MockupServe(path)) => mockup_result(mockup::serve(&path)),
-        Ok(cli::Parsed::Run(options)) => match app::run(options) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("sheprd-acp: {error:#}");
-                ExitCode::FAILURE
+        Ok(cli::Parsed::Run(options)) => {
+            let _ = sheprd_client::prompts::ensure_builtins_default();
+            match app::run(options) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("sheprd-acp: {error:#}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
         Err(error) => {
             eprintln!("sheprd-acp: {error}\n\nRun `sheprd-acp --help` for usage.");
             ExitCode::from(2)

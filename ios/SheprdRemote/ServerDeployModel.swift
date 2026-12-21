@@ -79,6 +79,7 @@ final class ServerDeployModel {
     var customDomain = ""
     var selectedAgents: Set<CodingAgentChoice> = [.claude, .codex]
     var addRelayToPhone = true
+    let secrets = DeploySecrets()
 
     private(set) var activeStep: ServerDeployStep?
     private(set) var elapsedSeconds = 0
@@ -144,7 +145,7 @@ final class ServerDeployModel {
     }
 
     /// Deploying needs a saved account, not only a typed token.
-    var canDeploy: Bool { tokenSaved && !isDeploying && !signingIn }
+    var canDeploy: Bool { tokenSaved && !isDeploying && !signingIn && !secrets.hasPending }
 
     /// The price DigitalOcean lists, or about what it was before its catalog loads.
     func price(of size: DropletSize) -> String {
@@ -395,7 +396,7 @@ final class ServerDeployModel {
     }
 
     func deploy(into appModel: AppModel) {
-        guard !isDeploying, tokenSaved else { return }
+        guard !isDeploying, tokenSaved, !secrets.hasPending else { return }
         let currentRegion = region
         let currentSize = selectedSizeSlug
         let currentName = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -424,6 +425,7 @@ final class ServerDeployModel {
         if isDemoDeploy { return }
         #endif
 
+        let secretIDs = secrets.snapshot(from: appModel.vault)
         beginDeployBackgroundTask()
 
         let agents = CodingAgentChoice.allCases.filter { selectedAgents.contains($0) }
@@ -564,6 +566,7 @@ final class ServerDeployModel {
                     self.completedRelayURL = relayURL
                     self.serverName = ServerCloudInit.defaultServerName(region: currentRegion)
                     self.finishDeploy(for: gen)
+                    self.secrets.connected(computer, ids: secretIDs)
                 }
             } catch is CancellationError {
                 if let created = createdDroplet, let bearer = bearerForCleanup {

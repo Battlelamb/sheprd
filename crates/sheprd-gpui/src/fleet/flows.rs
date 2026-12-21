@@ -355,6 +355,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
     let executor = cx.background_executor().clone();
     cx.spawn(async move |cx| {
         let mut proven_as = None;
+        let mut pushed_full: Option<bool> = None;
         let mut next_resume: Option<(String, Vec<String>)> = None;
         let mut pull_done = false;
         let outcome = async {
@@ -779,10 +780,11 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     ..Apply::default()
                 };
                 let target = target.clone();
-                heads = executor
+                let answer = executor
                     .spawn(async move { remote::apply(&target, &send, &AtomicBool::new(false)) })
-                    .await?
-                    .heads;
+                    .await?;
+                *pushed_full.get_or_insert(false) |= answer.full > 0;
+                heads = answer.heads;
                 push_frontier.merge_hex(&heads);
                 if !more || !progressed {
                     break;
@@ -839,7 +841,8 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                         Fleet::clear_merge_approval(cx, &machine.target);
                     }
                     Fleet::set_link(cx, &id, |link| {
-                        link.settle(standing, heads, synced, proven_as);
+                        link.settle(standing, heads.clone(), synced.clone(), proven_as);
+                        link.note_progress(&heads, &synced, pushed_full, Instant::now());
                     });
                 }
                 Err(error) => {

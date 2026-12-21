@@ -99,6 +99,16 @@ fn text(view: &View, part: Part) -> String {
         for id in &view.equivocating {
             lines.push(format!("Signed in two places: {}", name(id)));
         }
+        if let Some(full) = &view.full {
+            lines.push(format!(
+                "This computer's fleet log is full: {} changes refused since {}. Restart its remote control daemon to trim it",
+                full.refusals,
+                i64::try_from(full.since_ms)
+                    .ok()
+                    .and_then(chrono::DateTime::from_timestamp_millis)
+                    .map_or_else(|| full.since_ms.to_string(), |at| at.to_rfc3339())
+            ));
+        }
     }
     if part != Part::Hosts {
         if part == Part::All {

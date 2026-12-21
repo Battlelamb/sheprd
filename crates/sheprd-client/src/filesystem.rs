@@ -23,6 +23,15 @@ pub fn rename_noreplace(source: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
+/// Puts each of two existing entries at the other's path in one step. Both
+/// must be on the same filesystem, which must support it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn exchange(first: &Path, second: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    renameat_with(CWD, first, CWD, second, RenameFlags::EXCHANGE)?;
+    Ok(())
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn move_windows(source: &Path, target: &Path) -> io::Result<()> {

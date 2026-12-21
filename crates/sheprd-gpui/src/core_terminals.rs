@@ -47,6 +47,7 @@ mod provider;
 pub(crate) mod recent;
 mod recovery;
 mod requests;
+mod reroute;
 #[cfg(feature = "rex")]
 mod rex;
 mod screen;

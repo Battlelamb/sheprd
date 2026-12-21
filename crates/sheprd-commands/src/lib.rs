@@ -68,6 +68,8 @@ pub enum Command {
     /// Hides the window's chrome and every group but the one in use.
     ToggleZenMode,
     DevicesOverview,
+    /// Opens or closes the panel of waiting agents that floats over any app.
+    FloatingInbox,
     /// Shows the alerts kept on the Overview.
     NotificationHistory,
     /// Dismisses every toast, empties every host's alerts, and withdraws the
@@ -674,6 +676,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         command: Command::DevicesOverview,
         name: "devices_overview",
         message: "commands-devices-overview",
+    },
+    CommandInfo {
+        command: Command::FloatingInbox,
+        name: "floating_inbox",
+        message: "commands-floating-inbox",
     },
     CommandInfo {
         command: Command::NotificationHistory,

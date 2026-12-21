@@ -56,6 +56,10 @@ public struct ChatHistory: Sendable {
         default: return nil
         }
         guard live.truncated, let before = entries.first?.id ?? live.entries.first?.id else { return nil }
+        return start(epoch: epoch, before: before)
+    }
+
+    private mutating func start(epoch: UUID, before: EntryId) -> Request {
         let request = Request(epoch: epoch, before: before)
         pending = request
         state = .loading
@@ -66,6 +70,15 @@ public struct ChatHistory: Sendable {
         guard pending == request else { return }
         pending = nil
         state = .failed(message)
+    }
+
+    /// A single tap can span several pages of steps in one long reply.
+    /// Only a prompt in the newly accepted page satisfies this tap.
+    public mutating func receiveUntilPrompt(_ page: Page, for request: Request) -> (accepted: Bool, next: Request?) {
+        guard receive(page, for: request) else { return (false, nil) }
+        guard state == .available, ChatTurns.promptCount(in: page.entries) == 0,
+              let before = entries.first?.id else { return (true, nil) }
+        return (true, start(epoch: request.epoch, before: before))
     }
 
     @discardableResult

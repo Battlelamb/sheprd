@@ -74,6 +74,7 @@ mod uploads;
 mod usage;
 #[cfg(unix)]
 mod vault;
+mod vault_sync;
 mod workspace;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod worktree_files;
@@ -168,6 +169,7 @@ pub(crate) fn state_lending(
         usage: Default::default(),
         // Never this computer's own keychain.
         vault: crate::vault::Vault::new(dir, sheprd_credentials::Store::File),
+        vault_sync: crate::vault_sync::Outbox::new(dir),
         agents: Default::default(),
     })
 }

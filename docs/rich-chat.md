@@ -35,6 +35,12 @@ conversation, drawn in that layout's style and cut to two lines. Reading back
 through earlier turns pins the prompt of the turn you are in. Click it to go to
 the prompt.
 
+When a chat has older messages on the computer, choose **Load earlier
+messages** at the top on desktop, iOS or Android. One click or tap loads
+pages until you reach an earlier prompt, the available history ends or a
+loading limit is reached. The phone keeps older messages only while you
+have the chat open.
+
 Pick one from **View > Agent Layout**, or select a layout directly with:
 
 ```sh
@@ -984,7 +990,16 @@ opens the native picker while idle.
 
 Add, pin, choose **Most used** or **Manual** order, reorder, edit, and
 delete them in Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot of
-the popover; `sheprd chat shortcuts` lists them. They are one list: each
+the popover; `sheprd chat shortcuts` lists them. New installs start with a
+built-in set of starter shortcuts showcasing Sheprd workflows (such as starting
+a steerable review or security review agent tab, interactive explainers, sidebar
+panels, worktree agents, shared memory, and automations), and **Add defaults**
+in Settings merges any missing built-in shortcuts without changing your custom
+ones. Longer reusable Markdown prompts live in `~/.config/sheprd/prompts/`
+(seeded with `review.md` and `security-review.md` without overwriting your
+edits); the default **Review agent** and **Security review** shortcuts point
+agents to those files, and Settings > Text Shortcuts lets you open the folder,
+edit any file, or draft a shortcut for any `.md` prompt you add there. They are one list: each
 computer's `sheprd-remote-control` keeps a copy for its phones, and Sheprd
 reads this computer's and every connected SSH host's that has the program,
 keeps the latest edit, and offers it to the others, so an edit made anywhere
@@ -1557,6 +1572,16 @@ a Herdr 2 terminal gets the options in its argv. `sheprd-acp` sends the
 brief as the chat's first prompt and marks it as the agent's, which clients
 show as a brief rather than the person's words, and deletes the file. A
 start that fails deletes it too.
+
+When a chat starts another with `chat new` or `worktree create --agent --yes`,
+the new chat links back to its immediate creator. Tap **Created by** above
+the conversation on iOS or Android, or click the chat pill in the desktop
+title bar. Follow the links one at a time through nested launches. On phones
+an older worker may only identify the **Coordinator** of its initial turn.
+Sheprd saves the creator when the agent opens its session, so resuming a
+worker keeps the link even if it started without a prompt. The link follows
+renames and disappears if the source is no longer listed.
+Sheprd never infers a parent from the brief text or the focused tab.
 
 On iOS, a chat and its delegated workers share a progress count. By default
 all concurrent work on a computer shares one Live Activity. In Settings >

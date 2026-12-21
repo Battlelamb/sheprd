@@ -123,7 +123,7 @@ pub(crate) fn first_prompt(transcript: &Transcript) -> Option<String> {
         .iter()
         .find_map(|entry| match &entry.kind {
             sheprd_chat_protocol::EntryKind::User { text, .. } => {
-                Some(excerpt(text, 80)).filter(|line| !line.is_empty())
+                sheprd_client::text::caption(text).map(|body| excerpt(body, 80))
             }
             _ => None,
         })

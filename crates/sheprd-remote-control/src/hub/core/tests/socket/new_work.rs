@@ -79,6 +79,24 @@ fn a_labelled_terminal_is_listed_as_a_chat_and_not_as_a_terminal() {
 }
 
 #[test]
+fn saved_chat_titles_drop_the_sender_and_allow_an_empty_title_to_fall_back() {
+    let mut titled = chat_record("t1", &EndpointId::random());
+    titled["title"] = json!("<hc from=\"t1jvr\">Keep implementing the…");
+    let mut empty = chat_record("t2", &EndpointId::random());
+    empty["title"] = json!("<hc from=\"t1jvr\"></hc>");
+    let (source, fake) = fake_with_doc(false, Value::Null, vec![titled, empty]);
+    let layout = source.poll().unwrap();
+    let chat = layout.chat(&id("t1")).unwrap().1;
+    assert!(chat.named);
+    assert_eq!(chat.title, "Keep implementing the…");
+    let chat = layout.chat(&id("t2")).unwrap().1;
+    assert!(!chat.named);
+    assert!(chat.title.is_empty());
+    drop(source);
+    fake.server.join().unwrap();
+}
+
+#[test]
 fn a_chat_on_another_machine_stays_a_terminal() {
     let endpoint = EndpointId::random();
     let records = vec![chat_record("box/t9", &endpoint)];

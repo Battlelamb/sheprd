@@ -12,7 +12,7 @@ mod create;
 mod create_start;
 mod create_title;
 mod deflate_fixture;
-mod fixtures;
+pub(crate) mod fixtures;
 mod hosts;
 mod installed_agents;
 #[cfg(unix)]

@@ -20,6 +20,10 @@ mod navigation;
 mod open;
 mod pages;
 mod providers;
+pub(crate) use providers::ProviderTab;
+// The title bar records the request instead in unit tests.
+#[cfg_attr(test, allow(unused_imports))]
+pub(crate) use providers::open as open_providers;
 pub(crate) use layouts::{apply_loaded_layout, layout_load_revision};
 pub(crate) use open::open;
 #[cfg(test)]

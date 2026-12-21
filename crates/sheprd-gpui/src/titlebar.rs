@@ -44,7 +44,52 @@ const NAVIGATION_MIN_WIDTH: f32 = 320.;
 const UNOPENED_NOTE_MIN_WIDTH: f32 = 720.;
 
 impl SheprdWindow {
-    fn open_profile(&mut self, connect: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// The provider the account control speaks for: GitLab or Azure DevOps
+    /// when one waits for a token once GitHub has an account and nothing of
+    /// its own to ask, GitHub otherwise.
+    fn account_provider(&self, cx: &App) -> crate::settings_window::ProviderTab {
+        use crate::settings_window::ProviderTab;
+        let github_settled = self.pr_signed_in() && !self.github_needs_attention();
+        if github_settled
+            && self.github_rate_limit_message().is_none()
+            && self.orchestrator_gitlab_needs_sign_in(cx)
+        {
+            ProviderTab::GitLab
+        } else if github_settled
+            && self.orchestrator_needs_sign_in(crate::orchestrator::Provider::Azure, cx)
+        {
+            ProviderTab::AzureDevOps
+        } else {
+            ProviderTab::GitHub
+        }
+    }
+
+    /// The account's click: Settings > Providers on the provider it speaks
+    /// for. Signed out of GitHub, it also starts the browser sign-in, whose
+    /// code the GitHub tab then shows.
+    pub(crate) fn open_account_settings(&mut self, cx: &mut Context<Self>) {
+        let tab = self.account_provider(cx);
+        if tab == crate::settings_window::ProviderTab::GitHub
+            && !self.pr_signed_in()
+            && !self.github_auth().loading_profile()
+            && !self.menu.github.connected()
+            && !self.menu.github.busy()
+        {
+            let config = self.config.github.clone();
+            self.menu.github.start(&config);
+        }
+        #[cfg(not(test))]
+        crate::settings_window::open_providers(cx.weak_entity(), tab, cx);
+        #[cfg(test)]
+        {
+            self.menu.provider_settings_opened = Some(tab);
+        }
+        cx.notify();
+    }
+
+    /// The account's context menu: the in-window account pages, with every
+    /// GitHub account, the rate limit, and each device's own sign-in.
+    fn open_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = matches!(
             self.menu.page,
             Some(Page::GitHub | Page::GitLab | Page::AzureDevOps)
@@ -52,31 +97,14 @@ impl SheprdWindow {
         if !shown && !self.open_menu(window, cx) {
             return;
         }
-        // GitLab waiting for a token opens its page, once GitHub has an
-        // account and nothing of its own to ask.
-        if self.orchestrator_gitlab_needs_sign_in(cx)
-            && self.pr_signed_in()
-            && !self.github_needs_attention()
-            && self.github_rate_limit_message().is_none()
-        {
-            self.open_gitlab_page(window, cx);
-            return;
+        match self.account_provider(cx) {
+            crate::settings_window::ProviderTab::GitLab => self.open_gitlab_page(window, cx),
+            crate::settings_window::ProviderTab::AzureDevOps => self.open_azure_page(window, cx),
+            _ => {
+                self.menu.page = Some(Page::GitHub);
+                cx.notify();
+            }
         }
-        // Azure DevOps waiting for a token opens its page the same way.
-        if self.orchestrator_needs_sign_in(crate::orchestrator::Provider::Azure, cx)
-            && self.pr_signed_in()
-            && !self.github_needs_attention()
-        {
-            self.open_azure_page(window, cx);
-            return;
-        }
-        self.menu.page = Some(Page::GitHub);
-        // A device some account already reads with opens the page rather
-        // than starting another sign-in.
-        if connect && !self.pr_signed_in() && !self.github_auth().loading_profile() {
-            self.start_github();
-        }
-        cx.notify();
     }
 
     /// Git actions for the focused checkout, left of the account slot. Hidden
@@ -450,15 +478,15 @@ impl SheprdWindow {
                                 })
                             })
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(|this, _, window, cx| {
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.open_profile(true, window, cx);
+                                this.open_account_settings(cx);
                             }))
                             .on_mouse_down(
                                 MouseButton::Right,
                                 cx.listener(|this, _, window, cx| {
                                     cx.stop_propagation();
-                                    this.open_profile(false, window, cx);
+                                    this.open_profile(window, cx);
                                 }),
                             )
                             .child(

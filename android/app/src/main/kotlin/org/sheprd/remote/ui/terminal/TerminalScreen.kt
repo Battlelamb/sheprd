@@ -89,7 +89,7 @@ fun TerminalScreen(
         val scope = rememberCoroutineScope()
         val context = LocalContext.current
         val density = LocalDensity.current.density
-        val typing = remember(key) { TermTyping(send = { fleet.sendTerm(key, it) }) }
+        val typing = remember(key) { TermTyping.forPane(key) { TermTyping(send = { fleet.sendTerm(key, it) }) } }
         val viewport = remember(key) { TermViewport(TermFont(), density) }
         var inputView by remember { mutableStateOf<TermInputView?>(null) }
         var problem by remember { mutableStateOf<String?>(null) }

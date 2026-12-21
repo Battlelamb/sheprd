@@ -52,7 +52,7 @@ object TermInput {
     /**
      * Typed text as keys; [modifiers] apply to the first character only, as
      * a sticky ctrl on the key row does. Text longer than one request goes as
-     * a paste unless a modifier is held. A character the daemon cannot take
+     * pastes, split as [pastes] does, unless a modifier is held. A character the daemon cannot take
      * as one key (an emoji with a variation selector, a flag) goes as its own
      * paste in place, so nothing typed is dropped.
      */
@@ -62,9 +62,9 @@ object TermInput {
         // A space with no key name (Japanese input's full-width U+3000) would
         // be refused as a key; a typed line stays keys so Enter is pressed.
         if (modifiers.isEmpty && !hasNewline && characters.any { isWhitespace(it) && key(it) == null }) {
-            return listOf(Send.Paste(text))
+            return pastes(text)
         }
-        if (modifiers.isEmpty && !hasNewline && characters.size > MAX_KEYS) return listOf(Send.Paste(text))
+        if (modifiers.isEmpty && !hasNewline && characters.size > MAX_KEYS) return pastes(text)
         val sends = mutableListOf<Send>()
         var keys = mutableListOf<String>()
         fun flush() {

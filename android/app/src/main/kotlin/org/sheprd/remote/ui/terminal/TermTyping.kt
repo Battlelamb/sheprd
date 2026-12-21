@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.sheprd.model.PaneKey
 import org.sheprd.terminal.TermEcho
 import org.sheprd.terminal.TermInput
 import org.sheprd.terminal.TermSendQueue
@@ -53,6 +54,7 @@ internal class TermTyping(
 
     /** Typed text, with the held modifiers, which are then released. The keyboard has applied its own shift. */
     fun type(text: String) {
+        if (tooLong(text)) return
         enqueue(TermInput.sends(text, modifiers.withoutShift()))
         modifiers = modifiers.afterKey
     }
@@ -70,12 +72,20 @@ internal class TermTyping(
      */
     fun paste(text: String, done: ((Boolean) -> Unit)? = null) {
         if (text.isEmpty()) return
-        if (text.toByteArray().size > TermInput.MAX_PASTED) {
-            problem = "That text is too long to paste; the limit is 1 MB."
+        if (tooLong(text)) {
             done?.invoke(false)
             return
         }
         enqueue(TermInput.pastes(text), done)
+    }
+
+    /** Still sending what was typed, or holding some to send. */
+    val busy: Boolean get() = draining || !queue.isEmpty
+
+    private fun tooLong(text: String): Boolean {
+        if (text.length <= TermInput.MAX_PASTED / 4 || text.toByteArray().size <= TermInput.MAX_PASTED) return false
+        problem = "That text is too long to paste; the limit is 1 MB."
+        return true
     }
 
     private fun enqueue(sends: List<TermInput.Send>, done: ((Boolean) -> Unit)? = null) {
@@ -133,5 +143,20 @@ internal class TermTyping(
 
     private fun refresh() {
         echo = queue.echo.text
+    }
+
+    companion object {
+        private val live = HashMap<PaneKey, TermTyping>()
+
+        /**
+         * The pane's typing: the one an earlier screen of it is still sending
+         * from, so reopening the pane queues behind what it took, else [make]'s.
+         * Main thread only.
+         */
+        fun forPane(key: PaneKey, make: () -> TermTyping): TermTyping {
+            live.values.removeAll { !it.busy }
+            live[key]?.let { return it }
+            return make().also { live[key] = it }
+        }
     }
 }

@@ -26,6 +26,10 @@ class TermInputTests {
         val long = "x".repeat(TermInput.MAX_KEYS + 1)
         assertEquals(listOf(Send.Paste(long)), TermInput.sends(long))
         assertEquals(listOf(Send.Paste("日本\u3000語")), TermInput.sends("日本\u3000語"))
+        // A keyboard's clipboard insertion past one request goes in requests the daemon takes.
+        val huge = "x".repeat(TermInput.MAX_PASTE + 10)
+        assertEquals(TermInput.pastes(huge), TermInput.sends(huge))
+        assertEquals(2, TermInput.sends(huge).size)
         // A typed line with a newline stays keys, in requests of at most 64.
         val sends = TermInput.sends("$long\n")
         assertEquals(listOf(64, 2), sends.map { (it as Send.Keys).keys.size })

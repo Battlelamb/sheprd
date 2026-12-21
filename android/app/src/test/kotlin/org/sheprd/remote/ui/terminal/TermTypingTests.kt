@@ -9,8 +9,11 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
+import org.sheprd.model.PaneKey
 import org.sheprd.terminal.TermInput
 
 class TermTypingTests {
@@ -62,5 +65,27 @@ class TermTypingTests {
         assertEquals(1, sent.size)
         assertEquals("offline", typing.problem)
         assertEquals(false, pasted)
+    }
+
+    @Test
+    fun reopeningAPaneQueuesBehindWhatAnEarlierScreenIsStillSending() = runTest {
+        val key = PaneKey("mac", "reopen")
+        val first = TermTyping.forPane(key) { typing() }
+        first.type("a")
+        advanceUntilIdle()
+        first.press("enter")
+
+        // The pane opens again while "a" is out: its typing is the same, so new keys wait behind Enter.
+        val second = TermTyping.forPane(key) { typing() }
+        assertSame(first, second)
+        second.type("b")
+        repeat(3) {
+            gate.complete(null)
+            advanceUntilIdle()
+        }
+        assertEquals(listOf("a", "enter", "b"), sent.flatMap { (it as TermInput.Send.Keys).keys })
+
+        // Once everything is sent, opening the pane starts afresh.
+        assertNotSame(first, TermTyping.forPane(key) { typing() })
     }
 }

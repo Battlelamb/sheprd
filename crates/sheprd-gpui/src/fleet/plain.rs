@@ -416,7 +416,7 @@ pub(crate) fn should_auto_share(
     }
     let is_member = view.members.iter().any(|member| member.id == view.me);
     if !is_member
-        || sheprd_client::relay_host::is_relay_target(target)
+        || sheprd_client::relay_host::is_tunneled_target(target)
         || relays(view).is_empty()
         || known.is_empty()
     {

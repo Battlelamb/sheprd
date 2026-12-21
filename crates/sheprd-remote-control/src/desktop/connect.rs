@@ -214,17 +214,26 @@ async fn open_with_pool(
         }));
     }
     if record.opening {
-        use tokio::io::AsyncWriteExt as _;
-        let (state, hash) = (state_dir.to_owned(), tunnel.hash);
-        let opening = tokio::task::spawn_blocking(move || {
-            crate::fleet::opening(&state, crate::control::fleet::removal::PURPOSE_SSH, &hash)
-        })
-        .await
-        .map_err(|_| Error::Cancelled)??;
-        let written = tunnel.io.write_all(&opening).await;
-        relay_result(connection.close_reason(), written.map_err(Error::Splice))?;
+        let written = write_opening(state_dir, &mut tunnel).await;
+        relay_result(connection.close_reason(), written)?;
     }
     Ok((connection, tunnel))
+}
+
+/// Tells a member's host the session carries SSH: the purpose byte, then
+/// the proof of this computer's fleet key over the tunnel's hash.
+pub(super) async fn write_opening(
+    state_dir: &Path,
+    tunnel: &mut sheprd_tunnel::stream::Tunnel,
+) -> Result<()> {
+    use tokio::io::AsyncWriteExt as _;
+    let (state, hash) = (state_dir.to_owned(), tunnel.hash);
+    let opening = tokio::task::spawn_blocking(move || {
+        crate::fleet::opening(&state, crate::control::fleet::removal::PURPOSE_SSH, &hash)
+    })
+    .await
+    .map_err(|_| Error::Cancelled)??;
+    tunnel.io.write_all(&opening).await.map_err(Error::Splice)
 }
 
 /// The tunnel to the machine `record` describes, dialed with `keys`.
@@ -384,7 +393,7 @@ enum Event<T, E> {
 /// by only its head start. Every failure goes to `failed`. `None` once all
 /// failed or `deadline` passed; attempts still running are then dropped,
 /// as are the others once one succeeds.
-async fn race<T, E, Fut>(
+pub(super) async fn race<T, E, Fut>(
     count: usize,
     head_start: Duration,
     deadline: Duration,

@@ -21,6 +21,7 @@ fn hosted(identity: &str, fleet: bool, host: Option<&str>) -> Record {
         fleet,
         host: host.map(str::to_owned),
         opening: false,
+        direct: Vec::new(),
     }
 }
 
@@ -70,6 +71,7 @@ fn a_host_paired_here_follows_the_relays_its_signed_record_names() {
     .into();
     let mut fleet = record("identity-one", true);
     fleet.relays.clone_from(&relays);
+    fleet.direct = vec!["192.168.1.20:4443".to_owned()];
     grants::write_records(
         dir.path(),
         &[(fleet.clone(), vec!["ssh-ed25519 OTHER".to_owned()])],
@@ -77,12 +79,14 @@ fn a_host_paired_here_follows_the_relays_its_signed_record_names() {
     )
     .unwrap();
     let kept = Record::load(dir.path(), &id).unwrap();
-    // Only the relays move: pairing still owns the record, its identity,
-    // and its host keys.
+    // Only the relays and local addresses move: pairing still owns the
+    // record, its identity, and its host keys.
     assert_eq!(kept.relays, relays);
+    assert_eq!(kept.direct, fleet.direct);
     assert_eq!(
         Record {
             relays: paired.relays.clone(),
+            direct: Vec::new(),
             ..kept
         },
         paired
@@ -95,6 +99,18 @@ fn a_host_paired_here_follows_the_relays_its_signed_record_names() {
         .unwrap(),
         known_hosts
     );
+
+    // Away from that network, the host lists no addresses: none are kept.
+    fleet.direct.clear();
+    grants::write_records(
+        dir.path(),
+        &[(fleet.clone(), keys())],
+        &grants::Routes::default(),
+    )
+    .unwrap();
+    let kept = Record::load(dir.path(), &id).unwrap();
+    assert!(kept.direct.is_empty());
+    assert_eq!(kept.relays, relays);
 
     // Another identity on the route is not the machine paired here.
     let mut other = record("identity-two", true);
@@ -257,6 +273,7 @@ async fn a_host_claiming_another_hosts_route_changes_nothing() {
             fleet: true,
             host: None,
             opening: false,
+            direct: Vec::new(),
         };
         Record::load(node.dir.path(), &a_record.id().unwrap()).unwrap()
     };

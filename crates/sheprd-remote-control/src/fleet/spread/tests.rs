@@ -16,6 +16,7 @@ fn record() -> Record {
         fleet: true,
         host: None,
         opening: true,
+        direct: Vec::new(),
     }
 }
 

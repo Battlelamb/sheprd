@@ -226,6 +226,7 @@ fn fleet_host(id: &str, target: Option<&str>, held: bool) -> HostView {
         grants: Vec::new(),
         relays: Vec::new(),
         target: target.map(str::to_owned),
+        direct_target: None,
         ssh_host_keys: Vec::new(),
         rev: 1,
         held,

@@ -2,7 +2,7 @@
 //! devices, VAPID key), connects to the local Herdr daemon, and serves the
 //! web app over HTTPS until Sheprd asks it to stop.
 
-mod addresses;
+pub(crate) mod addresses;
 mod bonjour;
 mod control;
 pub(crate) use control::version;
@@ -429,7 +429,8 @@ pub async fn run(options: Options) -> Result<()> {
             state.port_held.clone(),
         )),
     };
-    let https_listener = listener::TlsListener::new(ready, local, config, resolver);
+    let https_listener =
+        listener::TlsListener::new(ready, local, config, resolver, direct(&state, bind));
     let https_alive = https_listener.alive();
     let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let watchdog = watchdog::start(
@@ -460,6 +461,22 @@ pub async fn run(options: Options) -> Result<()> {
         return Err(failure.into());
     }
     Ok(())
+}
+
+/// The handler for direct tunnels on the HTTPS port, when fleet members on
+/// the local network may reach this computer there: it is in a fleet,
+/// listens on relays, whose keys the tunnel uses, and on every interface.
+fn direct(state: &Arc<State>, bind: IpAddr) -> Option<listener::Direct> {
+    let relay = state.relay.clone()?;
+    if state.fleet.is_none() || !bind.is_unspecified() {
+        return None;
+    }
+    relay.accept_direct(state.port);
+    let state = state.clone();
+    Some(Arc::new(move |tcp| {
+        let (relay, state) = (Arc::clone(&relay), state.clone());
+        Box::pin(async move { crate::relay::direct::session(&relay, state, tcp).await })
+    }))
 }
 
 /// Checks whether another daemon stays up on `state_dir`. If a previous

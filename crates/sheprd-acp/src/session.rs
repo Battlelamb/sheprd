@@ -28,6 +28,8 @@ mod picks;
 mod pictures;
 mod pod;
 mod pull_requests;
+mod rail_panels;
+mod rail_tabs;
 mod repositories;
 mod reset;
 mod sign_in;

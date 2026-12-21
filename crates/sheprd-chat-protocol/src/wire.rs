@@ -34,7 +34,11 @@ pub const VERSION: u32 = 1;
 /// A program sends a client of an earlier revision
 /// only what that client can decode; it names a guest's words in their text.
 /// Revision 18 adds the optional inbox and conditional inbox edits.
-pub const REVISION: u32 = 18;
+/// Revision 19 adds rail tabs: `Transcript::rail_tabs`, `Change::RailTabWrite`,
+/// `Change::RailTabClose`, `Change::RailTabReopen`, `Change::RailTabsOn`,
+/// `Command::WriteRailTab`, `Command::CloseRailTab`, `Command::ReopenRailTab`,
+/// and `Command::SetRailTabs`.
+pub const REVISION: u32 = 19;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -320,6 +324,25 @@ pub enum Command {
     ShowComponent {
         id: String,
         source: String,
+    },
+    /// Writes a tab in the chat right sidebar: a Luau component under a
+    /// title, a new version when `id` is known (revision 19).
+    WriteRailTab {
+        id: String,
+        title: String,
+        source: String,
+    },
+    /// Closes a tab, keeping it to reopen (revision 19).
+    CloseRailTab {
+        id: String,
+    },
+    /// Opens a closed tab again (revision 19).
+    ReopenRailTab {
+        id: String,
+    },
+    /// Turns the tabs on (the **+** button) or off (revision 19).
+    SetRailTabs {
+        on: bool,
     },
     /// Starts an agent that failed or exited again, continuing its session.
     /// Send it only to a chat whose [`Status`](crate::Status) says it

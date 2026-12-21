@@ -571,6 +571,7 @@ impl ChatPane {
             let transcript = self.session.transcript();
             self.rail_state
                 .retain_panels(&transcript.rail_panels, &transcript.worktree_rail_panels);
+            super::rail_tabs::retain(&mut self.rail_state.tabs, &mut self.widgets, transcript);
         }
         changed &= !hidden_text_only;
         changed |= self.apply_received_media();

@@ -22,6 +22,7 @@ use sheprd_mcp::{Annotations, Call, Handler, ServerInfo, Tool, ToolResult, Unkno
 mod merge;
 mod schema;
 mod show;
+mod tab;
 #[cfg(test)]
 mod tests;
 
@@ -63,7 +64,9 @@ impl Handler for RailHandler {
     fn instructions(&mut self) -> Option<String> {
         Some(
             "Use `show` to show the person an interactive view in the chat itself: a table to \
-             pick from, a chart, a comparison, a diagram, or a form, drawn natively. For a requested GitHub PR merge, use \
+             pick from, a chart, a comparison, a diagram, or a form, drawn natively. Use \
+             `rail_tab_write` to keep such a view open in a tab of the right pane instead, when \
+             the person pressed + there or asks for a tab. For a requested GitHub PR merge, use \
              `request_pull_request_merge` for confirmation in Sheprd. The other \
              tools manage structured panels in the chat right sidebar, which the user \
              may call the context pane or right pane (beside Pull requests, TODO, Shells, and \
@@ -94,6 +97,7 @@ impl Handler for RailHandler {
         });
         vec![
             show::tool(),
+            tab::tool(),
             merge::tool(),
             Tool {
                 name: UPSERT.to_owned(),
@@ -155,6 +159,7 @@ impl Handler for RailHandler {
         match call.name.as_str() {
             merge::NAME => Ok(self.request_merge(&call.arguments)),
             show::NAME => Ok(self.show(&call.arguments)),
+            tab::NAME => Ok(self.write_tab(&call.arguments)),
             UPSERT => Ok(self.upsert(&call.arguments)),
             REMOVE => Ok(self.remove(&call.arguments)),
             LIST => Ok(self.list(&call.arguments)),

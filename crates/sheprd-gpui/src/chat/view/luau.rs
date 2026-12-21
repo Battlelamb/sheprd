@@ -112,7 +112,7 @@ impl SheprdWindow {
             .into_any_element()
     }
 
-    fn render_luau_body(
+    pub(super) fn render_luau_body(
         &self,
         pane_id: &str,
         key: Key,

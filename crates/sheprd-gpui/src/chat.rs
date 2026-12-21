@@ -59,6 +59,7 @@ pub(crate) mod rail_merge;
 pub(crate) mod rail_pulls;
 pub(crate) mod rail_run;
 pub(crate) mod rail_state;
+pub(crate) mod rail_tabs;
 pub(crate) mod rail_target;
 mod reader;
 mod recommendations;

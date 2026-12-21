@@ -40,6 +40,11 @@ pub enum Error {
     Rail(#[from] crate::rail::RailError),
     #[error("{} rail panels are already kept", crate::MAX_RAIL_PANELS)]
     RailPanelLimit,
+    #[error(
+        "a rail tab is invalid, or {} are already open",
+        crate::rail_tab::MAX_OPEN
+    )]
+    RailTab,
     #[error(transparent)]
     Restore(#[from] crate::restore::Error),
     #[error("chat settings of {len} bytes exceed the limit")]

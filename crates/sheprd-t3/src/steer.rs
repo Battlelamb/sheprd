@@ -312,6 +312,10 @@ pub fn dispatch(
         | Command::AddPullRequest { .. }
         | Command::SetVirtualPods { .. }
         | Command::ShowComponent { .. }
+        | Command::WriteRailTab { .. }
+        | Command::CloseRailTab { .. }
+        | Command::ReopenRailTab { .. }
+        | Command::SetRailTabs { .. }
         | Command::UpsertRailPanel { .. }
         | Command::RemoveRailPanel { .. }
         | Command::UpsertWorktreeRailPanel { .. }

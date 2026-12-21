@@ -6,6 +6,7 @@
 //! interrupted by a viewer and a viewer can never post input on its own.
 
 pub mod input;
+pub mod picture;
 pub mod session;
 
 use sheprd_machine_broker_client::protocol::LeaseId;

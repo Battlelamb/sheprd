@@ -403,7 +403,7 @@ ios-build: ios-fleet-ffi ios-generate
     cd ios && xcodebuild -project SheprdRemote.xcodeproj -scheme SheprdRemote -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet build
 
 # Archive and upload to TestFlight, taking the key from `pass` when unset.
-ios-testflight: ios-fleet-ffi
+ios-testflight: ios-fleet-ffi ios-ghostty-vt
     #!/usr/bin/env bash
     set -euo pipefail
     # CI sets these from the `testflight` environment's secrets; here what
@@ -483,6 +483,9 @@ ios-ota-key *flags:
 # Build Sheprd for the team's devices and share it with paired phones, to
 # install over the air through a relay that serves install links.
 ios-ota: ios-fleet-ffi
+    # The Labs terminal renderer when Zig 0.16 is here; otherwise the build
+    # still installs and that renderer says it is not built.
+    sh ios/tools/build-ghostty-vt.sh || echo "warning: libghostty-vt not built; the Labs terminal renderer stays off" >&2
     sh ios/tools/ota.sh
 
 # Render the native screen mockups in a headless simulator.

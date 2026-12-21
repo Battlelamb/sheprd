@@ -198,3 +198,34 @@ fn a_client_loads_the_current_source_on_its_own_connection() {
     });
     assert_eq!(answer, Some(None));
 }
+
+#[cfg(unix)]
+#[test]
+fn links_in_the_tab_folder_are_not_followed() {
+    let (mut harness, dir) = with_tabs();
+    let outside = dir.path().join("outside.txt");
+    std::fs::write(&outside, "private").ok();
+    std::os::unix::fs::symlink(&outside, rail_tab::file(dir.path(), "secret")).ok();
+    harness.command(
+        1,
+        Command::WriteRailTab {
+            id: "secret".to_owned(),
+            title: "Secret".to_owned(),
+        },
+    );
+    assert!(
+        harness.transcript().rail_tabs.open.is_empty(),
+        "a linked tab file is refused"
+    );
+
+    let target = dir.path().join("target.txt");
+    std::fs::write(&target, "keep me").ok();
+    std::os::unix::fs::symlink(&target, rail_tab::version_file(dir.path(), "bench", 1)).ok();
+    write(&mut harness, &dir, "bench", "one");
+    assert_eq!(
+        std::fs::read_to_string(&target).ok().as_deref(),
+        Some("keep me")
+    );
+    let kept = rail_tab::version_file(dir.path(), "bench", 1);
+    assert!(std::fs::symlink_metadata(&kept).is_ok_and(|meta| meta.is_file()));
+}

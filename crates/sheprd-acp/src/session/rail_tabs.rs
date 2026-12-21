@@ -94,8 +94,8 @@ impl<R: FnMut(Update)> Session<R> {
             return Ok(());
         }
         if known.is_none_or(|known| known.version != version) {
-            let copy = rail_tab::version_file(&dir, &tab.id, version);
-            fs::write(&copy, &source).map_err(|_| Rejection::Other)?;
+            keep_version(&rail_tab::version_file(&dir, &tab.id, version), &source)
+                .map_err(|_| Rejection::Other)?;
             if let Some(old) = version.checked_sub(rail_tab::MAX_VERSIONS) {
                 let _ = fs::remove_file(rail_tab::version_file(&dir, &tab.id, old));
             }
@@ -138,12 +138,37 @@ impl<R: FnMut(Update)> Session<R> {
 
 /// The Luau in `path`, when it is a nonblank UTF-8 file within the limit.
 fn read_source(path: &Path) -> Option<String> {
-    let file = fs::File::open(path).ok()?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    // The agent writes this folder: a link must not publish another file
+    // to every client, and a FIFO must not hold the chat.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK,
+    );
+    let file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
     let mut source = String::new();
     file.take(rail_tab::MAX_SOURCE as u64 + 1)
         .read_to_string(&mut source)
         .ok()?;
     (source.len() <= rail_tab::MAX_SOURCE && !source.trim().is_empty()).then_some(source)
+}
+
+/// Keeps `source` as `copy` through a new file renamed into place, so a
+/// link the agent left at `copy` or as the folder is not written through.
+fn keep_version(copy: &Path, source: &str) -> std::io::Result<()> {
+    let dir = copy.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    if !fs::symlink_metadata(dir)?.is_dir() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    std::io::Write::write_all(&mut file, source.as_bytes())?;
+    file.persist(copy).map_err(|error| error.error)?;
+    Ok(())
 }
 
 fn create_private(dir: &Path) -> std::io::Result<()> {

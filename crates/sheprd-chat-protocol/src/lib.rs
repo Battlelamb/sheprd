@@ -40,6 +40,7 @@ pub mod screen;
 mod settings;
 pub mod sharing;
 pub mod shortcut_hint;
+pub mod state_layout;
 pub mod thread;
 mod wire;
 pub mod worktree_rail;

@@ -5,12 +5,16 @@
     <key>com.apple.security.app-sandbox</key><true/>
     <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
     <array>
+        <string>/.local/state/sheprd/app/share-catalog.json</string>
         <string>/.local/state/herdr/gpui/share-catalog.json</string>
     </array>
     <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
     <array>
+        <string>/.local/state/sheprd/app/control.sock</string>
         <string>/.local/state/herdr/gpui/control.sock</string>
+        <string>/.local/state/sheprd/app/share-inbox/</string>
         <string>/.local/state/herdr/gpui/share-inbox/</string>
+        <string>/.local/state/sheprd/app/share-uploads/</string>
         <string>/.local/state/herdr/gpui/share-uploads/</string>
     </array>
 </dict>

@@ -26,7 +26,7 @@ inherits it. The endpoint is:
 
 | Platform | Address |
 | --- | --- |
-| macOS, Linux | Unix socket `$XDG_STATE_HOME/herdr/acp/<id>.sock`, or `~/.local/state/herdr/acp/<id>.sock` without `XDG_STATE_HOME` |
+| macOS, Linux | Unix socket `$XDG_STATE_HOME/sheprd/chats/<id>.sock`, or `~/.local/state/sheprd/chats/<id>.sock` without `XDG_STATE_HOME` |
 | Windows | named pipe `\\.\pipe\herdr-acp-<id>` |
 
 `sheprd_chat_protocol::endpoint_address` computes it. The socket's directory

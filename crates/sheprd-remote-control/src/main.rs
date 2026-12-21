@@ -24,6 +24,8 @@ const MAX_INPUT: u64 = 64 * 1024;
 const RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
+    // Before anything opens a file in the state directory.
+    let migration = sheprd_client::state_migration::migrate_state();
     let options = match server::parse(std::env::args_os()) {
         Ok(Invocation::Serve(options)) => *options,
         Ok(Invocation::Secret(command)) => return command.run(),
@@ -225,6 +227,7 @@ fn main() -> ExitCode {
         .with_max_level(tracing::Level::INFO)
         .with_writer(std::io::stderr)
         .init();
+    sheprd_client::state_migration::log(&migration);
     server::raise_nofile();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

@@ -39,6 +39,18 @@ pub struct Service {
     log: PathBuf,
 }
 
+/// The state folder a service is named for: the one it had before the state
+/// moved to `sheprd/app`, so the service and its running machines keep their
+/// name through the move, whatever the state root.
+fn named(state: &Path) -> PathBuf {
+    if state.ends_with("sheprd/app")
+        && let Some(root) = state.parent().and_then(Path::parent)
+    {
+        return root.join("herdr").join("gpui");
+    }
+    state.to_owned()
+}
+
 impl Service {
     /// The service for the machines kept in `state`.
     pub fn new(state: &Path) -> Result<Self> {
@@ -50,10 +62,11 @@ impl Service {
     }
 
     fn in_home(home: &Path, state: &Path) -> Self {
-        let label = if state == home.join(".local/state/herdr/gpui") {
+        let name = named(state);
+        let label = if name == home.join(".local/state/herdr/gpui") {
             LABEL.to_owned()
         } else {
-            let digest = Sha256::digest(state.as_os_str().as_encoded_bytes());
+            let digest = Sha256::digest(name.as_os_str().as_encoded_bytes());
             let short: String = digest[..4].iter().map(|b| format!("{b:02x}")).collect();
             format!("{LABEL}.{short}")
         };

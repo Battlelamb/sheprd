@@ -417,6 +417,8 @@ pub(crate) fn run() -> std::process::ExitCode {
     if let Some(exit) = crate::demo::enter(&mut args) {
         return exit;
     }
+    // Before anything opens a file in the state directory.
+    let migration = sheprd_client::state_migration::migrate_state();
     // A build with the `moonframe` feature opens the Luau window on a plain
     // launch, when the user chose Moonframe; everything else stays
     // the app's own.
@@ -563,6 +565,7 @@ pub(crate) fn run() -> std::process::ExitCode {
     }
     // After the log, which a panic's record goes to.
     crate::crash::install(APP_VERSION);
+    sheprd_client::state_migration::log(&migration);
     // SSH children use the login shell's `ssh` and agent, as the daemon does:
     // launchd's would miss keys such as a security key held by another agent.
     sheprd_client::set_command_environment(crate::login_env::apply);

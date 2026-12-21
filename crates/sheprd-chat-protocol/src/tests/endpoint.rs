@@ -53,11 +53,11 @@ fn endpoint_dir_prefers_xdg_state_home_then_home() {
     };
     assert_eq!(
         endpoint_dir_with(env(&[("XDG_STATE_HOME", "/s"), ("HOME", "/h")])),
-        Some(PathBuf::from("/s/herdr/acp"))
+        Some(PathBuf::from("/s/sheprd/chats"))
     );
     assert_eq!(
         endpoint_dir_with(env(&[("XDG_STATE_HOME", ""), ("HOME", "/h")])),
-        Some(PathBuf::from("/h/.local/state/herdr/acp"))
+        Some(PathBuf::from("/h/.local/state/sheprd/chats"))
     );
     assert_eq!(endpoint_dir_with(env(&[])), None);
 }
@@ -85,4 +85,32 @@ fn the_address_is_a_socket_on_unix_and_a_pipe_on_windows() {
     } else {
         assert_eq!(address, endpoint_dir().map(|dir| endpoint_path(&dir, &id)));
     }
+}
+
+/// A state root whose `sheprd/chats` sockets are too long for macOS, while
+/// `herdr/acp` ones fit: 54 bytes.
+#[cfg(unix)]
+#[test]
+fn a_long_state_root_reaches_its_chats_through_the_old_shorter_name() {
+    let base = tempfile::Builder::new()
+        .prefix("ep")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let pad = 54 - base.path().as_os_str().len() - 1;
+    let root = base.path().join("r".repeat(pad));
+    assert_eq!(root.as_os_str().len(), 54);
+    let current = root.join("sheprd/chats");
+    std::fs::create_dir_all(&current).unwrap();
+    let env = |name: &str| (name == "XDG_STATE_HOME").then(|| root.clone().into_os_string());
+    // Before anything leads there, the only name is the new one.
+    assert_eq!(endpoint_dir_with(env), Some(current.clone()));
+    std::fs::create_dir_all(root.join("herdr")).unwrap();
+    std::os::unix::fs::symlink(&current, root.join("herdr/acp")).unwrap();
+    let dir = endpoint_dir_with(env).unwrap();
+    assert_eq!(dir, root.join("herdr/acp"));
+    let id: EndpointId = "0123456789abcdef0123456789abcdef".parse().unwrap();
+    let socket = endpoint_path(&dir, &id);
+    assert!(socket.as_os_str().len() <= 103);
+    std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    assert!(current.join(socket.file_name().unwrap()).exists());
 }

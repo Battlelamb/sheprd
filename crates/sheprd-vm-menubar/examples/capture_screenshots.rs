@@ -51,7 +51,7 @@ mod mac {
         BrokerSnapshot {
             connected: true,
             embedded_broker: true,
-            socket_display: "~/.local/state/herdr/gpui/machine-broker.sock".into(),
+            socket_display: "~/.local/state/sheprd/app/machine-broker.sock".into(),
             broker_bin_path:
                 "/Applications/SheprdVMMenuBar.app/Contents/MacOS/sheprd-machine-broker".into(),
             machines: vec![
@@ -161,7 +161,7 @@ mod mac {
         BrokerSnapshot {
             connected: true,
             embedded_broker: true,
-            socket_display: "~/.local/state/herdr/gpui/machine-broker.sock".into(),
+            socket_display: "~/.local/state/sheprd/app/machine-broker.sock".into(),
             broker_bin_path:
                 "/Applications/SheprdVMMenuBar.app/Contents/MacOS/sheprd-machine-broker".into(),
             machines: vec![MachineInfo {

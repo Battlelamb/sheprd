@@ -9,6 +9,8 @@ fn run_git(repository: &Path, args: &[&str]) {
     let status = new_command("git")
         .current_dir(repository)
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        // The developer's own Git may sign every commit with a hardware key.
+        .args(["-c", "commit.gpgsign=false"])
         .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())

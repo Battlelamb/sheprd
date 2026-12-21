@@ -13,8 +13,10 @@ Sheprd writes its own log, one JSON record per line, to:
 
 | Platform | Path |
 | --- | --- |
-| macOS and Linux | `$XDG_STATE_HOME/herdr/gpui/logs/herdr-gpui.jsonl`, by default `~/.local/state/herdr/gpui/logs/herdr-gpui.jsonl` |
+| macOS and Linux | `$XDG_STATE_HOME/sheprd/app/logs/herdr-gpui.jsonl`, by default `~/.local/state/sheprd/app/logs/herdr-gpui.jsonl` |
 | Windows | The same path under `HOME` when it is set, otherwise under `%LOCALAPPDATA%` |
+
+An installation from before the state moved may still have it under `herdr/gpui` instead of `sheprd/app`; `sheprd logs --path` says which.
 
 On macOS and Linux the file is readable only by you. Past 16 MiB it is rotated to `herdr-gpui.1.jsonl`, so at most two files are kept. Debug records are captured in release builds too; you do not need a debug build or `RUST_LOG`.
 

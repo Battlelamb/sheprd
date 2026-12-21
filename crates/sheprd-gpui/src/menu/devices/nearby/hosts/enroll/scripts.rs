@@ -28,7 +28,10 @@ if [ -z \"$program\" ] || [ ! -x \"$program\" ]; then
   printf '{{\"error\":\"peer_no_program\"}}\\n'
   exit 0
 fi
-state=\"${{XDG_STATE_HOME:-$HOME/.local/state}}/herdr/gpui/remote\"
+root=\"${{XDG_STATE_HOME:-$HOME/.local/state}}\"
+state=\"$root/sheprd/app\"
+if [ ! -d \"$state\" ] && [ -d \"$root/herdr/gpui\" ]; then state=\"$root/herdr/gpui\"; fi
+state=\"$state/remote\"
 case \"$program$state\" in *'\"'*|*'$'*|*'`'*|*'\\'*|*'%'*)
   cat >/dev/null
   printf '{{\"error\":\"peer_no_program\"}}\\n'

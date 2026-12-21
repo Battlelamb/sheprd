@@ -1,7 +1,7 @@
 //! Client logs, stored on disk rather than in memory. Capture never blocks the
 //! emitting thread: each event is serialized to one JSON line of at most 4096
 //! bytes and offered to a bounded queue drained by a dedicated writer thread,
-//! which appends to `<state>/herdr/gpui/logs/herdr-gpui.jsonl` and rotates it to
+//! which appends to `<state>/sheprd/app/logs/herdr-gpui.jsonl` and rotates it to
 //! `herdr-gpui.1.jsonl` beyond 16 MiB. A full queue or failed write drops lines
 //! and counts them. No uploads, environment filters, or stderr. Span context
 //! includes names, not fields; arbitrary field Debug implementations must

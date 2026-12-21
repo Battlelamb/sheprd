@@ -83,6 +83,11 @@ esac
         ] {
             script = script.replace(system, self.root.path().join("absent").to_str().unwrap());
         }
+        // The app bundles herdr-core. The space leaves "$HOME/Applications" be.
+        script = script.replace(
+            " /Applications/Sheprd.app/",
+            &format!(" {}/", self.root.path().join("absent").display()),
+        );
         let mut command = Command::new("/bin/sh");
         command
             .args(["-c", &script])

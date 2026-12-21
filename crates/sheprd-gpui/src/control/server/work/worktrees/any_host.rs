@@ -276,3 +276,30 @@ fn herdr_1_is_refused_on_a_host_not_shown(cx: &mut gpui::TestAppContext) {
     assert_eq!(code, ErrorCode::Unsupported);
     assert!(message.contains("--backend herdr-core"), "{message}");
 }
+
+/// A terminal in no saved tab has no window of its own, yet `--cwd` still
+/// finds one to create in: the window lookup does not refuse it first.
+#[gpui::test]
+fn cwd_finds_a_window_for_a_terminal_in_no_tab(cx: &mut gpui::TestAppContext) {
+    let (_temp, path) = repository();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            local_workspace(view, &path, window, cx);
+            view.leave_kept_workspace();
+            view.live.missing_installation = false;
+        })
+    });
+    let caller = in_terminal("t9");
+    let with_cwd = Dialog::Create(Create {
+        cwd: Some(path.clone()),
+        ..Default::default()
+    });
+    // Outside the window's own update, as the control socket asks.
+    gpui::TestAppContext::update(cx, |cx| {
+        assert!(super::super::super::window_for(&caller, cx).is_err());
+        assert!(super::creation_window(&caller, &missing_base(), cx).is_err());
+        let found = super::creation_window(&caller, &with_cwd, cx).unwrap();
+        assert_eq!(found.entity(cx).unwrap(), view);
+    });
+}

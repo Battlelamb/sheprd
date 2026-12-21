@@ -662,7 +662,7 @@ pub(super) fn create_now(
     wait_seconds: u64,
     cx: &mut App,
 ) {
-    let handle = match window_for(&caller, cx) {
+    let handle = match creation_window(&caller, &dialog, cx) {
         Ok(handle) => handle,
         Err(response) => {
             incoming.respond(response);
@@ -697,6 +697,37 @@ pub(super) fn create_now(
         ),
         cx,
     );
+}
+
+/// The window a creation without the dialog runs in: the caller's, else,
+/// for a local caller no window can place whose `--cwd` names the
+/// repository, the frontmost window that keeps the caller's host. Nothing it
+/// shows changes either way.
+fn creation_window(
+    caller: &Caller,
+    dialog: &Dialog,
+    cx: &mut App,
+) -> Result<crate::window::main_window::MainWindow, Response> {
+    let refused = match window_for(caller, cx) {
+        Ok(handle) => return Ok(handle),
+        Err(refused) => refused,
+    };
+    let by_cwd = matches!(dialog, Dialog::Create(Create { cwd: Some(_), .. }))
+        && caller.window.is_none()
+        && crate::control::valid_caller(caller);
+    if !by_cwd {
+        return Err(refused);
+    }
+    crate::control::main_windows(cx)
+        .into_iter()
+        .find(|handle| {
+            handle
+                .read_with(cx, |view, _| {
+                    unplaced_host(view, Source::Local(caller)).is_some()
+                })
+                .unwrap_or(false)
+        })
+        .ok_or(refused)
 }
 
 /// How a creation without the dialog ended, for its caller.

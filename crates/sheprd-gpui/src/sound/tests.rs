@@ -314,6 +314,8 @@ fn service_nonblocking_queue_bound_reload_and_move_once() {
         reload: Default::default(),
         stop: Default::default(),
         preferences: Default::default(),
+        interrupt: Default::default(),
+        warmed: Default::default(),
     };
     let mut state = live(AgentStatus::Idle);
     let now = Instant::now();
@@ -389,6 +391,8 @@ fn preview_queue_is_bounded_and_uses_service_cancellation() {
         reload: Default::default(),
         stop: Default::default(),
         preferences: Default::default(),
+        interrupt: Default::default(),
+        warmed: Default::default(),
     };
     service.preview();
     service.preview();
@@ -481,3 +485,4 @@ mod repeats;
 mod staged_metadata;
 mod themes;
 mod volume;
+mod warm;

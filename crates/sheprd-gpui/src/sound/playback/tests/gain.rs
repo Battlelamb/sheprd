@@ -19,20 +19,23 @@ fn gain_never_amplifies_past_the_file_level() {
 
 #[test]
 fn silent_volume_plays_nothing_without_opening_a_device() {
+    let mut speaker = Speaker::default();
     let flag = AtomicBool::new(false);
     // A cancelled job would fail; volume 0 returns before any check.
     let cancelled = AtomicBool::new(true);
     assert!(
-        play(
-            Sound::Done,
-            None,
-            SoundConfig {
-                volume: 0,
-                ..Default::default()
-            },
-            &[&cancelled],
-            &flag
-        )
-        .is_ok()
+        speaker
+            .play(
+                Sound::Done,
+                None,
+                SoundConfig {
+                    volume: 0,
+                    ..Default::default()
+                },
+                &[&cancelled],
+                &flag
+            )
+            .is_ok()
     );
+    assert!(speaker.output.is_none());
 }

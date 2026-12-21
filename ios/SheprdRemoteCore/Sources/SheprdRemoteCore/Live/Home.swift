@@ -9,6 +9,9 @@ public struct Home: Codable, Hashable, Sendable {
 
     /// What the computer's daemon offers phones; older computers leave it out.
     public var api: Int?
+    /// What its live socket offers besides `api` (`Capability`); older
+    /// computers leave it out.
+    public var capabilities: [String]?
     public var computer: String
     public var fingerprint: String
     /// Standalone GitHub reads explicitly enabled on this computer.
@@ -97,7 +100,7 @@ public struct Home: Codable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case api, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines, displays, secrets, signatures
+        case api, capabilities, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines, displays, secrets, signatures
         case shortcutsMs = "shortcuts_ms"
         case recapSeen = "recap_seen"
         case recentWorkspace = "recent_workspace"

@@ -127,6 +127,7 @@ mod socket {
     mod herdr_1_worktree;
     mod holds;
     mod new_work;
+    mod observe;
     mod recovery;
     mod screens;
     mod shared_new_workspace;

@@ -289,6 +289,21 @@ fn server_messages_match_the_swift_fixtures() {
         },
     );
     check(
+        "term_bytes",
+        &ServerMessage::TermBytes {
+            pane: "core:t1".into(),
+            seq: 9,
+            reset: true,
+            data: b"\x1b[2Jhello".to_vec(),
+            columns: Some(46),
+            rows: Some(30),
+        },
+    );
+    check(
+        "term_unsupported",
+        &ServerMessage::TermUnsupported { pane: "p2".into() },
+    );
+    check(
         "reload",
         &ServerMessage::Reload {
             view: View::Chat { pane: "p1".into() },

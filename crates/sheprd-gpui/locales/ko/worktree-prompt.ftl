@@ -8,3 +8,5 @@ worktree-prompt-create = 만들고 보내기
 worktree-prompt-where = 위치
 worktree-prompt-open = 열고 보내기
 worktree-prompt-choose = 결과를 선택하여 이름을 편집하고 프롬프트를 추가하고 에이전트를 선택하세요.
+worktree-prompt-draft-open = 열려 있는 새 워크트리를 먼저 완료하거나 닫으세요. 메시지는 작성기에 남아 있습니다.
+worktree-prompt-project-opening = 프로젝트를 여는 중입니다. 표시되면 다시 보내세요.

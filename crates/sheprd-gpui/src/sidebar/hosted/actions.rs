@@ -4,7 +4,11 @@
 
 use super::{super::ActivityPanel, panel_id};
 use crate::{controls::Command, navigation::NavigationTarget, window::SheprdWindow};
-use gpui::{Context, Window};
+use crate::{
+    i18n::fl,
+    menu::{Page, WorkspaceAction},
+};
+use gpui::{Context, Point, Window};
 
 /// What a host's layout asks of the window. A device is named by its
 /// endpoint id; none means the selected one.
@@ -67,6 +71,14 @@ pub enum Action {
     Menu(Menu),
     /// An edit to the open new worktree dialog a layout draws itself.
     NewWorktree(NewWorktreeEdit),
+    /// Opens the new worktree dialog from this workspace, its first prompt
+    /// written and its host chosen, as the Settled Stream's composer asks.
+    NewWorktreeFor {
+        endpoint: Option<String>,
+        workspace: String,
+        host: Option<String>,
+        prompt: String,
+    },
     /// Opens the pull request the build's worktree is for.
     OpenBuildPullRequest,
     /// Opens the Details pane's default-branch CI on GitHub: its runs, or
@@ -221,6 +233,12 @@ impl SheprdWindow {
             Action::DevicePickerKey(key) => self.hosted_picker_key(&key, window, cx),
             Action::DevicesOverview => self.open_devices_overview(window, cx),
             Action::NewWorktree(edit) => self.hosted_new_worktree_edit(edit, window, cx),
+            Action::NewWorktreeFor {
+                endpoint,
+                workspace,
+                host,
+                prompt,
+            } => self.new_worktree_for(endpoint, &workspace, host, prompt, window, cx),
             #[cfg(feature = "moonframe")]
             Action::CreateProjectGroup(name) => self.create_project_group(&name, cx),
             #[cfg(feature = "moonframe")]
@@ -354,6 +372,66 @@ impl SheprdWindow {
         }
     }
 
+    /// Opens `workspace`'s new worktree dialog, as its menu's "New worktree"
+    /// row does, then writes `prompt` and picks `host` there. The form is
+    /// opened for that workspace itself, not for whichever one has focus,
+    /// and a draft already open is raised and kept rather than replaced.
+    fn new_worktree_for(
+        &mut self,
+        endpoint: Option<String>,
+        workspace: &str,
+        host: Option<String>,
+        prompt: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.luau_new_worktree_open() {
+            // Raises the draft, as the New worktree shortcut does.
+            self.open_new_worktree(window, cx);
+            self.show_flash(
+                crate::window::Flash::warning(fl!("worktree-prompt-draft-open")),
+                cx,
+            );
+            return;
+        }
+        let Some(endpoint) = self.hosted_endpoint(endpoint) else {
+            return;
+        };
+        // A closed project has no daemon space to make a worktree from until
+        // it opens, which takes a round trip: open it and say so.
+        if self.is_closed_project_row(&endpoint, workspace, cx) {
+            self.activate_sidebar_workspace(&endpoint, workspace, window, cx);
+            self.show_flash(
+                crate::window::Flash::warning(fl!("worktree-prompt-project-opening")),
+                cx,
+            );
+            return;
+        }
+        // Selecting a host swaps in its live state at once, so the dialog
+        // checks and targets `workspace` from that host's own snapshot.
+        if !self.select_endpoint(&endpoint, cx) {
+            return;
+        }
+        self.open_workspace_dialog_for(
+            workspace,
+            WorkspaceAction::NewWorktree,
+            Point::default(),
+            window,
+            cx,
+        );
+        // The standalone window moves the form into its own draft, which is
+        // what the edits below fill in.
+        if !self.luau_new_worktree_open() {
+            return;
+        }
+        if !prompt.trim().is_empty() {
+            self.hosted_new_worktree_edit(NewWorktreeEdit::Prompt(prompt), window, cx);
+        }
+        if let Some(host) = host.filter(|host| *host != endpoint) {
+            self.hosted_new_worktree_edit(NewWorktreeEdit::Host(host), window, cx);
+        }
+    }
+
     /// Resolves the listed agent target for `id` on `endpoint`: either a Herdr 1
     /// pane or a herdr-core terminal in its tab.
     fn listed_agent_target(&self, endpoint: &str, id: &str) -> Option<crate::sidebar::AgentTarget> {
@@ -393,7 +471,7 @@ impl SheprdWindow {
     fn hosted_menu(
         &mut self,
         menu: Menu,
-        anchor: gpui::Point<gpui::Pixels>,
+        anchor: Point<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -403,8 +481,7 @@ impl SheprdWindow {
                     match self.listed_agent_target(&endpoint, &pane) {
                         Some(target @ crate::sidebar::AgentTarget::Core { .. }) => {
                             self.open_core_agent_menu(&endpoint, &target, anchor, window, cx);
-                            self.menu.opening_right_click =
-                                self.menu.page == Some(crate::menu::Page::CoreMenu);
+                            self.menu.opening_right_click = self.menu.page == Some(Page::CoreMenu);
                         }
                         _ => self.open_agent_menu(&endpoint, &pane, anchor, window, cx),
                     }
@@ -433,8 +510,7 @@ impl SheprdWindow {
                     return;
                 }
                 self.open_workspace_menu(&workspace, anchor, window, cx);
-                self.menu.opening_right_click =
-                    self.menu.page == Some(crate::menu::Page::Workspace);
+                self.menu.opening_right_click = self.menu.page == Some(Page::Workspace);
             }
         }
     }

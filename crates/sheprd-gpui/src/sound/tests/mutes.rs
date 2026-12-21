@@ -9,7 +9,7 @@ fn service() -> (Service, mpsc::Receiver<Job>) {
         reload: Default::default(),
         stop: Default::default(),
         preferences: Default::default(),
-        interrupt: Default::default(),
+        turns: Default::default(),
         warmed: Default::default(),
     };
     (service, receiver)

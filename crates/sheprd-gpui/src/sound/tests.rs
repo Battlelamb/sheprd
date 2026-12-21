@@ -314,7 +314,7 @@ fn service_nonblocking_queue_bound_reload_and_move_once() {
         reload: Default::default(),
         stop: Default::default(),
         preferences: Default::default(),
-        interrupt: Default::default(),
+        turns: Default::default(),
         warmed: Default::default(),
     };
     let mut state = live(AgentStatus::Idle);
@@ -368,6 +368,7 @@ fn preview_uses_builtin_on_worker_despite_notification_mute() {
             cancel: Arc::new(AtomicBool::new(false)),
             connection_cancel: Arc::new(AtomicBool::new(false)),
             queued: Instant::now(),
+            turn: 0,
         })
         .unwrap();
     service.preview();
@@ -391,7 +392,7 @@ fn preview_queue_is_bounded_and_uses_service_cancellation() {
         reload: Default::default(),
         stop: Default::default(),
         preferences: Default::default(),
-        interrupt: Default::default(),
+        turns: Default::default(),
         warmed: Default::default(),
     };
     service.preview();
@@ -437,6 +438,7 @@ fn worker_continues_after_backend_error_without_replaying() {
                 cancel: Arc::new(AtomicBool::new(false)),
                 connection_cancel: Arc::new(AtomicBool::new(false)),
                 queued: Instant::now(),
+                turn: 0,
             })
             .unwrap();
         assert_eq!(played.recv_timeout(Duration::from_secs(3)).unwrap(), sound);
@@ -464,6 +466,7 @@ fn worker_drops_cancelled_and_expired_jobs_without_playing_them() {
                 cancel: Arc::new(AtomicBool::new(cancelled)),
                 connection_cancel: Arc::new(AtomicBool::new(false)),
                 queued: Instant::now() - Duration::from_secs(age),
+                turn: 0,
             })
             .unwrap();
     }

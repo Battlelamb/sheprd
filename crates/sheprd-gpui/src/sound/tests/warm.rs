@@ -108,3 +108,40 @@ fn a_new_preview_cuts_the_playing_one_short() {
         assert_eq!(call, Call::Idle);
     }
 }
+
+#[test]
+fn the_newest_of_several_quick_previews_plays_in_full() {
+    let (service, calls, hold) = fake(true);
+    assert!(service.audition(Sound::Done, SoundTheme::Orc));
+    assert_eq!(next(&calls), Call::Play(Sound::Done));
+    // Two more clicks while the first sound plays: whichever older sound the
+    // worker reaches is cut short or skipped, never the newest.
+    assert!(service.audition(Sound::Done, SoundTheme::Duck));
+    assert!(service.audition(Sound::Request, SoundTheme::Duck));
+    let mut seen = Vec::new();
+    while let Ok(call) = calls.recv_timeout(Duration::from_millis(300)) {
+        if call != Call::Idle {
+            seen.push(call);
+        }
+    }
+    hold.store(false, Ordering::Release);
+    assert_eq!(seen.last(), Some(&Call::Play(Sound::Request)), "{seen:?}");
+    assert!(seen.len() <= 4, "{seen:?}");
+}
+
+#[test]
+fn a_finished_preview_leaves_no_interrupt_for_the_next_sound() {
+    let (service, calls, hold) = fake(true);
+    assert!(service.audition(Sound::Done, SoundTheme::Orc));
+    assert_eq!(next(&calls), Call::Play(Sound::Done));
+    hold.store(false, Ordering::Release);
+    std::thread::sleep(Duration::from_millis(100));
+    hold.store(true, Ordering::Release);
+    assert!(service.play(Sound::Request));
+    assert_eq!(next(&calls), Call::Play(Sound::Request));
+    // It holds until released rather than being cut short.
+    while let Ok(call) = calls.recv_timeout(Duration::from_millis(200)) {
+        assert_eq!(call, Call::Idle);
+    }
+    hold.store(false, Ordering::Release);
+}

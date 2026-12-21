@@ -21,7 +21,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -223,6 +223,21 @@ struct Job {
     cancel: Arc<AtomicBool>,
     connection_cancel: Arc<AtomicBool>,
     queued: Instant,
+    /// The explicit play's place in [`Turns`]; zero for other jobs.
+    turn: u64,
+}
+
+/// Orders explicit plays so the newest one wins: it cuts the sound playing
+/// short, and older plays still queued behind it are skipped.
+#[derive(Default)]
+struct Turns {
+    /// The last turn handed out.
+    issued: AtomicU64,
+    /// The newest turn whose job is queued.
+    queued: AtomicU64,
+    /// Set before an explicit play is queued; the worker clears it when it
+    /// takes a job and sets it again while a newer play waits.
+    interrupt: AtomicBool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -313,8 +328,7 @@ pub(crate) struct Service {
     settings: Arc<Mutex<Option<Arc<Settings>>>>,
     reload: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
-    /// Set by an explicit play to cut the sound already playing short.
-    interrupt: Arc<AtomicBool>,
+    turns: Arc<Turns>,
     /// When a warm-up was last asked for, so hovering sends few.
     warmed: Mutex<Option<Instant>>,
     /// Only held to copy preferences, never across audio or file I/O.
@@ -392,10 +406,11 @@ impl Service {
         let preferences = service.preferences.clone();
         let reload = service.reload.clone();
         let stop = service.stop.clone();
-        let interrupt = service.interrupt.clone();
+        let turns = service.turns.clone();
         let result = std::thread::Builder::new()
             .name("herdr-sound".into())
             .spawn(move || {
+                let mut served = 0;
                 let mut current = Arc::new(Settings::default());
                 let mut recent = Recent::default();
                 reload.store(true, Ordering::Release);
@@ -424,8 +439,17 @@ impl Service {
                         backend.warm();
                         continue;
                     }
-                    // Explicit plays wait only for the sound they interrupt.
-                    interrupt.store(false, Ordering::Release);
+                    // Clear first, then look for a newer play: one queued
+                    // after this check sets the flag again itself.
+                    turns.interrupt.store(false, Ordering::Release);
+                    let newest = turns.queued.load(Ordering::Acquire);
+                    served = served.max(job.turn);
+                    if job.turn != 0 && job.turn < newest {
+                        continue;
+                    }
+                    if served < newest {
+                        turns.interrupt.store(true, Ordering::Release);
+                    }
                     if job.cancel.load(Ordering::Acquire)
                         || job.connection_cancel.load(Ordering::Acquire)
                         || job.queued.elapsed() >= Duration::from_secs(1)
@@ -470,7 +494,7 @@ impl Service {
                         sound,
                         path.as_deref(),
                         config,
-                        &[&job.cancel, &job.connection_cancel, &interrupt],
+                        &[&job.cancel, &job.connection_cancel, &turns.interrupt],
                         &stop,
                     ) {
                         tracing::debug!(%error, "Sound not played");
@@ -564,21 +588,30 @@ impl Service {
             request,
             PlaybackRequest::Preview | PlaybackRequest::Play(..)
         );
-        // Set before sending: the worker clears it when it takes a job, so
-        // the new sound itself is never cut short.
-        if explicit && self.sender.is_some() {
-            self.interrupt.store(true, Ordering::Release);
+        let Some(sender) = &self.sender else {
+            return false;
+        };
+        let turn = if explicit {
+            // Interrupt before sending: the worker clears the flag when it
+            // takes a job, so the new sound itself is never cut short.
+            self.turns.interrupt.store(true, Ordering::Release);
+            self.turns.issued.fetch_add(1, Ordering::AcqRel) + 1
+        } else {
+            0
+        };
+        let sent = sender
+            .try_send(Job {
+                request,
+                cancel: self.stop.clone(),
+                connection_cancel: self.stop.clone(),
+                queued: Instant::now(),
+                turn,
+            })
+            .is_ok();
+        if sent && explicit {
+            self.turns.queued.fetch_max(turn, Ordering::AcqRel);
         }
-        self.sender.as_ref().is_some_and(|sender| {
-            sender
-                .try_send(Job {
-                    request,
-                    cancel: self.stop.clone(),
-                    connection_cancel: self.stop.clone(),
-                    queued: Instant::now(),
-                })
-                .is_ok()
-        })
+        sent
     }
 
     #[cfg(test)]
@@ -654,6 +687,7 @@ impl Service {
                         cancel: cancel.clone(),
                         connection_cancel: connection_cancel.clone(),
                         queued: now,
+                        turn: 0,
                     });
                 }
             },

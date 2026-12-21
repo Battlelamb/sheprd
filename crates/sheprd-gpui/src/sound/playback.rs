@@ -144,7 +144,11 @@ impl Speaker {
                 }
             }
         };
-        Ok(self.output.insert(output))
+        let output = self.output.insert(output);
+        // A warm-up or a sound restarts the idle time, so the output never
+        // closes between the pointer arriving and the click.
+        output.used = Instant::now();
+        Ok(output)
     }
 }
 

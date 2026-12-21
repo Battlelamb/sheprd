@@ -13,6 +13,7 @@ fn send(service: &Service, boot: Option<&str>, event: SemanticNotification, queu
             cancel: Arc::new(AtomicBool::new(false)),
             connection_cancel: Arc::new(AtomicBool::new(false)),
             queued,
+            turn: 0,
         })
         .unwrap();
 }

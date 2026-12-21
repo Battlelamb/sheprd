@@ -3,6 +3,9 @@ use crate::cloud::Requirement;
 
 #[test]
 fn a_required_core_download_failure_never_installs_herdr_1() {
+    if system_core() {
+        return;
+    }
     let home = machine_without_core_downloads();
     let result = Requirement::Core.install(on(home.path()), &|| false);
     assert!(

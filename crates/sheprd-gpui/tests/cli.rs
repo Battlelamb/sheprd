@@ -26,7 +26,7 @@ fn cli(args: &[&str]) -> Output {
 }
 
 /// Runs with `state` as the only state directory, and without the variables
-/// a Herdr pane would set, so no running app or daemon is ever reached.
+/// a Herdr or herdr-core pane would set, so no running app or daemon is ever reached.
 fn cli_in(args: &[&str], state: Option<&std::path::Path>) -> Output {
     warm_up();
     let mut command = Command::new(env!("CARGO_BIN_EXE_sheprd"));
@@ -36,7 +36,13 @@ fn cli_in(args: &[&str], state: Option<&std::path::Path>) -> Output {
             .env_remove("HERDR_SOCKET_PATH")
             .env_remove("HERDR_CLIENT_SOCKET_PATH")
             .env_remove("HERDR_WORKSPACE_ID")
-            .env_remove("HERDR_PANE_ID");
+            .env_remove("HERDR_PANE_ID")
+            .env_remove("HERDR_TAB_ID")
+            // A herdr-core terminal, or a Sheprd chat, is a pane too.
+            .env_remove("HC_SCOPE")
+            .env_remove("HC_TERMINAL_ID")
+            .env_remove("HC_TERMINAL_SOCKET")
+            .env_remove("SHEPRD_CHAT_ENDPOINT");
     }
     let child = command
         .args(args)

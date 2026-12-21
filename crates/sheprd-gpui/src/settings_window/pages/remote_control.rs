@@ -13,7 +13,10 @@ use crate::{
         remote::{ActivityDetail, Bind, Certificate, Edit, Privacy},
     },
     i18n::{Localize, fl},
-    remote::{Health, Supervisor, supervisor::Lease},
+    remote::{
+        Health, Supervisor,
+        supervisor::{Lease, Notice},
+    },
     search_input::SearchInput,
     settings_window::{
         Section,
@@ -314,6 +317,8 @@ impl SettingsWindow {
         let health = Supervisor::health(cx);
         let busy = Supervisor::busy(cx);
         let failure = Supervisor::failure(cx);
+        let firewall_notice = Supervisor::firewall_notice(cx);
+        let firewall_applying = Supervisor::firewall_applying(cx);
         let status = match &health {
             Health::Running(status) => Some(status),
             _ => None,
@@ -368,6 +373,49 @@ impl SettingsWindow {
                 card.child(
                     ui::row(theme, "remote-firewall", fl!("settings-remote-firewall"))
                         .description(fl!("settings-remote-firewall-note")),
+                )
+            })
+            .when(firewall_applying, |card| {
+                // The approved change carries out; Settings says so while
+                // the rule runs.
+                card.child(ui::row(
+                    theme,
+                    "remote-firewalld-applying",
+                    fl!("settings-remote-firewalld-applying"),
+                ))
+            })
+            .when(firewall_notice.is_some(), |card| {
+                // A failed change says what firewalld answered; a declined
+                // one says what is missing and how to ask again.
+                let row = match firewall_notice.as_ref() {
+                    Some(Notice::Failed(error)) => {
+                        let error = crate::notifications::safe_text(&error.to_string(), 300);
+                        ui::row(theme, "remote-firewalld", fl!("settings-remote-firewalld"))
+                            .description(fl!(
+                                "settings-remote-firewalld-note",
+                                error = error,
+                                port = remote.port.to_string(),
+                            ))
+                    }
+                    Some(Notice::Declined) | None => {
+                        ui::row(theme, "remote-firewalld", fl!("settings-remote-firewalld"))
+                            .description(fl!("settings-remote-firewalld-declined"))
+                    }
+                };
+                card.child(
+                    row.control(
+                        ui::button(
+                            theme,
+                            "remote-firewalld-retry",
+                            fl!("settings-remote-retry"),
+                            !busy,
+                        )
+                        .when(!busy, |button| {
+                            button.on_click(cx.listener(|_, _, _, cx| {
+                                Supervisor::retry(cx);
+                            }))
+                        }),
+                    ),
                 )
             })
             .child(

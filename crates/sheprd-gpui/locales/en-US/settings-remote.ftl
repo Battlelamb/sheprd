@@ -21,6 +21,12 @@ settings-remote-retry = Retry
 # macOS firewall is on.
 settings-remote-firewall = Phones will be blocked after this build changes
 settings-remote-firewall-note = The macOS firewall is on, and this build of the daemon is not signed with a developer ID, so macOS approves only this exact build. After a rebuild, the next restart of the Mac or of the daemon blocks phones until someone clicks Allow at this computer. Run remote control from a signed release to keep the approval.
+# Shown when firewalld runs on this computer but its rules for the remote
+# control port could not be changed.
+settings-remote-firewalld = The firewall rule needs a change
+settings-remote-firewalld-declined = You chose not to approve the firewall change. Retry to be asked again.
+settings-remote-firewalld-applying = Changing the firewall rule for remote control…
+settings-remote-firewalld-note = This computer runs firewalld, but the rule for the remote control port could not be changed: { $error }. Try again to approve the change, or change the rule for port { $port } yourself with firewall-cmd.
 
 settings-remote-section-service = Service
 settings-remote-keep-running-note = Phones keep working and notifications keep coming. Pairing a new device still needs Sheprd.

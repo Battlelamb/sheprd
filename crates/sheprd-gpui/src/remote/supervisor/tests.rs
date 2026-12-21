@@ -14,6 +14,10 @@ impl Supervisor {
             check_approval: || Approval::Lasting,
             reconcile: |_, _| Ok(Outcome::Unchanged),
             restart: |_| Ok(Outcome::Started),
+            // Tests never touch a real firewalld; the ones about it set
+            // their own answer.
+            plan_firewall: |_| Ok(Plan::Unchanged),
+            apply_firewall: |_, _| Ok(()),
             send,
             ..Self::default()
         });
@@ -266,6 +270,7 @@ fn a_failed_change_waits_for_retry(cx: &mut TestAppContext) {
 
 mod changes;
 mod firewall;
+mod firewalld;
 mod github;
 mod heal;
 mod host_push;

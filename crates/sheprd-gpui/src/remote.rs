@@ -14,6 +14,7 @@ pub(crate) mod changes;
 pub(crate) mod continue_share;
 pub(crate) mod dialog;
 pub(crate) use dialog::{Tone as DialogTone, button as dialog_button};
+mod firewall_dialog;
 pub(crate) mod host_presence;
 pub(crate) mod host_pull_requests;
 pub(crate) mod host_push;

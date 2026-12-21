@@ -28,7 +28,6 @@ server = [
     "dep:http-body-util",
     "dep:hyper",
     "dep:hyper-util",
-    "dep:if-addrs",
     "dep:instant-acme",
     "dep:listeners",
     "dep:maud",
@@ -126,7 +125,10 @@ hkdf           = { optional = true, workspace = true }
 http-body-util = { optional = true, workspace = true }
 hyper          = { features = ["client", "http1", "server"], optional = true, workspace = true }
 hyper-util     = { features = ["service", "tokio"], optional = true, workspace = true }
-if-addrs       = { optional = true, workspace = true }
+# Tracing a bound address to the interface that holds it, so the firewalld
+# rule goes into the zone that interface is in. The app needs it whether or
+# not the server is built, so it is not optional.
+if-addrs       = { workspace = true }
 # Web shares' wildcard certificates, by DNS-01 through the relay.
 instant-acme   = { optional = true, workspace = true }
 maud           = { optional = true, workspace = true }

@@ -5,7 +5,7 @@ use crate::{BrokerEngine, Error};
 use sheprd_machine_broker_client::protocol::{
     InstallInfo, InstallPhase, MachineState, Owner, OwnerKind, Reply, Request,
 };
-use sheprd_machine_host::install::linux::Stage;
+use sheprd_machine_host::progress::Stage;
 use std::sync::atomic::Ordering;
 
 fn human() -> Owner {

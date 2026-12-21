@@ -385,6 +385,11 @@ ios-generate:
 ios-fleet-ffi:
     sh ios/tools/build-fleet-ffi.sh
 
+# libghostty-vt for the Labs terminal renderer (ios/tools/build-ghostty-vt.sh).
+# Optional: without it the app builds and the renderer says it is not built.
+ios-ghostty-vt:
+    sh ios/tools/build-ghostty-vt.sh
+
 # Swift package tests, against the fixtures the daemon's Rust tests write.
 ios-test: ios-fleet-ffi
     PYTHONDONTWRITEBYTECODE=1 python3 ios/tools/test_next_build.py

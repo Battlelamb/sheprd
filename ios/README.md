@@ -234,6 +234,13 @@ and nothing goes through your phone.
    - `-signingDemo checked|files|doubtful|merge|tag` shows a commit waiting for a
      signature, which cannot be signed there. `-tab settings -openSigning YES`
      opens Settings > Commit Signing, and `-signingDemo key` gives it a key.
+   - `-tab settings -openRendererDemo agent|top|flood` opens the Labs terminal
+     renderer's demo on that recording, `-rendererDemoSpeed 10` plays it
+     faster (0 all at once), and its bar shows the frame timing, which
+     `log stream --predicate 'category == "term-renderer"'` also prints.
+     `-rendererDemoScroll 12.5` scrolls to history row 12.5,
+     `-rendererDemoSweep YES` scrolls up steadily to time scrolling, and
+     `-rendererDemoSelect ROW,COLUMN` selects the word there.
    - `-computerTags work,lab` tags the first computer, `-computerTagFilter work`
      filters Workspaces by a tag, and `-openComputer YES` opens the first
      computer's page from that tab.

@@ -225,7 +225,7 @@ fn snapshot() -> ChatSnapshot {
     }
 }
 
-const SCREEN: &str = "\x1b[36m~/code\x1b[0m \x1b[1;32m❯\x1b[0m just ci\n\
+pub(crate) const SCREEN: &str = "\x1b[36m~/code\x1b[0m \x1b[1;32m❯\x1b[0m just ci\n\
     \x1b[1;31mFAIL\x1b[0m \x1b[2m[0.144s]\x1b[0m keymap\n\
     \x1b[38;2;255;128;0mrgb\x1b[0m \x1b[7minverse\x1b[0m \x1b[3;4mit\x1b[0m \x1b[94mbright\x1b[0m";
 

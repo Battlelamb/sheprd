@@ -396,4 +396,4 @@ async fn bounded<E>(limit: Duration, write: impl Future<Output = Result<(), E>>)
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests;
+pub(crate) mod tests;

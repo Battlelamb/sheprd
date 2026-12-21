@@ -49,6 +49,12 @@ mod vault;
 #[cfg(feature = "server")]
 mod vault_sync;
 #[cfg(feature = "server")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the live socket sends it once term_bytes lands")
+)]
+mod vt_paint;
+#[cfg(feature = "server")]
 mod web;
 #[cfg(feature = "server")]
 mod web_share;

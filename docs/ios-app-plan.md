@@ -98,12 +98,16 @@ This is a new module beside `web/`. It reads the same hub and uses the same
   with its revision.
 - `GET /api/v2/live` (WebSocket):
   - The client sends `subscribe {home}`, `{chat, pane, after_revision}`, or
-    `{term, pane, size?}`, and their `unsubscribe`s, and `term_scroll
-    {pane, lines}`.
+    `{term, pane, size?}`, and their `unsubscribe`s, `term_scroll
+    {pane, lines}`, and for a phone running its own emulator
+    `term_attach {pane, columns, rows}`, `term_ack {pane, seq}` and
+    `term_detach {pane}`.
   - The server sends `home` (whole value, coalesced at 400 ms; then
     `home_changes`, the workspaces that changed, when asked),
     `chat_changes {pane, revision, changes: [Change]}` (coalesced at 120 ms),
-    `term_screen {pane, rows: [[Run]]}` (only when it changed, 300 ms), and
+    `term_screen {pane, rows: [[Run]]}` (only when it changed, 300 ms),
+    `term_bytes {pane, seq, reset, data}` (a Herdr 2 terminal's raw
+    output, after `term_attach`), and
     `reload {view}` when the client lagged past the bounded queue.
   - `?compress=deflate` sends `home` and `home_changes` as binary frames
     of one DEFLATE stream, several times smaller than their JSON; the
@@ -316,6 +320,9 @@ The phone sends:
 {"type": "subscribe", "view": "term", "pane": "p2", "size": {"cols": 46, "rows": 30}}
 {"type": "unsubscribe", "view": "chat", "pane": "p1"}
 {"type": "term_scroll", "pane": "p2", "lines": 3}
+{"type": "term_attach", "pane": "core:t1", "columns": 46, "rows": 30}
+{"type": "term_ack", "pane": "core:t1", "seq": 65536}
+{"type": "term_detach", "pane": "core:t1"}
 ```
 
 `since` is optional: the cursor of the transcript the phone has cached.
@@ -371,6 +378,36 @@ cannot scroll from the phone" once per subscription and ignores later
 scrolls; scrolling a terminal the socket does not follow answers it each
 time.
 
+`term_attach` follows a terminal as raw output for a phone that runs its
+own emulator (`docs/ios-terminal-ghostty-spike.md`), in place of a
+`term` subscription of the same pane, which it replaces (and the other
+way round). Only a computer whose `home` lists `term_bytes` in
+`capabilities` takes it; without it the phone keeps `term_screen`. It
+holds the terminal at `columns` by `rows` as `size` does, under the same
+bounds and with the same fallback to the layout's size; sending it again
+with another size resizes and paints afresh. `term_detach`, closing the
+socket, or the view ending gives the size back. A Herdr 2 terminal
+answers with `term_bytes`: the daemon watches it through an attach of
+its own, whose first paint (the screen and up to 200 history lines) goes
+out with `reset: true`, then its live output as the core sends it.
+`seq` counts every byte sent on that view up to the end of the message's
+`data`; the phone sends `term_ack` with the latest `seq` it applied.
+Past 256 KiB unacknowledged the daemon stops sending and lets the attach
+go; once the phone has acknowledged everything sent, it attaches again
+and sends a fresh `reset` paint instead of the backlog. A size change
+also paints afresh. `seq` keeps counting across those paints and starts
+at zero with each new view, as after a reconnect. A Herdr 1, tmux or
+Sheprd terminal has only cell screens and answers `term_unsupported`, so
+the phone subscribes to `term` instead. `term_scroll` still works on a
+terminal followed as bytes: it turns the wheel for a program that reads
+it, and otherwise the phone scrolls its own history.
+
+`data` is base64 in a JSON text frame. Binary frames already carry the
+optional DEFLATE stream of the lists, which the phone inflates frame by
+frame, so raw bytes would need a framing of their own on every transport
+(LAN, relay, Bluetooth); the spike measures base64's cost first. Terminal
+output is never compressed (see `?compress=deflate`).
+
 The daemon sends:
 
 ```json
@@ -381,6 +418,9 @@ The daemon sends:
 {"type": "chat_changes", "pane": "p1", "changes": [{"cursor": {"epoch": "uuid", "seq": 42}, "change": {"change": "append", "id": 7, "text": "…"}}]}
 {"type": "chat_connection", "pane": "p1", "connected": false}
 {"type": "term_screen", "pane": "p2", "columns": 120, "rows": [[{"text": "PASS", "fg": "green", "bold": true}]]}
+{"type": "term_bytes", "pane": "core:t1", "seq": 9, "reset": true, "data": "G1sySmhlbGxv", "columns": 46, "rows": 30}
+{"type": "term_bytes", "pane": "core:t1", "seq": 13, "reset": false, "data": "bW9yZQ=="}
+{"type": "term_unsupported", "pane": "p2"}
 {"type": "reload", "view": "chat", "pane": "p1"}
 {"type": "error", "message": "no such chat", "view": "chat", "pane": "p1"}
 {"type": "bye", "reason": "revoked"}
@@ -396,7 +436,9 @@ The daemon sends:
 
 - A subscription answers at once with the current state: `home`; for a
   chat, `chat_resumed` when `since` equals the chat's cursor, otherwise
-  `chat_snapshot`; for a terminal, `term_screen`.
+  `chat_snapshot`; for a terminal, `term_screen`; for a `term_attach`,
+  a `term_bytes` with `reset`, which carries the `columns` and `rows` its
+  paint is for (live chunks leave them out).
 - `home` is sent whole after each burst of changes, gathered 400 ms, and
   never for streamed text alone. To a phone that subscribed with
   `changes`, each after the first is a `home_changes` instead: `home`

@@ -229,12 +229,15 @@ impl SheprdWindow {
         }
     }
 
-    /// Makes a new worktree of the kept workspace `id` on the shown host,
-    /// with `branch` (else a generated one) from `base`, landing it in a
-    /// shell of a new workspace kept in the background. `answer` is told
-    /// how it ended. A refusal before Git runs is returned instead.
+    /// Makes a new worktree of the kept workspace `id` on the host at
+    /// `index`, shown or not, with `branch` (else a generated one) from
+    /// `base`, landing it in a shell of a new workspace kept in the
+    /// background. `answer` is told how it ended. A refusal before Git runs
+    /// is returned instead.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn create_kept_worktree_now(
         &mut self,
+        index: usize,
         id: &str,
         branch: Option<String>,
         base: Option<&str>,
@@ -244,16 +247,20 @@ impl SheprdWindow {
     ) -> crate::Result<()> {
         // A Herdr 1 workspace's checkout is branched the same way: Git makes
         // it, and the app keeps the new workspace for the chosen backend.
+        let endpoint = self
+            .endpoints
+            .get(index)
+            .ok_or(crate::Error::StaleWorkspace)?;
         let workspace = self
-            .sessions(self.selected_endpoint)
+            .sessions(index)
             .workspace(id)
             .cloned()
             .ok_or(crate::Error::StaleWorkspace)?;
         // A Herdr 1 workspace's folder is the daemon's word: on this
         // computer, Git runs there only for the daemon it trusts.
         if workspace.keeper == sheprd_session::Keeper::Herdr1
-            && !self.selected_is_remote()
-            && !self.live.local_daemon_peer
+            && !endpoint.connection.target.is_remote()
+            && !self.live_at(index).local_daemon_peer
         {
             return Err(sheprd_github::pull_request::Error::UntrustedEndpoint.into());
         }
@@ -263,7 +270,7 @@ impl SheprdWindow {
         };
         let branch = branch.unwrap_or_else(crate::worktree::proposed_branch);
         let ask = cli_ask(&target, branch.clone(), base)?;
-        let endpoint = &self.endpoints[self.selected_endpoint];
+        let endpoint = &self.endpoints[index];
         let fence = (self.selection_epoch, endpoint.generation);
         let landing = Landing {
             label: None,
@@ -280,6 +287,7 @@ impl SheprdWindow {
             setup: self.kept_setup_launch_for(&target, fence).map(|launch| {
                 Box::new(crate::worktree_scripts::Launch {
                     focus: false,
+                    endpoint_id: endpoint.id.clone(),
                     ..launch
                 })
             }),

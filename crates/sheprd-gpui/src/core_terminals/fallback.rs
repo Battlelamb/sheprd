@@ -79,6 +79,48 @@ impl super::CoreTerminals {
     }
 }
 
+impl SheprdWindow {
+    /// Takes up the saved tab whose panes hold this computer's herdr-core
+    /// `terminal`, as showing its workspace would, without showing it, so a
+    /// control request from that terminal is recognised whatever the window
+    /// shows. Tabs are read lazily when their workspace is shown, so a
+    /// window that never showed the caller's workspace, or a window opened
+    /// since, does not know it yet. Whether the window holds `terminal` now.
+    pub(crate) fn adopt_core_terminal(&mut self, terminal: &str, cx: &App) -> bool {
+        let Ok(terminal) = TerminalId::new(terminal) else {
+            return false;
+        };
+        if self.core_terminals.holder(&terminal).is_some() {
+            return true;
+        }
+        let Some(store) = cx.try_global::<crate::browser::Store>() else {
+            return false;
+        };
+        let found = store.tabs().find_map(|tab| {
+            if Host::of(&tab.scope) != Host::Local
+                || !self
+                    .endpoints
+                    .iter()
+                    .any(|endpoint| crate::browser::scope(endpoint) == tab.scope)
+            {
+                return None;
+            }
+            let mut restored = super::TabPanes::restore(Host::Local, tab.location.as_ref()?)?;
+            if !restored.holds_chats() || !restored.panes.contains(&terminal) {
+                return None;
+            }
+            restored.saved = tab.location.clone();
+            restored.workspace = Some((tab.scope.clone(), tab.workspace_id.clone()));
+            Some((tab.id, restored))
+        });
+        let Some((tab, restored)) = found else {
+            return false;
+        };
+        self.core_terminals.tabs.insert(tab, restored);
+        true
+    }
+}
+
 /// What holds the herdr-core terminal a control request comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Holder {

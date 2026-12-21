@@ -164,6 +164,7 @@ impl SettingsWindow {
     }
 
     /// Opens a list whose options carry a second, quieter line.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) fn open_dropdown_choices(
         &mut self,
         field: DropdownField,

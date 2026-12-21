@@ -20,15 +20,7 @@ use std::{
     sync::atomic::Ordering,
 };
 
-/// Where a Linux install has got to, besides the bytes the counter holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stage {
-    Downloading,
-    /// Checking the downloaded image's SHA-256 digest.
-    Verifying,
-    /// Converting the image and laying out the machine's files.
-    Preparing,
-}
+pub use crate::progress::Stage;
 
 /// Makes Linux machine `name` from catalog image `image_id` in the machine
 /// store, returning its folder. Blocks until done; set `counter.cancel` to

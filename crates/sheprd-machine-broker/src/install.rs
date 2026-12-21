@@ -4,7 +4,7 @@
 use sheprd_machine_broker_client::protocol::{InstallInfo, InstallPhase};
 use sheprd_machine_host::{
     Name,
-    install::{download::Counter, linux::Stage},
+    progress::{Counter, Stage},
 };
 use std::sync::{Mutex, PoisonError, atomic::Ordering};
 

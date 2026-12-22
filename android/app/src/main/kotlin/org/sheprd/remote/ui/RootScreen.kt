@@ -515,6 +515,7 @@ fun RootScreen(
                 place = { nav.place },
                 onBack = { nav.pop() },
                 onPush = nav::push,
+                onSwap = { nav.swap(entry.id, it) },
             )
         }
 

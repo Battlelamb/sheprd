@@ -730,6 +730,10 @@ class FleetController(
         return flow.asStateFlow()
     }
 
+    /** The last screen [key]'s terminal showed, without watching it. */
+    fun lastTermScreen(key: PaneKey): TermScreen? =
+        if (DemoData.owns(key.device)) DemoData.screen(key.pane) else terms[key]?.value?.screen
+
     /** Closes one screen's hold on [key]'s terminal; the subscription ends with the last one. */
     fun closeTerm(key: PaneKey) {
         if (!paneViewOwners.release(LiveView.Term(key.pane) to key.device)) return

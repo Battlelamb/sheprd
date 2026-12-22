@@ -31,6 +31,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -43,6 +47,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -51,14 +56,15 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.sheprd.remote.ui.design.TermJoystickKey
+import org.sheprd.remote.ui.design.TermKeyLook
 import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.theme.SheprdColors
 import org.sheprd.terminal.TermKeySpec
 import org.sheprd.terminal.TermKeysLayout
+import org.sheprd.terminal.TermModifierTaps
 
-private val KeyFill = Color(0xFF262D3B)
 private val KeyMinWidth = 24.dp
-private val KeyHeight = 34.dp
 
 /** Dictation into the terminal, as the key row's microphone drives it. */
 internal class TermDictationState(
@@ -87,6 +93,9 @@ internal fun TermKeyRows(
     fun tick() {
         if (haptics) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     }
+    fun turn() {
+        if (haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -96,16 +105,17 @@ internal fun TermKeyRows(
     ) {
         if (typing.composing.isEmpty()) {
             KeyRow {
-                ModifierKey("ctrl", typing.modifiers.ctrl) { tick(); typing.modifiers = typing.modifiers.copy(ctrl = !typing.modifiers.ctrl) }
-                ModifierKey("alt", typing.modifiers.alt) { tick(); typing.modifiers = typing.modifiers.copy(alt = !typing.modifiers.alt) }
-                ModifierKey("shift", typing.modifiers.shift) { tick(); typing.modifiers = typing.modifiers.copy(shift = !typing.modifiers.shift) }
-                layout.top.forEach { TermKey(it, typing, keyboardShown, dictation, onKeyboard, ::tick) }
+                val held = typing.modifiers
+                ModifierKey("ctrl", held.ctrl, held.ctrlLocked) { tick(); typing.tap(TermModifierTaps.Key.CTRL) }
+                ModifierKey("alt", held.alt, held.altLocked) { tick(); typing.tap(TermModifierTaps.Key.ALT) }
+                ModifierKey("shift", held.shift) { tick(); typing.tap(TermModifierTaps.Key.SHIFT) }
+                layout.top.forEach { TermKey(it, typing, keyboardShown, dictation, onKeyboard, ::turn, ::tick) }
             }
         } else {
-            TypedLine(typing.composing, label = "Composing", minHeight = KeyHeight)
+            TypedLine(typing.composing, label = "Composing", minHeight = TermKeyLook.height)
         }
         KeyRow {
-            layout.bottom.forEach { TermKey(it, typing, keyboardShown, dictation, onKeyboard, ::tick) }
+            layout.bottom.forEach { TermKey(it, typing, keyboardShown, dictation, onKeyboard, ::turn, ::tick) }
         }
     }
 }
@@ -146,6 +156,7 @@ private fun TermKey(
     keyboardShown: Boolean,
     dictation: TermDictationState,
     onKeyboard: () -> Unit,
+    turn: () -> Unit,
     tick: () -> Unit,
 ) {
     when {
@@ -154,6 +165,7 @@ private fun TermKey(
             spoken = if (keyboardShown) "Hide keyboard" else "Show keyboard",
             repeats = false,
         ) { tick(); onKeyboard() }
+        spec.isJoystick -> TermJoystickKey(onArrow = typing::steer, onTurn = turn)
         spec.isDictation -> DictationKey(dictation) { tick(); dictation.toggle() }
         else -> KeyCap(
             label = spec.label,
@@ -168,8 +180,8 @@ private fun TermKey(
 }
 
 @Composable
-private fun ModifierKey(label: String, held: Boolean, toggle: () -> Unit) {
-    KeyCap(label = label, spoken = label, held = held, modifier = true, repeats = false, action = toggle)
+internal fun ModifierKey(label: String, held: Boolean, locked: Boolean = false, toggle: () -> Unit) {
+    KeyCap(label = label, spoken = label, held = held, locked = locked, modifier = true, repeats = false, action = toggle)
 }
 
 @Composable
@@ -191,11 +203,13 @@ private fun KeyCap(
     spoken: String,
     tint: Color? = null,
     held: Boolean = false,
+    /** Held for every key: a short line under the label says so. */
+    locked: Boolean = false,
     modifier: Boolean = false,
     repeats: Boolean,
     action: () -> Unit,
 ) {
-    KeyFace(spoken = spoken, held = held, repeats = repeats, action = action) {
+    KeyFace(spoken = spoken, held = held, locked = locked, repeats = repeats, action = action) {
         Text(
             text = label,
             maxLines = 1,
@@ -216,6 +230,7 @@ private fun KeyCap(
 private fun KeyFace(
     spoken: String,
     held: Boolean = false,
+    locked: Boolean = false,
     enabled: Boolean = true,
     repeats: Boolean,
     action: () -> Unit,
@@ -225,20 +240,22 @@ private fun KeyFace(
     val act by rememberUpdatedState(action)
     val fill = when {
         held -> MaterialTheme.colorScheme.primary
-        pressed -> KeyFill.copy(alpha = 0.55f)
-        else -> KeyFill
+        pressed -> TermKeyLook.fill.copy(alpha = 0.55f)
+        else -> TermKeyLook.fill
     }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .widthIn(min = KeyMinWidth)
-            .heightIn(min = KeyHeight)
+            .heightIn(min = TermKeyLook.height)
             .clip(RoundedCornerShape(Tokens.Radius.xs))
             .background(if (enabled) fill else fill.copy(alpha = 0.4f))
+            .then(if (locked) Modifier.lockMark(MaterialTheme.colorScheme.onPrimary) else Modifier)
             .semantics {
                 role = Role.Button
                 contentDescription = spoken
                 selected = held
+                if (locked) stateDescription = "locked"
                 onClick { act(); true }
             }
             .pointerInput(enabled, repeats) {
@@ -283,6 +300,17 @@ private fun KeyFace(
 }
 
 private const val REPEAT_MS = 60L
+
+/** The short line near the bottom of a locked key, in its label's color. */
+private fun Modifier.lockMark(ink: Color): Modifier = drawBehind {
+    val line = Size(TermKeyLook.lockWidth.toPx(), TermKeyLook.lockHeight.toPx())
+    drawRoundRect(
+        color = ink,
+        topLeft = Offset((size.width - line.width) / 2, size.height - line.height - Tokens.Space.xxs.toPx()),
+        size = line,
+        cornerRadius = CornerRadius(line.height / 2),
+    )
+}
 
 /**
  * What was typed but is not on the screen yet, or what an input method

@@ -362,6 +362,15 @@ check-mobile-tokens:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_mobile_tokens.py
     python3 scripts/mobile-tokens.py --check
 
+# Check that the phones' terminal themes match assets/themes.
+check-terminal-themes:
+    python3 scripts/test_terminal_themes.py
+    python3 scripts/terminal-themes.py --check
+
+# Regenerate the phones' terminal themes from assets/themes.
+terminal-themes:
+    python3 scripts/terminal-themes.py
+
 # Regenerate the iOS and Android design tokens from design/mobile-tokens.json.
 mobile-tokens:
     python3 scripts/mobile-tokens.py
@@ -693,7 +702,7 @@ test-announcements:
 test-share-viewer-js:
     node --test scripts/test-share-viewer-markdown.mjs scripts/test-share-viewer-luau.mjs
 
-ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays test-announcements test-share-viewer-js
+ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-terminal-themes check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays test-announcements test-share-viewer-js
 
 # Tools are listed in scripts/setup-ci.sh; Docker for lint-linux is only checked.
 # Install the tools local CI-equivalent runs need, on macOS or Ubuntu.

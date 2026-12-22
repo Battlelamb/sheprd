@@ -230,4 +230,23 @@ class RootNavigationTests {
         nav.homeSearch = ""
         assertEquals(elsewhere, nav.place)
     }
+
+    @Test
+    fun swipingThroughPanesLeavesBackWhereThePersonCameFrom() {
+        fun term(pane: String) = DetailRoute.Term(PaneKey("mac", pane), pane)
+        val nav = RootNavigation()
+        nav.push(DetailRoute.Workspace(workspace))
+        nav.push(term("a"))
+        val entry = nav.entries.last()
+        nav.swap(entry.id, term("b"))
+        nav.swap(entry.id, term("c"))
+        assertEquals(term("c"), nav.front)
+        // The same entry, so the screen and its keyboard stay up.
+        assertEquals(entry.stateKey, nav.entries.last().stateKey)
+        assertTrue(nav.back())
+        assertEquals(DetailRoute.Workspace(workspace), nav.front)
+        // A swipe that ends after another screen came in front changes nothing.
+        nav.swap(entry.id, term("d"))
+        assertEquals(DetailRoute.Workspace(workspace), nav.front)
+    }
 }

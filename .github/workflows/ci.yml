@@ -261,6 +261,8 @@ jobs:
         run: |
           python3 scripts/test_mobile_tokens.py
           python3 scripts/mobile-tokens.py --check
+          python3 scripts/test_terminal_themes.py
+          python3 scripts/terminal-themes.py --check
       - name: Test mockup feedback receiver
         run: python3 .claude/skills/gpui-mockup/scripts/test_wait.py
       - name: Test terminal benchmark measurements

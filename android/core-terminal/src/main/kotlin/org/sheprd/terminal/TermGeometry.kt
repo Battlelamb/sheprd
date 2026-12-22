@@ -18,6 +18,12 @@ object TermGeometry {
     const val MIN_FONT = 4f
     const val MAX_FONT = 14f
 
+    /** The largest any terminal is drawn. */
+    const val MAX_DRAWN = 28f
+
+    private const val MIN_COLS = 20
+    private const val MIN_ROWS = 5
+
     /** How long the room must hold still before the terminal is resized, so a keyboard sliding in resizes once. */
     const val SETTLE_MS = 250L
 
@@ -27,20 +33,25 @@ object TermGeometry {
         return (width / (columns * cellRatio)).coerceIn(MIN_FONT, MAX_FONT)
     }
 
-    /** The columns and rows that fit [width] × [height] at the readable size, or null when too small to be useful. */
-    fun termSize(width: Float, height: Float, cellRatio: Float, lineRatio: Float): TermSize? {
+    /** The font size a terminal held at [columns] is drawn at: they fill [width], so it is a little over the size asked for. */
+    fun held(columns: Int, width: Float, cellRatio: Float): Float =
+        if (columns <= 0 || cellRatio <= 0f) READABLE else (width / (columns * cellRatio)).coerceIn(MIN_FONT, MAX_DRAWN)
+
+    /** The columns and rows that fit [width] × [height] at [points], or null when too small to be useful. */
+    fun termSize(width: Float, height: Float, cellRatio: Float, lineRatio: Float, points: Float = READABLE): TermSize? {
         if (cellRatio <= 0f || lineRatio <= 0f) return null
         val usableWidth = width - PADDING * 2
-        val cols = (usableWidth / (cellRatio * READABLE)).toInt()
-        // Rows at the size the screen is then drawn at: fit to the width, so a little over READABLE.
-        val drawn = fit(cols, usableWidth, cellRatio)
+        val cols = (usableWidth / (cellRatio * points)).toInt()
+        if (cols < MIN_COLS) return null
+        // Rows at the size the screen is then drawn at: fit to the width, so a little over what was asked.
+        val drawn = held(cols, usableWidth, cellRatio)
         val rows = ((height - PADDING * 2) / (drawn * lineRatio)).toInt()
-        if (cols < 20 || rows < 5) return null
+        if (rows < MIN_ROWS) return null
         return TermSize(cols = minOf(cols, 400), rows = minOf(rows, 200))
     }
 
     /** The font size drawn: fit to the width, then pinched, within 4–28. */
-    fun drawn(fitted: Float, zoom: Float): Float = (fitted * zoom).coerceIn(4f, 28f)
+    fun drawn(fitted: Float, zoom: Float): Float = (fitted * zoom).coerceIn(MIN_FONT, MAX_DRAWN)
 }
 
 /** Lines a swipe scrolls the terminal's history (iOS `TerminalScreen.swipe`/`coast`). */

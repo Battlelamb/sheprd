@@ -1,4 +1,4 @@
-//! A Herdr 1 pane followed as bytes: its first paint resets at the held
+//! A pane read as screens and followed as bytes: its first paint resets at the held
 //! size, a change goes out as a diff, an unchanged screen sends nothing, a
 //! resize or a phone that fell behind and caught up gets a fresh paint, and
 //! the bytes, fed to the emulator herdr-core panes use, draw the screen.
@@ -250,6 +250,54 @@ async fn the_first_paint_resets_at_the_held_size_and_changes_follow_as_diffs() {
     // Read again unchanged: nothing goes out.
     harness.tick();
     harness.quiet().await;
+}
+
+/// Whether a phone's swipe goes to the computer: a wheel turn means
+/// something to the program only on the alternate screen.
+fn swipes_reach_the_computer(emulator: &Emulator) -> bool {
+    use sheprd_backend::{ClientMouseKind, ClientMousePosition, ClientPaneInputEvent};
+    let wheel = ClientPaneInputEvent::Mouse {
+        kind: ClientMouseKind::ScrollUp,
+        position: ClientMousePosition::Cell { column: 1, row: 1 },
+        geometry: None,
+        modifiers: 0,
+        lines: 1,
+    };
+    !emulator.encode(&wheel).is_empty()
+}
+
+#[tokio::test]
+async fn screens_are_painted_where_a_swipe_reaches_the_computer() {
+    let mut harness = Harness::start(FIRST);
+    let mut emulator = phone(PHONE);
+    assert!(!swipes_reach_the_computer(&emulator));
+    emulator.feed(&harness.bytes().await.2);
+    assert!(swipes_reach_the_computer(&emulator));
+    harness.show(SECOND);
+    emulator.feed(&harness.bytes().await.2);
+    assert!(swipes_reach_the_computer(&emulator), "and stay there");
+    // A fresh paint does so for a phone that reset its emulator.
+    harness
+        .size
+        .send_replace(Some(TermSize { cols: 60, rows: 12 }));
+    let mut emulator = phone(TermSize { cols: 60, rows: 12 });
+    emulator.feed(&harness.bytes().await.2);
+    assert!(swipes_reach_the_computer(&emulator));
+}
+
+#[tokio::test]
+async fn wide_characters_survive_a_paint_and_a_change_beside_them() {
+    let first = "漢字 👍 ok\n日本語";
+    let mut harness = Harness::start(first);
+    let mut emulator = phone(PHONE);
+    emulator.feed(&harness.bytes().await.2);
+    assert_eq!(shown(&emulator), expected(first, PHONE));
+    let second = "漢子 👍 no\n日x本語";
+    harness.show(second);
+    let (_, reset, diff, _) = harness.bytes().await;
+    assert!(!reset);
+    emulator.feed(&diff);
+    assert_eq!(shown(&emulator), expected(second, PHONE));
 }
 
 #[tokio::test]

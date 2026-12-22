@@ -1,25 +1,39 @@
-//! A Herdr 1 pane followed as bytes. Herdr 1 gives only cell screens
-//! (`pane.read`), so each attach reads the screen as a `term_screen` view
-//! does, on a timer and at once after typing ([`Pace`]), parses it with
-//! [`ansi::parse`], and hands the follower what [`vt_paint::paint`] draws:
-//! the whole screen first, then only what changed, and nothing when
-//! nothing did. The follower counts, windows and resyncs these bytes as it
-//! does a Herdr 2 pane's output: a new attach is a fresh paint.
+//! A Herdr 1, tmux or Sheprd pane followed as bytes. Their screens are
+//! read as cells (`pane.read`), so each attach reads the screen as a
+//! `term_screen` view does, on a timer and at once after typing ([`Pace`]),
+//! parses it with [`ansi::parse`], and hands the follower what
+//! [`vt_paint::paint`] draws: the whole screen first, then only what
+//! changed, and nothing when nothing did. The follower counts, windows and
+//! resyncs these bytes as it does a Herdr 2 pane's output: a new attach is
+//! a fresh paint.
+//!
+//! tmux and Sheprd do have raw output, but a view scrolls through the
+//! history they keep, which only their screens show, and neither gives a
+//! first paint at the phone's size or a window to fall behind in.
+//!
+//! The history stays on the computer, so screens are painted on the
+//! phone's alternate screen: a phone sends `term_scroll` there, and would
+//! scroll its own history, which holds none of it, on the primary one.
 
 use super::{
     super::{SCREEN_FAILURES, TermSize, term_size},
     CHUNK_QUEUE, Opened, Output, Panes,
 };
 use crate::{
-    ansi, vt_paint,
-    web::{Pace, Shared, read_scrolled},
+    ansi,
+    control::DeviceId,
+    vt_paint,
+    web::{Pace, Shared},
 };
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc};
 use unicode_width::UnicodeWidthChar as _;
 
-/// Where a Herdr 1 view's screens come from: a trait, so attaches, diffs
-/// and resizes are tested without Herdr.
+/// Puts the viewer on its alternate screen, before each whole paint.
+const ALTERNATE_SCREEN: &[u8] = b"\x1b[?1049h";
+
+/// Where a view's screens come from: a trait, so attaches, diffs
+/// and resizes are tested without a daemon.
 pub(super) trait Screens: Send {
     type Reader: Reader;
     /// Whether the pane is still in the layout.
@@ -73,8 +87,14 @@ impl<S: Screens> Panes for Painted<S> {
         let text = reader.read().await?;
         let frame = Frame::new(self.held, &text);
         let (chunks, output) = mpsc::channel(CHUNK_QUEUE);
+        let mut bytes = ALTERNATE_SCREEN.to_vec();
+        bytes.extend(vt_paint::paint(
+            None,
+            &frame.screen,
+            usize::from(frame.size.cols),
+        ));
         let paint = Output {
-            bytes: vt_paint::paint(None, &frame.screen, usize::from(frame.size.cols)),
+            bytes,
             ended: false,
         };
         // A new channel has room for its first chunk.
@@ -233,21 +253,25 @@ async fn follow<R: Reader>(
     }
 }
 
-/// A Herdr 1 pane, read through Herdr's API and held at the phone's size
-/// through a direct attach, as a `term_screen` view holds it.
+/// A pane read through the hub, and held at the phone's size and scrolled
+/// as a `term_screen` view holds and scrolls it.
 pub(super) struct HubScreens {
-    pub(super) state: Shared,
-    pub(super) pane: String,
-    /// Dropped with the view, which lets Herdr size the terminal back.
-    /// Shared with the readers, which make the hold again when another
-    /// client took the terminal, as a `term_screen` view does each read.
+    state: Shared,
+    /// The phone following, whose typing shows the live screen again.
+    device: DeviceId,
+    pane: String,
+    /// Dropped with the view, which sizes the terminal back. Shared with
+    /// the readers, which read where the view is scrolled, and make the
+    /// hold again when another client took the terminal, as a
+    /// `term_screen` view does each read.
     sizing: Arc<Mutex<term_size::Sizing>>,
 }
 
 impl HubScreens {
-    pub(super) fn new(state: Shared, pane: String) -> Self {
+    pub(super) fn new(state: Shared, device: DeviceId, pane: String) -> Self {
         Self {
             state,
+            device,
             pane,
             sizing: Arc::default(),
         }
@@ -268,7 +292,8 @@ impl Screens for HubScreens {
 
     async fn scroll(&mut self, lines: i32) {
         // Herdr 1 scrolls the terminal itself, through the attach holding
-        // it; the scrolled screen is read at once, as after typing.
+        // it; a tmux or Sheprd view moves its reads through the history.
+        // Either way the scrolled screen is read at once, as after typing.
         let scrolled = self
             .sizing
             .lock()
@@ -289,7 +314,7 @@ impl Screens for HubScreens {
         HubReader {
             state: self.state.clone(),
             pane: self.pane.clone(),
-            pace: self.state.typed.pace(&self.pane),
+            pace: self.state.typed.pace_for(&self.pane, &self.device),
             sizing: self.sizing.clone(),
         }
     }
@@ -309,15 +334,21 @@ impl Reader for HubReader {
 
     async fn read(&mut self) -> Result<String, String> {
         // At the size the view holds now, which only the follower changes.
-        self.sizing.lock().await.keep(&self.state, &self.pane).await;
-        read_scrolled(&self.state, &self.pane, 0, None)
+        let mut sizing = self.sizing.lock().await;
+        sizing.keep(&self.state, &self.pane).await;
+        sizing
+            .read(&self.state, &self.pane)
             .await
-            .map(|read| read.text)
             .map_err(|error| error.to_string())
     }
 
     async fn wait(&mut self) {
         self.pace.wait().await;
+        // What this phone types shows at the live screen, as typing into a
+        // scrolled terminal does.
+        if self.pace.typed_here() {
+            self.sizing.lock().await.live();
+        }
     }
 }
 

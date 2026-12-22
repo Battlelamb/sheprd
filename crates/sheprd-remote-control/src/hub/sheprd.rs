@@ -560,7 +560,7 @@ fn drain_hold(mut terminal: impl Terminal, sizes: &Receiver<Size>, stop: &Atomic
     }
 }
 
-fn parse_terminal_pane(pane: &str) -> Result<TerminalId> {
+pub(super) fn parse_terminal_pane(pane: &str) -> Result<TerminalId> {
     pane.strip_prefix(PANE_PREFIX)
         .filter(|rest| !rest.starts_with("chat:"))
         .and_then(|id| TerminalId::new(id).ok())

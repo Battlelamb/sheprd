@@ -7,6 +7,7 @@ pub(super) use create::{is_new_workspace, open_chat};
 mod hold;
 pub(crate) use hold::Hold;
 mod pane;
+pub(super) use pane::terminal_id;
 mod project;
 
 use super::{Layout, Workspace, core, layout::MAX_CHATS, sessions};
@@ -21,6 +22,24 @@ const UNLISTED: &str = super::layout::TMUX_UNLISTED;
 /// How often the service looks for chats to reopen. Each pass reads every
 /// saved chat record once; a record whose server still runs reopens nothing.
 const RECOVERY_INTERVAL: Duration = Duration::from_secs(30);
+
+/// A tmux with no server behind it, for a hub that must not reach this
+/// user's: every command fails.
+#[cfg(test)]
+pub(super) fn offline() -> sheprd_tmux::Tmux {
+    struct Offline;
+    impl sheprd_tmux::CommandHost for Offline {
+        fn with_command(
+            &self,
+            _script: &str,
+            _persistent: bool,
+            _run: sheprd_tmux::CommandTask<'_>,
+        ) -> Result<(), sheprd_tmux::Error> {
+            Err(sheprd_tmux::Error::MissingPane)
+        }
+    }
+    sheprd_tmux::Tmux::new(0).on_host(Offline)
+}
 
 fn preferred() -> bool {
     super::wake::settings_path()

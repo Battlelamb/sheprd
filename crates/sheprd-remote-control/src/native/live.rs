@@ -187,7 +187,7 @@ pub(crate) async fn run(
                         message @ (ClientMessage::TermAttach { .. }
                         | ClientMessage::TermDetach { .. }
                         | ClientMessage::TermAck { .. }) => {
-                            let reply = term_bytes::handle(&state, &mut views, message, &outbound);
+                            let reply = term_bytes::handle(&state, &device, &mut views, message, &outbound);
                             if let Some(reply) = reply
                                 && outbound.send(reply).await.is_err()
                             {

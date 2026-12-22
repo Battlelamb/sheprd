@@ -6,18 +6,19 @@
 //! it attaches again, whose fresh paint replaces the backlog. The terminal
 //! is held at the phone's size as a `term_screen` view holds it.
 //!
-//! A Herdr 1 pane has no output stream, only cell screens: [`screens`]
+//! Herdr 1, tmux and Sheprd panes are read as cell screens: [`screens`]
 //! reads them as a `term_screen` view does and paints them as bytes, the
 //! whole screen with `reset` and then only what changed, through the same
-//! follower, window and resync. tmux and Sheprd terminals answer
-//! `term_unsupported`, and the phone follows them with `subscribe` instead.
+//! follower, window and resync. A pane whose screen cannot be read answers
+//! `term_unsupported`, and the phone follows it with `subscribe` instead.
 
 use super::{
     super::wire::{ClientMessage, ServerMessage, TermSize, View},
     Outbound, SCROLL_QUEUE, TermControl, Views, term_size,
 };
 use crate::{
-    hub::pane_backend,
+    control::DeviceId,
+    hub::{Hub, pane_backend},
     web::{Shared, attention::Watching},
 };
 use sheprd_backend::TerminalBackend;
@@ -119,6 +120,7 @@ impl Credit {
 /// what the phone hears back, if anything.
 pub(super) fn handle(
     state: &Shared,
+    device: &DeviceId,
     views: &mut Views,
     message: ClientMessage,
     outbound: &Outbound,
@@ -130,6 +132,7 @@ pub(super) fn handle(
             rows,
         } => attach(
             state,
+            device,
             views,
             pane,
             TermSize {
@@ -168,6 +171,7 @@ pub(super) fn handle(
 
 fn attach(
     state: &Shared,
+    device: &DeviceId,
     views: &mut Views,
     pane: String,
     size: TermSize,
@@ -181,8 +185,7 @@ fn attach(
     if state.hub.layout().terminal(&pane).is_none() {
         return Some(error("no such terminal"));
     }
-    let backend = pane_backend(&pane);
-    if !matches!(backend, TerminalBackend::Core | TerminalBackend::Herdr) {
+    if !Hub::reads_screens(&pane) {
         tracing::debug!(pane, "a phone asked for bytes of a terminal that has none");
         return Some(ServerMessage::TermUnsupported { pane });
     }
@@ -218,9 +221,10 @@ fn attach(
     let (acks, acked) = watch::channel(0);
     let watching = Watching::new(state, &pane);
     let (state, name, outbound) = (state.clone(), pane.clone(), outbound.clone());
+    let device = device.clone();
     let task = async move {
         let _watching = watching;
-        match backend {
+        match pane_backend(&name) {
             TerminalBackend::Core => {
                 let panes = HubPane {
                     state,
@@ -229,8 +233,8 @@ fn attach(
                 };
                 follow(panes, name, size_rx, acked, scrolled, outbound).await;
             }
-            _ => {
-                let screens = screens::HubScreens::new(state, name.clone());
+            TerminalBackend::Herdr | TerminalBackend::Sheprd | TerminalBackend::Tmux => {
+                let screens = screens::HubScreens::new(state, device, name.clone());
                 let panes = screens::Painted::new(screens);
                 follow(panes, name, size_rx, acked, scrolled, outbound).await;
             }

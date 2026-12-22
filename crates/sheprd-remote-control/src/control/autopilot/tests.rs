@@ -28,9 +28,12 @@ struct Chat {
 }
 
 impl Chat {
+    /// A chat whose Auto someone turned on, before any turn ended.
     fn new() -> Self {
+        let mut auto = Autopilot::default();
+        auto.choose(true, true);
         Self {
-            auto: Autopilot::default(),
+            auto,
             now: Instant::now(),
             prompts: Vec::new(),
             cancelled: false,
@@ -87,13 +90,27 @@ fn sent(action: Option<Action>) -> String {
 }
 
 #[test]
-fn on_by_default_only_with_a_pull_request() {
+fn off_until_turned_on_even_with_a_pull_request() {
     let mut auto = Autopilot::default();
-    assert!(auto.enabled(&with_pr(Vec::new())));
-    assert!(!auto.enabled(&Recommendations::default()));
-    // An explicit off holds once a pull request opens.
+    assert!(!auto.enabled());
+    // A chat with a pull request and work to do stays untouched.
+    let fix = with_pr(vec![hint("a", "Fix CI", Step::Work)]);
+    let input = |busy| Input {
+        suggestions: &fix,
+        busy,
+        asking: false,
+        composing: false,
+        cancelled: false,
+        prompt: None,
+        now: Instant::now(),
+    };
+    assert_eq!(auto.tick(input(true)), None);
+    assert_eq!(auto.tick(input(false)), None);
+    assert_eq!(auto.phase(), Phase::Off);
+    auto.set(true);
+    assert!(auto.enabled());
     auto.choose(false, true);
-    assert!(!auto.enabled(&with_pr(Vec::new())));
+    assert!(!auto.enabled());
 }
 
 #[test]

@@ -216,6 +216,10 @@ final class TermTyping {
                 scheduleSettle()
             } catch {
                 failed(batch, error, began: began.value)
+                // The link's status can lag behind the failure and still
+                // say online: the watch tries again in a second, rather
+                // than this loop at once.
+                if queue.phase != .ready { break }
             }
         }
         proceedAfterDrain()

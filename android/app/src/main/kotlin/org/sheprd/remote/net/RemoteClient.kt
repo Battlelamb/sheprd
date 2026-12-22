@@ -984,7 +984,8 @@ internal fun OkHttpClient.Builder.jsonRequest(
     val path = url.encodedPath
     val oneShot = path.endsWith("/command") || "/deliveries/" in path ||
         "/auth/" in path || "/vault/" in path || path.endsWith("/changes/git") ||
-        path.endsWith("/chats") || path.endsWith("/chat-moves") || path.endsWith("/automations/actions")
+        path.endsWith("/chats") || path.endsWith("/chat-moves") || path.endsWith("/automations/actions") ||
+        ("/api/term/" in path && (path.endsWith("/keys") || path.endsWith("/paste")))
     val json = bodyJson ?: "{}"
     val media = "application/json".toMediaType()
     if (!oneShot) return request.method(method, json.toRequestBody(media)).build()

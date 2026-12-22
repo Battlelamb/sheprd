@@ -89,12 +89,28 @@ final class TermSharedPaneTests: XCTestCase {
         recorder.pressed(in: key)
         XCTAssertNotNil(recorder.answered(.bytes, in: TermRecorder.name(key)))
         recorder.echoed(.bytes, after: 12)
-        recorder.closed(.bytes)
+        recorder.closed(.bytes, key)
         recorder.record(false)
         recorder.received(bytes, bytes: 4096)
         let summary = try XCTUnwrap(recorder.summary)
         XCTAssertTrue(summary.contains("Received: 2.0 KB in 1 messages"), summary)
         XCTAssertTrue(summary.contains("Key to glyph: p50 12.0"), summary)
         for secret in ["SECRET", "secret", "hunter2"] { XCTAssertFalse(summary.contains(secret), summary) }
+    }
+
+    func testAClosedTerminalIsForgottenWithItsLastView() {
+        let recorder = TermRecorder()
+        let key = PaneKey(device: "mac", pane: "pane"), name = TermRecorder.name(key)
+        recorder.opened(.screen, key)
+        recorder.opened(.bytes, key)
+        XCTAssertEqual(recorder.followed, 1)
+        recorder.closed(.bytes, key)
+        XCTAssertEqual(recorder.followed, 1, "another window still shows it")
+        recorder.record(true)
+        recorder.pressed(in: key)
+        XCTAssertNotNil(recorder.waiting(in: name))
+        recorder.closed(.screen, key)
+        XCTAssertEqual(recorder.followed, 0)
+        recorder.record(false)
     }
 }

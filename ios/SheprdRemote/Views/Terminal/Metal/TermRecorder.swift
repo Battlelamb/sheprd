@@ -23,8 +23,9 @@ final class TermRecorder: @unchecked Sendable {
     /// Terminals open now, counted always, so a recording that starts with
     /// one open knows.
     private var open: [TermMeasurements.Path: Int] = [:]
-    /// How each terminal was last followed, so its keys count there.
-    private var paths: [String: TermMeasurements.Path] = [:]
+    /// How each open terminal is followed, once for each view of it, the
+    /// latest last: its keys count there.
+    private var paths: [String: [TermMeasurements.Path]] = [:]
 
     var isRecording: Bool { lock.withLock { recording } }
 
@@ -95,18 +96,27 @@ final class TermRecorder: @unchecked Sendable {
     func opened(_ path: TermMeasurements.Path, _ key: PaneKey? = nil) {
         lock.withLock {
             open[path, default: 0] += 1
-            if let key { paths[Self.name(key)] = path }
+            if let key { paths[Self.name(key), default: []].append(path) }
         }
         record { $0.opened(path, at: CACurrentMediaTime()) }
         TermScreenWatch.shared.follow()
     }
 
     @MainActor
-    func closed(_ path: TermMeasurements.Path) {
-        lock.withLock { open[path] = max(0, (open[path] ?? 0) - 1) }
+    func closed(_ path: TermMeasurements.Path, _ key: PaneKey? = nil) {
+        lock.withLock {
+            open[path] = max(0, (open[path] ?? 0) - 1)
+            guard let name = key.map(Self.name), var views = paths[name],
+                  let index = views.lastIndex(of: path) else { return }
+            views.remove(at: index)
+            paths[name] = views.isEmpty ? nil : views
+        }
         record { $0.closed(path, at: CACurrentMediaTime()) }
         TermScreenWatch.shared.follow()
     }
+
+    /// How many terminals it can tell apart now.
+    var followed: Int { lock.withLock { paths.count } }
 
     func isOpen(_ path: TermMeasurements.Path) -> Bool { lock.withLock { (open[path] ?? 0) > 0 } }
 
@@ -136,7 +146,7 @@ final class TermRecorder: @unchecked Sendable {
     /// Something was typed into `key`'s terminal: only when, never what.
     func pressed(in key: PaneKey) {
         let name = Self.name(key)
-        guard let path = lock.withLock({ paths[name] }) else { return }
+        guard let path = lock.withLock({ paths[name]?.last }) else { return }
         record { $0.pressed(path, in: name, at: CACurrentMediaTime()) }
     }
 

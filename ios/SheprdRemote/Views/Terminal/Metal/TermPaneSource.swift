@@ -130,12 +130,12 @@ final class TermPaneSource {
         if let live {
             live.detach()
             self.live = nil
-            TermRecorder.shared.closed(.bytes)
+            TermRecorder.shared.closed(.bytes, key)
         }
         if let store {
             fleet.closeTerm(store)
             self.store = nil
-            TermRecorder.shared.closed(.screen)
+            TermRecorder.shared.closed(.screen, key)
         }
     }
 

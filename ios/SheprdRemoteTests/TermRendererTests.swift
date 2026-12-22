@@ -151,7 +151,7 @@ final class TermRendererTests: XCTestCase {
         recorder.record(true)
         recorder.opened(.bytes, key)
         defer {
-            recorder.closed(.bytes)
+            recorder.closed(.bytes, key)
             recorder.record(false)
         }
         try await wait { view.isResting }

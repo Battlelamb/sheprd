@@ -10,7 +10,8 @@ final class AccountSheetTests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone tab bar.")
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-gitHubDemo", "YES", "-AppleLanguages", "(en)"]
+        app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-gitHubDemo", "YES",
+                               "-pullRequestsEngine", "swift", "-AppleLanguages", "(en)"]
         app.launch()
 
         let newWorkspace = app.buttons["New Workspace"].firstMatch

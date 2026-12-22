@@ -21,7 +21,7 @@ final class PublicRelaySheetTests: XCTestCase {
     @MainActor
     func testBrowseAndDismissKeepsManualEntryAvailable() {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "YES", "-tab", "settings", "-openRelays", "YES", "-provisionalAlerts", "YES"]
+        app.launchArguments = ["-demo", "YES", "-tab", "settings", "-accountDetent", "large", "-openRelays", "YES", "-provisionalAlerts", "YES"]
         app.launch()
         let browse = app.buttons["Browse public relays"]
         XCTAssertTrue(browse.waitForExistence(timeout: 10))
@@ -30,7 +30,7 @@ final class PublicRelaySheetTests: XCTestCase {
         app.buttons["Done"].tap()
         XCTAssertTrue(browse.waitForExistence(timeout: 5))
         let address = app.textFields.firstMatch
-        if !address.isHittable { app.swipeUp() }
+        for _ in 0..<6 where !(address.exists && address.isHittable) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(address.isHittable)
         address.tap()
         address.typeText("relay.example.org")

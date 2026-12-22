@@ -6,6 +6,7 @@ mod chats;
 mod clear;
 mod close;
 pub(crate) mod commands;
+mod composition;
 mod context;
 mod control_holder;
 mod copy_mode;

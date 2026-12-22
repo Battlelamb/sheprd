@@ -207,6 +207,10 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             // step count and any stop stay.
             if on != was {
                 view.set_chat_autopilot(&pane_id, on, cx);
+            } else if let Some(pane) = view.chats.pane_mut(&pane_id) {
+                // Kept as the person's choice, so an off holds once a pull
+                // request opens and turns the default on.
+                pane.autopilot.keep(on);
             }
             let status = view.chats.pane(&pane_id).and_then(|chat| {
                 crate::chat::autopilot_status(&chat.autopilot.phase(), chat.autopilot.steps())

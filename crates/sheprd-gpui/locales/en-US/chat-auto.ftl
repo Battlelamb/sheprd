@@ -8,6 +8,7 @@ chat-auto-ready-plain = Auto · ready to merge
 chat-auto-idle = Auto · nothing left to do
 chat-auto-stopped-limit = Auto stopped after { $limit } steps. Send a message or resume to carry on.
 chat-auto-stopped-stuck = Auto stopped: the last turn left the same problem.
+chat-auto-stopped-cancelled = Auto paused: the turn was stopped. Send a message or resume to carry on.
 chat-auto-off = Turn off
 chat-auto-resume = Resume
 chat-auto-ready-title = PR #{ $number } is ready to merge

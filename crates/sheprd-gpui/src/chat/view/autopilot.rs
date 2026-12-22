@@ -31,6 +31,7 @@ pub(crate) fn status(phase: &Phase, steps: u8) -> Option<String> {
         Phase::Idle => fl!("chat-auto-idle"),
         Phase::Stopped(Stop::Limit) => fl!("chat-auto-stopped-limit", limit = MAX_STEPS),
         Phase::Stopped(Stop::NoProgress) => fl!("chat-auto-stopped-stuck"),
+        Phase::Stopped(Stop::Cancelled) => fl!("chat-auto-stopped-cancelled"),
     })
 }
 

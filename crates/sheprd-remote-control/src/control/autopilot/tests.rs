@@ -22,6 +22,8 @@ fn with_pr(hints: Vec<Hint>) -> Recommendations {
 struct Chat {
     auto: Autopilot,
     now: Instant,
+    prompts: Vec<String>,
+    cancelled: bool,
 }
 
 impl Chat {
@@ -29,24 +31,46 @@ impl Chat {
         Self {
             auto: Autopilot::default(),
             now: Instant::now(),
+            prompts: Vec::new(),
+            cancelled: false,
         }
     }
 
     fn tick(&mut self, suggestions: &Recommendations, busy: bool) -> Option<Action> {
-        self.auto.tick(Input {
+        let prompt = self.prompts.last().map(|text| Prompt {
+            id: self.prompts.len() as u64,
+            text,
+        });
+        let action = self.auto.tick(Input {
             suggestions,
             busy,
             asking: false,
             composing: false,
+            cancelled: self.cancelled,
+            prompt,
             now: self.now,
-        })
+        });
+        // The client sends what it is told to, as the chat would show it.
+        if let Some(Action::Send { label, .. }) = &action {
+            self.auto.sent(label);
+            self.prompts.push(label.clone());
+        }
+        action
     }
 
-    /// A turn runs and ends with `after` as the suggestions.
+    /// A turn runs and ends with `after` as the suggestions; Auto first
+    /// asks for fresh facts, then acts on the next tick.
     fn turn(&mut self, after: &Recommendations) -> Option<Action> {
         self.tick(after, true);
         self.now += Duration::from_secs(1);
+        assert_eq!(self.tick(after, false), Some(Action::Refresh));
+        self.now += Duration::from_secs(1);
         self.tick(after, false)
+    }
+
+    /// The person sends `text` from any device.
+    fn person(&mut self, text: &str) {
+        self.prompts.push(text.to_owned());
     }
 }
 
@@ -59,9 +83,12 @@ fn sent(action: Option<Action>) -> String {
 
 #[test]
 fn on_by_default_only_with_a_pull_request() {
-    let auto = Autopilot::default();
+    let mut auto = Autopilot::default();
     assert!(auto.enabled(&with_pr(Vec::new())));
     assert!(!auto.enabled(&Recommendations::default()));
+    // An explicit off holds once a pull request opens.
+    auto.keep(false);
+    assert!(!auto.enabled(&with_pr(Vec::new())));
 }
 
 #[test]
@@ -73,7 +100,7 @@ fn a_resting_chat_is_not_woken() {
 }
 
 #[test]
-fn follows_suggestions_after_a_turn_until_ready() {
+fn follows_suggestions_after_a_turn_until_ready_then_rests() {
     let mut chat = Chat::new();
     let fix = with_pr(vec![hint("a", "Fix CI", Step::Work)]);
     assert_eq!(sent(chat.turn(&fix)), "Fix CI");
@@ -98,25 +125,49 @@ fn follows_suggestions_after_a_turn_until_ready() {
             pull_request: Some(7)
         })
     );
-    // Announced once.
-    assert_eq!(chat.tick(&ready, false), None);
     assert_eq!(chat.auto.steps(), 2);
+
+    // Ready, it rests: new work waits for the person's next turn.
+    let review = with_pr(vec![hint("d", "Address review feedback", Step::Work)]);
+    assert_eq!(chat.tick(&review, false), None);
+    chat.person("Look at the new review");
+    assert_eq!(sent(chat.turn(&review)), "Address review feedback");
 }
 
 #[test]
-fn the_same_suggestion_after_settling_stops() {
+fn stopping_a_turn_pauses_auto_until_the_person_writes() {
+    let mut chat = Chat::new();
+    let fix = with_pr(vec![hint("a", "Fix CI", Step::Work)]);
+    sent(chat.turn(&fix));
+    chat.cancelled = true;
+    chat.tick(&fix, true);
+    assert_eq!(chat.tick(&fix, false), Some(Action::Refresh));
+    assert_eq!(chat.tick(&fix, false), None);
+    assert_eq!(chat.auto.phase(), Phase::Stopped(Stop::Cancelled));
+
+    chat.cancelled = false;
+    chat.person("Carry on");
+    let other = with_pr(vec![hint("b", "Fix CI", Step::Work)]);
+    assert_eq!(sent(chat.turn(&other)), "Fix CI");
+}
+
+#[test]
+fn the_same_suggestion_asks_for_facts_then_stops() {
     let mut chat = Chat::new();
     let fix = with_pr(vec![hint("a", "Fix failing tests", Step::Work)]);
     sent(chat.turn(&fix));
     assert_eq!(chat.turn(&fix), None);
     assert_eq!(chat.auto.phase(), Phase::Settling);
+    chat.now += REFRESH;
+    assert_eq!(chat.tick(&fix, false), Some(Action::Refresh));
+    assert_eq!(chat.tick(&fix, false), None);
     chat.now += SETTLE;
     assert_eq!(chat.tick(&fix, false), None);
     assert_eq!(chat.auto.phase(), Phase::Stopped(Stop::NoProgress));
 }
 
 #[test]
-fn stops_after_the_step_limit_until_the_person_writes() {
+fn a_prompt_from_any_device_restarts_after_the_limit() {
     let mut chat = Chat::new();
     for step in 0..MAX_STEPS {
         let fix = with_pr(vec![hint(&step.to_string(), "Fix CI", Step::Work)]);
@@ -125,7 +176,9 @@ fn stops_after_the_step_limit_until_the_person_writes() {
     let more = with_pr(vec![hint("last", "Fix CI", Step::Work)]);
     assert_eq!(chat.turn(&more), None);
     assert_eq!(chat.auto.phase(), Phase::Stopped(Stop::Limit));
-    chat.auto.person_sent();
+    // Auto's own prompts never counted as the person's.
+    assert_eq!(chat.auto.steps(), MAX_STEPS);
+    chat.person("Fix CI");
     assert_eq!(sent(chat.turn(&more)), "Fix CI");
 }
 
@@ -134,11 +187,14 @@ fn waits_while_asking_composing_or_off() {
     let mut chat = Chat::new();
     let fix = with_pr(vec![hint("a", "Fix CI", Step::Work)]);
     chat.tick(&fix, true);
+    chat.tick(&fix, false);
     let mut input = Input {
         suggestions: &fix,
         busy: false,
         asking: true,
         composing: false,
+        cancelled: false,
+        prompt: None,
         now: chat.now,
     };
     assert_eq!(chat.auto.tick(input), None);

@@ -1362,11 +1362,16 @@ or committing and opening a PR. Auto then repeats after each turn:
   idle chat stays idle after an update or restart.
 - It waits while the agent asks a question or a permission, and while the
   composer holds text or files.
-- When the PR is ready to merge, it shows a notification once and stops
-  there. **Merge** and **Clean up worktree** remain your clicks.
+- When the PR is ready to merge, it shows a notification once and rests
+  until your next turn ends, even if a later review asks for changes.
+  **Merge** and **Clean up worktree** remain your clicks.
+- After each turn it asks GitHub again for the PR, rather than waiting for
+  the routine poll, and keeps asking every 30 seconds while a suggestion
+  stays the same.
 - It stops on its own after 10 prompts since you last wrote, and when a turn
-  leaves the same suggestion. Facts get two minutes to arrive after a push
-  first. **Resume** or your next message restarts it.
+  leaves the same suggestion for three minutes. Stopping a turn pauses it.
+  **Resume**, or a message you send from any device, including by voice or
+  a phone, restarts it.
 
 While Auto works or waits, a band over the composer replaces the Next chips.
 It shows the step sent, the step count, or what Auto waits for, with **Turn
@@ -1375,7 +1380,8 @@ off**. Once Auto rests, ready or stopped, the chips come back under the band.
 ([command line](cli.md)). The decision is
 `sheprd_remote_control::control::autopilot`, without GPUI. The desktop window
 drives it twice a second. When two windows show one chat, a step is sent
-once. Your choice lasts while the window keeps the chat. Phones show the
+once. Your choice, including an explicit off, lasts while the window keeps
+the chat. Phones show the
 prompts Auto sent but have no switch yet.
 
 #### Suggesting a text shortcut

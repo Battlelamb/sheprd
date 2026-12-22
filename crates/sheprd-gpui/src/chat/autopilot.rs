@@ -8,7 +8,8 @@ use super::next_steps::{Chip, hint_chip};
 use crate::{SheprdWindow, i18n::fl};
 use gpui::Context;
 use sheprd_chat_protocol::{Command, Status};
-use sheprd_remote_control::control::autopilot::{Action, Input};
+use sheprd_chat_protocol::{EntryKind, Transcript};
+use sheprd_remote_control::control::autopilot::{Action, Input, Prompt};
 use std::{
     collections::HashMap,
     sync::Mutex,
@@ -38,6 +39,25 @@ fn claim(chat: &str, key: &str, now: Instant) -> bool {
     }
     sent.insert(id, now);
     true
+}
+
+/// The newest prompt in `transcript`, from any device, and whether the turn
+/// since ended because someone stopped it.
+fn latest(transcript: &Transcript) -> (Option<(u64, String)>, bool) {
+    // Only the newest turn's end counts.
+    let mut newest: Option<bool> = None;
+    for entry in transcript.entries.iter().rev() {
+        match &entry.kind {
+            EntryKind::Turn(summary) if newest.is_none() => {
+                newest = Some(summary.end == sheprd_chat_protocol::TurnEnd::Cancelled);
+            }
+            EntryKind::User { text, .. } => {
+                return (Some((entry.id.0, text.clone())), newest.unwrap_or(false));
+            }
+            _ => {}
+        }
+    }
+    (None, newest.unwrap_or(false))
 }
 
 impl SheprdWindow {
@@ -74,6 +94,7 @@ impl SheprdWindow {
                     .composer
                     .as_ref()
                     .is_some_and(|input| !input.read(cx).text().trim().is_empty());
+            let (prompt, cancelled) = latest(transcript);
             let target = chat.chat_target.clone();
             let Some(pane) = self.chats.pane_mut(&id) else {
                 continue;
@@ -84,19 +105,33 @@ impl SheprdWindow {
                 busy,
                 asking,
                 composing,
+                cancelled,
+                prompt: prompt.as_ref().map(|(id, text)| Prompt { id: *id, text }),
                 now,
             });
             changed |= before != pane.autopilot.phase();
             match action {
-                Some(Action::Send { key, .. }) if claim(&target, &key, now) => {
-                    if let Some(hint) = live.hints.iter().find(|hint| hint.key == key) {
-                        self.send_chat_auto_step(&id, &hint_chip(hint, &shortcuts), cx);
+                Some(Action::Send { key, .. }) => {
+                    let Some(chip) = live
+                        .hints
+                        .iter()
+                        .find(|hint| hint.key == key)
+                        .map(|hint| hint_chip(hint, &shortcuts))
+                    else {
+                        continue;
+                    };
+                    // Another window showing this chat sent it already: its
+                    // prompt is still Auto's, not the person's.
+                    pane.autopilot.sent(&chip.text);
+                    if claim(&target, &key, now) {
+                        self.send_chat_auto_step(&id, &chip, cx);
                     }
                 }
                 Some(Action::Ready { pull_request }) => {
                     self.announce_chat_ready(&id, pull_request, now, cx);
                 }
-                _ => {}
+                Some(Action::Refresh) => self.refresh_chat_pr(&id),
+                None => {}
             }
         }
         if changed {

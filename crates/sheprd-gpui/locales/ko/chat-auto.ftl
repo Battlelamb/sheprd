@@ -8,6 +8,7 @@ chat-auto-ready-plain = 자동 · 병합 준비 완료
 chat-auto-idle = 자동 · 더 할 일이 없습니다
 chat-auto-stopped-limit = 자동이 { $limit }단계 후 멈췄습니다. 메시지를 보내거나 다시 시작하세요.
 chat-auto-stopped-stuck = 자동이 멈췄습니다: 마지막 턴 후에도 같은 문제가 남았습니다.
+chat-auto-stopped-cancelled = 턴이 중지되어 자동이 일시 중지되었습니다. 메시지를 보내거나 다시 시작하세요.
 chat-auto-off = 끄기
 chat-auto-resume = 다시 시작
 chat-auto-ready-title = PR #{ $number } 병합 준비 완료

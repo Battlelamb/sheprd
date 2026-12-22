@@ -1,6 +1,7 @@
 package org.sheprd.remote.ui.terminal
 
 import android.content.Context
+import android.os.Build
 import android.text.InputType
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
@@ -12,6 +13,7 @@ import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import org.sheprd.terminal.TermComposition
+import org.sheprd.terminal.TermCursor
 import org.sheprd.terminal.TermInput
 
 /**
@@ -20,7 +22,8 @@ import org.sheprd.terminal.TermInput
  * keyboard's arrows, Escape, Tab, function keys, and Control or Alt chords as
  * key events. Input methods compose locally ([TermComposition]) and type
  * only what they commit, so CJK keyboards work while autocorrect, suggestions,
- * and auto-capitals stay off.
+ * and auto-capitals stay off. A keyboard that moves the cursor, as Gboard
+ * does on a spacebar swipe, presses the arrows ([TermCursor]).
  */
 internal class TermInputView(context: Context) : View(context) {
     var typing: TermTyping? = null
@@ -32,6 +35,10 @@ internal class TermInputView(context: Context) : View(context) {
     var onPage: (up: Boolean) -> Unit = {}
 
     private val composition = TermComposition()
+    private val cursor = TermCursor()
+
+    /** Edits the input method has open; it hears of the cursor once they end. */
+    private var batches = 0
 
     init {
         isFocusable = true
@@ -47,8 +54,13 @@ internal class TermInputView(context: Context) : View(context) {
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_ENTER_ACTION or EditorInfo.IME_ACTION_NONE
-        outAttrs.initialSelStart = 0
-        outAttrs.initialSelEnd = 0
+        batches = 0
+        outAttrs.initialSelStart = cursor.position
+        outAttrs.initialSelEnd = cursor.position
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val before = cursor.before(TermCursor.ROOM, "")
+            outAttrs.setInitialSurroundingSubText(before + cursor.after(TermCursor.ROOM), cursor.position - before.length)
+        }
         return Connection()
     }
 
@@ -70,13 +82,32 @@ internal class TermInputView(context: Context) : View(context) {
     }
 
     private fun commit(text: CharSequence) {
-        composition.commit(text)?.let { typing?.type(it) }
+        composition.commit(text)?.let(::typed)
         typing?.composing = ""
+        reportCursor()
+    }
+
+    private fun typed(text: String) {
+        cursor.committed(text)
+        typing?.type(text)
     }
 
     private fun deleteBackward() {
-        if (composition.deleteBackward()) typing?.press("backspace")
+        if (composition.deleteBackward()) {
+            cursor.deleted()
+            typing?.press("backspace")
+        }
         typing?.composing = composition.marked
+        reportCursor()
+    }
+
+    /** Tells the input method where the cursor is, as an editor must after every change. */
+    private fun reportCursor() {
+        if (batches > 0) return
+        val start = cursor.position
+        val end = start + composition.marked.length
+        val composing = end > start
+        imm().updateSelection(this, end, end, if (composing) start else -1, if (composing) end else -1)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = handleKey(event) || super.onKeyDown(keyCode, event)
@@ -144,17 +175,31 @@ internal class TermInputView(context: Context) : View(context) {
         override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
             composition.compose(text)
             typing?.composing = composition.marked
+            reportCursor()
             return true
         }
 
         override fun finishComposingText(): Boolean {
-            composition.finish()?.let { typing?.type(it) }
+            composition.finish()?.let(::typed)
             typing?.composing = ""
+            reportCursor()
             return true
         }
 
+        override fun beginBatchEdit(): Boolean {
+            batches += 1
+            return true
+        }
+
+        override fun endBatchEdit(): Boolean {
+            if (batches > 0) batches -= 1
+            reportCursor()
+            return batches > 0
+        }
+
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-            repeat(beforeLength.coerceAtMost(TermInput.MAX_KEYS)) { deleteBackward() }
+            val times = if (composition.marked.isEmpty()) cursor.backspaces(beforeLength) else beforeLength.coerceAtMost(TermInput.MAX_KEYS)
+            repeat(times) { deleteBackward() }
             return true
         }
 
@@ -179,17 +224,32 @@ internal class TermInputView(context: Context) : View(context) {
 
         override fun getCursorCapsMode(reqModes: Int): Int = 0
 
-        override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence = ""
+        // Blank room around the cursor: a keyboard moves it only within text it is told of.
+        override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence = cursor.before(n, composition.marked)
 
-        override fun getTextAfterCursor(n: Int, flags: Int): CharSequence = ""
+        override fun getTextAfterCursor(n: Int, flags: Int): CharSequence = cursor.after(n)
 
         override fun getSelectedText(flags: Int): CharSequence? = null
 
-        override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? = null
+        override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText {
+            val before = cursor.before(TermCursor.ROOM + composition.marked.length, composition.marked)
+            return ExtractedText().apply {
+                text = before + cursor.after(TermCursor.ROOM)
+                startOffset = cursor.position + composition.marked.length - before.length
+                selectionStart = before.length
+                selectionEnd = before.length
+                partialStartOffset = -1
+                partialEndOffset = -1
+            }
+        }
 
         override fun setComposingRegion(start: Int, end: Int): Boolean = true
 
-        override fun setSelection(start: Int, end: Int): Boolean = true
+        override fun setSelection(start: Int, end: Int): Boolean {
+            typing?.move(cursor.move(start, end, composing = composition.marked.isNotEmpty()))
+            reportCursor()
+            return true
+        }
 
         override fun closeConnection() {
             dropComposition()

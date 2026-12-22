@@ -702,7 +702,7 @@ request individual frames with `vm_frame`.
 ### Share this Mac over MCP
 
 Host sharing is off by default. The optional **Sheprd Host Sharing** app
-owns a separate loopback endpoint, permission prompts and agent keys.
+owns a separate loopback HTTPS endpoint, permission prompts and agent keys.
 Starting the VM broker never enables it. VM tokens have no host access.
 
 Build on Apple silicon with macOS 14 or later and choose a new output path.
@@ -715,7 +715,15 @@ bash scripts/build-host-sharing.sh "$HOME/Applications/Sheprd Host Sharing.app"
 open "$HOME/Applications/Sheprd Host Sharing.app"
 ```
 
-1. Name each agent locally and create a separate key for it (up to eight).
+1. Choose **Copy certificate** in the Mac helper. Configure the MCP client
+   to trust this public PEM certificate specifically for the host connection.
+   Use Streamable HTTP at `https://127.0.0.1:7476/mcp`. Keep certificate and
+   IP address verification enabled. Never fetch the certificate from the port
+   or accept an unverified connection. A different local process could own
+   that port while sharing is off. If the client cannot verify this certificate,
+   do not give it a key. When upgrading from a plain HTTP preview, remove the
+   old URL and revoke its keys before creating replacements.
+2. Name each agent locally and create a separate key for it (up to eight).
    **Ask every session** and **View main display** are the defaults.
    **Trust for one hour** allows reconnections without approval for an hour
    after starting sharing. Both modes use temporary keys.
@@ -724,18 +732,18 @@ open "$HOME/Applications/Sheprd Host Sharing.app"
    **View and control** adds keyboard and pointer input in any mode.
    Treat control as access to your logged-in account. An agent can operate
    Terminal and other apps even without direct shell, file or clipboard tools.
-2. Copy the key into the client's private bearer-token setting and choose
+3. Copy the key into the client's private bearer-token setting and choose
    **Done**. This clears the clipboard if the copied key is still there.
    Anyone with that key can present as that agent. Give each agent its own
    MCP connection and keep keys out of chat, URLs and logs.
-3. Confirm **Start sharing** locally. Grant Screen Recording for viewing
-   and Accessibility for control, then reopen the helper if prompted.
-   Configure Streamable HTTP at `http://127.0.0.1:7476/mcp` with
-   `Authorization: Bearer <key>`. For a remote client use a private encrypted
+4. Confirm **Start sharing** locally. Grant Screen Recording and Accessibility,
+   then reopen the helper if prompted. Accessibility is required even for
+   viewing so local typing can stop sharing. Use `Authorization: Bearer <key>`
+   over HTTPS. For a remote client use a private encrypted
    tunnel, for example a local SSH forward over Tailscale from the client
    machine to the Mac. Keep both ends on loopback and keep the tunnel
-   credentials separate from the agent. Do not publish this HTTP port.
-4. Call `host_request`. If the result is `pending`, approve on the Mac
+   credentials separate from the agent. Keep HTTPS inside the tunnel.
+5. Call `host_request`. If the result is `pending`, approve on the Mac
    or the [selected phone](#approve-and-watch-from-iphone) within a minute
    and repeat the request with the same `Mcp-Session-Id`.
    Denying revokes the key. Once `active`, call `host_screenshot` for a
@@ -760,7 +768,13 @@ enables all listed keys again, including saved agents.
 key and issue a new one. The helper keeps only hashes and metadata for
 saved keys in private `view.json` and `control.json` files under
 `~/Library/Application Support/so.pen.sheprd.host-sharing/`. The original
-bearer key cannot be retrieved from those files.
+bearer key cannot be retrieved from those files. The private server identity
+in the same directory (`host-identity.pem`) stays on this Mac. Never share
+that file. **Copy certificate** exports only its public certificate. The
+bundled broker's `host-certificate DIR` command returns the same public PEM
+for that directory, creating the identity if absent. If the identity changes,
+verify the change locally and update the client's trusted certificate before
+reconnecting.
 
 #### Approve and watch from iPhone
 
@@ -795,6 +809,8 @@ python3 macos/sheprd-host-sharing/tests/bridge.py target/debug/sheprd-machine-br
 testdir=$(mktemp -d)
 xcrun swiftc macos/sheprd-host-sharing/{Policy,tests/main}.swift -o "$testdir/policy"
 "$testdir/policy"
+xcrun swiftc -swift-version 6 macos/sheprd-machine-agent/Input.swift macos/sheprd-host-sharing/{Takeover,tests/InputStop}.swift -o "$testdir/input-stop"
+"$testdir/input-stop"
 xcrun swiftc macos/sheprd-host-sharing/{Phone,tests/PhonePipeTest}.swift -o "$testdir/pipe"
 "$testdir/pipe"
 cargo test --locked -p sheprd-remote-control --lib host_sharing

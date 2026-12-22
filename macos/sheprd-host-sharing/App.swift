@@ -109,8 +109,18 @@ struct SharingView: View {
                 grantRows
             }
             Divider()
-            Text("http://127.0.0.1:7476/mcp").font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-            Text("Use a private tunnel. Local takeover, locking the Mac or closing this window stops sharing. Temporary keys expire after one hour. Saved keys work again when you restart sharing.")
+            HStack {
+                Text("https://127.0.0.1:7476/mcp")
+                    .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                Spacer()
+                if !model.policy.running {
+                    Button("Copy certificate") { model.copyCertificate() }
+                        .disabled(!model.loaded || model.busy || model.key != nil)
+                }
+            }
+            Text("Trust this certificate in the MCP client before sending a key. Use a private tunnel for remote access.")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Text("Accessibility is required to detect local typing, even for viewing. Local takeover, locking the Mac or closing this window stops sharing. Temporary keys expire after one hour. Saved keys work again when you restart sharing.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !model.policy.running {
                 HStack {

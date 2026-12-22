@@ -1,13 +1,6 @@
 import AppKit
 import Foundation
 
-private final class Cancellation: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stopped = false
-    func cancel() { lock.withLock { stopped = true } }
-    var cancelled: Bool { lock.withLock { stopped } }
-}
-
 @MainActor
 final class Sharing: ObservableObject {
     @Published private(set) var policy = SharingPolicy()
@@ -56,6 +49,23 @@ final class Sharing: ObservableObject {
         }
     }
 
+    func copyCertificate() {
+        guard loaded, !busy, !policy.running, key == nil else { return }
+        let source = issuer
+        busy = true
+        status = "Preparing public certificate…"
+        Task {
+            let pem = try? await Task.detached { try source.certificate() }.value
+            guard source === issuer else { return }
+            busy = false
+            guard let pem else { status = "Cannot load the host certificate"; return }
+            let clipboard = NSPasteboard.general
+            clipboard.clearContents()
+            status = clipboard.setString(pem, forType: .string)
+                ? "Public certificate copied" : "Could not copy the certificate"
+        }
+    }
+
     func copyKey() {
         guard !policy.running, let key else { return }
         let pasteboard = NSPasteboard.general
@@ -78,7 +88,7 @@ final class Sharing: ObservableObject {
     private var issuer = Issuer()
     private var process: Process?
     private var lastFrame: (Principal, Geometry)?
-    private var cancellation = Cancellation()
+    private var cancellation = InputGate()
     private var monitors: [Any] = []
     private let indicator = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -104,13 +114,10 @@ final class Sharing: ObservableObject {
     }
 
     private func monitorLocalInput() -> Bool {
-        var mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown,
-                                           .scrollWheel, .mouseMoved, .leftMouseDragged, .rightMouseDragged]
-        if AXIsProcessTrusted() { mask.insert(.keyDown) }
+        guard let mask = Takeover.mask(accessibility: AXIsProcessTrusted()) else { return false }
         let handle: (NSEvent) -> Void = { [weak self] event in
             guard let self, self.policy.active != nil,
-                  let cg = event.cgEvent,
-                  cg.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else { return }
+                  Takeover.isLocal(source: event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID)) else { return }
             self.stop("Stopped on local input")
         }
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: handle) {
@@ -124,8 +131,8 @@ final class Sharing: ObservableObject {
 
     private func tick() {
         guard policy.running else { return }
-        guard unlocked(), CGPreflightScreenCaptureAccess(), indicator.isVisible else {
-            stop("Stopped because the session or screen permission changed")
+        guard unlocked(), AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), indicator.isVisible else {
+            stop("Stopped because the session or permissions changed")
             return
         }
         guard policy.needsExpiry(now: now) else { return }
@@ -233,8 +240,8 @@ final class Sharing: ObservableObject {
             CGRequestScreenCaptureAccess()
             return
         }
-        if policy.grants.values.contains(where: { $0.control }) && !AXIsProcessTrusted() {
-            status = "Allow Accessibility and reopen the app"
+        guard AXIsProcessTrusted() else {
+            status = "Allow Accessibility to detect local typing, then reopen the app"
             askForAccessibility()
             return
         }
@@ -245,12 +252,12 @@ final class Sharing: ObservableObject {
             child.standardInput = results
             child.terminationHandler = { [weak self] ended in
                 Task { @MainActor in
-                    if self?.process === ended { self?.stop("Host endpoint closed. Check port 7476.") }
+                    if self?.process === ended { self?.stop("Host endpoint closed. Check the certificate and port 7476.") }
                 }
             }
             busy = true
             status = "Starting private endpoint…"
-            cancellation = Cancellation()
+            cancellation = InputGate()
             process = child
             try child.run()
             Task.detached { [weak self] in
@@ -301,7 +308,7 @@ final class Sharing: ObservableObject {
         let denied: [String: Any] = ["ok": false, "message": "No active grant for this operation"]
         guard let token = request["tokenID"] as? String, let session = request["session"] as? String,
               let action = request["action"] as? [String: Any], let op = action["op"] as? String,
-              policy.running, phone == nil || phoneReady, unlocked(), CGPreflightScreenCaptureAccess() else { return denied }
+              policy.running, phone == nil || phoneReady, unlocked(), AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else { return denied }
         let who = Principal(token: token, session: session)
         defer {
             if process === child {
@@ -323,23 +330,17 @@ final class Sharing: ObservableObject {
             if op == "frame" {
                 let geometry = Geometry()
                 let reply = try await capture(action, geometry: geometry)
-                guard process === child, policy.authorize(who, input: false, now: now), unlocked() else { return denied }
+                guard process === child, policy.authorize(who, input: false, now: now), unlocked(),
+                      AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else { return denied }
                 lastFrame = (who, geometry)
                 return reply
             }
             guard let (owner, geometry) = lastFrame, owner == who else { return denied }
-            let flag = cancellation
+            let gate = cancellation
             try await Task.detached {
-                guard !flag.cancelled else { throw Refusal.accessibility }
-                if op == "type", let text = action["text"] as? String, text.utf16.count <= 128 {
-                    for character in text {
-                        guard !flag.cancelled else { throw Refusal.accessibility }
-                        try postInput(op, ["text": String(character)], geometry: geometry)
-                    }
-                } else {
-                    try postInput(op, action, geometry: geometry)
-                }
+                try postInput(op, action, geometry: geometry, gate: gate)
             }.value
+            guard process === child else { return denied }
             return ["ok": true]
         } catch {
             return ["ok": false, "message": "Mac unavailable. Check permissions and refresh the screenshot."]
@@ -353,7 +354,7 @@ extension Sharing {
     }
 
     func phoneReply(_ link: PhoneLink, request: [String: Any]) async -> [String: Any] {
-        guard phone?.epoch == link.epoch, policy.running, unlocked(), CGPreflightScreenCaptureAccess() else {
+        guard phone?.epoch == link.epoch, policy.running, unlocked(), AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else {
             phoneFailed(link)
             return link.message(session: nil, answer: nil, ended: true)
         }
@@ -396,7 +397,7 @@ extension Sharing {
             options["since"] = action["since"] as? String
             guard let frame = try? await capture(options, geometry: Geometry()),
                   phone?.epoch == link.epoch, policy.canWatch(id, now: now),
-                  unlocked(), CGPreflightScreenCaptureAccess() else { return denied }
+                  unlocked(), AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else { return denied }
             return ["ok": true, "frame": frame]
         default: return denied
         }

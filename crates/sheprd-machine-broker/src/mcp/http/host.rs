@@ -8,13 +8,15 @@ use sheprd_machine_broker_client::protocol::{LeaseId, Owner, Reply, Request};
 use sheprd_machine_protocol::Request as Input;
 use sheprd_mcp::{Annotations, Call, Handler, Tool, ToolResult, UnknownTool};
 use std::{
-    io::{BufRead, Write},
+    io::Write,
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 
 pub(super) struct Bridge {
     // An immutable subset of the grant IDs. Raw credentials never go in argv.
+    #[cfg(target_os = "macos")]
+    pub(super) tls: Arc<rustls::ServerConfig>,
     control_ids: Vec<String>,
     replies: Mutex<mpsc::Receiver<Value>>,
 }
@@ -49,10 +51,13 @@ impl Bridge {
 
 /// Private child mode. The foreground helper owns both ends of the session
 /// lifetime. A closed input pipe shuts the listener down.
+#[cfg(target_os = "macos")]
 pub fn run(tokens: std::path::PathBuf, grants: &[String]) -> Result<()> {
+    use std::io::BufRead;
     let (auth, control_ids) = super::Credentials::host(&tokens, grants)?;
     let (tx, rx) = mpsc::sync_channel(1);
     let bridge = Arc::new(Bridge {
+        tls: super::identity::load(std::path::Path::new(&grants[1]))?.tls,
         replies: Mutex::new(rx),
         control_ids,
     });

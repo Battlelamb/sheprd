@@ -75,6 +75,14 @@ final class Issuer {
         return (id, key)
     }
 
+    func certificate() throws -> String {
+        let data = try output(["host-certificate", saved.path])
+        guard let pem = String(data: data, encoding: .utf8),
+              pem.hasPrefix("-----BEGIN CERTIFICATE-----"), !pem.contains("PRIVATE KEY")
+        else { throw Refusal.failed("Invalid public certificate") }
+        return pem
+    }
+
     func phones() throws -> [PairedPhone] {
         try JSONDecoder().decode([PairedPhone].self, from: output(["host-phones"]))
     }

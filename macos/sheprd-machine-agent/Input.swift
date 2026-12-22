@@ -9,6 +9,32 @@ private let tap = CGEventTapLocation.cghidEventTap
 /// it: `MACHINE_TYPE_GAP_MS` in sheprd-control-protocol.
 private let gap: useconds_t = 8_000
 
+/// Serialize Stop with each post, never with the delays between events.
+/// Only a matching release for an already posted down may bypass cancellation.
+final class InputGate: @unchecked Sendable {
+    private let lock = NSRecursiveLock()
+    private var stopped = false
+    private let send: (CGEvent) -> Void
+
+    init(send: @escaping (CGEvent) -> Void = { $0.post(tap: tap) }) {
+        self.send = send
+    }
+
+    func cancel() { lock.withLock { stopped = true } }
+
+    func post(_ event: CGEvent?) throws {
+        guard let event else { throw Refusal.failed("Could not create input event") }
+        try lock.withLock {
+            guard !stopped else { throw Refusal.failed("Input stopped") }
+            send(event)
+        }
+    }
+
+    func release(_ event: CGEvent) {
+        lock.withLock { send(event) }
+    }
+}
+
 private func trusted() throws {
     try require(\.accessibility, refusal: .accessibility, ask: askForAccessibility)
 }
@@ -43,7 +69,7 @@ private func screenPoint(_ rawX: Any?, _ rawY: Any?, op: String) throws -> CGPoi
     return CGPoint(x: x / scale, y: y / scale)
 }
 
-func click(_ request: [String: Any]) throws -> [String: Any] {
+func click(_ request: [String: Any], gate: InputGate = InputGate()) throws -> [String: Any] {
     let point = try screenPoint(request["x"], request["y"], op: "click")
     try trusted()
     let right = (request["button"] as? String) == "right"
@@ -52,34 +78,35 @@ func click(_ request: [String: Any]) throws -> [String: Any] {
         ? (.rightMouseDown, .rightMouseUp, .right)
         : (.leftMouseDown, .leftMouseUp, .left)
     let source = CGEventSource(stateID: .hidSystemState)
-    CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: button)?
-        .post(tap: tap)
+    try gate.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: button))
     usleep(gap)
     for click in 1...count {
-        for type in [down, up] {
-            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
-            event?.setIntegerValueField(.mouseEventClickState, value: Int64(click))
-            event?.post(tap: tap)
-            usleep(gap)
-        }
+        let press = CGEvent(mouseEventSource: source, mouseType: down, mouseCursorPosition: point, mouseButton: button)
+        guard let release = CGEvent(mouseEventSource: source, mouseType: up, mouseCursorPosition: point, mouseButton: button)
+        else { throw Refusal.failed("Could not create mouse release") }
+        press?.setIntegerValueField(.mouseEventClickState, value: Int64(click))
+        release.setIntegerValueField(.mouseEventClickState, value: Int64(click))
+        try gate.post(press)
+        usleep(gap)
+        gate.release(release)
+        usleep(gap)
     }
     return [:]
 }
 
 /// Moves the pointer to a screen pixel coordinate without clicking.
-func move(_ request: [String: Any]) throws -> [String: Any] {
+func move(_ request: [String: Any], gate: InputGate = InputGate()) throws -> [String: Any] {
     let point = try screenPoint(request["x"], request["y"], op: "move")
     try trusted()
     let source = CGEventSource(stateID: .hidSystemState)
-    CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
-        .post(tap: tap)
+    try gate.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
     usleep(gap)
     return [:]
 }
 
 /// Scrolls at a screen pixel coordinate. Positive delta_y scrolls down; positive
 /// delta_x scrolls right. CoreGraphics uses the opposite sign for line wheels.
-func scroll(_ request: [String: Any]) throws -> [String: Any] {
+func scroll(_ request: [String: Any], gate: InputGate = InputGate()) throws -> [String: Any] {
     let point = try screenPoint(request["x"], request["y"], op: "scroll")
     let deltaX: Int
     if let raw = request["delta_x"] {
@@ -108,8 +135,7 @@ func scroll(_ request: [String: Any]) throws -> [String: Any] {
     }
     try trusted()
     let source = CGEventSource(stateID: .hidSystemState)
-    CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
-        .post(tap: tap)
+    try gate.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
     usleep(gap)
     if let event = CGEvent(
         scrollWheelEvent2Source: source,
@@ -120,14 +146,14 @@ func scroll(_ request: [String: Any]) throws -> [String: Any] {
         wheel3: 0
     ) {
         event.location = point
-        event.post(tap: tap)
+        try gate.post(event)
         usleep(gap)
     }
     return [:]
 }
 
 /// Drags with a mouse button held from (from_x, from_y) to (to_x, to_y).
-func drag(_ request: [String: Any]) throws -> [String: Any] {
+func drag(_ request: [String: Any], gate: InputGate = InputGate()) throws -> [String: Any] {
     let start = try screenPoint(request["from_x"], request["from_y"], op: "drag")
     let end = try screenPoint(request["to_x"], request["to_y"], op: "drag")
     let rawButton = (request["button"] as? String) ?? "left"
@@ -140,25 +166,25 @@ func drag(_ request: [String: Any]) throws -> [String: Any] {
         ? (.rightMouseDown, .rightMouseDragged, .rightMouseUp, .right)
         : (.leftMouseDown, .leftMouseDragged, .leftMouseUp, .left)
     let source = CGEventSource(stateID: .hidSystemState)
-    CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: button)?
-        .post(tap: tap)
+    try gate.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: start, mouseButton: button))
     usleep(gap)
-    CGEvent(mouseEventSource: source, mouseType: down, mouseCursorPosition: start, mouseButton: button)?
-        .post(tap: tap)
-    usleep(gap)
+    guard let release = CGEvent(mouseEventSource: source, mouseType: up, mouseCursorPosition: start, mouseButton: button)
+    else { throw Refusal.failed("Could not create drag release") }
+    try gate.post(CGEvent(mouseEventSource: source, mouseType: down, mouseCursorPosition: start, mouseButton: button))
     defer {
-        CGEvent(mouseEventSource: source, mouseType: up, mouseCursorPosition: end, mouseButton: button)?
-            .post(tap: tap)
+        // Releasing at the intended destination would complete a cancelled drop.
+        gate.release(release)
         usleep(gap)
     }
+    usleep(gap)
     for step in 1...dragSteps {
         let fraction = Double(step) / Double(dragSteps)
         let current = CGPoint(
             x: start.x + (end.x - start.x) * fraction,
             y: start.y + (end.y - start.y) * fraction
         )
-        CGEvent(mouseEventSource: source, mouseType: dragged, mouseCursorPosition: current, mouseButton: button)?
-            .post(tap: tap)
+        try gate.post(CGEvent(mouseEventSource: source, mouseType: dragged, mouseCursorPosition: current, mouseButton: button))
+        release.location = current
         usleep(gap)
     }
     return [:]
@@ -166,18 +192,21 @@ func drag(_ request: [String: Any]) throws -> [String: Any] {
 
 /// Types text as if from a keyboard, whatever the layout: each event
 /// carries its characters rather than a key.
-func type(_ request: [String: Any]) throws -> [String: Any] {
+func type(_ request: [String: Any], gate: InputGate = InputGate()) throws -> [String: Any] {
     guard let text = request["text"] as? String else { throw Refusal.invalid("type needs text") }
     try trusted()
     let source = CGEventSource(stateID: .hidSystemState)
     for character in text {
         let units = Array(String(character).utf16)
-        for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
-            event?.flags = []
-            event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-            event?.post(tap: tap)
-        }
+        guard let release = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+        else { throw Refusal.failed("Could not create key release") }
+        let press = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true)
+        press?.flags = []
+        release.flags = []
+        press?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+        release.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+        try gate.post(press)
+        gate.release(release)
         usleep(gap)
     }
     return [:]
@@ -197,7 +226,7 @@ private let modifierKeys: [String: (code: CGKeyCode, flag: CGEventFlags)] = [
 /// keyboard. Setting only the key's flags left the session believing a
 /// modifier was held when a shortcut (such as Window > Fill, `ctrl+fn+f`)
 /// swallowed the key's release, so later clicks opened context menus.
-func key(_ request: [String: Any]) throws -> [String: Any] {
+func key(_ request: [String: Any], gate: InputGate = InputGate()) throws -> [String: Any] {
     guard let name = (request["key"] as? String)?.lowercased(), let code = keyCodes[name] else {
         throw Refusal.invalid("unknown key")
     }
@@ -210,23 +239,29 @@ func key(_ request: [String: Any]) throws -> [String: Any] {
     }
     try trusted()
     let source = CGEventSource(stateID: .hidSystemState)
-    func post(_ virtualKey: CGKeyCode, down: Bool, flags: CGEventFlags) {
-        let event = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: down)
+    var flags = CGEventFlags()
+    var releases: [CGEvent] = []
+    defer {
+        for release in releases.reversed() {
+            gate.release(release)
+            usleep(gap)
+        }
+    }
+    func press(_ virtualKey: CGKeyCode, adding modifier: CGEventFlags = []) throws {
+        guard let release = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: false)
+        else { throw Refusal.failed("Could not create key release") }
+        release.flags = flags
+        flags.formUnion(modifier)
+        let event = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: true)
         event?.flags = flags
-        event?.post(tap: tap)
+        try gate.post(event)
+        releases.append(release)
         usleep(gap)
     }
-    var flags = CGEventFlags()
-    for modifier in modifiers {
-        flags.insert(modifier.flag)
-        post(modifier.code, down: true, flags: flags)
+    for modifier in modifiers where !flags.contains(modifier.flag) {
+        try press(modifier.code, adding: modifier.flag)
     }
-    post(code, down: true, flags: flags)
-    post(code, down: false, flags: flags)
-    for modifier in modifiers.reversed() {
-        flags.remove(modifier.flag)
-        post(modifier.code, down: false, flags: flags)
-    }
+    try press(code)
     return [:]
 }
 

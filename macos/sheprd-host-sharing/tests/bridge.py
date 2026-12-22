@@ -3,6 +3,8 @@ import base64
 import http.client
 import json
 from pathlib import Path
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -19,7 +21,7 @@ def issue(store, label):
 
 
 def post(key, method, params, session=None, expected=200):
-    connection = http.client.HTTPConnection("127.0.0.1", 7476, timeout=5)
+    connection = http.client.HTTPSConnection("127.0.0.1", 7476, timeout=5, context=trusted)
     headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
     if session:
         headers["Mcp-Session-Id"] = session
@@ -61,6 +63,16 @@ def check(store, other):
 
     try:
         assert json.loads(process.stdout.readline()) == {"ready": True}
+        # A server with a different identity must fail before any HTTP
+        # request or bearer credential is sent, even on the right port.
+        wrong = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        wrong.load_verify_locations(cadata=certificate(store.parent / "other"))
+        try:
+            with wrong.wrap_socket(socket.create_connection(("127.0.0.1", 7476), timeout=5),
+                                   server_hostname="127.0.0.1"):
+                raise AssertionError("accepted the wrong host certificate")
+        except ssl.SSLCertVerificationError:
+            pass
         reader = threading.Thread(target=desktop, daemon=True)
         reader.start()
         init = {"protocolVersion": "2025-11-25"}
@@ -139,6 +151,15 @@ def check_restart(root):
     print("Saved credentials and scopes survived a restart. Temporary and revoked keys rejected.")
 
 
+def certificate(root):
+    pem = subprocess.check_output([binary, "host-certificate", str(root)], text=True)
+    assert "PRIVATE KEY" not in pem and pem.startswith("-----BEGIN CERTIFICATE-----")
+    assert (root / "host-identity.pem").stat().st_mode & 0o777 == 0o600
+    return pem
+
+
 with tempfile.TemporaryDirectory() as root:
+    trusted = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    trusted.load_verify_locations(cadata=certificate(Path(root)))
     check(Path(root) / "host.json", Path(root) / "vm.json")
     check_restart(Path(root))

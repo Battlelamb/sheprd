@@ -14,12 +14,16 @@
 //! - Periodic background pruning of idle or revoked sessions so token
 //!   revocation releases VM leases without waiting for another client request.
 
+mod connection;
 mod credentials;
 pub mod host;
+#[cfg(target_os = "macos")]
+pub mod identity;
 mod watch;
 
 use super::{BrokerMcpHandler, InProcessTransport, server_info};
 use crate::{Error, Result, auth::TokenStore, backend::Backend, engine::BrokerEngine};
+use connection::Connection;
 use credentials::Credentials;
 use serde_json::{Value, json};
 use sheprd_mcp::Dispatcher;
@@ -305,6 +309,9 @@ fn serve_endpoint<B: Backend + 'static>(
                 let prev = open.fetch_add(1, Ordering::AcqRel);
                 if prev >= MAX_HTTP_CONNECTIONS {
                     open.fetch_sub(1, Ordering::AcqRel);
+                    if accept_sessions.host.is_some() {
+                        continue;
+                    }
                     let mut stream = stream;
                     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
                     let _ = write_json_response(
@@ -355,15 +362,16 @@ struct ParsedHttpRequest {
 }
 
 fn handle_connection<B: Backend + 'static>(
-    mut stream: TcpStream,
+    stream: TcpStream,
     engine: &Arc<BrokerEngine<B>>,
     tokens: &Arc<Credentials>,
     sessions: &Arc<SessionTable<B>>,
     request_deadline: Duration,
 ) {
-    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-
-    let request = match read_http_request(&mut stream, request_deadline) {
+    let Ok(mut stream) = Connection::new(stream, sessions.host.as_deref(), request_deadline) else {
+        return;
+    };
+    let request = match read_http_request(&mut stream) {
         Ok(request) => request,
         Err((status, reason, message)) => {
             let _ = write_json_response(
@@ -419,7 +427,10 @@ fn handle_connection<B: Backend + 'static>(
             );
         }
         ("GET", "/mcp/watch") if sessions.host.is_none() => {
-            let _ = watch::serve(&mut stream, &request, engine, tokens, sessions);
+            let Some(viewer) = stream.viewer() else {
+                return;
+            };
+            let _ = watch::serve(viewer, &request, engine, tokens, sessions);
         }
         ("POST", "/mcp") => {
             handle_mcp_post(&mut stream, &request, engine, tokens, sessions);
@@ -449,7 +460,7 @@ fn handle_connection<B: Backend + 'static>(
 }
 
 fn handle_mcp_post<B: Backend + 'static>(
-    stream: &mut TcpStream,
+    stream: &mut impl Write,
     request: &ParsedHttpRequest,
     engine: &Arc<BrokerEngine<B>>,
     tokens: &Arc<Credentials>,
@@ -659,7 +670,7 @@ fn handle_mcp_post<B: Backend + 'static>(
 }
 
 fn handle_mcp_delete<B: Backend + 'static>(
-    stream: &mut TcpStream,
+    stream: &mut impl Write,
     request: &ParsedHttpRequest,
     tokens: &Arc<Credentials>,
     sessions: &Arc<SessionTable<B>>,
@@ -771,13 +782,11 @@ fn is_loopback_host(host_port: &str) -> bool {
     false
 }
 
-/// Reads an HTTP/1.1 request under a single overall wall-clock `total_timeout`
+/// Reads an HTTP/1.1 request under the connection’s absolute read deadline
 /// spanning both headers and body, preventing slow-trickle slot exhaustion.
 fn read_http_request(
-    stream: &mut TcpStream,
-    total_timeout: Duration,
+    stream: &mut impl Read,
 ) -> std::result::Result<ParsedHttpRequest, (u16, &'static str, &'static str)> {
-    let deadline = Instant::now() + total_timeout;
     let mut buffer = Vec::with_capacity(2048);
     let mut chunk = [0u8; 2048];
     let header_end = loop {
@@ -787,7 +796,7 @@ fn read_http_request(
         if buffer.len() >= MAX_HEADER_BYTES {
             return Err((431, "Request Header Fields Too Large", "headers too large"));
         }
-        let read = read_with_deadline(stream, &mut chunk, deadline)?;
+        let read = read_chunk(stream, &mut chunk)?;
         if read == 0 {
             return Err((400, "Bad Request", "unexpected EOF"));
         }
@@ -845,7 +854,7 @@ fn read_http_request(
         body.extend_from_slice(already_read);
         while body.len() < content_length {
             let need = (content_length - body.len()).min(chunk.len());
-            let read = read_with_deadline(stream, &mut chunk[..need], deadline)?;
+            let read = read_chunk(stream, &mut chunk[..need])?;
             if read == 0 {
                 return Err((400, "Bad Request", "unexpected EOF while reading body"));
             }
@@ -861,23 +870,11 @@ fn read_http_request(
     })
 }
 
-fn read_with_deadline(
-    stream: &mut TcpStream,
+fn read_chunk(
+    stream: &mut impl Read,
     buf: &mut [u8],
-    deadline: Instant,
 ) -> std::result::Result<usize, (u16, &'static str, &'static str)> {
     loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err((
-                408,
-                "Request Timeout",
-                "request exceeded total read deadline",
-            ));
-        }
-        stream
-            .set_read_timeout(Some(remaining))
-            .map_err(|_| (500, "Internal Server Error", "failed to set socket timeout"))?;
         match stream.read(buf) {
             Ok(n) => return Ok(n),
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -894,7 +891,7 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
         .map(|pos| pos + 4)
 }
 
-fn write_unauthorized(stream: &mut TcpStream) -> std::io::Result<()> {
+fn write_unauthorized(stream: &mut impl Write) -> std::io::Result<()> {
     let body = br#"{"error":"valid Bearer token required"}"#;
     let response = format!(
         "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nWWW-Authenticate: Bearer realm=\"sheprd-machine-broker\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -906,7 +903,7 @@ fn write_unauthorized(stream: &mut TcpStream) -> std::io::Result<()> {
 }
 
 fn write_json_response(
-    stream: &mut TcpStream,
+    stream: &mut impl Write,
     status: u16,
     reason: &str,
     session_id: Option<&str>,
@@ -923,13 +920,11 @@ fn write_json_response(
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
     stream.write_all(&payload)?;
-    stream.flush()?;
-    let _ = stream.shutdown(std::net::Shutdown::Write);
-    Ok(())
+    stream.flush()
 }
 
 fn write_empty_response(
-    stream: &mut TcpStream,
+    stream: &mut impl Write,
     status: u16,
     reason: &str,
     session_id: Option<&str>,

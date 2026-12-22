@@ -35,6 +35,9 @@ tracing-subscriber = { features = ["fmt"], workspace = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2.workspace = true
 objc2-foundation = { features = ["NSRunLoop"], workspace = true }
+rcgen.workspace = true
+rustix.workspace = true
+rustls.workspace = true
 sheprd-remote-control.workspace = true
 sheprd-vm.workspace = true
 

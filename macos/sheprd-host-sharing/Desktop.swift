@@ -64,21 +64,21 @@ func capture(_ action: [String: Any], geometry: Geometry) async throws -> [Strin
     return result
 }
 
-func postInput(_ op: String, _ action: [String: Any], geometry: Geometry) throws {
+func postInput(_ op: String, _ action: [String: Any], geometry: Geometry, gate: InputGate) throws {
     guard geometry == Geometry(), unlocked(), AXIsProcessTrusted() else { throw Refusal.accessibility }
     for prefix in ["", "from_", "to_"] {
         if let x = action[prefix + "x"] as? Int, !(0..<geometry.width).contains(x) { throw Refusal.invalid("x") }
         if let y = action[prefix + "y"] as? Int, !(0..<geometry.height).contains(y) { throw Refusal.invalid("y") }
     }
     switch op {
-    case "click": _ = try click(action)
-    case "move": _ = try move(action)
-    case "scroll": _ = try scroll(action)
-    case "drag": _ = try drag(action)
-    case "key": _ = try key(action)
+    case "click": _ = try click(action, gate: gate)
+    case "move": _ = try move(action, gate: gate)
+    case "scroll": _ = try scroll(action, gate: gate)
+    case "drag": _ = try drag(action, gate: gate)
+    case "key": _ = try key(action, gate: gate)
     case "type":
         guard let text = action["text"] as? String, text.utf16.count <= 128 else { throw Refusal.invalid("text") }
-        _ = try type(action)
+        _ = try type(action, gate: gate)
     default: throw Refusal.invalid("Unsupported host action")
     }
 }

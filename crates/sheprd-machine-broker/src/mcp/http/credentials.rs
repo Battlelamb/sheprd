@@ -1,12 +1,9 @@
 //! The VM endpoint uses one store. Only a foreground Mac helper may also
 //! select saved keys, by ID and scope, for this particular sharing window.
-use crate::{Error, Result, TokenStore, TokenSummary};
-use std::{
-    collections::HashMap,
-    path::Path,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+#[cfg(any(target_os = "macos", test))]
+use crate::Error;
+use crate::{Result, TokenStore, TokenSummary};
+use std::{collections::HashMap, sync::Arc, time::Instant};
 
 pub(super) struct Credentials {
     primary: Arc<TokenStore>,
@@ -36,7 +33,8 @@ impl Credentials {
         }
     }
 
-    pub(super) fn host(temp: &Path, args: &[String]) -> Result<(Self, Vec<String>)> {
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) fn host(temp: &std::path::Path, args: &[String]) -> Result<(Self, Vec<String>)> {
         let mut credentials = Self::single(Arc::new(TokenStore::new(temp)));
         let [flag, dir, grants @ ..] = args else {
             return Err(Error::InvalidRequest("missing host grants".into()));
@@ -44,7 +42,7 @@ impl Credentials {
         if flag != "--saved" || !(1..=8).contains(&grants.len()) {
             return Err(Error::InvalidRequest("invalid host grants".into()));
         }
-        let dir = Path::new(dir);
+        let dir = std::path::Path::new(dir);
         let mut controllers = Vec::new();
         let mut approved = HashMap::new();
         for grant in grants {
@@ -71,7 +69,7 @@ impl Credentials {
             view: TokenStore::new(dir.join("view.json")),
             control: TokenStore::new(dir.join("control.json")),
             approved,
-            temporary_until: Instant::now() + Duration::from_secs(3600),
+            temporary_until: Instant::now() + std::time::Duration::from_secs(3600),
         });
         Ok((credentials, controllers))
     }

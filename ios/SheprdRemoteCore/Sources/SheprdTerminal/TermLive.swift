@@ -9,10 +9,12 @@ public enum TermLiveMode: Equatable, Sendable {
     case screen
 
     /// Bytes only with the Labs switch on, a computer whose home says it
-    /// streams them, libghostty-vt in this build, and a pane that has not
-    /// answered `term_unsupported` (Herdr 1 on an older Mac, tmux, Sheprd).
-    public init(labs: Bool, capable: Bool, available: Bool, unsupported: Bool) {
-        self = labs && capable && available && !unsupported ? .bytes : .screen
+    /// streams them, libghostty-vt in this build, a pane that has not
+    /// answered `term_unsupported` (Herdr 1 on an older Mac, tmux, Sheprd),
+    /// and VoiceOver off: the Metal renderer has no text VoiceOver can
+    /// read, while the screen view reads each row.
+    public init(labs: Bool, capable: Bool, available: Bool, unsupported: Bool, voiceOver: Bool = false) {
+        self = labs && capable && available && !unsupported && !voiceOver ? .bytes : .screen
     }
 }
 

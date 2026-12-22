@@ -31,7 +31,7 @@ final class TermLiveSession {
     let store: TermStore
     /// The size last asked of the computer.
     @ObservationIgnored private(set) var asked: TermSize
-    @ObservationIgnored private let link: ComputerLink
+    @ObservationIgnored private var link: ComputerLink
     @ObservationIgnored private var feeding: Task<Void, Never>?
     /// Which attach `feeding` runs, so an older one ending changes nothing.
     @ObservationIgnored private var attempt = 0
@@ -123,6 +123,18 @@ final class TermLiveSession {
     func retry() {
         feeding?.cancel()
         store.askedAgain()
+        phase = .waiting
+        attach()
+    }
+
+    /// Follows on `link` instead, after the app made the computer's link
+    /// anew; the screen waits for its paint.
+    func relink(to link: ComputerLink) {
+        guard link !== self.link else { return }
+        feeding?.cancel()
+        self.link = link
+        store.askedAgain()
+        store.problem = nil
         phase = .waiting
         attach()
     }

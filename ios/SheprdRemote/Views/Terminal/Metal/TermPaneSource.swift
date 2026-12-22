@@ -31,7 +31,8 @@ final class TermPaneSource {
 
     var mode: TermLiveMode {
         TermLiveMode(labs: TermRendererLab.enabled, capable: fleet.streamsTermBytes(key.device),
-                     available: TermEmulator.isAvailable, unsupported: unsupported)
+                     available: TermEmulator.isAvailable, unsupported: unsupported,
+                     voiceOver: UIAccessibility.isVoiceOverRunning)
     }
 
     /// Opens the pane the way `mode` says; nothing when already open.
@@ -83,6 +84,13 @@ final class TermPaneSource {
     func linkChanged(_ status: LinkStatus?) {
         if case .online = status { return }
         live?.linkDropped()
+    }
+
+    /// The app came back to the foreground, which made the computer's link
+    /// anew: the stopped one ended the stream, so follow on the new one.
+    func linkReplaced() {
+        guard let live, let link = fleet.links[key.device] else { return }
+        live.relink(to: link)
     }
 
     /// The pane said it has no raw output.
@@ -167,6 +175,12 @@ struct TermPaneSourceFollowing: ViewModifier {
             .onChange(of: source.map { model.fleet.streamsTermBytes($0.key.device) }) { source?.refresh() }
             .onChange(of: source.flatMap { model.fleet.status(of: $0.key.device) }) { _, status in
                 source?.linkChanged(status)
+            }
+            .onChange(of: source.flatMap { model.fleet.links[$0.key.device].map(ObjectIdentifier.init) }) { _, link in
+                if link != nil { source?.linkReplaced() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
+                source?.refresh()
             }
             .onChange(of: source?.live?.phase) { _, phase in
                 if let phase { source?.liveEnded(phase) }

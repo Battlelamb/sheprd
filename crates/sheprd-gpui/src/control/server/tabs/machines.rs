@@ -358,18 +358,25 @@ fn refused(error: &machine::Error) -> Response {
 #[cfg(target_os = "macos")]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum MacRoute {
-    /// macOS installs from Settings, where the user confirms the download.
-    Settings,
+    /// The path every host shares: a machine from `--from IMAGE`, or for
+    /// macOS, Settings, where the user confirms the download.
+    Shared,
     Linux,
     /// Windows and custom QEMU guests need Linux KVM.
     Unsupported,
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn mac_route(os: sheprd_control_protocol::protocol::tabs::GuestOs) -> MacRoute {
+pub(super) fn mac_route(
+    os: sheprd_control_protocol::protocol::tabs::GuestOs,
+    from_image: bool,
+) -> MacRoute {
     use sheprd_control_protocol::protocol::tabs::GuestOs;
+    if from_image {
+        return MacRoute::Shared;
+    }
     match os {
-        GuestOs::Macos => MacRoute::Settings,
+        GuestOs::Macos => MacRoute::Shared,
         GuestOs::Linux => MacRoute::Linux,
         GuestOs::Windows | GuestOs::Custom => MacRoute::Unsupported,
     }
@@ -417,11 +424,11 @@ pub(super) fn new(
     use sheprd_control_protocol::protocol::tabs::GuestOs;
 
     // A Mac makes macOS in Settings and Ubuntu here; Windows and custom QEMU
-    // machines need Linux KVM.
+    // machines need Linux KVM. `--from` wins over `--os`, as on Linux.
     #[cfg(target_os = "macos")]
     if let Some(guest_os) = os {
-        match mac_route(guest_os) {
-            MacRoute::Settings => {}
+        match mac_route(guest_os, from.is_some()) {
+            MacRoute::Shared => {}
             MacRoute::Linux => {
                 let Some(name) = name else {
                     return incoming.respond(Response::error(

@@ -186,6 +186,7 @@ impl<B: Backend> BrokerEngine<B> {
             Request::CreateLinux { owner, name, image } => self.create_linux(owner, name, image),
             Request::CancelInstall { owner } => self.cancel_install(owner),
             Request::Audit { since, limit } => {
+                self.settle_install();
                 let entries = self.lock_state().audit.list(since, limit);
                 Ok(Reply::Audit { entries })
             }

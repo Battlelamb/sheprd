@@ -61,6 +61,8 @@ impl<B: Backend> BrokerEngine<B> {
             }
             None => free_name(&taken)?,
         };
+        // The install this one replaces ended; its outcome is logged first.
+        self.record_outcome(&mut slot);
         let install = Arc::new(Install::new(machine.clone(), image.clone()));
         self.backend.begin_linux_install(Arc::clone(&install))?;
         let info = install.info();
@@ -93,6 +95,7 @@ impl<B: Backend> BrokerEngine<B> {
         if running {
             current.cancel();
         } else {
+            self.record_outcome(&mut slot);
             *slot = Slot::default();
         }
         drop(slot);
@@ -113,29 +116,46 @@ impl<B: Backend> BrokerEngine<B> {
         let mut slot = self.lock_install();
         let current = slot.current.clone()?;
         let info = current.info();
-        let ended = current.finished() || info.as_ref().is_some_and(|info| !info.running());
-        if ended && !slot.reported {
-            slot.reported = true;
-            let outcome = match &info {
-                None => "made".to_owned(),
-                Some(info) => match &info.phase {
-                    sheprd_machine_broker_client::protocol::InstallPhase::Failed { message } => {
-                        format!("failed: {message}")
-                    }
-                    _ => "ended".to_owned(),
-                },
-            };
-            self.lock_state().audit.record(
-                "create_linux",
-                Some(current.machine().as_str().to_owned()),
-                None,
-                outcome,
-            );
-        }
+        self.record_outcome(&mut slot);
         if current.finished() {
             *slot = Slot::default();
         }
         info
+    }
+
+    /// Audits how an ended install went, so the audit log has it whether or
+    /// not anyone polled status before it is read, replaced, or dismissed.
+    pub(super) fn settle_install(&self) {
+        let mut slot = self.lock_install();
+        self.record_outcome(&mut slot);
+    }
+
+    /// Records the slot's outcome once, if its install has ended.
+    fn record_outcome(&self, slot: &mut Slot) {
+        let Some(current) = slot.current.clone() else {
+            return;
+        };
+        let info = current.info();
+        let ended = current.finished() || info.as_ref().is_some_and(|info| !info.running());
+        if !ended || slot.reported {
+            return;
+        }
+        slot.reported = true;
+        let outcome = match &info {
+            None => "made".to_owned(),
+            Some(info) => match &info.phase {
+                sheprd_machine_broker_client::protocol::InstallPhase::Failed { message } => {
+                    format!("failed: {message}")
+                }
+                _ => "ended".to_owned(),
+            },
+        };
+        self.lock_state().audit.record(
+            "create_linux",
+            Some(current.machine().as_str().to_owned()),
+            None,
+            outcome,
+        );
     }
 
     fn lock_install(&self) -> std::sync::MutexGuard<'_, Slot> {

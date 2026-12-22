@@ -66,6 +66,10 @@ impl Error {
                 sheprd_machine_host::Error::Exists(_) => ErrorCode::AlreadyExists,
                 sheprd_machine_host::Error::Suspended(_) => ErrorCode::MachineRunning,
                 sheprd_machine_host::Error::Unsupported => ErrorCode::Unsupported,
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                sheprd_machine_host::Error::Install(
+                    sheprd_machine_host::install::Error::AnotherInstall,
+                ) => ErrorCode::Busy,
                 _ => ErrorCode::Internal,
             },
             Self::InvalidRequest(_) => ErrorCode::InvalidRequest,

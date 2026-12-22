@@ -140,3 +140,60 @@ fn only_humans_create_or_stop_installs() {
         Err(Error::Unauthorized(_))
     ));
 }
+
+fn audit_outcomes(engine: &BrokerEngine<FakeBackend>, machine: &str) -> Vec<String> {
+    let Ok(Reply::Audit { entries }) = engine.handle(Request::Audit {
+        since: None,
+        limit: None,
+    }) else {
+        panic!("expected audit");
+    };
+    entries
+        .into_iter()
+        .filter(|entry| entry.action == "create_linux" && entry.machine.as_deref() == Some(machine))
+        .map(|entry| entry.outcome)
+        .collect()
+}
+
+/// An install's end reaches the audit log even when nobody asked for status:
+/// reading the log, dismissing a failure, or starting the next install
+/// records it first, once.
+#[test]
+fn outcomes_are_audited_without_status_polling() {
+    let backend = FakeBackend::default();
+    let engine = BrokerEngine::new(backend.clone());
+    let started = "started from ubuntu-wayland".to_owned();
+
+    create(&engine, Some("first")).expect("first");
+    backend.installs().pop().expect("install").finish(Ok(()));
+    assert_eq!(
+        audit_outcomes(&engine, "first"),
+        [started.clone(), "made".into()]
+    );
+
+    create(&engine, Some("second")).expect("second");
+    backend
+        .installs()
+        .pop()
+        .expect("install")
+        .finish(Err("disk full".into()));
+    engine
+        .handle(Request::CancelInstall { owner: human() })
+        .expect("dismiss");
+    assert_eq!(
+        audit_outcomes(&engine, "second"),
+        [started.clone(), "failed: disk full".into()]
+    );
+
+    create(&engine, Some("third")).expect("third");
+    backend
+        .installs()
+        .pop()
+        .expect("install")
+        .finish(Err("no network".into()));
+    create(&engine, Some("fourth")).expect("fourth replaces a failed install");
+    assert_eq!(
+        audit_outcomes(&engine, "third"),
+        [started, "failed: no network".into()]
+    );
+}

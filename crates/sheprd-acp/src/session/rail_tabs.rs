@@ -220,7 +220,7 @@ pub(crate) fn note(tabs: &RailTabs, dir: Option<&Path>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{RailTab, RailTabs, note};
+    use super::{RailTab, RailTabs, note, rail_tab};
 
     fn tab(id: &str) -> RailTab {
         RailTab {
@@ -243,7 +243,8 @@ mod tests {
         let text = note(&tabs, Some(dir)).unwrap_or_default();
         assert!(text.contains("pressed +"));
         assert!(text.contains("`bench` (BENCH)"));
-        assert!(text.contains("/state/c1.tabs/ID.luau"), "{text}");
+        let file = rail_tab::file(dir, "ID");
+        assert!(text.contains(&file.display().to_string()), "{text}");
         assert!(text.contains("closed: `logo` (LOGO). Do not write those again"));
         let off = RailTabs {
             closed: vec![tab("logo")],

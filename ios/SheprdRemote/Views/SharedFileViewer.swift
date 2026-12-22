@@ -33,9 +33,18 @@ struct SharedFileViewer: View {
         case web(URL)
 
         var title: Text {
-            if case let .shared(file, _) = self, file.isApp { return Text("Install App") }
+            #if APP_INSTALL
+            if installsApp { return Text("Install App") }
+            #endif
             return Text(verbatim: filename)
         }
+
+        #if APP_INSTALL
+        /// Whether this is an app to install rather than a file to preview.
+        var installsApp: Bool {
+            if case let .shared(file, _) = self { file.isApp } else { false }
+        }
+        #endif
 
         var filename: String {
             switch self {
@@ -58,32 +67,15 @@ struct SharedFileViewer: View {
     var body: some View {
         NavigationStack {
             Group {
-                if case let .web(url) = source {
-                    MoviePreview(url: url)
-                } else if case let .shared(file, device) = source, file.isApp {
+                #if APP_INSTALL
+                if case let .shared(file, device) = source, source.installsApp {
                     AppInstallView(file: file, device: device)
-                } else if let download {
-                    if VideoSource.isFile(source.filename) || UTType(filenameExtension: download.url.pathExtension)?.conforms(to: .movie) == true {
-                        MoviePreview(url: download.url)
-                    } else if case let .ready(text) = textPreview {
-                        TextFilePreview(text: text, filename: source.filename)
-                    } else if FilePreview.canShow(download) {
-                        FilePreview(file: download)
-                    } else {
-                        ContentUnavailableView("Preview Unavailable", systemImage: "doc",
-                                               description: Text("Use Share to save or open this file."))
-                    }
-                } else if let problem {
-                    ContentUnavailableView {
-                        Label("Couldn’t Open File", systemImage: "doc")
-                    } description: {
-                        Text(problem)
-                    } actions: {
-                        Button("Try Again") { attempt += 1 }
-                    }
                 } else {
-                    ProgressView("Downloading file…")
+                    preview
                 }
+                #else
+                preview
+                #endif
             }
             .navigationTitle(source.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -117,7 +109,9 @@ struct SharedFileViewer: View {
                 switch source {
                 case .web: return
                 case let .shared(file, device):
-                    guard !file.isApp else { return }
+                    #if APP_INSTALL
+                    guard !source.installsApp else { return }
+                    #endif
                     copy = try await model.fleet.call(device) { client, token in
                         let url = try await client.download(file, bearer: token)
                         defer { try? FileManager.default.removeItem(at: url) }
@@ -138,6 +132,33 @@ struct SharedFileViewer: View {
             } catch {
                 if !Task.isCancelled { problem = error.localizedDescription }
             }
+        }
+    }
+
+    @ViewBuilder private var preview: some View {
+        if case let .web(url) = source {
+            MoviePreview(url: url)
+        } else if let download {
+            if VideoSource.isFile(source.filename) || UTType(filenameExtension: download.url.pathExtension)?.conforms(to: .movie) == true {
+                MoviePreview(url: download.url)
+            } else if case let .ready(text) = textPreview {
+                TextFilePreview(text: text, filename: source.filename)
+            } else if FilePreview.canShow(download) {
+                FilePreview(file: download)
+            } else {
+                ContentUnavailableView("Preview Unavailable", systemImage: "doc",
+                                       description: Text("Use Share to save or open this file."))
+            }
+        } else if let problem {
+            ContentUnavailableView {
+                Label("Couldn’t Open File", systemImage: "doc")
+            } description: {
+                Text(problem)
+            } actions: {
+                Button("Try Again") { attempt += 1 }
+            }
+        } else {
+            ProgressView("Downloading file…")
         }
     }
 }

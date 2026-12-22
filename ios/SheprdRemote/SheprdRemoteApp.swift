@@ -13,22 +13,22 @@ struct SheprdRemoteApp: App {
 
     var body: some Scene {
         WindowGroup {
-            @Bindable var verification = model.installVerification
             RootView()
-                .alert(item: $verification.resumedCheck) { check in
-                    Alert(title: Text(check.matches ? "Installation verified" : "Different build running"),
-                          message: Text("\(check.bundle) reported version \(check.version), build \(check.build)."))
-                }
+                #if APP_INSTALL
+                .modifier(InstallCheckAlert(verification: model.installVerification))
+                #endif
                 .environment(model)
                 .modifier(AppLock())
                 .modifier(Appearance())
                 .browsesLinks(othersToSystem: true)
                 .onOpenURL { url in
+                    #if APP_INSTALL
                     if url.host == "install-check" || url.host == "tempo-install" {
                         model.installVerification.receive(url)
-                    } else {
-                        model.open(url)
+                        return
                     }
+                    #endif
+                    model.open(url)
                 }
                 .onChange(of: model.fleet.signals.waiting, initial: true) { _, _ in
                     // While the app is in front, the badge follows the live

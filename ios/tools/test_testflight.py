@@ -53,6 +53,12 @@ if mode == "archive":
         sys.exit("error: The network connection was lost.")
     target.mkdir(parents=True, exist_ok=True)
     (target / "Info.plist").write_text("archive")
+    app = target / "Products/Applications/SheprdRemote.app"
+    extension = app / "PlugIns/Share.appex"
+    extension.mkdir(parents=True)
+    (app / "SheprdRemote").write_bytes(b"\xcf\xfa\0program\0")
+    (extension / "Share").write_bytes(
+        b"\xcf\xfa\0" + os.environ.get("STUB_APP_TEXT", "").encode() + b"\0")
 else:
     target = Path(args[args.index("-exportPath") + 1])
     stale = target / "partial-from-failed-attempt"
@@ -151,6 +157,20 @@ class TestFlightRetryTests(unittest.TestCase):
             c for c in self.calls() if c[0] == "python3" and "publish" in c
         ]
         self.assertEqual(publish_calls, [])
+
+    def test_refuses_to_upload_an_app_that_installs_others(self):
+        for text in ("itms-services://?action=", "download-manifest", "verify-install"):
+            with self.subTest(text=text):
+                (self.state / "calls").unlink(missing_ok=True)
+                result = self.run_testflight(STUB_APP_TEXT=text)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("the store app contains", result.stderr)
+                self.assertNotIn("export", [c[1] for c in self.calls() if c[0] == "xcodebuild"])
+
+    def test_store_archive_leaves_app_installs_off(self):
+        self.assertEqual(self.run_testflight().returncode, 0)
+        archive = next(c for c in self.calls() if c[:2] == ["xcodebuild", "archive"])
+        self.assertFalse([arg for arg in archive if "APP_INSTALL" in arg])
 
     def test_rejects_invalid_retry_configuration(self):
         for overrides in (

@@ -370,15 +370,22 @@ Use Share to keep a copy in Files. Closing the viewer releases its temporary
 copy. Only the link is stored in the chat. Desktop agents create these links
 with [`sheprd phone share FILE`](../docs/cli.md#phone).
 
-A shared iOS app (`.ipa`) is installed rather than previewed: the viewer
-asks the computer to open its install link (`GET /api/v2/files/{key}/install`)
-and Install hands the `itms-services` link to iOS.
+A shared iOS app (`.ipa`) is installed rather than previewed, in debug and
+`just ios-ota` builds only: the viewer asks the computer to open its install
+link (`GET /api/v2/files/{key}/install`) and Install hands the
+`itms-services` link to iOS. App Review rejected 1.1 for this (guideline
+2.5.2), so TestFlight and App Store builds compile it out (`APP_INSTALL` in
+`project.yml`) and treat an `.ipa` as any other file.
+`tools/check_no_app_install.sh` checks the archive before each upload, and
+the Release build in CI. With a store build, install from the relay's page
+in Safari.
 
 ## Over-the-air builds
 
 `just ios-ota` builds the app signed for the team's registered devices
 (Development signing) and runs `sheprd phone share` on the `.ipa`.
-Tap the link in the chat, then Install: iOS fetches the app through a relay
+Tap the link in the chat of a copy built this way, then Install (from a
+TestFlight or App Store copy, open the printed page in Safari): iOS fetches the app through a relay
 this computer listens on and installs it over the current copy, from any
 network. The relay must serve install links (`--install-links on`); the
 command prints why when none does, and the link's page, which also installs

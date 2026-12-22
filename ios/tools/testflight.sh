@@ -116,6 +116,7 @@ echo "Generating the Xcode project…"
 xcodegen -q
 echo "Archiving Sheprd, build $build (several minutes; xcodebuild prints only errors)…"
 retry_step "xcodebuild archive" "$work/SheprdRemote.xcarchive" run_archive
+sh tools/check_no_app_install.sh "$work/SheprdRemote.xcarchive/Products/Applications/SheprdRemote.app"
 # The export re-signs with the distribution profile, which sets
 # `aps-environment` to production, and uploads to App Store Connect.
 echo "Archived. Signing for distribution and uploading to App Store Connect…"

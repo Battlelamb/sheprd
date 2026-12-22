@@ -26,6 +26,10 @@ public enum TermLiveStep: Equatable, Sendable {
     /// The computer stopped; nil when the stream just closed.
     case ended(String?)
 
+    /// The largest size a paint may set: wider than any desktop pane
+    /// (a 5K display in a small font), yet half a million cells at most.
+    public static let largestPaint = TermSize(cols: 1000, rows: 500)
+
     public init(_ event: TermPaneEvent) {
         switch event {
         case let .bytes(bytes):
@@ -34,10 +38,14 @@ public enum TermLiveStep: Equatable, Sendable {
                 return
             }
             // A paint is for the size it says, which is the phone's own
-            // until a resize lands or while the desktop holds another.
+            // until a resize lands or while the desktop holds another. The
+            // computer's word is capped, so no size it sends can make the
+            // emulator allocate more than `largestPaint` holds.
             let size = bytes.columns.flatMap { columns in
                 bytes.rows.map { TermSize(cols: columns, rows: $0) }
-            }.flatMap { $0.cols > 0 && $0.rows > 0 ? $0 : nil }
+            }.flatMap { $0.cols > 0 && $0.rows > 0 ? $0 : nil }.map {
+                TermSize(cols: min($0.cols, Self.largestPaint.cols), rows: min($0.rows, Self.largestPaint.rows))
+            }
             self = .apply(.reset(bytes.data), seq: bytes.seq, size: size)
         case .unsupported:
             self = .unsupported

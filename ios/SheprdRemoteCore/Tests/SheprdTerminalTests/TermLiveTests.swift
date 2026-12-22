@@ -39,6 +39,13 @@ struct TermLiveStepTests {
         #expect(TermLiveStep(bytes(1, reset: true, columns: 0, rows: 24)) == .apply(.reset(Data("x".utf8)), seq: 1, size: nil))
     }
 
+    @Test func aPaintCannotAskForAHugeEmulator() {
+        #expect(TermLiveStep(bytes(1, reset: true, columns: 65535, rows: 65535))
+            == .apply(.reset(Data("x".utf8)), seq: 1, size: TermLiveStep.largestPaint))
+        #expect(TermLiveStep(bytes(1, reset: true, columns: 300, rows: 9000))
+            == .apply(.reset(Data("x".utf8)), seq: 1, size: TermSize(cols: 300, rows: 500)))
+    }
+
     @Test func columnsAndRowsOnPlainBytesAreIgnored() {
         #expect(TermLiveStep(bytes(2, columns: 10, rows: 10)) == .apply(.bytes(Data("x".utf8)), seq: 2, size: nil))
     }

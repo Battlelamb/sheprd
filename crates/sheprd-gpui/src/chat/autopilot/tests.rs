@@ -3,10 +3,21 @@ use super::*;
 #[test]
 fn a_step_is_claimed_once_across_windows() {
     let now = Instant::now();
-    assert!(claim("chat-a", "fix", now));
-    assert!(!claim("chat-a", "fix", now + Duration::from_secs(1)));
-    assert!(claim("chat-b", "fix", now));
-    assert!(claim("chat-a", "fix", now + CLAIM));
+    assert!(claim("chat-a", "fix", "Fix CI", now));
+    assert!(!claim(
+        "chat-a",
+        "fix",
+        "Fix CI",
+        now + Duration::from_secs(1)
+    ));
+    assert!(claim("chat-b", "fix", "Fix CI", now));
+    // Any window tells Auto's prompt from the person's.
+    assert!(sent_by_auto("chat-a", "Fix CI", now));
+    assert!(!sent_by_auto("chat-a", "Fix it please", now));
+    assert!(claim("chat-a", "fix", "Fix CI", now + KEEP));
+    forget("chat-a");
+    assert!(!sent_by_auto("chat-a", "Fix CI", now));
+    assert!(claim("chat-a", "fix", "Fix CI", now));
 }
 
 #[test]

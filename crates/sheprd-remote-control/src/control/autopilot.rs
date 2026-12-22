@@ -60,8 +60,8 @@ pub enum Phase {
 /// What the client should do now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Send this suggestion's text as the next prompt, then report it with
-    /// [`Autopilot::sent`].
+    /// Send this suggestion's text as the next prompt, remembered so its
+    /// prompt never counts as the person's.
     Send { key: String, label: String },
     /// Tell the person the pull request is ready.
     Ready { pull_request: Option<u64> },
@@ -71,11 +71,11 @@ pub enum Action {
 
 /// The newest prompt in the chat, from whichever device sent it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Prompt<'a> {
+pub struct Prompt {
     /// Stable for the prompt's life in the transcript.
     pub id: u64,
-    pub text: &'a str,
-    /// The person wrote it, rather than a guest they let in.
+    /// The person wrote it: not a guest they let in, and not Auto from
+    /// any window.
     pub person: bool,
 }
 
@@ -91,7 +91,7 @@ pub struct Input<'a> {
     pub composing: bool,
     /// The latest turn ended because someone stopped it.
     pub cancelled: bool,
-    pub prompt: Option<Prompt<'a>>,
+    pub prompt: Option<Prompt>,
     pub now: Instant,
 }
 
@@ -105,8 +105,6 @@ pub struct Autopilot {
     ended: Option<Instant>,
     refreshed: Option<Instant>,
     sent: Option<(Instant, String)>,
-    /// Texts Auto sent whose prompts the transcript has not shown yet.
-    texts: Vec<String>,
     /// The newest prompt seen, once a tick saw the transcript.
     prompt: Option<Option<u64>>,
     /// The label of the prompt Auto sent whose turn runs now.
@@ -135,10 +133,17 @@ impl Autopilot {
         self.phase = Some(if on { Phase::Watching } else { Phase::Off });
     }
 
-    /// Keeps `on` as the person's choice without starting over: asking for
-    /// the state Auto is in leaves its steps and any stop alone.
-    pub fn keep(&mut self, on: bool) {
+    /// Turns Auto on or off without starting over, for callers that may not
+    /// be the person, such as a script: its steps and any stop stay, so only
+    /// the person ([`Self::set`], or a prompt of theirs) clears a limit.
+    pub fn choose(&mut self, on: bool) {
         self.choice = Some(on);
+        self.armed = on;
+        self.phase = Some(match (on, self.stopped) {
+            (false, _) => Phase::Off,
+            (true, Some(stop)) => Phase::Stopped(stop),
+            (true, None) => Phase::Watching,
+        });
     }
 
     /// The person sent a prompt: the step count starts over, and Auto acts
@@ -147,14 +152,6 @@ impl Autopilot {
         self.steps = 0;
         self.last = None;
         self.stopped = None;
-    }
-
-    /// The client sent `text` for the step [`Action::Send`] named.
-    pub fn sent(&mut self, text: &str) {
-        if self.texts.len() == 4 {
-            self.texts.remove(0);
-        }
-        self.texts.push(text.to_owned());
     }
 
     /// What the band shows, as of the last [`Self::tick`].
@@ -174,22 +171,14 @@ impl Autopilot {
         action
     }
 
-    /// A new prompt Auto did not send is the person's, from any device.
-    fn notice_prompt(&mut self, prompt: Option<Prompt<'_>>) {
+    /// A new prompt of the person's, from any device, starts the count over.
+    fn notice_prompt(&mut self, prompt: Option<Prompt>) {
         let id = prompt.map(|prompt| prompt.id);
         let Some(seen) = self.prompt.replace(id) else {
             return;
         };
-        let Some(prompt) = prompt.filter(|_| seen != id) else {
-            return;
-        };
-        match self.texts.iter().position(|text| text == prompt.text) {
-            Some(index) => {
-                self.texts.remove(index);
-            }
-            // Only the person's own prompt starts the count over.
-            None if prompt.person => self.person_sent(),
-            None => {}
+        if seen != id && prompt.is_some_and(|prompt| prompt.person) {
+            self.person_sent();
         }
     }
 

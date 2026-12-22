@@ -107,6 +107,7 @@ impl SheprdWindow {
                 }
                 pane.error = None;
                 pane.autopilot.person_sent();
+                crate::chat::autopilot::forget(&pane.chat_target);
                 pane.attachments.clear();
                 if matches!(
                     pane.menu,

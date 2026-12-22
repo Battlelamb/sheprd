@@ -22,7 +22,8 @@ fn with_pr(hints: Vec<Hint>) -> Recommendations {
 struct Chat {
     auto: Autopilot,
     now: Instant,
-    prompts: Vec<String>,
+    /// Each prompt, and whether the person wrote it.
+    prompts: Vec<(String, bool)>,
     cancelled: bool,
 }
 
@@ -37,10 +38,9 @@ impl Chat {
     }
 
     fn tick(&mut self, suggestions: &Recommendations, busy: bool) -> Option<Action> {
-        let prompt = self.prompts.last().map(|text| Prompt {
+        let prompt = self.prompts.last().map(|(_, person)| Prompt {
             id: self.prompts.len() as u64,
-            text: text.strip_prefix("guest: ").unwrap_or(text),
-            person: !text.starts_with("guest: "),
+            person: *person,
         });
         let action = self.auto.tick(Input {
             suggestions,
@@ -53,8 +53,7 @@ impl Chat {
         });
         // The client sends what it is told to, as the chat would show it.
         if let Some(Action::Send { label, .. }) = &action {
-            self.auto.sent(label);
-            self.prompts.push(label.clone());
+            self.prompts.push((label.clone(), false));
         }
         action
     }
@@ -71,7 +70,12 @@ impl Chat {
 
     /// The person sends `text` from any device.
     fn person(&mut self, text: &str) {
-        self.prompts.push(text.to_owned());
+        self.prompts.push((text.to_owned(), true));
+    }
+
+    /// A guest the person let in sends `text`.
+    fn guest(&mut self, text: &str) {
+        self.prompts.push((text.to_owned(), false));
     }
 }
 
@@ -88,7 +92,7 @@ fn on_by_default_only_with_a_pull_request() {
     assert!(auto.enabled(&with_pr(Vec::new())));
     assert!(!auto.enabled(&Recommendations::default()));
     // An explicit off holds once a pull request opens.
-    auto.keep(false);
+    auto.choose(false);
     assert!(!auto.enabled(&with_pr(Vec::new())));
 }
 
@@ -231,7 +235,7 @@ fn turning_on_acts_at_once_and_never_merges() {
 }
 
 #[test]
-fn a_guests_prompt_does_not_restart_auto_and_old_sends_are_forgotten_first() {
+fn a_guests_prompt_or_a_script_does_not_restart_auto() {
     let mut chat = Chat::new();
     for step in 0..MAX_STEPS {
         let fix = with_pr(vec![hint(&step.to_string(), "Fix CI", Step::Work)]);
@@ -240,13 +244,16 @@ fn a_guests_prompt_does_not_restart_auto_and_old_sends_are_forgotten_first() {
     let more = with_pr(vec![hint("last", "Fix CI", Step::Work)]);
     chat.turn(&more);
     assert_eq!(chat.auto.phase(), Phase::Stopped(Stop::Limit));
-    chat.person("guest: Keep going");
+    chat.guest("Keep going");
     chat.turn(&more);
     assert_eq!(chat.auto.phase(), Phase::Stopped(Stop::Limit));
-
-    let mut auto = Autopilot::default();
-    for text in ["1", "2", "3", "4", "5"] {
-        auto.sent(text);
-    }
-    assert_eq!(auto.texts, ["2", "3", "4", "5"]);
+    // A script turning it off and on keeps the limit.
+    chat.auto.choose(false);
+    chat.auto.choose(true);
+    chat.tick(&more, false);
+    assert_eq!(chat.auto.phase(), Phase::Stopped(Stop::Limit));
+    assert_eq!(chat.auto.steps(), MAX_STEPS);
+    // The person's choice in the band starts over.
+    chat.auto.set(true);
+    assert_eq!(sent(chat.tick(&more, false)), "Fix CI");
 }

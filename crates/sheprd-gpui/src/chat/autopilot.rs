@@ -11,34 +11,66 @@ use sheprd_chat_protocol::{Command, Status};
 use sheprd_chat_protocol::{EntryKind, Transcript};
 use sheprd_remote_control::control::autopilot::{Action, Input, Prompt};
 use std::{
-    collections::HashMap,
     sync::Mutex,
     time::{Duration, Instant},
 };
 
 /// How often Auto looks at the chats.
 const EVERY: Duration = Duration::from_millis(500);
-/// How long a step one window sent keeps another window from sending it:
-/// longer than any window takes to see the turn start.
-const CLAIM: Duration = Duration::from_secs(60);
+/// How long the app remembers a step Auto sent: past any turn and the
+/// settling that follows, so no window sends the same step again meanwhile.
+const KEEP: Duration = Duration::from_secs(600);
+/// Steps remembered at most, oldest dropped first.
+const LIMIT: usize = 256;
 
-/// Steps sent from any window of this app, by chat and suggestion key, so
-/// two windows showing one chat send each step once.
-static SENT: Mutex<Option<HashMap<(String, String), Instant>>> = Mutex::new(None);
+/// A step Auto sent from some window of this app.
+struct Sent {
+    at: Instant,
+    chat: String,
+    key: String,
+    text: String,
+}
 
-/// Claims `key` for `chat`, unless a window sent it lately.
-fn claim(chat: &str, key: &str, now: Instant) -> bool {
+/// Every window's steps, so two windows showing one chat send each step
+/// once, and neither takes the other's prompt for the person's.
+static SENT: Mutex<Vec<Sent>> = Mutex::new(Vec::new());
+
+/// Claims `key` for `chat`, sending `text`, unless a window sent it lately.
+fn claim(chat: &str, key: &str, text: &str, now: Instant) -> bool {
     let Ok(mut sent) = SENT.lock() else {
         return false;
     };
-    let sent = sent.get_or_insert_with(HashMap::new);
-    sent.retain(|_, at| now.duration_since(*at) < CLAIM);
-    let id = (chat.to_owned(), key.to_owned());
-    if sent.contains_key(&id) {
+    sent.retain(|step| now.duration_since(step.at) < KEEP);
+    if sent.iter().any(|step| step.chat == chat && step.key == key) {
         return false;
     }
-    sent.insert(id, now);
+    if sent.len() == LIMIT {
+        sent.remove(0);
+    }
+    sent.push(Sent {
+        at: now,
+        chat: chat.to_owned(),
+        key: key.to_owned(),
+        text: text.to_owned(),
+    });
     true
+}
+
+/// Whether any window's Auto sent `text` to `chat` lately. Failing to tell
+/// counts as Auto's, which leaves the limit in place.
+fn sent_by_auto(chat: &str, text: &str, now: Instant) -> bool {
+    let Ok(sent) = SENT.lock() else {
+        return true;
+    };
+    sent.iter()
+        .any(|step| now.duration_since(step.at) < KEEP && step.chat == chat && step.text == text)
+}
+
+/// The person acted in `chat`: its steps may be sent again.
+pub(crate) fn forget(chat: &str) {
+    if let Ok(mut sent) = SENT.lock() {
+        sent.retain(|step| step.chat != chat);
+    }
 }
 
 /// The newest prompt in `transcript`, from any device, with whether the
@@ -108,10 +140,9 @@ impl SheprdWindow {
                 asking,
                 composing,
                 cancelled,
-                prompt: prompt.as_ref().map(|(id, text, person)| Prompt {
-                    id: *id,
-                    text,
-                    person: *person,
+                prompt: prompt.map(|(id, text, person)| Prompt {
+                    id,
+                    person: person && !sent_by_auto(&target, &text, now),
                 }),
                 now,
             });
@@ -126,10 +157,7 @@ impl SheprdWindow {
                     else {
                         continue;
                     };
-                    // Another window showing this chat sent it already: its
-                    // prompt is still Auto's, not the person's.
-                    pane.autopilot.sent(&chip.text);
-                    if claim(&target, &key, now) {
+                    if claim(&target, &key, &chip.text, now) {
                         self.send_chat_auto_step(&id, &chip, cx);
                     }
                 }
@@ -221,7 +249,24 @@ impl SheprdWindow {
             return;
         };
         pane.autopilot.set(on);
+        forget(&pane.chat_target);
         // Act on it at the next tick rather than after the pause.
+        self.chats.autopilot_at = None;
+        cx.notify();
+    }
+
+    /// A script turned Auto on or off in `pane_id`. Unlike the person's
+    /// switch, it keeps the step count and any stop.
+    pub(crate) fn choose_chat_autopilot(
+        &mut self,
+        pane_id: &str,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
+        pane.autopilot.choose(on);
         self.chats.autopilot_at = None;
         cx.notify();
     }

@@ -270,6 +270,7 @@ impl SheprdWindow {
         }) {
             Ok(_) => {
                 pane.autopilot.person_sent();
+                crate::chat::autopilot::forget(&pane.chat_target);
                 pane.next_dismissed = Some(entry);
                 pane.hidden_hints = live.hints.into_iter().map(|hint| hint.key).collect();
                 if let Some(id) = &chip.shortcut {

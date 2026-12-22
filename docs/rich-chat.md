@@ -1380,8 +1380,10 @@ off**. Once Auto rests, ready or stopped, the chips come back under the band.
 ([command line](cli.md)). The decision is
 `sheprd_remote_control::control::autopilot`, without GPUI. The desktop window
 drives it twice a second. When two windows show one chat, a step is sent
-once. Your choice, including an explicit off, lasts while the window keeps
-the chat. Phones show the
+once, and every window knows Auto's prompts from yours for ten minutes.
+Your choice, including an explicit off, lasts while the window keeps the
+chat. A script that turns Auto on keeps its step count and any stop; only
+your Resume or your own prompt starts it over. A guest's prompt never does. Phones show the
 prompts Auto sent but have no switch yet.
 
 #### Suggesting a text shortcut

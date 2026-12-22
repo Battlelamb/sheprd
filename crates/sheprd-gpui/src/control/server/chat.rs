@@ -205,13 +205,10 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             }
             // Asking again for the state it is in changes nothing, so the
             // step count and any stop stay.
-            if on != was {
-                view.set_chat_autopilot(&pane_id, on, cx);
-            } else if let Some(pane) = view.chats.pane_mut(&pane_id) {
-                // Kept as the person's choice, so an off holds once a pull
-                // request opens and turns the default on.
-                pane.autopilot.keep(on);
-            }
+            // Kept as a choice even when it matches the default, so an off
+            // holds once a pull request opens; a script never clears the
+            // step limit or a stop, whoever it claims to be.
+            view.choose_chat_autopilot(&pane_id, on, cx);
             let status = view.chats.pane(&pane_id).and_then(|chat| {
                 crate::chat::autopilot_status(&chat.autopilot.phase(), chat.autopilot.steps())
             });

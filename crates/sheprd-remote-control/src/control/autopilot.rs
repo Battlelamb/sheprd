@@ -1,6 +1,7 @@
 //! Auto: a chat follows its own Next suggestions ([`super::recommendations`])
 //! until its pull request is ready, so the person does not click "Fix CI",
-//! "Fix failing tests" or "Address review issues" turn after turn.
+//! "Fix failing tests" or "Address review issues" turn after turn. It is off
+//! in every chat until the person turns it on there.
 //!
 //! This is the decision only, with no clock or socket of its own: a client
 //! feeds it what the chat and its checkout look like each tick and does what
@@ -98,8 +99,9 @@ pub struct Input<'a> {
 /// One chat's Auto.
 #[derive(Clone, Debug, Default)]
 pub struct Autopilot {
-    /// The person's own choice; unset follows whether a pull request exists.
-    choice: Option<bool>,
+    /// Whether the person turned Auto on in this chat. Off until they do:
+    /// Auto never turns itself on, pull request or not.
+    on: bool,
     armed: bool,
     was_busy: bool,
     ended: Option<Instant>,
@@ -117,14 +119,14 @@ pub struct Autopilot {
 }
 
 impl Autopilot {
-    /// Whether Auto is on for a chat whose suggestions are `suggestions`.
-    pub fn enabled(&self, suggestions: &Recommendations) -> bool {
-        self.choice.unwrap_or(suggestions.pull_request.is_some())
+    /// Whether Auto is on: only once someone turned it on in this chat.
+    pub fn enabled(&self) -> bool {
+        self.on
     }
 
     /// The person turned Auto on or off. On acts at once on an idle chat.
     pub fn set(&mut self, on: bool) {
-        self.choice = Some(on);
+        self.on = on;
         self.armed = on;
         self.stopped = None;
         self.steps = 0;
@@ -139,7 +141,7 @@ impl Autopilot {
     /// `was` is whether it was on: asking again for the same state only
     /// keeps the choice, and never wakes a chat that rests.
     pub fn choose(&mut self, on: bool, was: bool) {
-        self.choice = Some(on);
+        self.on = on;
         if on != was {
             self.armed = on;
         }
@@ -204,7 +206,7 @@ impl Autopilot {
             }
         }
         self.was_busy = input.busy;
-        if !self.enabled(input.suggestions) {
+        if !self.enabled() {
             return (Phase::Off, None);
         }
         // A turn may have pushed: facts are asked for again before acting.

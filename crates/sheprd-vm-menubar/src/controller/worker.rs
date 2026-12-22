@@ -57,6 +57,9 @@ pub(super) struct WorkerRuntime<B: Backend + 'static> {
     embedded_engine: Option<Arc<BrokerEngine<B>>>,
     _embedded_socket: Option<ServerHandle>,
     http_mcp: Option<HttpMcpHandle<B>>,
+    /// Disconnecting everyone could not remove their keys, so nothing listens
+    /// for agents until that works.
+    keys_left: bool,
     watching_history: Arc<AtomicBool>,
     /// Where slow operations report back.
     results: Sender<Message>,
@@ -89,6 +92,7 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
             embedded_engine: None,
             _embedded_socket: None,
             http_mcp: None,
+            keys_left: false,
             watching_history,
             results,
             human_leases: HashMap::new(),
@@ -155,6 +159,15 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 Some("Another program runs the machines, so it decides about connections".into());
             return;
         };
+        if self.keys_left {
+            if let Err(error) = self.tokens.revoke_all() {
+                self.last_error = Some(format!(
+                    "Connections stay off while old keys cannot be removed: {error}"
+                ));
+                return;
+            }
+            self.keys_left = false;
+        }
         let cfg = HttpMcpConfig {
             bind,
             ..HttpMcpConfig::loopback(bind.port())
@@ -291,6 +304,26 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         }
     }
 
+    /// Keeps out agents whose keys still work, as far as this app can, and
+    /// says how far that is.
+    fn close_door(&mut self) -> &'static str {
+        self.keys_left = true;
+        if self.embedded_engine.is_none() {
+            return "Another program runs the machines, so agents can connect again until you stop it";
+        }
+        if let Some(handle) = self.http_mcp.take() {
+            handle.shutdown();
+        }
+        self.last_error = None;
+        // Saved, so a restart does not let them in either.
+        self.set_pref(Pref::Connections(false));
+        if self.last_error.is_none() {
+            "Connections are now off"
+        } else {
+            "Connections are off until Sheprd VM restarts"
+        }
+    }
+
     /// Ends every agent's use of the machines, and takes their keys away.
     fn disconnect_everyone(&mut self) {
         // 1. Revoke all bearer tokens so no HTTP client can authenticate.
@@ -311,20 +344,16 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         let revoked = match revoked {
             Ok(revoked) => revoked,
             Err(error) => {
-                // 4. The keys still work, so nothing may take them.
                 tracing::error!(%error, "Cannot revoke the agents' keys");
-                if let Some(handle) = self.http_mcp.take() {
-                    handle.shutdown();
-                }
-                self.last_error = Some(match disconnect_result {
-                    Ok(Reply::Disconnected { .. }) => format!(
-                        "Agents were disconnected, but their keys could not be removed, so connections are off until Sheprd VM restarts: {error}"
-                    ),
-                    Ok(_) => "unexpected disconnect reply".into(),
-                    Err(other) => format!(
-                        "Agents may still be connected: {other}. Their keys could not be removed: {error}"
-                    ),
-                });
+                let door = self.close_door();
+                let ended = match disconnect_result {
+                    Ok(Reply::Disconnected { .. }) => "Agents were disconnected".to_owned(),
+                    Ok(_) => "Agents may still be connected".to_owned(),
+                    Err(other) => format!("Agents may still be connected ({other})"),
+                };
+                self.last_error = Some(format!(
+                    "{ended}, but their keys could not be removed: {error}. {door}"
+                ));
                 return;
             }
         };

@@ -3,7 +3,10 @@
 mod manage;
 
 use super::{ControllerConfig, MenuController};
-use crate::model::{BrokerSnapshot, MenuAction};
+use crate::{
+    model::{BrokerSnapshot, MenuAction},
+    prefs::Pref,
+};
 use sheprd_machine_broker::{Backend, BackendMachine, Error, Result, install::Install};
 use sheprd_machine_broker_client::{
     agent::Request as AgentRequest,
@@ -209,7 +212,26 @@ fn keys_that_cannot_be_removed_close_the_door_and_are_not_called_gone() {
             .is_some_and(|error| error.contains("keys could not be removed"))
             && snap.mcp_http_url.is_none()
     });
-    assert_eq!(controller.snapshot().notice, None);
+    let snap = controller.snapshot();
+    assert_eq!(snap.notice, None);
+    assert!(!snap.prefs.connections, "a restart would let them in");
+
+    // Nor does connecting another agent open the door again.
+    controller.dispatch(MenuAction::ConnectAgent("Codex".into()));
+    wait_for(&controller, "still closed", |snap| {
+        snap.last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("stay off"))
+    });
+    let snap = controller.snapshot();
+    assert!(snap.mcp_http_url.is_none() && !snap.prefs.connections);
+
+    // Once the keys can be removed, they are, and only then does it open.
+    std::fs::remove_file(&tokens_path).unwrap();
+    controller.dispatch(MenuAction::SetPref(Pref::Connections(true)));
+    wait_for(&controller, "open again", |snap| {
+        snap.mcp_http_url.is_some()
+    });
     controller.shutdown();
 }
 

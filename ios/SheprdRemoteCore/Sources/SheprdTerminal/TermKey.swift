@@ -23,6 +23,8 @@ public struct TermKey: Codable, Hashable, Identifiable, Sendable {
     /// A key the app handles itself rather than sending to the terminal.
     public enum Special: String, CaseIterable, Sendable {
         case dictation = "@dictation"
+        /// Dragged to send arrows (`TermJoystick`).
+        case joystick = "@joystick"
         /// Shows and hides the keyboard. It cannot be deleted: the keyboard
         /// could not come back.
         case keyboard = "@keyboard"
@@ -30,6 +32,7 @@ public struct TermKey: Codable, Hashable, Identifiable, Sendable {
         public var symbol: String {
             switch self {
             case .dictation: "🎙\u{FE0E}"
+            case .joystick: "✥"
             case .keyboard: "⌨\u{FE0E}"
             }
         }
@@ -37,6 +40,7 @@ public struct TermKey: Codable, Hashable, Identifiable, Sendable {
         public var name: String {
             switch self {
             case .dictation: "Dictation"
+            case .joystick: "Arrow Joystick"
             case .keyboard: "Keyboard"
             }
         }
@@ -309,10 +313,10 @@ public struct TermKeyLayout: Codable, Hashable, Sendable {
 
     public static let defaults: TermKeyLayout = {
         var layout = TermKeyLayout(
-            top: ["esc", "tab", "enter", "ctrl+j", "|", "slash", "minus", "~", "backtick", "up"].map { TermKey(keys: [$0]) },
+            top: ["esc", "tab", "enter", "ctrl+j", "|", "slash", "minus", "~", "backtick"].map { TermKey(keys: [$0]) },
             bottom: [
                 "ctrl+c", TermKey.Special.dictation.rawValue, "ctrl+d", "ctrl+z", "ctrl+r", "ctrl+l", "ctrl+a", "ctrl+e",
-                "left", "down", "right", TermKey.Special.keyboard.rawValue,
+                TermKey.Special.joystick.rawValue, TermKey.Special.keyboard.rawValue,
             ].map { TermKey(keys: [$0]) }
         )
         layout.complete()

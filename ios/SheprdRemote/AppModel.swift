@@ -118,6 +118,9 @@ final class AppModel {
     /// when its pane became a chat: Back must not return to a terminal
     /// that is gone. The root view clears it with `pendingRoute`.
     var pendingRouteReplaces: PaneKey?
+    /// How often a route opened each terminal: a screen a swipe took
+    /// elsewhere then shows its own again.
+    var termOpens: [PaneKey: Int] = [:]
     /// The workspace a tab on Home asked to go to; the root view shows it
     /// and clears it.
     var pendingWorkspace: WorkspaceKey?
@@ -355,6 +358,7 @@ final class AppModel {
     /// Agents on paired computers driving the app, where each is allowed.
     let agents: AgentControl
     let termKeys = TermKeyStore()
+    let termLook = TermLookStore()
     let bluetooth = NearbyBluetooth()
     /// Bluetooth presence with the computers that have it on.
     let presence = PresenceCentral()

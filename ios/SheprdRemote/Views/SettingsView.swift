@@ -61,7 +61,17 @@ struct SettingsView: View {
                 SettingsLink("Notifications", symbol: "bell.badge.fill", color: .red, page: .notifications)
                 SettingsLink("Chats", symbol: "bubble.left.and.bubble.right.fill", color: .green, page: .chats)
                 SettingsLink("Voice", symbol: "waveform", color: .pink, page: .voice)
-                SettingsLink("Terminal Keys", symbol: "terminal.fill", color: .gray,
+                NavigationLink {
+                    TerminalSettingsView().makesRoomForConnectionToast().raisesSheet()
+                } label: {
+                    LabeledContent {
+                        Text(verbatim: model.termLook.theme.name)
+                    } label: {
+                        Label { Text("Terminal") } icon: { SettingsIcon(symbol: "apple.terminal.fill", color: .gray) }
+                    }
+                }
+                .accessibilityIdentifier("terminal")
+                SettingsLink("Terminal Keys", symbol: "keyboard.fill", color: .gray,
                              value: "\(model.termKeys.layout.top.count + model.termKeys.layout.bottom.count)", page: .terminalKeys)
                 SettingsLink("Sounds & Haptics", symbol: "speaker.wave.2.fill", color: .orange, page: .sounds)
             }
@@ -103,7 +113,7 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("signing")
             } footer: {
-                Text("Terminals stay dark in either appearance.")
+                Text("Terminals keep their own theme in either appearance.")
             }
             DeveloperSettingsSection()
             LabsSettingsSection()

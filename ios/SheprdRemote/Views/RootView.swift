@@ -142,6 +142,7 @@ struct RootView: View {
         }
         .onChange(of: model.pendingRoute, initial: true) { _, route in
             guard let route else { return }
+            if case let .term(key, _) = route { model.termOpens[key, default: 0] += 1 }
             let replaced = model.pendingRouteReplaces
             model.pendingRouteReplaces = nil
             window.account = false

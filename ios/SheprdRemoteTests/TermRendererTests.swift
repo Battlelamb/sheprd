@@ -42,6 +42,19 @@ final class TermRendererTests: XCTestCase {
 
     private func numbered(_ count: Int) -> String { (0..<count).map { "line \($0)" }.joined(separator: "\r\n") }
 
+    func testAThemeAppliesToWhatIsAlreadyOnScreen() async throws {
+        let host = try await host("plain \u{1B}[31mred")
+        let theme = TermTheme.named("github-light-default")
+        XCTAssertTrue(theme.light)
+        host.setTheme(theme)
+        host.terminal.emulator.write(Data(" more".utf8))
+        try await wait { host.spoken(0) == "plain red more" }
+        XCTAssertEqual(host.backgroundColor, UIColor(Tokens.rgb(theme.background)))
+        XCTAssertEqual(host.scroller.indicatorStyle, .black)
+        let frame = try XCTUnwrap(host.terminal.emulator.frame(force: true))
+        XCTAssertEqual(frame.background, TermRGB(hex: theme.background))
+    }
+
     func testVoiceOverReadsTheVisibleRowsAndNothingHidden() async throws {
         let host = try await host("$ login\r\npassword: \u{1B}[8mhunter2\u{1B}[0m\r\n\r\n\u{1B}[8mall hidden\u{1B}[0m\r\ndone")
         let rows = try XCTUnwrap(host.accessibilityElements as? [TermRowElement])

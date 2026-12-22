@@ -11,6 +11,7 @@ enum CatalogPage: String, CaseIterable, Identifiable, Hashable {
     case controls
     case surfaces
     case agentViews = "agent-views"
+    case terminal
     case specimenHome = "specimen-home"
     case specimenSettings = "specimen-settings"
     case specimenChat = "specimen-chat"
@@ -26,6 +27,7 @@ enum CatalogPage: String, CaseIterable, Identifiable, Hashable {
         case .controls: "Controls"
         case .surfaces: "Surfaces & Feedback"
         case .agentViews: "Agent Views"
+        case .terminal: "Terminal"
         case .specimenHome: "Home"
         case .specimenSettings: "Settings"
         case .specimenChat: "Chat"
@@ -41,6 +43,7 @@ enum CatalogPage: String, CaseIterable, Identifiable, Hashable {
         case .controls: "slider.horizontal.3"
         case .surfaces: "rectangle.stack.fill"
         case .agentViews: "puzzlepiece.extension.fill"
+        case .terminal: "apple.terminal.fill"
         case .specimenHome: "house.fill"
         case .specimenSettings: "gearshape.fill"
         case .specimenChat: "bubble.left.and.bubble.right.fill"
@@ -59,6 +62,7 @@ enum CatalogPage: String, CaseIterable, Identifiable, Hashable {
         case .controls: CatalogControls()
         case .surfaces: CatalogSurfaces()
         case .agentViews: CatalogComponentViews()
+        case .terminal: CatalogTerminal()
         case .specimenHome: SpecimenHome()
         case .specimenSettings: SpecimenSettings()
         case .specimenChat: SpecimenChat()

@@ -185,6 +185,34 @@ public final class TermEmulator: @unchecked Sendable {
     /// it after `holdLimit`, so the view must keep asking for frames.
     public var isHolding: Bool { lock.withLock { heldSince != nil } }
 
+    // MARK: Colors
+
+    /// The colors output has when the program names none, or an ANSI one.
+    /// What a program set itself (OSC 4, 10, 11, 12) stays.
+    public func setTheme(_ theme: TermTheme) {
+        lock.withLock {
+            func set(_ option: GhosttyTerminalOption, _ hex: UInt32) {
+                var color = GhosttyColorRgb(TermRGB(hex: hex))
+                ghostty_terminal_set(terminal, option, &color)
+            }
+            set(GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, theme.foreground)
+            set(GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, theme.background)
+            set(GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, theme.cursor)
+            // The 16 ANSI colors; the rest of the 256 are the same in every
+            // theme.
+            var palette = [GhosttyColorRgb](repeating: GhosttyColorRgb(), count: 256)
+            let read = palette.withUnsafeMutableBufferPointer {
+                ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT, $0.baseAddress)
+            }
+            guard read == GHOSTTY_SUCCESS else { return }
+            for (index, color) in theme.palette.prefix(16).enumerated() { palette[index] = GhosttyColorRgb(TermRGB(hex: color)) }
+            _ = palette.withUnsafeBufferPointer {
+                ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, $0.baseAddress)
+            }
+        }
+        notify()
+    }
+
     // MARK: Size and scrolling
 
     public var columns: Int { lock.withLock { Int(value(GHOSTTY_TERMINAL_DATA_COLS, as: UInt16.self) ?? 0) } }
@@ -264,6 +292,7 @@ public final class TermEmulator: @unchecked Sendable {
 
     public func write(_ data: Data) {}
     public func reset() {}
+    public func setTheme(_ theme: TermTheme) {}
     @discardableResult
     public func apply(_ event: TermStreamEvent) -> Bool { event != .ended }
     public func consume(_ events: AsyncStream<TermStreamEvent>) async {}

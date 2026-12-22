@@ -109,6 +109,8 @@ struct TerminalKeysView: View {
         } label: {
             if key.special == .dictation {
                 Image(systemName: "mic.fill")
+            } else if key.special == .joystick {
+                Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
             } else {
                 Text(key.label(symbols: model.termKeys.symbols)).font(.system(.body, design: .monospaced))
             }
@@ -239,6 +241,7 @@ private struct KeyRowsPreview: View {
     private func cap(_ key: TermKey) -> some View {
         switch key.special {
         case .dictation: Image(systemName: "mic.fill").font(.callout.weight(.medium)).termKeyFace()
+        case .joystick: TermJoystickKey()
         case .keyboard: TermKeyCap(label: "⌨︎")
         case nil: TermKeyCap(label: key.label(symbols: symbols), tint: key.keys == ["ctrl+c"] ? .red : nil)
         }

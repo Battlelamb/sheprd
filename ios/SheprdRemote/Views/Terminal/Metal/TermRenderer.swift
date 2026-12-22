@@ -31,6 +31,9 @@ struct TermScene {
     var cursorShown = true
     var foreground = TermRGB(220, 220, 220)
     var background = TermRGB(18, 18, 23)
+    /// The theme's: the selection and its text, and the text under a block
+    /// cursor of the theme's own color.
+    var theme = TermTheme.named(nil)
 }
 
 /// Draws a terminal with Metal: every cell's background, glyph, and
@@ -100,6 +103,11 @@ final class TermRenderer {
         cursor.visible = cursor.visible && scene.cursorShown
         let cursorColor = Self.color(cursor.color ?? scene.foreground)
         let block = cursor.visible && (cursor.shape == .block)
+        // Not under a color the program gave the cursor, which the theme's
+        // text may not read on.
+        let cursorText = cursor.color == TermRGB(hex: scene.theme.cursor) ? TermRGB(hex: scene.theme.cursorText) : nil
+        let selection = scene.theme.selection.map { Self.color(TermRGB(hex: $0)) } ?? Self.selection
+        let selectionText = scene.theme.selectionText.map { TermRGB(hex: $0) }
         var all = scene.rows
         if let below = scene.below { all.append(below) }
         incomplete.removeAll(keepingCapacity: true)
@@ -109,7 +117,7 @@ final class TermRenderer {
             defer { if atlas.misses != misses { incomplete.insert(index) } }
             if let selected = row.selected {
                 marks.append(TermQuad(origin: SIMD2(Float(selected.lowerBound) * cellWidth, y),
-                                      size: SIMD2(Float(selected.count) * cellWidth, lineHeight), color: Self.selection))
+                                      size: SIMD2(Float(selected.count) * cellWidth, lineHeight), color: selection))
             }
             for (column, cell) in row.cells.enumerated() {
                 let x = Float(column) * cellWidth
@@ -121,6 +129,7 @@ final class TermRenderer {
                     paper = ink
                     ink = swapped
                 }
+                if let selectionText, row.selected?.contains(column) == true { ink = selectionText }
                 let span: Float = cell.width == .wide ? 2 : 1
                 if let paper {
                     let color = Self.color(paper)
@@ -134,7 +143,7 @@ final class TermRenderer {
                 }
                 guard cell.width != .spacerTail, cell.width != .spacerHead else { continue }
                 let underCursor = block && index < scene.rows.count && cursor.row == index && cursor.column == column
-                var color = Self.color(underCursor ? (cell.background ?? scene.background) : ink)
+                var color = Self.color(underCursor ? (cursorText ?? cell.background ?? scene.background) : ink)
                 if cell.style.contains(.faint) { color.w = 0.6 }
                 if !cell.style.contains(.invisible), let slot = atlas.slot(for: cell) {
                     glyphs.append(TermQuad(origin: SIMD2(x - pad, y - pad), size: slot.size, color: color,

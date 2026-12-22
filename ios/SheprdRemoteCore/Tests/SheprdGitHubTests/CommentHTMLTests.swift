@@ -70,10 +70,16 @@ struct CommentHTMLBoundsTests {
         #expect(body == "ab c d")
     }
 
+    /// Four times the text costs about four times as much, not sixteen. By
+    /// this thread's own processor time, so a busy machine changes nothing.
     @Test func manyUnclosedTagsStayCheap() {
-        let text = String(repeating: "<a href=\"", count: 20_000)
-        let start = Date()
-        _ = CommentHTML.markdown(text)
-        #expect(Date().timeIntervalSince(start) < 2)
+        func cost(_ count: Int) -> Double {
+            let text = String(repeating: "<a href=\"", count: count)
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            _ = CommentHTML.markdown(text)
+            return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start)
+        }
+        _ = cost(100)
+        #expect(cost(8000) < 9 * cost(2000))
     }
 }

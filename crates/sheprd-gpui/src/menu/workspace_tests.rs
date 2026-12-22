@@ -113,7 +113,6 @@ pub(crate) fn submit_focus_change(
     view.menu.page = Some(super::Page::Dialog(action));
     if let Some(check) = close_check {
         view.menu.close_check = Some(check);
-        view.menu.input = Some(DialogInput::new("close".into()));
     }
     if action == WorkspaceAction::DeleteWorktree {
         view.menu.deletion = Some(Deletion {

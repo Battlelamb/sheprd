@@ -133,8 +133,8 @@ fn kept_close_dialog_local_checkout_is_known_clean(cx: &mut TestAppContext) {
                 "the real local dialog must run the preflight"
             );
             assert!(!report.dirty && !report.unpushed);
-            assert!(!report.needs_consent());
-            assert!(check.allows("", true));
+            assert!(!report.warns());
+            assert!(check.ready());
             assert!(view.menu.input.is_none());
             assert!(view.is_kept_workspace(&id));
         });
@@ -206,11 +206,10 @@ fn kept_close_dialog_remote_checkout_is_unknown_without_a_local_probe(cx: &mut T
             // This path is a known-clean local canary: probing it would give
             // a clean report and fail this assertion, not a coincidental error.
             assert!(check.report.as_ref().unwrap().unknown);
-            assert!(!check.allows("", true));
-            assert!(check.allows("close", true));
-            assert!(view.menu.input.is_some());
+            assert!(check.ready());
+            assert!(view.menu.input.is_none());
             view.submit_workspace_dialog(window, cx);
-            assert!(view.is_kept_workspace(&id));
+            assert!(!view.is_kept_workspace(&id));
         });
     });
 }
@@ -322,7 +321,7 @@ fn kept_close_accepts_the_cache_learning_an_unchanged_checkout(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn kept_close_finishes_without_a_herdr_snapshot_and_requires_unknown_consent(
+fn kept_close_finishes_without_a_herdr_snapshot_and_warns_about_unknown_status(
     cx: &mut TestAppContext,
 ) {
     let folder = tempfile::tempdir().unwrap();
@@ -340,24 +339,17 @@ fn kept_close_finishes_without_a_herdr_snapshot_and_requires_unknown_consent(
             view.update_workspace_dialog(window, cx);
             let check = view.menu.close_check.as_ref().unwrap();
             assert!(check.report.as_ref().unwrap().unknown);
-            assert!(!check.allows("", true));
-            assert!(check.status(true).contains("could not be verified"));
-            assert!(view.menu.input.is_some());
-            view.submit_workspace_dialog(window, cx);
-            assert!(view.is_kept_workspace(&id));
+            assert!(check.status().contains("could not be verified"));
+            assert!(view.menu.input.is_none());
         });
         window.draw(cx).clear(cx);
     });
     assert!(cx.debug_bounds("close-git-status").is_some());
+    assert!(cx.debug_bounds("dialog-input").is_none());
     cx.simulate_keystrokes("enter");
-    view.read_with(cx, |view, _| assert!(view.is_kept_workspace(&id)));
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.menu.input = Some(DialogInput::new("close".into()));
-            view.submit_workspace_dialog(window, cx);
-            assert!(!view.is_kept_workspace(&id));
-            assert!(view.menu.page.is_none());
-        })
+    view.read_with(cx, |view, _| {
+        assert!(!view.is_kept_workspace(&id));
+        assert!(view.menu.page.is_none());
     });
 }
 
@@ -369,12 +361,8 @@ fn kept_close_programmatic_submission_cannot_bypass_pending_or_missing_check(
     let (view, cx, id) = window(cx, folder.path());
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.menu.input = Some(DialogInput::new("close".into()));
             view.submit_workspace_dialog(window, cx);
-            assert!(
-                view.is_kept_workspace(&id),
-                "pending check blocks even typed consent"
-            );
+            assert!(view.is_kept_workspace(&id), "a pending check blocks");
             view.menu.close_check = None;
             view.submit_workspace_dialog(window, cx);
             assert!(
@@ -417,7 +405,6 @@ fn kept_close_revalidates_host_and_checkout_before_submission(cx: &mut TestAppCo
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.update_workspace_dialog(window, cx);
-            view.menu.input = Some(DialogInput::new("close".into()));
             let endpoint = view.menu.endpoint_target;
             view.menu.endpoint_target.0 = view.selection_epoch.wrapping_add(1);
             view.submit_workspace_dialog(window, cx);
@@ -496,7 +483,6 @@ fn kept_close_empty_workspace_preserves_another_workspaces_terminal_tab(cx: &mut
                     .unwrap()
                     .unknown
             );
-            view.menu.input = Some(DialogInput::new("close".into()));
             view.submit_workspace_dialog(window, cx);
             assert!(!view.is_kept_workspace(&empty));
             assert!(view.is_kept_workspace(&protected));
@@ -564,8 +550,8 @@ fn kept_close_checks_local_git_and_never_probes_remote_paths(cx: &mut TestAppCon
                     assert_eq!(report.unknown, !local);
                     assert_eq!(report.dirty, local && dirty);
                     assert_eq!(report.unpushed, local && unpushed);
-                    assert_eq!(check.allows("", true), local && !dirty && !unpushed);
-                    assert!(check.allows("close", true));
+                    assert_eq!(!report.warns(), local && !dirty && !unpushed);
+                    assert!(check.ready());
                 })
             });
             if dirty {
@@ -611,8 +597,8 @@ fn kept_close_checks_local_git_and_never_probes_remote_paths(cx: &mut TestAppCon
                 assert!(check.poll());
                 let report = check.report.as_ref().unwrap();
                 assert_eq!(report.unknown, !known);
-                assert_eq!(check.allows("", true), known);
-                assert!(check.allows("close", true));
+                assert_eq!(!check.report.as_ref().unwrap().warns(), known);
+                assert!(check.ready());
             });
         });
     }

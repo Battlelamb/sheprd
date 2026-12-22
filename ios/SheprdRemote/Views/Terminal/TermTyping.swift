@@ -29,10 +29,10 @@ final class TermTyping {
     @ObservationIgnored private var draining = false
     /// The terminal's screen went away: nothing may wait any more.
     @ObservationIgnored private var left = false
+    /// The connection the screen went away on.
+    @ObservationIgnored private var leftOn: UUID?
     /// Checks each second while input waits, for its age and the link.
     @ObservationIgnored private var watch: Task<Void, Never>?
-    /// What ran in the pane when input began to wait.
-    @ObservationIgnored private var program: TermProgram?
     @ObservationIgnored private weak var fleet: Fleet?
 
     init(key: PaneKey, fleet: Fleet) {
@@ -89,7 +89,9 @@ final class TermTyping {
             tag = nextTag
             callbacks[nextTag] = done
         }
-        guard queue.enqueue(sends, at: .now, tag: tag) else {
+        // Now, not once a request failed: by then the home may already
+        // show what took the program's place.
+        guard queue.enqueue(sends, at: .now, tag: tag, program: machine.map(current)) else {
             problem = "That is more than can wait to be sent, so it was not added."
             finish([tag].compactMap { $0 }, false)
             return false
@@ -107,10 +109,11 @@ final class TermTyping {
     /// The screen shows again.
     func enter() { left = false }
 
-    /// The screen went away: what waits is dropped, while keys already on
-    /// their way over a working link still arrive.
+    /// The screen went away: what waits is dropped. Keys typed just before
+    /// still follow a request that is out, but only over this connection.
     func leave() {
         left = true
+        leftOn = machine?.connectionID
         if queue.phase != .ready { discard() }
     }
 
@@ -145,9 +148,12 @@ final class TermTyping {
 
     /// Brings the queue in step with the lock, the link, and the pane.
     private func follow() {
-        guard let fleet else { return }
+        guard fleet != nil else { return }
         if LockState.shared.hidesNames, queue.phase != .ready || !queue.isEmpty { return discard() }
-        let machine = fleet.machines.first { $0.id == key.device }
+        let machine = machine
+        if left, !queue.isEmpty, machine?.connectionID != leftOn || !(machine.map { Fleet.isOnline($0.status) } ?? false) {
+            return discard()
+        }
         switch machine?.status {
         case nil, .revoked?:
             // Nothing to wait for: the next call says why.
@@ -157,16 +163,17 @@ final class TermTyping {
             // The home is the first to say what became of the pane, so
             // nothing that waited leaves before it came.
             guard queue.phase != .ready, let machine, machine.watching else { return }
-            if waits, let program, program.ended(in: current(machine)) { return ended() }
+            if queue.outlived(by: current(machine)) { return ended() }
             if !queue.linked { queue.link(up: true, at: .now) }
         case .connecting?, .offline?, .relayBanned?, .outdated?:
             if queue.linked {
-                if queue.phase == .ready { program = machine.map(current) }
                 queue.link(up: false, at: .now)
             }
             if queue.isOverdue(at: .now) { queue.expire(at: .now) }
         }
     }
+
+    private var machine: Fleet.Machine? { fleet?.machines.first { $0.id == key.device } }
 
     private func current(_ machine: Fleet.Machine) -> TermProgram {
         TermProgram(pane: key.pane, in: machine.home?.workspaces.flatMap(\.terminals) ?? [])
@@ -233,12 +240,10 @@ final class TermTyping {
     private func failed(_ batch: TermSendQueue.Batch, _ error: any Error, began: Bool) {
         switch TermSendFailure(error, began: began, refused: refused(error)) {
         case .unsent where !left:
-            if queue.phase == .ready { program = fleet?.machines.first { $0.id == key.device }.map(current) }
             queue.unsent()
         case .unsure where !left:
             // Never sent again: it may have arrived. What follows it waits
             // for the person, who can see what the terminal made of it.
-            if queue.phase == .ready { program = fleet?.machines.first { $0.id == key.device }.map(current) }
             problem = error.localizedDescription
             finish(queue.lost(), false)
             if queue.isEmpty { scheduleSettle() }

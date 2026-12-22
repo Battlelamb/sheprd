@@ -222,6 +222,28 @@ struct TermProgramTests {
         #expect(try program(job: vim).ended(in: program(job: idle)))
     }
 
+    /// The command ended while the request was out, before it failed.
+    @Test func inputKeepsTheProgramItWasTypedFor() throws {
+        let now = ContinuousClock.now
+        var queue = TermSendQueue()
+        queue.enqueue([.keys(["d"])], at: now, program: try program(job: vim))
+        _ = queue.popNext(at: now)
+        queue.enqueue([.keys(["d"])], at: now, program: try program(job: vim))
+        // Typed for the shell since: never one request with vim's.
+        queue.enqueue([.keys(["l"])], at: now, program: try program(job: idle))
+        #expect(queue.pending.count == 2)
+        var unsent = queue
+        unsent.unsent()
+        _ = queue.lost()
+        for queue in [queue, unsent] {
+            #expect(try queue.outlived(by: program(job: idle)))
+            #expect(try !queue.outlived(by: program(job: vim)))
+        }
+        var shell = TermSendQueue()
+        shell.enqueue([.keys(["l"])], at: now, program: try program(job: idle))
+        #expect(try !shell.outlived(by: program(job: idle)))
+    }
+
     @Test func goesOnWhenNothingSaysItEnded() throws {
         #expect(try !program(agent: claude).ended(in: program(agent: claude)))
         #expect(try !program(job: vim).ended(in: program(job: vim)))

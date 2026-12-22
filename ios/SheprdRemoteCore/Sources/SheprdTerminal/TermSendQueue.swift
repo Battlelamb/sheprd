@@ -47,6 +47,8 @@ public struct TermSendQueue: Sendable {
         var batch: Batch
         /// When its oldest input was typed.
         var typedAt: TermEcho.Instant
+        /// What ran in the pane then, which the input was meant for.
+        var program: TermProgram?
     }
 
     private var items: [Item] = []
@@ -77,8 +79,9 @@ public struct TermSendQueue: Sendable {
     /// character has left in a request, backspace is queued normally to
     /// delete it on the terminal. Answers false, taking none of it, when
     /// nothing can leave now and it would not fit in `maxWaiting`.
+    /// `program` is what runs in the pane as it is typed.
     @discardableResult
-    public mutating func enqueue(_ sends: [TermInput.Send], at now: TermEcho.Instant, tag: Int? = nil) -> Bool {
+    public mutating func enqueue(_ sends: [TermInput.Send], at now: TermEcho.Instant, tag: Int? = nil, program: TermProgram? = nil) -> Bool {
         guard accepts(sends, tag: tag) else { return false }
         for (index, send) in sends.enumerated() {
             let batchTag = index == sends.count - 1 ? tag : nil
@@ -87,14 +90,14 @@ public struct TermSendQueue: Sendable {
                 for key in keys {
                     if key == "backspace", cancelLastQueuedPrintable(at: now) { continue }
                     echo.queue(.keys([key]), at: now)
-                    append([key], tag: nil, at: now)
+                    append([key], tag: nil, at: now, for: program)
                 }
             case let .keys(keys):
                 echo.queue(.keys(keys), at: now)
-                append(keys, tag: batchTag, at: now)
+                append(keys, tag: batchTag, at: now, for: program)
             case let .paste(text):
                 echo.queue(.paste(text), at: now)
-                items.append(Item(batch: Batch(send: .paste(text), tag: batchTag), typedAt: now))
+                items.append(Item(batch: Batch(send: .paste(text), tag: batchTag), typedAt: now, program: program))
             }
         }
         if items.isEmpty { hold = nil }
@@ -168,6 +171,12 @@ public struct TermSendQueue: Sendable {
         return tags
     }
 
+    /// Whether any unsent input was typed for a program that has ended, now
+    /// that `current` runs in the pane.
+    public func outlived(by current: TermProgram) -> Bool {
+        items.contains { $0.program?.ended(in: current) == true }
+    }
+
     /// The person chose to send what is held: it counts as typed `now`.
     /// Nothing while the link is down, when it could only wait again.
     public mutating func release(at now: TermEcho.Instant) {
@@ -224,13 +233,13 @@ public struct TermSendQueue: Sendable {
         return true
     }
 
-    private mutating func append(_ keys: [String], tag: Int?, at now: TermEcho.Instant) {
-        if var last = items.last, last.batch.tag == nil, case let .keys(existing) = last.batch.send,
+    private mutating func append(_ keys: [String], tag: Int?, at now: TermEcho.Instant, for program: TermProgram?) {
+        if var last = items.last, last.batch.tag == nil, last.program == program, case let .keys(existing) = last.batch.send,
            existing.count + keys.count <= TermInput.maxKeys {
             last.batch = Batch(send: .keys(existing + keys), tag: tag)
             items[items.count - 1] = last
         } else {
-            items.append(Item(batch: Batch(send: .keys(keys), tag: tag), typedAt: now))
+            items.append(Item(batch: Batch(send: .keys(keys), tag: tag), typedAt: now, program: program))
         }
     }
 }

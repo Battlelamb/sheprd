@@ -35,6 +35,10 @@ impl EndpointId {
     /// The immediate launching chat, independent of the turn that owns a Live Activity.
     pub const CREATOR_ENV: &str = "SHEPRD_CHAT_CREATOR";
 
+    /// The short name of the task the launching chat sets, when it arrives as
+    /// the first prompt instead of a brief: the chat then reports to it.
+    pub const TASK_ENV: &str = "SHEPRD_CHAT_TASK";
+
     /// Opaque identity shared with remote-control's chat label targets. A
     /// creator link must never resolve by a recycled pane number or title.
     pub fn chat_target(&self) -> String {

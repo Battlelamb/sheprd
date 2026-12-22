@@ -48,6 +48,9 @@ pub(super) struct Reporter {
     /// Questions still open and not reported, oldest first.
     asked: Vec<(PermissionId, Instant)>,
     asks: usize,
+    /// A failure was reported and nothing started since: what the failed
+    /// agent still says of its turn, or its exit, is no news.
+    failed: bool,
 }
 
 #[derive(Debug)]
@@ -67,10 +70,14 @@ impl Reporter {
             ended: None,
             asked: Vec::new(),
             asks: 0,
+            failed: false,
         }
     }
 
     fn end(&mut self, state: WorkerState) {
+        if self.failed {
+            return;
+        }
         let now = Instant::now();
         self.ended = Some(Ended {
             state,
@@ -101,7 +108,10 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         };
         match change {
-            Change::Turn { turn: Some(_) } => reporter.ended = None,
+            Change::Turn { turn: Some(_) } => {
+                reporter.ended = None;
+                reporter.failed = false;
+            }
             Change::Push { entry } => {
                 if let EntryKind::Turn(turn) = &entry.kind {
                     reporter.end(match turn.end {
@@ -113,7 +123,11 @@ impl<R: FnMut(Update)> Session<R> {
             }
             Change::Status {
                 status: Status::Failed { .. } | Status::Exited { .. },
-            } => reporter.end(WorkerState::Failed),
+            } => {
+                // Nobody can answer a stopped agent's question.
+                reporter.asked.clear();
+                reporter.end(WorkerState::Failed);
+            }
             // A guest's prompt is not this worker's question.
             Change::PermissionAsked { permission }
                 if permission.guest.is_none() && reporter.asks < MAX_ASKS =>
@@ -149,7 +163,13 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// The report due by `now`, if any, which is then no longer due.
     pub(in crate::session) fn due_report(&mut self, now: Instant) -> Option<WorkerReport> {
-        let working = self.turn.is_some() || self.transcript.status == Status::Working;
+        // A failed agent may never end the turn it was in.
+        let stopped = matches!(
+            self.transcript.status,
+            Status::Failed { .. } | Status::Exited { .. }
+        );
+        let working =
+            !stopped && (self.turn.is_some() || self.transcript.status == Status::Working);
         let running = self.transcript.still_running();
         let reporter = self.briefs.reporter.as_mut()?;
         while let Some((id, _)) = reporter
@@ -175,6 +195,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         let state = ended.state;
         reporter.ended = None;
+        reporter.failed = state == WorkerState::Failed;
         let text = self.last_words(state);
         let report = self.worker_report(state, text, running);
         // The brief is done: what the person asks here next is theirs. A

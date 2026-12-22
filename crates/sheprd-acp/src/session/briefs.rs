@@ -33,6 +33,14 @@ pub(super) struct Briefs {
     reports: Option<CommandId>,
 }
 
+/// The chat whose agent started this one.
+fn creator() -> Option<sheprd_chat_protocol::EndpointId> {
+    std::env::var(sheprd_chat_protocol::EndpointId::CREATOR_ENV)
+        .ok()?
+        .parse()
+        .ok()
+}
+
 impl<R: FnMut(Update)> Session<R> {
     /// Unlike a Live Activity, the launching chat need not be in a turn.
     pub(crate) fn link_creator(&mut self) {
@@ -49,14 +57,32 @@ impl<R: FnMut(Update)> Session<R> {
         if muted && let Some(state) = &mut self.transcript.inbox {
             state.push_enabled = Some(false);
         }
-        use sheprd_chat_protocol::{EndpointId, brief::Delegation};
+        use sheprd_chat_protocol::brief::Delegation;
         let parent = std::env::var(Delegation::ENV)
             .ok()
             .and_then(|value| serde_json::from_str(&value).ok());
-        let creator = std::env::var(EndpointId::CREATOR_ENV)
-            .ok()
-            .and_then(|value| value.parse().ok());
-        self.delegate(text, parent, creator);
+        self.delegate(text, parent, creator());
+    }
+
+    /// Reports to the chat that started this one with a task but no brief:
+    /// the app sends the task as the first prompt, as for a new worktree.
+    pub(crate) fn link_task(&mut self) {
+        let task = std::env::var(sheprd_chat_protocol::EndpointId::TASK_ENV).ok();
+        self.take_task(task, creator());
+    }
+
+    /// A continued chat has done its task, or said how it went.
+    pub(super) fn take_task(
+        &mut self,
+        task: Option<String>,
+        creator: Option<sheprd_chat_protocol::EndpointId>,
+    ) {
+        if self.config.load.is_none()
+            && let Some(task) = task
+            && let Some(creator) = creator
+        {
+            self.briefs.reporter = Some(workers::Reporter::new(creator, task));
+        }
     }
 
     /// `parent` owns the Live Activity and lists the pull requests: for a

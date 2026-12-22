@@ -363,3 +363,49 @@ fn reports_past_the_mark_limit_are_still_marked_for_every_client() {
             .any(|message| matches!(message, ServerMessage::Snapshot { .. }))
     );
 }
+
+#[test]
+fn a_chat_given_its_task_as_a_prompt_reports_too() {
+    let mut harness = ready();
+    harness
+        .session
+        .take_task(Some("Fix the relay".into()), Some(EndpointId::random()));
+    let turn = prompt(&mut harness, 0, "Fix the relay\nand test it");
+    harness.agent_says("Fixed.");
+    end(&mut harness, turn, "end_turn");
+    let sent = due(&mut harness, LATER).unwrap();
+    assert_eq!(
+        (sent.label.as_str(), sent.text.as_str()),
+        ("Fix the relay", "Fixed.")
+    );
+}
+
+#[test]
+fn a_chat_with_no_task_or_continued_reports_nothing() {
+    let mut harness = ready();
+    harness.session.take_task(None, Some(EndpointId::random()));
+    assert!(harness.session.briefs.waiting_creator().is_none());
+    let mut continued = harness_with(Config {
+        load: Some("s1".into()),
+        ..config()
+    });
+    continued
+        .session
+        .take_task(Some("Fix the relay".into()), Some(EndpointId::random()));
+    assert!(continued.session.briefs.waiting_creator().is_none());
+}
+
+#[test]
+fn a_worker_that_fails_with_its_turn_open_reports_once() {
+    let mut harness = worker();
+    let turn = prompt(&mut harness, 0, "Fix the relay");
+    ask_permission(&mut harness, 40);
+    harness.session.fail("the agent stopped reading");
+    assert!(harness.session.turn.is_some());
+    let sent = due(&mut harness, LATER).unwrap();
+    assert_eq!(sent.state, WorkerState::Failed);
+    assert!(sent.text.contains("stopped reading"), "{}", sent.text);
+    // Its turn ending afterwards is the same failure.
+    end(&mut harness, turn, "cancelled");
+    assert!(due(&mut harness, MUCH_LATER).is_none());
+}

@@ -681,6 +681,9 @@ A chat that another chat's agent starts with a brief, by `sheprd chat new` or
 poll it (`session/briefs/workers.rs`). A worker's own worker reports to the
 worker, not to the chat that began it all. Each report is a turn of the parent.
 
+A new worktree's chat gets its task as its first prompt instead of a brief, so
+the app names the task in `SHEPRD_CHAT_TASK`, which has it report the same way.
+
 - Once, when its brief is done: its turn ended and no other started. Background
   commands hold the report back for at most two minutes, then it says how many
   still run.

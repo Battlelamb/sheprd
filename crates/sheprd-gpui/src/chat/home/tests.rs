@@ -46,3 +46,11 @@ fn a_shared_read_starts_once_and_never_evicts_work_in_flight() {
     assert!(begin(&mut cache, Path::new("extra")));
     assert!(!cache.contains_key(repo));
 }
+
+#[test]
+fn a_task_is_named_by_its_first_line_and_fits_the_environment() {
+    assert_eq!(
+        launch::task("\n Fix\0 the relay \nand test it"),
+        "Fix the relay"
+    );
+}

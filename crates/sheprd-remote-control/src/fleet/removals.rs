@@ -329,6 +329,7 @@ pub(crate) fn record(
         // Members and plain hosts' agents both read the purpose byte and
         // proof first.
         opening: true,
+        direct: Vec::new(),
     })
 }
 

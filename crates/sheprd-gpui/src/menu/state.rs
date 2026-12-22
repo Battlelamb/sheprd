@@ -70,6 +70,10 @@ pub(crate) struct MenuState {
     /// Whether Add provider asked for Settings > Cloud devices itself.
     #[cfg(all(test, feature = "cloud"))]
     pub(super) cloud_settings_opened: bool,
+    /// The Settings > Providers tab the title bar's account last asked for.
+    /// Unit tests record it rather than open a Settings window.
+    #[cfg(test)]
+    pub(crate) provider_settings_opened: Option<crate::settings_window::ProviderTab>,
     /// The saved distribution the removal confirmation names.
     pub(super) wsl_remove: Option<String>,
     pub(super) session_edit: Option<super::sessions::Edit>,
@@ -447,6 +451,8 @@ impl MenuState {
             settings_opened: None,
             #[cfg(all(test, feature = "cloud"))]
             cloud_settings_opened: false,
+            #[cfg(test)]
+            provider_settings_opened: None,
             wsl_remove: None,
             session_edit: None,
             hosted_picker: false,

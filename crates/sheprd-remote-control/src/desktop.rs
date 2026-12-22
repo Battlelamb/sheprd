@@ -18,6 +18,7 @@
 pub(crate) mod broker;
 mod claim;
 pub(crate) mod connect;
+pub(crate) mod direct;
 mod enroll;
 mod error;
 mod exchange;
@@ -79,6 +80,19 @@ pub fn run_connect(state_dir: Option<&Path>, host: &str) -> ExitCode {
         eprintln!("relay-connect: this computer has no state directory");
         return ExitCode::from(2);
     };
+    // A machine on the local network is reached without a relay, so
+    // without the broker's warm relay connections.
+    if sheprd_client::relay_host::direct_id(host).is_some() {
+        let result =
+            runtime().and_then(|runtime| runtime.block_on(direct::connect(&state_dir, host)));
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("relay-connect: {}", chain(&error));
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Some(code) = broker::try_connect(&state_dir, host) {
         return code;
     }

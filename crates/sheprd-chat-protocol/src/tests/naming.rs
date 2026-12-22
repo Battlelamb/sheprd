@@ -199,3 +199,38 @@ fn completed_round_trips_counts_only_finished_exchanges() {
     observed.status = Status::Idle;
     assert_eq!(completed_round_trips(&observed), 3);
 }
+
+#[test]
+fn forwarded_prompts_get_the_full_title_budget() {
+    use crate::naming::prompt_label;
+
+    let prompt = "<hc from=\"t1jvr\">Keep implementing the Changes sidebar</hc>";
+    assert_eq!(
+        prompt_label(prompt).as_deref(),
+        Some("Keep implementing the Changes sidebar")
+    );
+    let routed = "<hc from=\"t3 lead\" reach=\"hc send t3 when done or stuck\">Review\nx.rs</hc>";
+    assert_eq!(prompt_label(routed).as_deref(), Some("Review x.rs"));
+    let pasted = format!("<pasted_content>{prompt}</pasted_content>");
+    assert_eq!(prompt_label(&pasted), prompt_label(prompt));
+}
+
+#[test]
+fn saved_forwarded_titles_lose_only_the_leading_sender() {
+    use crate::naming::caption;
+
+    assert_eq!(
+        caption("<hc from=\"t1jvr\">Keep implementing the…"),
+        Some("Keep implementing the…")
+    );
+    assert_eq!(caption("<hc from=\"t1jvr\"> </hc>"), None);
+    assert_eq!(caption("<hc from=\"t1jvr…"), None);
+    for text in [
+        "Explain <hc from=\"t1\">text</hc>",
+        "<hc from=\"t1\" other=\"value\">text",
+        "<hc from=\"\">text",
+        "<hc from=\"unfinished",
+    ] {
+        assert_eq!(caption(text), Some(text));
+    }
+}

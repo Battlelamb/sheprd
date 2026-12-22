@@ -23,11 +23,11 @@ impl Pane {
     }
 
     /// The sections area is inside the navigation panel's padding. Keep its
-    /// content inset, but bring the scrollbar out toward the panel's edge,
-    /// stopping at the band that resizes the panel.
+    /// content inset, but bring the scrollbar out to the panel's edge; the
+    /// band that resizes the panel lies outside it.
     fn end(self) -> f32 {
         match self {
-            Self::Sections => crate::panel_resize::HANDLE - super::navigation::NAVIGATION_PADDING,
+            Self::Sections => -super::navigation::NAVIGATION_PADDING,
             Self::Body => 0.,
         }
     }

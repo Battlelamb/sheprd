@@ -123,6 +123,49 @@ fn build_menu_includes_host_safety_banner_take_over_and_kill_switch() {
     assert_eq!(format_bytes(20 * 1024 * 1024 * 1024), "20.0 GiB");
 }
 
+fn view_item(snapshot: &BrokerSnapshot, machine: &str) -> Option<(String, bool)> {
+    build_menu(snapshot)
+        .into_iter()
+        .find_map(|entry| match entry {
+            MenuEntry::Submenu { items, .. } => items.into_iter().find_map(|item| match item {
+                MenuEntry::Action {
+                    title,
+                    action: MenuAction::ViewVm(name),
+                    enabled,
+                } if name == machine => Some((title, enabled)),
+                _ => None,
+            }),
+            _ => None,
+        })
+}
+
+#[test]
+fn vm_submenu_offers_view_and_says_when_input_is_allowed() {
+    let mut snap = BrokerSnapshot {
+        connected: true,
+        machines: vec![
+            sample_machine("live", MachineState::Running, None),
+            sample_machine("off", MachineState::Stopped, None),
+        ],
+        ..BrokerSnapshot::default()
+    };
+    assert_eq!(
+        view_item(&snap, "live"),
+        Some(("View Screen…".to_owned(), true))
+    );
+    // Nothing to show while it is off.
+    assert_eq!(
+        view_item(&snap, "off"),
+        Some(("View Screen…".to_owned(), false))
+    );
+
+    snap.human_leases.insert("live".into());
+    assert_eq!(
+        view_item(&snap, "live"),
+        Some(("View and Control Screen…".to_owned(), true))
+    );
+}
+
 #[test]
 fn mcp_config_snippets_are_valid_json() {
     let stdio = stdio_mcp_config("/usr/local/bin/sheprd-machine-broker", Some("/tmp/b.sock"));

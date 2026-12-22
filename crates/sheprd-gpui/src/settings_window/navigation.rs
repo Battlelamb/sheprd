@@ -7,7 +7,7 @@ pub(super) const NAVIGATION_PADDING: f32 = 12.;
 
 impl SettingsWindow {
     pub(super) fn navigation(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        use crate::panel_resize::{PanelDrag, Side, handle};
+        use crate::panel_resize::{PanelDrag, Side, outer_handle};
         let theme = &self.theme;
         let mut items: Vec<AnyElement> = Vec::new();
         let mut prev_cluster = None;
@@ -81,7 +81,9 @@ impl SettingsWindow {
                     cx,
                 ),
             )
-            .child(handle(
+            // Outside the border, so the section list's scrollbar can sit
+            // flush with it as the page's does with the window's edge.
+            .child(outer_handle(
                 "settings-navigation-resize",
                 Side::start(),
                 PanelDrag::SettingsNavigation,

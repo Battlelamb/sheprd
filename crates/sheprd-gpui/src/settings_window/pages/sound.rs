@@ -64,7 +64,19 @@ impl SettingsWindow {
                 &fl!("settings-sound-themes"),
                 Some(ui::Source::Sheprd),
             ))
-            .child(ui::rows_card(theme, rows))
+            .child(
+                ui::rows_card(theme, rows)
+                    .id("sound-themes")
+                    .when(previews, |card| {
+                        // Opening the audio output takes about half a second:
+                        // do it while the pointer heads for a preview button.
+                        card.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            if *hovered && let Some(source) = this.source.upgrade() {
+                                source.read(cx).sound.warm();
+                            }
+                        }))
+                    }),
+            )
     }
 
     fn sound_choice(&self, choice: SoundTheme, previews: bool, cx: &mut Context<Self>) -> ui::Row {

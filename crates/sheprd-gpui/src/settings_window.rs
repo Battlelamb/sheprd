@@ -33,6 +33,10 @@ pub(crate) use pages::machines::{
 pub(crate) use pages::remote_control::{offer_linked_relay, open as open_remote};
 pub(crate) use pages::server_deploy::open as open_server_deploy;
 pub(crate) use pages::text_shortcuts::open as open_text_shortcuts;
+pub(crate) use providers::ProviderTab;
+// The title bar records the request instead in unit tests.
+#[cfg_attr(test, allow(unused_imports))]
+pub(crate) use providers::open as open_providers;
 // `sheprd secret open [NAME]` calls it through the control handler.
 #[allow(unused_imports)]
 pub(crate) use pages::vault::open as open_vault;

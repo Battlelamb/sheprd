@@ -236,7 +236,8 @@ pub enum Invocation {
         state_dir: Option<PathBuf>,
     },
     /// Carries `ssh` to a machine added over Bluetooth, `r-ID.sheprd.invalid`,
-    /// through its relays: its `ProxyCommand`.
+    /// through its relays, or to the same machine on the local network,
+    /// `d-ID.sheprd.invalid`: its `ProxyCommand`.
     RelayConnect {
         state_dir: Option<PathBuf>,
         host: String,
@@ -423,7 +424,8 @@ the daemon listens on them too, beside its own [remote] relays.
 desktop-pair adds a nearby Sheprd that is on another network: Sheprd
 runs it and carries its Bluetooth frames as JSON lines on stdio. The
 other computer is then reached through its relays, and relay-connect is
-the ProxyCommand ssh runs for it. With --link, it adds a Sheprd on any
+the ProxyCommand ssh runs for it; for d-ID.sheprd.invalid it carries the
+same tunnel straight to that computer on the local network instead. With --link, it adds a Sheprd on any
 network from a pairing link that computer's Pair device copied, read as
 the first JSON line on stdin, never from the command line.
 fleet apply and fleet bundle are the fleet's halves Sheprd on another

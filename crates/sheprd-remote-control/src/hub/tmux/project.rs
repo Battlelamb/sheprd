@@ -61,10 +61,10 @@ pub(super) fn project(
         let tab = placed.map_or_else(|| pane.clone(), |(_, tab, _)| tab.to_owned());
         let title = name
             .flatten()
-            .cloned()
-            .or_else(|| info.title.clone())
-            .or_else(|| info.name.clone())
-            .unwrap_or_default();
+            .map(String::as_str)
+            .or(info.title.as_deref())
+            .or(info.name.as_deref())
+            .and_then(sheprd_client::text::caption);
         layout.working += usize::from(info.agent == AgentStatus::Working);
         row(&mut layout, saved, &workspace, &info)
             .chats
@@ -73,8 +73,8 @@ pub(super) fn project(
                 pane,
                 endpoint,
                 agent: info.reporter,
-                named: !title.trim().is_empty(),
-                title,
+                named: title.is_some(),
+                title: title.unwrap_or_default().to_owned(),
                 status: info.agent,
             });
     }

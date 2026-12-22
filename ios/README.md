@@ -142,6 +142,13 @@ python3 ios/tools/test_app_store.py # the App Store listing's limits
   cannot drift apart.
 - **Generated files:** the `.xcodeproj`, Info.plists, and entitlements are
   not committed. Edit `project.yml` and run `xcodegen` again.
+- **libghostty-vt (Labs terminal renderer):** `just ios-ghostty-vt` builds
+  `GhosttyVT.xcframework` from the pinned Ghostty commit with Zig 0.16
+  (`mise install zig@0.16`). It's optional for local builds: without it the
+  app builds and the renderer says it isn't built. `just ios-ota` builds it
+  when Zig 0.16 is installed and warns otherwise. `just ios-testflight` and
+  CI always build it: the check job caches it by commit, and the TestFlight
+  job builds it from source (`.github/actions/ghostty-vt`).
 
 ## Pairing with Sheprd's demo
 
@@ -234,6 +241,13 @@ and nothing goes through your phone.
    - `-signingDemo checked|files|doubtful|merge|tag` shows a commit waiting for a
      signature, which cannot be signed there. `-tab settings -openSigning YES`
      opens Settings > Commit Signing, and `-signingDemo key` gives it a key.
+   - `-tab settings -openRendererDemo agent|top|flood` opens the Labs terminal
+     renderer's demo on that recording, `-rendererDemoSpeed 10` plays it
+     faster (0 all at once), and its bar shows the frame timing, which
+     `log stream --predicate 'category == "term-renderer"'` also prints.
+     `-rendererDemoScroll 12.5` scrolls to history row 12.5,
+     `-rendererDemoSweep YES` scrolls up steadily to time scrolling, and
+     `-rendererDemoSelect ROW,COLUMN` selects the word there.
    - `-computerTags work,lab` tags the first computer, `-computerTagFilter work`
      filters Workspaces by a tag, and `-openComputer YES` opens the first
      computer's page from that tab.

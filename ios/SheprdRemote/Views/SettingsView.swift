@@ -20,6 +20,7 @@ struct SettingsView: View {
     @State private var showingProviders = false
     @State private var showingNotifications = false
     @State private var showingSigning = false
+    @State private var showingRendererDemo = false
     #endif
 
     var body: some View {
@@ -105,6 +106,7 @@ struct SettingsView: View {
                 Text("Terminals stay dark in either appearance.")
             }
             DeveloperSettingsSection()
+            LabsSettingsSection()
             FeedbackSection()
             Section {
                 NavigationLink {
@@ -132,6 +134,8 @@ struct SettingsView: View {
         .task { if UserDefaults.standard.bool(forKey: "openNotifications") { showingNotifications = true } }
         .navigationDestination(isPresented: $showingSigning) { SigningSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openSigning") { showingSigning = true } }
+        .navigationDestination(isPresented: $showingRendererDemo) { TermRendererDemo().makesRoomForConnectionToast() }
+        .task { if UserDefaults.standard.string(forKey: "openRendererDemo") != nil { showingRendererDemo = true } }
         #endif
     }
 

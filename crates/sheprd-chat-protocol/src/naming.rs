@@ -69,11 +69,41 @@ pub fn generated_workspace(name: &str) -> bool {
         })
 }
 
+/// The useful part of a prompt or saved title. Only captions drop the
+/// sender from an hc send message. The agent and transcript need that context.
+/// A saved title may have been shortened before the closing tag.
+pub fn caption(text: &str) -> Option<&str> {
+    let text = crate::display::unwrap_paste(text)?;
+    let Some(header) = text.trim().strip_prefix("<hc from=\"") else {
+        return Some(text);
+    };
+    let Some((sender, rest)) = header.split_once('"') else {
+        return (!header.ends_with('…')).then_some(text);
+    };
+    if sender.is_empty() || sender.contains(['<', '>', '\n', '\r']) {
+        return Some(text);
+    }
+    // A coordinator can include instructions for replying to it.
+    let rest = if let Some(reach) = rest.strip_prefix(" reach=\"") {
+        let Some((_, rest)) = reach.split_once('"') else {
+            return (!reach.ends_with('…')).then_some(text);
+        };
+        rest
+    } else {
+        rest
+    };
+    let Some(body) = rest.strip_prefix('>') else {
+        return Some(text);
+    };
+    let body = body.strip_suffix("</hc>").unwrap_or(body).trim();
+    (!body.is_empty() && body != "…").then_some(body)
+}
+
 /// `prompt` as a one-line title of at most `max` characters, stripping
 /// control characters and cutting at a word boundary with an ellipsis when
 /// it leaves most of the room used. `None` when `prompt` has no text.
 pub fn prompt_title(prompt: &str, max: usize) -> Option<String> {
-    let text = crate::display::unwrap_paste(prompt)?;
+    let text = caption(prompt)?;
     let line = text
         .split_whitespace()
         .map(|word| word.chars().filter(|c| !c.is_control()).collect::<String>())

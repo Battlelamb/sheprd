@@ -94,6 +94,7 @@ fn seed_network_state(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
                 ],
                 hosts: vec![
                     HostView {
+                        direct_target: None,
                         id: "h-build".into(),
                         name: "Build Mac".into(),
                         kind: HostKind::Member,
@@ -108,6 +109,7 @@ fn seed_network_state(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
                         flagged: false,
                     },
                     HostView {
+                        direct_target: None,
                         id: "h-studio".into(),
                         name: "Studio Linux".into(),
                         kind: HostKind::Member,

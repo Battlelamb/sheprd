@@ -27,6 +27,11 @@ use std::collections::{BTreeSet, HashMap};
 /// phone asks for. 1: chats take a `start`, and `/api/v2/update` exists.
 pub(crate) const API_LEVEL: u32 = 1;
 
+/// What this daemon's live socket offers besides [`API_LEVEL`], which a
+/// phone checks before it relies on one: `term_bytes` streams a terminal's
+/// raw output (`term_attach`).
+pub(crate) const CAPABILITIES: &[&str] = &["term_bytes"];
+
 /// Every workspace of this computer, with its chats and terminal tabs.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Home {
@@ -34,6 +39,9 @@ pub(crate) struct Home {
     /// leave it out, which the phone reads as too old.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) api: Option<u32>,
+    /// [`CAPABILITIES`]; older servers leave them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) capabilities: Vec<String>,
     pub(crate) computer: String,
     pub(crate) fingerprint: String,
     /// Host-local standalone GitHub reads were explicitly enabled. Not a
@@ -767,6 +775,7 @@ impl Home {
             .collect();
         Self {
             api: Some(API_LEVEL),
+            capabilities: CAPABILITIES.iter().map(|name| (*name).to_owned()).collect(),
             computer: computer.to_owned(),
             fingerprint: fingerprint.to_owned(),
             github: None,

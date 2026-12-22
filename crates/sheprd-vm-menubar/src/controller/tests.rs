@@ -2,6 +2,12 @@
 
 use super::{ControllerConfig, MenuController};
 use crate::model::MenuAction;
+use sheprd_machine_broker::{Backend, BackendMachine, Error, Result};
+use sheprd_machine_broker_client::{
+    agent::Request as AgentRequest,
+    protocol::{CapacityInfo, ImageInfo, MachineState},
+};
+use sheprd_machine_host::Name;
 use std::{
     net::SocketAddr,
     thread,
@@ -9,46 +15,63 @@ use std::{
 };
 use tempfile::TempDir;
 
-/// Set in the child process that runs a test against its own state folder.
-const ISOLATED: &str = "SHEPRD_VM_MENUBAR_TEST_ISOLATED";
+/// A host with no machines, so the embedded broker never reaches this Mac's
+/// VM service or machine store.
+struct EmptyBackend;
 
-/// Runs test `name` again in a child process whose state folder is `state`,
-/// so an embedded broker reads no real machines and talks to no installed VM
-/// service, which an unsigned test binary waits on for seconds per call.
-/// Returns `true` in the child, which then runs the test itself.
-fn isolated(name: &str, state: &std::path::Path) -> bool {
-    if std::env::var_os(ISOLATED).is_some() {
-        return true;
+impl Backend for EmptyBackend {
+    fn list_machines(&self) -> Result<Vec<BackendMachine>> {
+        Ok(Vec::new())
     }
-    #[allow(clippy::disallowed_methods)] // A test child on Unix opens no console.
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--nocapture", "--test-threads=1"])
-        .env(ISOLATED, "1")
-        .env("XDG_STATE_HOME", state)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{name} failed in isolation:\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    assert!(
-        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-        "{name} did not run in isolation"
-    );
-    false
+
+    fn list_images(&self) -> Result<Vec<ImageInfo>> {
+        Ok(Vec::new())
+    }
+
+    fn capacity(&self) -> Result<CapacityInfo> {
+        Ok(CapacityInfo::new(0, 0, 2))
+    }
+
+    fn create_from_image(&self, _name: &Name, _image: &Name) -> Result<()> {
+        Err(unsupported())
+    }
+
+    fn fork_machine(&self, _source: &Name, _name: &Name) -> Result<()> {
+        Err(unsupported())
+    }
+
+    fn delete_machine(&self, _name: &Name) -> Result<()> {
+        Err(unsupported())
+    }
+
+    fn save_image(&self, _machine: &Name, _image: &Name) -> Result<ImageInfo> {
+        Err(unsupported())
+    }
+
+    fn start(&self, _name: &Name) -> Result<MachineState> {
+        Err(unsupported())
+    }
+
+    fn suspend(&self, _name: &Name) -> Result<MachineState> {
+        Err(unsupported())
+    }
+
+    fn stop(&self, _name: &Name, _force: bool) -> Result<MachineState> {
+        Err(unsupported())
+    }
+
+    fn agent_request(&self, _name: &Name, _request: &AgentRequest) -> Result<serde_json::Value> {
+        Err(unsupported())
+    }
+}
+
+fn unsupported() -> Error {
+    Error::Unsupported("no machines in tests".into())
 }
 
 #[test]
 fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
     let dir = TempDir::new().unwrap();
-    if !isolated(
-        "controller::tests::controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect",
-        &dir.path().join("state"),
-    ) {
-        return;
-    }
     let config = ControllerConfig {
         socket_path: dir.path().join("broker.sock"),
         tokens_path: dir.path().join("tokens.json"),
@@ -58,7 +81,7 @@ fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
         sheprd_app: None,
     };
 
-    let controller = MenuController::start(config);
+    let controller = MenuController::start_with_backend(config, || EmptyBackend);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let snap = controller.snapshot();
@@ -68,7 +91,7 @@ fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
         }
         assert!(
             Instant::now() < deadline,
-            "embedded broker did not come online"
+            "embedded broker did not come online: {snap:?}"
         );
         thread::sleep(Duration::from_millis(25));
     }

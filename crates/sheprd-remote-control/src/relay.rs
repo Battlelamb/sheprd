@@ -30,6 +30,7 @@
 //! that shared the relay sent with it. A listener whose token changes
 //! reconnects with the new one.
 
+pub(crate) mod direct;
 mod error;
 pub(crate) mod install;
 pub(crate) mod keys;
@@ -130,6 +131,9 @@ pub(crate) struct Relays {
     /// Each relay's advertised static snapshot maximum lifetime (seconds) from
     /// `/v1/info`; `Some(None)` means probed and unsupported.
     static_max: Mutex<BTreeMap<String, Option<u32>>>,
+    /// The HTTPS port that also takes direct tunnels on every interface
+    /// (`direct`), `0` when it does not.
+    direct_port: std::sync::atomic::AtomicU16,
     /// Tests about something else than standing by listen at once.
     #[cfg(test)]
     eager: std::sync::atomic::AtomicBool,
@@ -191,6 +195,7 @@ impl Relays {
             shared_file,
             status: Mutex::default(),
             static_max: Mutex::default(),
+            direct_port: std::sync::atomic::AtomicU16::new(0),
             #[cfg(test)]
             eager: std::sync::atomic::AtomicBool::new(false),
             tokens: Mutex::new(relay_tokens::load(&tokens_file)),
@@ -204,6 +209,18 @@ impl Relays {
     pub(crate) fn with_web_share(mut self, web: Option<Arc<crate::web_share::WebShare>>) -> Self {
         self.web = web;
         self
+    }
+
+    /// Notes that `port` takes direct tunnels on every interface, so the
+    /// fleet record lists this computer's local addresses with it.
+    pub(crate) fn accept_direct(&self, port: u16) {
+        self.direct_port
+            .store(port, std::sync::atomic::Ordering::Release);
+    }
+
+    /// The port direct tunnels reach this computer on, if any.
+    pub(crate) fn direct_port(&self) -> Option<u16> {
+        Some(self.direct_port.load(std::sync::atomic::Ordering::Acquire)).filter(|port| *port != 0)
     }
 
     /// The route this computer listens on, on every relay.

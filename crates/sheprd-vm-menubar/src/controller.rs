@@ -5,9 +5,11 @@
 use crate::{
     model::{BrokerSnapshot, MenuAction, http_mcp_config, stdio_mcp_config},
     sheprd_app::SheprdApp,
+    viewer::HumanLeases,
 };
 use sheprd_machine_broker::{
-    BrokerEngine, HostBackend, HttpMcpConfig, HttpMcpHandle, ServerHandle, TokenStore, mcp, server,
+    Backend, BrokerEngine, HostBackend, HttpMcpConfig, HttpMcpHandle, ServerHandle, TokenStore,
+    mcp, server,
 };
 use sheprd_machine_broker_client::{
     Client,
@@ -63,11 +65,22 @@ pub struct MenuController {
     tx: Sender<MenuAction>,
     worker_done: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    leases: HumanLeases,
+    socket_path: PathBuf,
 }
 
 impl MenuController {
     /// Spawns the background worker thread and returns immediately.
     pub fn start(config: ControllerConfig) -> Self {
+        Self::start_with_backend(config, HostBackend::new)
+    }
+
+    /// Like [`Self::start`], with an embedded broker (when one is needed)
+    /// over the backends `make_backend` returns instead of this Mac's VMs.
+    pub(crate) fn start_with_backend<B: Backend + 'static>(
+        config: ControllerConfig,
+        make_backend: impl Fn() -> B + Send + 'static,
+    ) -> Self {
         let initial_snapshot = BrokerSnapshot {
             socket_display: config.socket_path.display().to_string(),
             broker_bin_path: config.broker_bin_path.clone(),
@@ -79,13 +92,20 @@ impl MenuController {
             quit_requested: false,
         }));
         let (tx, rx) = mpsc::channel();
+        let leases = HumanLeases::default();
+        let worker_leases = leases.clone();
+        let socket_path = config.socket_path.clone();
         let worker_done = Arc::new(AtomicBool::new(false));
         let worker_shared = Arc::clone(&shared);
         let worker_flag = Arc::clone(&worker_done);
         let worker = thread::Builder::new()
             .name("vm-menubar-worker".into())
             .spawn(move || {
-                run_worker(config, worker_shared, rx);
+                run_worker(
+                    WorkerRuntime::new(config, worker_leases, Box::new(make_backend)),
+                    worker_shared,
+                    rx,
+                );
                 worker_flag.store(true, Ordering::Release);
             })
             .ok();
@@ -97,7 +117,20 @@ impl MenuController {
             tx,
             worker_done,
             worker,
+            leases,
+            socket_path,
         }
+    }
+
+    /// The human leases this menu bar holds, for viewer windows' input.
+    pub fn human_leases(&self) -> HumanLeases {
+        self.leases.clone()
+    }
+
+    /// The broker socket viewer windows connect to (the embedded broker
+    /// serves the same path).
+    pub fn socket_path(&self) -> &std::path::Path {
+        &self.socket_path
     }
 
     /// Returns true once the background worker has released leases and exited.
@@ -174,27 +207,35 @@ impl Drop for MenuController {
     }
 }
 
-struct WorkerRuntime {
+struct WorkerRuntime<B: Backend + 'static> {
     config: ControllerConfig,
     tokens: Arc<TokenStore>,
-    embedded_engine: Option<Arc<BrokerEngine<HostBackend>>>,
+    make_backend: Box<dyn Fn() -> B + Send>,
+    embedded_engine: Option<Arc<BrokerEngine<B>>>,
     _embedded_socket: Option<ServerHandle>,
-    http_mcp: Option<HttpMcpHandle<HostBackend>>,
+    http_mcp: Option<HttpMcpHandle<B>>,
     human_leases: HashMap<String, LeaseId>,
+    published_leases: HumanLeases,
     notice: Option<String>,
     last_error: Option<String>,
 }
 
-impl WorkerRuntime {
-    fn new(config: ControllerConfig) -> Self {
+impl<B: Backend + 'static> WorkerRuntime<B> {
+    fn new(
+        config: ControllerConfig,
+        published_leases: HumanLeases,
+        make_backend: Box<dyn Fn() -> B + Send>,
+    ) -> Self {
         let tokens = Arc::new(TokenStore::new(&config.tokens_path));
         Self {
             config,
             tokens,
+            make_backend,
             embedded_engine: None,
             _embedded_socket: None,
             http_mcp: None,
             human_leases: HashMap::new(),
+            published_leases,
             notice: None,
             last_error: None,
         }
@@ -218,7 +259,7 @@ impl WorkerRuntime {
         if !self.config.embed_broker_if_offline {
             return;
         }
-        let engine = Arc::new(BrokerEngine::new(HostBackend::new()));
+        let engine = Arc::new(BrokerEngine::new((self.make_backend)()));
         match server::serve_on(&self.config.socket_path, Arc::clone(&engine)) {
             Ok(handle) => {
                 tracing::info!(
@@ -287,6 +328,8 @@ impl WorkerRuntime {
                 self.human_leases.remove(&name);
             }
         }
+
+        self.published_leases.publish(&self.human_leases);
 
         let active_tokens = self.tokens.active_count().unwrap_or(0);
         let mcp_http_url = self.http_mcp.as_ref().map(HttpMcpHandle::url);
@@ -562,7 +605,8 @@ impl WorkerRuntime {
                     Err(error) => self.last_error = Some(error),
                 }
             }
-            MenuAction::RefreshNow | MenuAction::Quit => {}
+            // The window opens on the UI thread; the worker has nothing to do.
+            MenuAction::ViewVm(_) | MenuAction::RefreshNow | MenuAction::Quit => {}
         }
     }
 
@@ -645,8 +689,11 @@ fn set_clipboard(shared: &Arc<Mutex<SharedState>>, text: String) {
         .pending_clipboard = Some(text);
 }
 
-fn run_worker(config: ControllerConfig, shared: Arc<Mutex<SharedState>>, rx: Receiver<MenuAction>) {
-    let mut runtime = WorkerRuntime::new(config);
+fn run_worker<B: Backend + 'static>(
+    mut runtime: WorkerRuntime<B>,
+    shared: Arc<Mutex<SharedState>>,
+    rx: Receiver<MenuAction>,
+) {
     runtime.refresh(&shared);
 
     loop {
@@ -664,6 +711,7 @@ fn run_worker(config: ControllerConfig, shared: Arc<Mutex<SharedState>>, rx: Rec
 
     // Release any leases held by this menu bar process before exiting.
     let leases: Vec<LeaseId> = runtime.human_leases.drain().map(|(_, id)| id).collect();
+    runtime.published_leases.publish(&runtime.human_leases);
     for lease_id in leases {
         let _ = runtime.call_broker(Request::Release { lease_id });
     }

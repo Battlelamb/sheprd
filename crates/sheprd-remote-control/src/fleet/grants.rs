@@ -268,6 +268,7 @@ fn records(state: &Log, me: &MemberId, suspended: &[MemberId]) -> Vec<(Record, V
                     // purpose byte and proof first; a shared Sheprd host
                     // that is no member hands the session to SSH as is.
                     opening: matches!(host.intro.kind, HostKind::Member | HostKind::Agent),
+                    direct: host.record.direct.clone(),
                 },
                 host.record.ssh_host_keys.clone(),
             )
@@ -379,14 +380,15 @@ pub(super) fn write_records(
             // Pairing here owns the record, its identity, and its host
             // keys. Its relays are where the machine listened then: the
             // same machine (route and pinned identity) says in its signed
-            // record where it listens now, and a relay only carries a
-            // tunnel that still checks the pinned identity, so following
-            // it keeps the machine reachable when the relays it paired on
-            // are gone or ban this network.
+            // record where it listens now, and on which local addresses,
+            // and a relay or direct connection only carries a tunnel that
+            // still checks the pinned identity, so following it keeps the
+            // machine reachable when the relays it paired on are gone or
+            // ban this network, and reached directly on the same network.
             Ok(kept) if !kept.fleet => {
                 if kept.route == record.route
                     && kept.identity == record.identity
-                    && let Err(error) = kept.save_relays(state_dir, &record.relays)
+                    && let Err(error) = kept.save_reach(state_dir, &record.relays, &record.direct)
                 {
                     tracing::warn!(error = %error, "could not update a paired host's relays");
                     failed.get_or_insert(error);

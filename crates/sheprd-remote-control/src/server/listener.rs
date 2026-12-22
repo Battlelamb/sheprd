@@ -1,10 +1,14 @@
 //! HTTPS connections for axum: a task accepts TCP connections and runs
 //! each TLS handshake on its own task, with a deadline and a cap on
 //! connections, so a slow or silent client never holds up the others.
+//! A connection that opens with `crate::desktop::direct::MARKER` instead
+//! goes to the direct tunnel handler, when there is one, under the same
+//! cap and deadline.
 
 use std::{
     io,
     net::{IpAddr, SocketAddr},
+    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -28,6 +32,10 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const READY: usize = 64;
 /// Pause after a failed `accept` (e.g. `EMFILE`) so the loop does not spin.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
+
+/// Serves a direct tunnel connection, its marker read, until it ends.
+pub(super) type Direct =
+    Arc<dyn Fn(TcpStream) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 /// Clears the liveness flag when the accept loop returns or unwinds.
 struct AliveGuard(Arc<AtomicBool>);
@@ -80,6 +88,7 @@ impl TlsListener {
         local: SocketAddr,
         config: Arc<rustls::ServerConfig>,
         resolver: Arc<crate::tls::Resolver>,
+        direct: Option<Direct>,
     ) -> Self {
         let local = Ok(local);
         let (sender, ready) = mpsc::channel(READY);
@@ -108,7 +117,20 @@ impl TlsListener {
                 let mut selected = (*config).clone();
                 selected.cert_resolver = resolver.at(address.ip());
                 let (acceptor, sender) = (TlsAcceptor::from(Arc::new(selected)), sender.clone());
+                let direct = direct.clone();
                 tokio::spawn(async move {
+                    let mut tcp = tcp;
+                    if let Some(direct) = direct {
+                        match tokio::time::timeout(HANDSHAKE_TIMEOUT, marked(&mut tcp)).await {
+                            Ok(Ok(true)) => {
+                                direct(tcp).await;
+                                drop(permit);
+                                return;
+                            }
+                            Ok(Ok(false)) => {}
+                            Ok(Err(_)) | Err(_) => return,
+                        }
+                    }
                     let handshake =
                         tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp)).await;
                     // A phone that does not trust the certificate shows up
@@ -137,6 +159,25 @@ impl TlsListener {
             ready,
             local,
         }
+    }
+}
+
+/// Whether `tcp` opens with the direct tunnel marker, which it then reads
+/// past. Anything else is left unread for TLS. An error means the
+/// connection opened like the marker and then broke from it, or closed.
+async fn marked(tcp: &mut TcpStream) -> io::Result<bool> {
+    use crate::desktop::direct::MARKER;
+    use tokio::io::AsyncReadExt as _;
+    let mut first = [0; 1];
+    if tcp.peek(&mut first).await? == 0 || first[0] != MARKER[0] {
+        return Ok(false);
+    }
+    let mut marker = [0; MARKER.len()];
+    tcp.read_exact(&mut marker).await?;
+    if marker == *MARKER {
+        Ok(true)
+    } else {
+        Err(io::ErrorKind::InvalidData.into())
     }
 }
 
@@ -172,34 +213,34 @@ impl axum::serve::Listener for TlsListener {
 
 impl tokio::io::AsyncRead for Connection {
     fn poll_read(
-        mut self: std::pin::Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<io::Result<()>> {
-        std::pin::Pin::new(&mut self.stream).poll_read(cx, buf)
+        Pin::new(&mut self.stream).poll_read(cx, buf)
     }
 }
 
 impl tokio::io::AsyncWrite for Connection {
     fn poll_write(
-        mut self: std::pin::Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
         buf: &[u8],
     ) -> std::task::Poll<io::Result<usize>> {
-        std::pin::Pin::new(&mut self.stream).poll_write(cx, buf)
+        Pin::new(&mut self.stream).poll_write(cx, buf)
     }
 
     fn poll_flush(
-        mut self: std::pin::Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<io::Result<()>> {
-        std::pin::Pin::new(&mut self.stream).poll_flush(cx)
+        Pin::new(&mut self.stream).poll_flush(cx)
     }
 
     fn poll_shutdown(
-        mut self: std::pin::Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<io::Result<()>> {
-        std::pin::Pin::new(&mut self.stream).poll_shutdown(cx)
+        Pin::new(&mut self.stream).poll_shutdown(cx)
     }
 }

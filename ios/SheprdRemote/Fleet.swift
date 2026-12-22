@@ -27,7 +27,7 @@ final class Fleet {
     private var drafts = DraftMarks<PaneKey>()
     var pendingFavorites = PendingFavorites<PaneKey>()
     @ObservationIgnored var favoriteWaiters: [PaneKey: [(UInt64, CheckedContinuation<Void, Error>)]] = [:]
-    private var links: [String: ComputerLink] = [:]
+    private(set) var links: [String: ComputerLink] = [:]
     private var readers: [String: Task<Void, Never>] = [:]
     var chats: [PaneKey: ChatStore] = [:]
     @ObservationIgnored private var seededQuestions: [PaneKey: Permission] = [:]

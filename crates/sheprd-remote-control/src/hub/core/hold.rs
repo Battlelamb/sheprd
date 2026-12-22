@@ -35,6 +35,28 @@ impl Source {
     }
 }
 
+impl Source {
+    /// Watches `pane`'s terminal as raw output, for a phone's own emulator:
+    /// the attach paints the screen and `history` lines first, then follows
+    /// live, at the size the terminal has, which a [`Hold`] sets. Watching
+    /// never sizes the terminal or takes its input. Blocking.
+    pub(in crate::hub) fn observe(
+        &self,
+        pane: &str,
+        history: u32,
+    ) -> Result<sheprd_core_client::Attachment> {
+        let (core, terminal) = self.terminal(pane)?;
+        Ok(core.attach(&sheprd_core_client::wire::Attach {
+            cols: terminal.cols,
+            history,
+            observe: true,
+            rows: terminal.rows,
+            terminal: &terminal.address,
+            ..Default::default()
+        })?)
+    }
+}
+
 impl Hold {
     pub(in crate::hub) fn resize(&self, cols: u16, rows: u16) -> Result<()> {
         let size = Size::new(cols, rows).map_err(|_| crate::hub::Error::Response)?;

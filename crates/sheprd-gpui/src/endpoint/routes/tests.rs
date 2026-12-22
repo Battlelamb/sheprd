@@ -2,6 +2,7 @@ use super::*;
 use sheprd_client::SavedHost;
 use std::collections::HashMap;
 
+mod direct;
 mod switch;
 
 fn saved(id: &str, label: &str, target: &str, enabled: bool) -> SavedHost {

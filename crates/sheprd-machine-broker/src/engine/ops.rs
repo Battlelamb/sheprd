@@ -311,6 +311,7 @@ impl<B: Backend> BrokerEngine<B> {
         mut request: AgentRequest,
         clock: Clock,
     ) -> Result<Reply> {
+        let read_only = request.is_read_only();
         let release_gate_before_io = match &mut request {
             AgentRequest::Exec { timeout_ms, .. } => {
                 *timeout_ms = (*timeout_ms).clamp(1, MAX_EXEC_TIMEOUT_MS);
@@ -324,7 +325,8 @@ impl<B: Backend> BrokerEngine<B> {
                 }
                 true
             }
-            _ => false,
+            // Watching the screen must not hold up the driver's input.
+            _ => read_only,
         };
         let machine = self.lock_state().lookup_machine(lease_id)?;
         let name = parse_name(&machine)?;
@@ -333,6 +335,14 @@ impl<B: Backend> BrokerEngine<B> {
         let (owner, _in_flight) = {
             let now = clock.now();
             let mut guard = self.lock_state();
+            // Captures run outside the machine gate, so without this a stream
+            // of overlapping watcher requests could keep a queued disposable
+            // clone in flight, and never deleted, for as long as they last.
+            if guard.pending_deletes.contains(name.as_str())
+                || guard.in_progress_deletes.contains(name.as_str())
+            {
+                return Err(Error::NotFound(format!("machine {}", name.as_str())));
+            }
             let lease = guard.find_lease_mut(lease_id)?;
             if lease.machine != name.as_str() {
                 return Err(Error::LeaseExpired);
@@ -361,6 +371,9 @@ impl<B: Backend> BrokerEngine<B> {
         // once authorized so human `take_over` / `handoff` can preempt
         // immediately without blocking behind guest execution, while
         // `InFlightGuard` still shields the lease from premature expiry.
+        // Read-only captures release it too, so a watcher's screenshot never
+        // delays the driver's clicks (the guest agent serves each connection
+        // on its own thread).
         if release_gate_before_io {
             drop(gate);
         }

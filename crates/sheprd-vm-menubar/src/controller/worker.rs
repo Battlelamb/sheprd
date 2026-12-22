@@ -291,6 +291,58 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         }
     }
 
+    /// Ends every agent's use of the machines, and takes their keys away.
+    fn disconnect_everyone(&mut self) {
+        // 1. Revoke all bearer tokens so no HTTP client can authenticate.
+        let revoked = self.tokens.revoke_all();
+        // 2. Immediately preempt all non-human broker leases and waiters
+        //    before touching HTTP sessions so long tool calls cannot
+        //    delay the kill switch.
+        let owner = human_owner();
+        let disconnect_result = self.call_broker(Request::EmergencyDisconnect {
+            owner,
+            reason: Some("triggered from macOS menu bar".into()),
+        });
+        // 3. Detach all HTTP MCP sessions without blocking on in-flight calls.
+        let dropped = self
+            .http_mcp
+            .as_ref()
+            .map_or(0, HttpMcpHandle::disconnect_all);
+        let revoked = match revoked {
+            Ok(revoked) => revoked,
+            Err(error) => {
+                // 4. The keys still work, so nothing may take them.
+                tracing::error!(%error, "Cannot revoke the agents' keys");
+                if let Some(handle) = self.http_mcp.take() {
+                    handle.shutdown();
+                }
+                self.last_error = Some(match disconnect_result {
+                    Ok(Reply::Disconnected { .. }) => format!(
+                        "Agents were disconnected, but their keys could not be removed, so connections are off until Sheprd VM restarts: {error}"
+                    ),
+                    Ok(_) => "unexpected disconnect reply".into(),
+                    Err(other) => format!(
+                        "Agents may still be connected: {other}. Their keys could not be removed: {error}"
+                    ),
+                });
+                return;
+            }
+        };
+        match disconnect_result {
+            Ok(Reply::Disconnected { preempted }) => {
+                tracing::info!(
+                    machines = preempted.len(),
+                    revoked,
+                    dropped,
+                    "Disconnected all agents"
+                );
+                self.notice = Some("Every agent is disconnected".into());
+            }
+            Ok(_) => self.last_error = Some("unexpected disconnect reply".into()),
+            Err(error) => self.last_error = Some(error),
+        }
+    }
+
     /// Runs `action`, or starts it beside the worker when it is slow. Returns
     /// whether it is done.
     fn execute(&mut self, ticket: Ticket, action: MenuAction, shared: &Mutex<SharedState>) -> bool {
@@ -422,36 +474,7 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 set_clipboard(shared, config);
                 self.notice = Some("Copied. Paste it into the agent’s MCP settings.".into());
             }
-            MenuAction::EmergencyDisconnect => {
-                // 1. Revoke all bearer tokens so no HTTP client can authenticate.
-                let revoked = self.tokens.revoke_all().unwrap_or(0);
-                // 2. Immediately preempt all non-human broker leases and waiters
-                //    before touching HTTP sessions so long tool calls cannot
-                //    delay the kill switch.
-                let owner = human_owner();
-                let disconnect_result = self.call_broker(Request::EmergencyDisconnect {
-                    owner,
-                    reason: Some("triggered from macOS menu bar".into()),
-                });
-                // 3. Detach all HTTP MCP sessions without blocking on in-flight calls.
-                let dropped = self
-                    .http_mcp
-                    .as_ref()
-                    .map_or(0, HttpMcpHandle::disconnect_all);
-                match disconnect_result {
-                    Ok(Reply::Disconnected { preempted }) => {
-                        tracing::info!(
-                            machines = preempted.len(),
-                            revoked,
-                            dropped,
-                            "Disconnected all agents"
-                        );
-                        self.notice = Some("Every agent is disconnected".into());
-                    }
-                    Ok(_) => self.last_error = Some("unexpected disconnect reply".into()),
-                    Err(error) => self.last_error = Some(error),
-                }
-            }
+            MenuAction::EmergencyDisconnect => self.disconnect_everyone(),
             MenuAction::ChangeSetting(change) => {
                 let request = Request::UpdateSettings {
                     owner: human_owner(),

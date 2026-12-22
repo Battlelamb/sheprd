@@ -187,6 +187,33 @@ fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
 }
 
 #[test]
+fn keys_that_cannot_be_removed_close_the_door_and_are_not_called_gone() {
+    let dir = TempDir::new().unwrap();
+    let tokens_path = dir.path().join("tokens.json");
+    let config = ControllerConfig {
+        socket_path: dir.path().join("broker.sock"),
+        tokens_path: tokens_path.clone(),
+        broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
+        embed_broker_if_offline: true,
+        mcp_http_bind: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+        login: None,
+    };
+    let controller = MenuController::start_with_backend(config, EmptyBackend::default);
+    wait_for(&controller, "listener", |snap| snap.mcp_http_url.is_some());
+
+    std::fs::write(&tokens_path, b"not json").unwrap();
+    controller.dispatch(MenuAction::EmergencyDisconnect);
+    wait_for(&controller, "refusal", |snap| {
+        snap.last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("keys could not be removed"))
+            && snap.mcp_http_url.is_none()
+    });
+    assert_eq!(controller.snapshot().notice, None);
+    controller.shutdown();
+}
+
+#[test]
 fn copy_http_config_does_not_mint_token_when_endpoint_is_unreachable() {
     let dir = TempDir::new().unwrap();
     // Pick an unused port by binding and dropping a listener immediately.

@@ -1,3 +1,6 @@
+// Installing apps over the air is left out of store builds (App Review
+// guideline 2.5.2): see APP_INSTALL in project.yml.
+#if APP_INSTALL
 import Foundation
 import Observation
 
@@ -150,3 +153,4 @@ final class InstallVerification {
         }
     }
 }
+#endif

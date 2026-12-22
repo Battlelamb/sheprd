@@ -137,6 +137,7 @@ class OtaScriptTests(unittest.TestCase):
         self.assertEqual(security_calls, [])
         xcode_calls = [c for c in self.calls() if c[0] == "xcodebuild"]
         self.assertEqual(len(xcode_calls), 2)
+        self.assertIn("SHEPRD_APP_INSTALL=APP_INSTALL", xcode_calls[0])
         for call in xcode_calls:
             self.assertIn("-allowProvisioningUpdates", call)
             self.assertNotIn("-authenticationKeyPath", call)

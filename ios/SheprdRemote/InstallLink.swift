@@ -1,3 +1,6 @@
+// Installing apps over the air is left out of store builds (App Review
+// guideline 2.5.2): see APP_INSTALL in project.yml.
+#if APP_INSTALL
 import Foundation
 import SheprdRemoteCore
 
@@ -102,3 +105,4 @@ extension RemoteClient {
         try await send("GET", "/api/v2/files/" + file.id + "/install", bearer: bearer, timeout: 20)
     }
 }
+#endif

@@ -5,7 +5,7 @@
 
 mod parent;
 
-pub(super) use parent::Parent;
+pub(super) use parent::{Parent, ask};
 
 use std::{collections::VecDeque, path::PathBuf};
 

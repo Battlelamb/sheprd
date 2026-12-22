@@ -38,17 +38,22 @@ pub struct DelegatedTask {
 
 impl DelegatedTask {
     pub fn new(parent: Delegation, brief: &str) -> Self {
-        let title = brief
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or("Agent");
         Self {
             parent,
-            label: crate::excerpt::one_line(title, 80),
+            label: label(brief),
             prompted: false,
         }
     }
+}
+
+/// The short name of the task a brief sets: its first line with words.
+pub fn label(brief: &str) -> String {
+    let title = brief
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("Agent");
+    crate::excerpt::one_line(title, 80)
 }
 
 /// A user entry another agent wrote.

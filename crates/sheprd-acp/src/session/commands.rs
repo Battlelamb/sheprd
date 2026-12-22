@@ -213,6 +213,7 @@ impl<R: FnMut(Update)> Session<R> {
                 when_idle,
             } => self.switch_agent(agent, model, when_idle),
             Command::AddPullRequest { url } => self.add_pull_request(&url),
+            Command::ReportWorker { report } => self.hear_worker(id, &report),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),

@@ -310,6 +310,7 @@ pub fn dispatch(
         | Command::SetAgent { .. }
         | Command::SwitchAgent { .. }
         | Command::AddPullRequest { .. }
+        | Command::ReportWorker { .. }
         | Command::SetVirtualPods { .. }
         | Command::ShowComponent { .. }
         | Command::WriteRailTab { .. }

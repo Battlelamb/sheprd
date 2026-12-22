@@ -548,7 +548,10 @@ they ask for another. Choose the command by where the chat should run.
   launch. For a running worker, get its pane from `sheprd chat --json` and
   use `sheprd chat push off --pane ID` or MCP `chat_push` with `pane` and
   `enabled: false`. Changes to running chats require desktop confirmation.
-  Monitor the worker for questions and errors too. Restore with
+  A chat you start on your computer with a prompt, by `chat new` or
+  `worktree create --agent`, wakes your chat when it finishes, fails, is
+  stopped, or waits for the person. Do not poll it. Monitor workers on
+  other hosts yourself. Restore with
   `on` or `enabled: true`. Keep the coordinating chat's alerts on.
 - **You run in a terminal**: start the same CLI you run as, with the same
   options, such as the model and permission flags you were started with

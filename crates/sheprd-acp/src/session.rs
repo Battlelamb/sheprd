@@ -705,6 +705,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.worktree_rail.next_tick())
             .chain(self.inbox.next)
             .chain(self.temporary.deadline())
+            .chain(self.briefs.worker_deadline())
             .min()
     }
 
@@ -716,6 +717,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.poll_pod(now, false);
         self.poll_inbox(now);
         self.poll_auth_runner();
+        self.report_to_creator(now);
         self.explain_sign_in(now);
         if let Some(panels) = self.worktree_rail.poll(now)
             && panels != self.transcript.worktree_rail_panels
@@ -834,6 +836,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.keep_after(&change);
         self.find_brief(&change);
         self.observe_inbox(&change);
+        self.observe_worker(&change);
     }
 
     fn emit_all(&mut self, changes: impl IntoIterator<Item = Change>) {

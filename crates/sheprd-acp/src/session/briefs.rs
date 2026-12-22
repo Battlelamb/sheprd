@@ -2,6 +2,8 @@
 //! chat was started with, and on a continued session the replayed prompts
 //! whose text matches one kept for it.
 
+mod workers;
+
 use std::path::PathBuf;
 
 use sheprd_chat_protocol::{Brief, Change, CommandId, EntryId, EntryKind, MAX_BRIEFS, NoticeLevel};
@@ -21,6 +23,11 @@ pub(super) struct Briefs {
     /// receiving the pull requests this one works on after the person
     /// speaks here too.
     pub(super) parent: Option<super::pull_requests::Parent>,
+    /// Tells the chat that started this one with a brief when it finishes,
+    /// asks, or fails.
+    reporter: Option<workers::Reporter>,
+    /// The queued prompt that holds this chat's own workers' reports.
+    reports: Option<CommandId>,
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -39,16 +46,31 @@ impl<R: FnMut(Update)> Session<R> {
         if muted && let Some(state) = &mut self.transcript.inbox {
             state.push_enabled = Some(false);
         }
-        use sheprd_chat_protocol::brief::{DelegatedTask, Delegation};
-        self.transcript.delegation = std::env::var(Delegation::ENV)
+        use sheprd_chat_protocol::{EndpointId, brief::Delegation};
+        let parent = std::env::var(Delegation::ENV)
             .ok()
-            .and_then(|value| serde_json::from_str::<Delegation>(&value).ok())
-            .map(|parent| DelegatedTask::new(parent, text));
-        self.briefs.parent = self
-            .transcript
-            .delegation
+            .and_then(|value| serde_json::from_str(&value).ok());
+        let creator = std::env::var(EndpointId::CREATOR_ENV)
+            .ok()
+            .and_then(|value| value.parse().ok());
+        self.delegate(text, parent, creator);
+    }
+
+    /// `parent` owns the Live Activity and lists the pull requests: for a
+    /// worker's own worker, the chat that began it all. `creator` started
+    /// this chat itself, so it is the one waiting to hear how it went.
+    pub(super) fn delegate(
+        &mut self,
+        brief: &str,
+        parent: Option<sheprd_chat_protocol::brief::Delegation>,
+        creator: Option<sheprd_chat_protocol::EndpointId>,
+    ) {
+        use sheprd_chat_protocol::brief::{DelegatedTask, label};
+        self.briefs.parent = parent
             .as_ref()
-            .map(|task| super::pull_requests::Parent::new(task.parent.endpoint.clone()));
+            .map(|parent| super::pull_requests::Parent::new(parent.endpoint.clone()));
+        self.briefs.reporter = creator.map(|creator| workers::Reporter::new(creator, label(brief)));
+        self.transcript.delegation = parent.map(|parent| DelegatedTask::new(parent, brief));
     }
 
     /// Keeps briefs in `dir`, and marks the continued session's earlier

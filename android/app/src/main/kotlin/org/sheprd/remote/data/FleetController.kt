@@ -382,6 +382,7 @@ class FleetController(
                 status = MachineLinkState.ONLINE,
                 activeOrigin = DemoData.ORIGIN,
                 home = DemoData.home(pc.device),
+                homeLive = true,
             )
         }
         _state.update {
@@ -842,14 +843,15 @@ class FleetController(
     /**
      * Sends one request of terminal input; returns what became of it. Sent in
      * the fleet's scope, so leaving the terminal right after Enter does not
-     * drop it.
+     * drop it, though it does not leave once [current] is false.
      */
-    suspend fun sendTerm(key: PaneKey, send: TermInput.Send): TermSent {
+    suspend fun sendTerm(key: PaneKey, send: TermInput.Send, current: () -> Boolean = { true }): TermSent {
         if (DemoData.owns(key.device)) return TermSent.Delivered
         return scope.async {
             sendTermInput(
                 now = android.os.SystemClock::elapsedRealtime,
                 paired = { _state.value.machines.any { it.computer.device == key.device } },
+                current = current,
                 connect = { sessionFor(key.device) },
             ) { (client, bearer) ->
                 when (send) {

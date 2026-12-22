@@ -14,12 +14,13 @@ private const val NOT_TAKEN = "The terminal did not take that."
 /**
  * Sends one request of terminal input over the session [connect] gives, and
  * tells whether it may have reached the computer, which decides whether it
- * may be sent again. A session that took so long that the input went stale
- * sends nothing.
+ * may be sent again. Nothing is sent once [current] is false or a session
+ * took so long that the input went stale.
  */
 internal suspend fun <Session> sendTermInput(
     now: () -> Long,
     paired: () -> Boolean,
+    current: () -> Boolean,
     connect: suspend () -> Session,
     send: suspend (Session) -> Unit,
 ): TermSent {
@@ -32,6 +33,7 @@ internal suspend fun <Session> sendTermInput(
         return if (e is UnauthorizedDeviceException || !paired()) TermSent.Refused(reason) else TermSent.NotSent(reason)
     }
     if (now() - asked > TermSendQueue.EXPIRY_MS) return TermSent.NotSent("The computer took too long to answer.")
+    if (!current()) return TermSent.NotSent("The connection dropped before this was sent.")
     return try {
         send(session)
         TermSent.Delivered

@@ -5,7 +5,7 @@ enum class TermLink {
     /** The computer is connected and has shown this terminal, and listed what runs in it, since. */
     UP,
 
-    /** The computer is connected, but has not shown and listed this terminal since: input held while offline still waits. */
+    /** The computer is connected, but has not shown and listed this terminal since: what runs in it may have changed, so typed input still waits. */
     SYNCING,
 
     /** The computer is not connected: typed input waits on the phone. */

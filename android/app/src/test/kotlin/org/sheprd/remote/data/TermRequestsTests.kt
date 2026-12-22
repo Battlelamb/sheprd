@@ -15,7 +15,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 
 class TermRequestsTests {
-    private suspend fun failing(error: Exception) = sendTermInput({ 0 }, { true }, { }) { throw error }
+    private suspend fun failing(error: Exception) = sendTermInput({ 0 }, { true }, { true }, { }) { throw error }
 
     @Test
     fun onlyARequestThatNeverLeftMayGoAgain() = runTest {
@@ -31,7 +31,7 @@ class TermRequestsTests {
     fun withoutASessionNothingLeaves() = runTest {
         var sent = false
         suspend fun connecting(paired: Boolean, error: Exception) =
-            sendTermInput({ 0 }, { paired }, { throw error }) { _: Unit -> sent = true }
+            sendTermInput({ 0 }, { paired }, { true }, { throw error }) { _: Unit -> sent = true }
         assertTrue(connecting(true, IOException("down")) is TermSent.NotSent)
         assertTrue(connecting(true, CancellationException("link dropped")) is TermSent.NotSent)
         assertTrue(connecting(true, UnauthorizedDeviceException()) is TermSent.Refused)
@@ -43,7 +43,17 @@ class TermRequestsTests {
     fun aSessionThatTookTooLongSendsNothing() = runTest {
         var clock = 0L
         var sent = false
-        val result = sendTermInput({ clock }, { true }, { clock = TermSendQueue.EXPIRY_MS + 1 }) { sent = true }
+        val result = sendTermInput({ clock }, { true }, { true }, { clock = TermSendQueue.EXPIRY_MS + 1 }) { sent = true }
+        assertTrue(result is TermSent.NotSent)
+        assertFalse(sent)
+    }
+
+    @Test
+    fun inputNoLongerWantedDoesNotLeave() = runTest {
+        var current = true
+        var sent = false
+        // The link dropped while the session was opening.
+        val result = sendTermInput({ 0 }, { true }, { current }, { current = false }) { sent = true }
         assertTrue(result is TermSent.NotSent)
         assertFalse(sent)
     }

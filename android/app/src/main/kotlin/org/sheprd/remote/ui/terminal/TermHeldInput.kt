@@ -25,7 +25,6 @@ import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.theme.SheprdColors
 import org.sheprd.terminal.TermLink
 import org.sheprd.terminal.TermProgram
-import org.sheprd.terminal.TermProgramWatch
 import org.sheprd.terminal.TermSendQueue
 
 /**
@@ -45,10 +44,9 @@ internal fun TermTypingLink(fleet: FleetController, key: PaneKey, terminal: Stat
         if (locks && activity?.isChangingConfigurations != true) typing.leave()
     }
     LaunchedEffect(typing) {
-        val watch = TermProgramWatch()
         combine(fleet.state, terminal) { state, term -> state.termWay(key, term) }.distinctUntilChanged().collect { way ->
             // First, so input typed for a program that ended never goes to what follows it.
-            if (watch.ended(way.program, way.fresh)) typing.programEnded()
+            if (typing.program.ended(way.program, way.fresh)) typing.programEnded()
             typing.relink(way.link)
         }
     }
@@ -88,12 +86,12 @@ internal fun TermHeldInput(typing: TermTyping) {
             body = when (hold) {
                 TermSendQueue.Hold.STALE -> "You typed this more than 30 seconds ago, while the computer was out of reach."
                 TermSendQueue.Hold.UNSURE -> "The keys before this may or may not have reached the computer."
-            } + if (typing.connected) "" else " You can send it once the computer is connected.",
+            } + if (typing.ready) "" else " You can send it once the terminal is back.",
             modifier = Modifier.background(SheprdColors.TerminalSurface).padding(Tokens.Space.s),
-            actionLabel = if (typing.connected) "Send" else "Discard",
-            onAction = if (typing.connected) typing::sendHeld else typing::discard,
-            secondaryActionLabel = if (typing.connected) "Discard" else null,
-            onSecondaryAction = if (typing.connected) typing::discard else null,
+            actionLabel = if (typing.ready) "Send" else "Discard",
+            onAction = if (typing.ready) typing::sendHeld else typing::discard,
+            secondaryActionLabel = if (typing.ready) "Discard" else null,
+            onSecondaryAction = if (typing.ready) typing::discard else null,
         )
         typing.waiting -> TermNotice("Waiting for the computer. What you type is sent if it is back within 30 seconds.", warning = false)
     }

@@ -15,6 +15,7 @@ import org.sheprd.model.PaneKey
 import org.sheprd.terminal.TermEcho
 import org.sheprd.terminal.TermInput
 import org.sheprd.terminal.TermLink
+import org.sheprd.terminal.TermProgramWatch
 import org.sheprd.terminal.TermSendQueue
 import org.sheprd.terminal.TermSent
 import kotlin.math.abs
@@ -32,8 +33,11 @@ import kotlin.math.abs
  */
 @Stable
 internal class TermTyping(
-    /** Sends one request to the terminal; returns what became of it. */
-    private val send: suspend (TermInput.Send) -> TermSent,
+    /**
+     * Sends one request to the terminal; returns what became of it. It must
+     * not leave once the check it is given, callable from any thread, is false.
+     */
+    private val send: suspend (TermInput.Send, () -> Boolean) -> TermSent,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     private val now: () -> Long = SystemClock::elapsedRealtime,
 ) {
@@ -59,11 +63,18 @@ internal class TermTyping(
     var hold by mutableStateOf<TermSendQueue.Hold?>(null)
         private set
 
-    /** Whether the computer is connected, so held input can be sent. */
-    var connected by mutableStateOf(true)
+    /** Whether the computer is connected and shows the terminal, so held input can be sent. */
+    var ready by mutableStateOf(true)
         private set
 
     private val queue = TermSendQueue()
+
+    /** Follows what runs in the terminal. Kept with what waits, so a rotation forgets neither. */
+    val program = TermProgramWatch()
+
+    /** Changes when a request not sent yet must not go any more: the link dropped, or its input was discarded. */
+    @Volatile
+    private var epoch = 0
     private val callbacks = HashMap<Int, (Boolean) -> Unit>()
     private var nextTag = 0
     private var draining = false
@@ -129,7 +140,9 @@ internal class TermTyping(
     /** The way to the terminal changed. */
     fun relink(link: TermLink) {
         queue.relink(link).forEach(::dropped)
-        connected = link != TermLink.DOWN
+        ready = link == TermLink.UP
+        // A request still waiting for its session must not follow the link to another program.
+        if (link == TermLink.DOWN) epoch += 1
         refresh()
         startDrain()
     }
@@ -144,9 +157,11 @@ internal class TermTyping(
 
     /** What ran in the terminal ended: what waits was typed for it, and must not reach what follows. */
     fun programEnded() {
-        if (!queue.waiting) return
-        discard()
-        problem = "The program this was typed for has ended, so it was not sent."
+        epoch += 1
+        val waited = queue.hasWaited
+        queue.dropWaiting().forEach(::dropped)
+        refresh()
+        if (waited) problem = "The program this was typed for has ended, so it was not sent."
     }
 
     /** Drops everything not sent yet. */
@@ -200,7 +215,8 @@ internal class TermTyping(
         while (true) {
             val batch = queue.popNext(now()) ?: return
             refresh()
-            val sent = send(batch.send)
+            val asked = epoch
+            val sent = send(batch.send) { epoch == asked }
             when (sent) {
                 TermSent.Delivered -> {
                     problem = null
@@ -209,7 +225,7 @@ internal class TermTyping(
                     scheduleSettle()
                 }
                 // It waits again, and goes with the rest once the computer is back.
-                is TermSent.NotSent -> queue.unsent(batch)
+                is TermSent.NotSent -> if (!queue.unsent(batch)) batch.tag?.let(::dropped)
                 // It may have run, so it is not sent twice; what follows it is the person's to decide.
                 is TermSent.Unknown -> {
                     queue.lost()
@@ -240,7 +256,10 @@ internal class TermTyping(
         }
     }
 
-    private fun dropAll() = queue.failAll().forEach(::dropped)
+    private fun dropAll() {
+        epoch += 1
+        queue.failAll().forEach(::dropped)
+    }
 
     private fun dropped(tag: Int) {
         callbacks.remove(tag)?.invoke(false)

@@ -52,18 +52,31 @@ class TermOfflineQueueTests {
     }
 
     @Test
-    fun aConnectionWithoutTheTerminalHoldsBackOnlyWhatWaited() {
+    fun aConnectionWithoutTheTerminalSendsNothing() {
         val queue = offline()
         queue.enqueue(listOf(keys("a")), now = 0)
         queue.relink(TermLink.SYNCING)
         queue.enqueue(listOf(keys("b")), now = 1)
         assertNull(queue.popNext(now = 2))
+        queue.expire(now = expiry + 1)
+        queue.release(now = expiry + 1)
+        assertTrue("not even for the person", queue.held)
         queue.relink(TermLink.UP)
-        assertEquals(keys("a", "b"), queue.popNext(now = 3)?.send)
+        queue.release(now = expiry + 2)
+        assertEquals(keys("a", "b"), queue.popNext(now = expiry + 3)?.send)
+    }
 
-        val fresh = TermSendQueue().apply { relink(TermLink.SYNCING) }
-        fresh.enqueue(listOf(keys("c")), now = 0)
-        assertNotNull(fresh.popNext(now = 0))
+    @Test
+    fun aRequestWhoseInputWasDroppedNeverWaitsAgain() {
+        for (drop in listOf<(TermSendQueue) -> Unit>({ it.failAll() }, { it.dropWaiting() })) {
+            val queue = TermSendQueue()
+            queue.enqueue(listOf(keys("a")), now = 0)
+            val out = queue.popNext(now = 0)!!
+            drop(queue)
+            assertFalse(queue.unsent(out))
+            assertTrue(queue.isEmpty)
+            assertEquals("", queue.echo.text)
+        }
     }
 
     @Test

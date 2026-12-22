@@ -34,6 +34,9 @@ class TermSendQueue {
     /** The last request never left the phone though the link looked up; new input or a change of the link tries again. */
     private var stalled = false
 
+    /** What the request out was typed for is gone, so its input must not wait again. */
+    private var disowned = false
+
     val echo = TermEcho()
 
     var link: TermLink = TermLink.UP
@@ -60,7 +63,7 @@ class TermSendQueue {
     val expiresAt: Long? get() = pending.firstOrNull()?.takeIf { it.waited && !held }?.let { it.at + EXPIRY_MS }
 
     private val blocked: Boolean
-        get() = held || stalled || link == TermLink.DOWN || (link == TermLink.SYNCING && pending.firstOrNull()?.waited == true)
+        get() = held || stalled || link == TermLink.DOWN || link == TermLink.SYNCING
 
     /** Whether [sends] may be queued: what waits is bounded, though a backspace may always take a character back. */
     fun accepts(sends: List<TermInput.Send>): Boolean {
@@ -105,8 +108,18 @@ class TermSendQueue {
         }
     }
 
-    /** Drops everything when some of it had to wait, as what it was typed for is gone. Returns the tags of dropped batches. */
-    fun dropWaiting(): List<Int> = if (held || pending.any { it.waited }) failAll() else emptyList()
+    /**
+     * What the input was typed for is gone: drops everything when some of it
+     * had to wait, and keeps the request out from waiting again. Returns the
+     * tags of dropped batches.
+     */
+    fun dropWaiting(): List<Int> {
+        disowned = true
+        return if (hasWaited) failAll() else emptyList()
+    }
+
+    /** Whether any pending input had to wait. */
+    val hasWaited: Boolean get() = pending.any { it.waited }
 
     /** Removes and returns the next batch to send at [now], marking its entries in flight; null when nothing may go. */
     fun popNext(now: Long): Batch? {
@@ -115,6 +128,7 @@ class TermSendQueue {
         val batch = pending.removeFirstOrNull() ?: return null
         echo.sending(if (batch.send is TermInput.Send.Keys) batch.send.keys.size else 1)
         sentAt = now
+        disowned = false
         return batch
     }
 
@@ -129,12 +143,20 @@ class TermSendQueue {
         if (now - sentAt > EXPIRY_MS) hold(Hold.STALE)
     }
 
-    /** The request out, [batch], never left the phone: it waits again, before all else. */
-    fun unsent(batch: Batch) {
+    /**
+     * The request out, [batch], never left the phone: it waits again, before
+     * all else, and this answers true, unless its input was dropped meanwhile.
+     */
+    fun unsent(batch: Batch): Boolean {
+        if (disowned) {
+            echo.lost()
+            return false
+        }
         echo.unsent()
         pending.addFirst(batch.copy(waited = true))
         markWaited()
         stalled = true
+        return true
     }
 
     /** The request out may have reached the terminal: it is never sent again, and what follows it is [held]. */
@@ -143,9 +165,9 @@ class TermSendQueue {
         hold(Hold.UNSURE)
     }
 
-    /** The person asked for what is held to go, so it counts as typed at [now]; it goes only while the computer is connected. */
+    /** The person asked for what is held to go, so it counts as typed at [now]; it goes only once the computer shows what it goes to. */
     fun release(now: Long) {
-        if (link == TermLink.DOWN) return
+        if (link != TermLink.UP) return
         hold = null
         stalled = false
         pending.indices.forEach { pending[it] = pending[it].copy(at = now, waited = false) }
@@ -160,6 +182,7 @@ class TermSendQueue {
         echo.clear()
         hold = null
         stalled = false
+        disowned = true
         return tags
     }
 

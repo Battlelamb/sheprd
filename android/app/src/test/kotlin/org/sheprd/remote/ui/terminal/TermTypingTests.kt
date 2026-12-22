@@ -25,11 +25,13 @@ import org.sheprd.terminal.TermSent
 
 class TermTypingTests {
     private val sent = mutableListOf<TermInput.Send>()
+    private var stillCurrent: () -> Boolean = { true }
     private var gate = CompletableDeferred<TermSent>()
 
     private fun TestScope.typing() = TermTyping(
-        send = { send ->
+        send = { send, current ->
             sent += send
+            stillCurrent = current
             gate.await().also { gate = CompletableDeferred() }
         },
         scope = CoroutineScope(StandardTestDispatcher(testScheduler)),
@@ -125,7 +127,7 @@ class TermTypingTests {
         typing.type("rm")
         advanceTimeBy(TermSendQueue.EXPIRY_MS + 10)
         assertTrue(typing.hold != null)
-        assertFalse(typing.connected)
+        assertFalse(typing.ready)
         typing.relink(TermLink.UP)
         typing.type("x")
         runCurrent()
@@ -265,5 +267,51 @@ class TermTypingTests {
         gate.complete(TermSent.Delivered)
         runCurrent()
         assertEquals(List(TermInput.MAX_KEYS) { "right" }, (sent.last() as TermInput.Send.Keys).keys)
+    }
+
+    @Test
+    fun aRequestOutWhenTheProgramEndedNeitherLeavesNorReturns() = runTest {
+        val typing = typing()
+        var written: Boolean? = null
+        typing.paste("a") { written = it }
+        runCurrent()
+        assertTrue(stillCurrent())
+        typing.relink(TermLink.DOWN)
+        assertFalse(stillCurrent())
+        typing.type("b")
+        typing.programEnded()
+        typing.relink(TermLink.UP)
+        gate.complete(TermSent.NotSent("unreachable"))
+        runCurrent()
+        assertEquals(false, written)
+        assertFalse(typing.busy)
+        typing.type("c")
+        runCurrent()
+        assertEquals(listOf(TermInput.Send.Paste("a"), TermInput.Send.Keys(listOf("c"))), sent)
+    }
+
+    @Test
+    fun heldInputCannotBeSentBeforeTheTerminalShows() = runTest {
+        val typing = typing()
+        typing.relink(TermLink.DOWN)
+        typing.type("a")
+        advanceTimeBy(TermSendQueue.EXPIRY_MS + 10)
+        typing.relink(TermLink.SYNCING)
+        assertFalse(typing.ready)
+        typing.sendHeld()
+        runCurrent()
+        assertTrue(sent.isEmpty())
+        assertTrue(typing.hold != null)
+    }
+
+    @Test
+    fun waitingInputKeepsWhatItKnowsOfItsProgramAcrossScreens() = runTest {
+        val key = PaneKey("mac", "rotate")
+        val first = TermTyping.forPane(key) { typing() }
+        first.relink(TermLink.DOWN)
+        first.type("a")
+        val second = TermTyping.forPane(key) { typing() }
+        assertSame(first.program, second.program)
+        second.leave()
     }
 }

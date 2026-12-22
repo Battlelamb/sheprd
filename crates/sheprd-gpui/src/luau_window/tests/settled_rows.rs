@@ -7,7 +7,7 @@
 use super::Data;
 use super::three_pane::slot_texts;
 use crate::luau_window::{Action, action};
-use moonframe::moonframe_core::{Roots, Workspace};
+use moonframe::moonframe_core::{Node, Part, Roots, Stack, TransitionKind, Workspace};
 
 fn agent(pane: &str, title: &str, status: &str, preview: &str, time: &str) -> Data {
     Data::map([
@@ -23,7 +23,11 @@ fn agent(pane: &str, title: &str, status: &str, preview: &str, time: &str) -> Da
         ("preview", preview.into()),
         ("time_label", time.into()),
         ("unread", true.into()),
-        ("recency", 10.0.into()),
+        // A working agent is the newest, so Recent and Priority differ.
+        (
+            "recency",
+            if status == "working" { 20.0 } else { 10.0 }.into(),
+        ),
     ])
 }
 
@@ -117,18 +121,18 @@ fn settled_stream_rows_show_preview_place_and_status_like_the_phones() {
     for expected in [
         "Continue all three tracks",
         "All three tracks completed.",
-        // project › space · host · status, then the pull request.
+        // project › space · host and the pull request, then the status.
         "sheprd",
         "›",
         "v2 moonframe",
         "· m4max",
-        "· Done",
+        "Done",
         "#440",
         "3m",
         "Reading the rows",
-        "· Working",
+        "Working",
         "0:10",
-        "· Needs you",
+        "Needs you",
         "May I push?",
         "5m",
     ] {
@@ -146,6 +150,127 @@ fn settled_stream_rows_show_preview_place_and_status_like_the_phones() {
             && at("Continue all three tracks") < at("Look at the Android listing"),
         "{texts:?}"
     );
+}
+
+/// The stacks of `class` in `node`, top to bottom.
+fn stacks<'a>(node: &'a Node, class: &str, found: &mut Vec<&'a Stack>) {
+    let children = match node {
+        Node::Stack(stack) => {
+            if stack.look.class.iter().any(|name| name == class) {
+                found.push(stack);
+            }
+            &stack.children
+        }
+        Node::Popover(popover) => &popover.anchor,
+        Node::List(list) => &list.rows,
+        _ => return,
+    };
+    for child in children {
+        stacks(child, class, found);
+    }
+}
+
+/// The parts of the Settled Stream drawn with `class`.
+fn parts<'a>(workspace: &'a Workspace, class: &str) -> Vec<&'a Stack> {
+    let view = workspace
+        .slot("settled_agents")
+        .and_then(|slot| slot.view())
+        .unwrap_or_else(|| panic!("missing the Settled Stream's view"));
+    let mut found = Vec::new();
+    stacks(view, class, &mut found);
+    found
+}
+
+#[test]
+fn the_status_ends_the_row_with_the_phone_s_mark() {
+    let workspace = settled_stream(false);
+    let marks = parts(&workspace, "mf-stream-status")
+        .iter()
+        .map(|status| match status.children.as_slice() {
+            [Node::Icon(icon), Node::Text(_)] => Some((icon.name.name(), icon.spin)),
+            [Node::Stack(_), Node::Text(_)] => None,
+            other => panic!("a mark, then the word: {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    // Needs you and done have a dot; the working agent the turning orbit.
+    assert_eq!(marks, [None, None, Some(("app-status-orbit", true))]);
+}
+
+#[test]
+fn rows_keep_their_key_as_the_order_changes_so_they_can_move() {
+    let mut workspace = settled_stream(false);
+    let keys = |workspace: &Workspace| {
+        parts(workspace, "mf-stream-item")
+            .iter()
+            .filter_map(|row| row.key.clone())
+            .filter(|key| key.starts_with("ag2"))
+            .collect::<Vec<_>>()
+    };
+    let before = keys(&workspace);
+    assert_eq!(before.len(), 3);
+    workspace.send(
+        "settled_agents",
+        "settled_agents",
+        Data::map([("cycle_sort", true.into())]),
+    );
+    workspace.flush();
+    let mut after = keys(&workspace);
+    assert_ne!(before, after, "Recent has another order");
+    let mut sorted = before;
+    sorted.sort();
+    after.sort();
+    assert_eq!(sorted, after);
+}
+
+/// The rows a `ui.list` under `node` holds itself.
+fn list_rows<'a>(node: &'a Node, found: &mut Vec<&'a Node>) {
+    match node {
+        Node::List(list) => found.extend(&list.rows),
+        Node::Stack(stack) => {
+            for child in &stack.children {
+                list_rows(child, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Moonframe eases a list's own row to a new place only when it has a key
+/// and its rules, resolved as here, give it a transition that takes time.
+/// Its tests cover the motion (`e2e/list_leaving.rs`, `render/list/moving`);
+/// this one, that the app's stylesheet asks for it.
+#[test]
+fn every_settled_stream_row_has_a_transition_to_move_with() {
+    let workspace = settled_stream(false);
+    let slot = workspace
+        .slot("settled_agents")
+        .unwrap_or_else(|| panic!("missing the settled_agents slot"));
+    let view = slot
+        .view()
+        .unwrap_or_else(|| panic!("missing the Settled Stream's view"));
+    let mut rows = Vec::new();
+    list_rows(view, &mut rows);
+    // Three agents under their headings, and the Settled heading.
+    assert!(rows.len() > 3, "{} rows", rows.len());
+    for row in rows {
+        let Node::Stack(stack) = row else {
+            panic!("a row that cannot move: {row:?}");
+        };
+        assert!(stack.key.is_some(), "a row without a key: {stack:?}");
+        let transition = workspace
+            .stylesheet()
+            .resolve(Part::Column, &stack.look, false, slot.rules())
+            .base
+            .transition
+            .unwrap_or_else(|| panic!("{:?} has no transition", stack.key));
+        assert_ne!(transition.kind, TransitionKind::None, "{:?}", stack.key);
+        assert_eq!(
+            transition.duration,
+            std::time::Duration::from_millis(260),
+            "{:?}",
+            stack.key
+        );
+    }
 }
 
 #[test]

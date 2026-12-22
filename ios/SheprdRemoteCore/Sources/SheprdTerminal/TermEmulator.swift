@@ -39,6 +39,9 @@ public final class TermEmulator: @unchecked Sendable {
     let rowCells: GhosttyRenderStateRowCells
     /// When a synchronized-output hold began; nil while none is on.
     var heldSince: Date?
+    /// The cursor `frame()` last returned: a program can restyle or hide it
+    /// alone, which libghostty-vt does not count as a change.
+    var framedCursor: TermCursor?
     /// Bumped by every write, so a caller can tell new output came.
     private(set) var generation: UInt64 = 0
     /// Called after output changed the screen, on the writer's thread.

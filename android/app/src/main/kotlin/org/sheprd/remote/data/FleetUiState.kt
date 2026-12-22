@@ -36,6 +36,8 @@ data class MachineState(
     val activeOrigin: String? = null,
     val home: Home? = null,
     val diagnostic: String? = null,
+    /** Whether the computer has sent this home since it last connected. */
+    val homeLive: Boolean = false,
 ) {
     val presentedStatus: MachineLinkState
         get() = if (home?.needsUpdate == true) MachineLinkState.OUTDATED else status
@@ -85,6 +87,8 @@ data class TermViewState(
     /** The size this phone asked the terminal to take, kept for resubscribing. */
     val size: TermSize? = null,
     val problem: String? = null,
+    /** Whether the computer has sent this screen since it last connected. */
+    val live: Boolean = false,
     /** When this phone last asked for the screen (`SystemClock.elapsedRealtime`), which times the wait for it. */
     val askedAtMs: Long = 0,
 )

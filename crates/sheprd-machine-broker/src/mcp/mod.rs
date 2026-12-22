@@ -8,13 +8,15 @@
 //!   tokens, loopback-only defaults, Origin verification, and immediate
 //!   Emergency Disconnect session teardown.
 //!
-//! Host safety is structural: this MCP server only forwards requests through
-//! `sheprd-machine-broker` leases to guest VMs and never touches the host
-//! desktop.
+//! Both VM transports only forward requests through broker leases to guests.
+//! The optional macOS sharing app launches a separate HTTP child with its own
+//! grants and private pipes. Only that app handles host display and input.
 
+mod desktop;
 pub mod http;
 mod picture;
 mod tools;
+mod transfer;
 
 use crate::{backend::Backend, engine::BrokerEngine};
 use serde_json::{Map, Value, json};
@@ -63,6 +65,19 @@ pub trait BrokerTransport {
 pub struct TransportError {
     pub code: Option<ErrorCode>,
     pub message: String,
+}
+
+impl From<TransportError> for crate::Error {
+    fn from(error: TransportError) -> Self {
+        match error.code {
+            Some(code) => ClientError::Broker {
+                code,
+                message: error.message,
+            }
+            .into(),
+            None => Self::Internal(error.message),
+        }
+    }
 }
 
 impl TransportError {
@@ -163,7 +178,7 @@ pub struct BrokerMcpHandler<T: BrokerTransport> {
     adopt_client_label: bool,
     default_ttl_seconds: u64,
     leases: HashMap<String, LeaseId>,
-    scales: HashMap<String, f64>,
+    scales: HashMap<String, desktop::Observation>,
 }
 
 impl<T: BrokerTransport> BrokerMcpHandler<T> {
@@ -223,6 +238,15 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
         machine: &str,
         request: Request,
     ) -> Result<Reply, String> {
+        self.machine_request(machine, request)
+            .map_err(|e| e.message)
+    }
+
+    fn machine_request(
+        &mut self,
+        machine: &str,
+        request: Request,
+    ) -> Result<Reply, TransportError> {
         match self.transport.call(request) {
             Ok(reply) => Ok(reply),
             Err(error) => {
@@ -230,7 +254,7 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
                     self.leases.remove(machine);
                     self.scales.remove(machine);
                 }
-                Err(error.message)
+                Err(error)
             }
         }
     }
@@ -255,6 +279,21 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
             "vm_pause_for_human" => Ok(self.tool_pause_for_human(args)),
             "vm_snapshot" => Ok(self.tool_snapshot(args)),
             "vm_fork" => Ok(self.tool_fork(args, client_name)),
+            "vm_settings" => Ok(self.settings(args, false).map_err(|e| e.to_string())),
+            "vm_configure" => Ok(self.settings(args, true).map_err(|e| e.to_string())),
+            "vm_frame" => Ok(self.frame(args).map_err(|e| e.to_string())),
+            "vm_file_read" => Ok(self
+                .transfer(transfer::Operation::ReadFile, args)
+                .map_err(|e| e.to_string())),
+            "vm_file_write" => Ok(self
+                .transfer(transfer::Operation::WriteFile, args)
+                .map_err(|e| e.to_string())),
+            "vm_clipboard_read" => Ok(self
+                .transfer(transfer::Operation::ReadClipboard, args)
+                .map_err(|e| e.to_string())),
+            "vm_clipboard_write" => Ok(self
+                .transfer(transfer::Operation::WriteClipboard, args)
+                .map_err(|e| e.to_string())),
             "vm_agent" => Ok(self.tool_agent(args)),
             "vm_screenshot" => Ok(self.tool_screenshot(args)),
             "vm_click" => Ok(self.tool_click(args)),
@@ -587,7 +626,13 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
             sheprd_machine_protocol::parse_value(payload).map_err(|error| error.to_string())?;
         let png = pic.decode_png().map_err(|error| error.to_string())?;
         let encoded = picture::encode_screenshot(&name, &png)?;
-        self.scales.insert(name, encoded.click_scale);
+        self.scales.insert(
+            name,
+            desktop::Observation {
+                scale: encoded.click_scale,
+                hash: None,
+            },
+        );
         Ok(encoded.result)
     }
 
@@ -597,7 +642,7 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
         let raw_y = tools::req_u64(args, "y", 0, tools::MAX_COORDINATE)? as u32;
         let button = tools::opt_button(args)?;
         let count = tools::opt_u64(args, "count", 1, 3)?.unwrap_or(1) as u8;
-        let scale = self.scales.get(&name).copied();
+        let scale = self.scales.get(&name).map(|image| image.scale);
         let x = picture::scale_coordinate(raw_x, scale);
         let y = picture::scale_coordinate(raw_y, scale);
         let payload = self.send_agent(
@@ -619,7 +664,7 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
 
     fn tool_drag(&mut self, args: &Map<String, Value>) -> Result<ToolResult, String> {
         let name = tools::req_str(args, "name", tools::MAX_NAME_LEN)?.to_owned();
-        let scale = self.scales.get(&name).copied();
+        let scale = self.scales.get(&name).map(|image| image.scale);
         let from_x = picture::scale_coordinate(
             tools::req_u64(args, "from_x", 0, tools::MAX_COORDINATE)? as u32,
             scale,
@@ -663,7 +708,7 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
 
     fn tool_move(&mut self, args: &Map<String, Value>) -> Result<ToolResult, String> {
         let name = tools::req_str(args, "name", tools::MAX_NAME_LEN)?.to_owned();
-        let scale = self.scales.get(&name).copied();
+        let scale = self.scales.get(&name).map(|image| image.scale);
         let x = picture::scale_coordinate(
             tools::req_u64(args, "x", 0, tools::MAX_COORDINATE)? as u32,
             scale,
@@ -683,7 +728,7 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
 
     fn tool_scroll(&mut self, args: &Map<String, Value>) -> Result<ToolResult, String> {
         let name = tools::req_str(args, "name", tools::MAX_NAME_LEN)?.to_owned();
-        let scale = self.scales.get(&name).copied();
+        let scale = self.scales.get(&name).map(|image| image.scale);
         let x = picture::scale_coordinate(
             tools::req_u64(args, "x", 0, tools::MAX_COORDINATE)? as u32,
             scale,
@@ -844,13 +889,8 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
     }
 
     fn send_agent(&mut self, machine: &str, request: AgentRequest) -> Result<Value, String> {
-        let lease_id = self.require_lease(machine)?;
-        let Reply::Agent { payload } =
-            self.call_broker_for_machine(machine, Request::Agent { lease_id, request })?
-        else {
-            return Err("unexpected broker reply".into());
-        };
-        Ok(payload)
+        self.guest_request(machine, request)
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -867,7 +907,7 @@ impl<T: BrokerTransport> Handler for BrokerMcpHandler<T> {
              Host desktop control is impossible by construction. Call vm_list or vm_images first, \
              acquire an exclusive driver lease with vm_claim (named VM or disposable image clone), \
              boot with vm_start if stopped, inspect with vm_screenshot, and release with vm_release when done. \
-             Use vm_pause_for_human when a step requires human login or 2FA."
+             Use vm_frame for incremental observations. Use vm_pause_for_human before login or 2FA. A paused lease cannot observe or control the guest."
                 .into(),
         )
     }

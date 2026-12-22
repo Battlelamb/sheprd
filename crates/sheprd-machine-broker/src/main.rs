@@ -17,6 +17,9 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(target_os = "macos")]
+mod phone;
+
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -49,6 +52,22 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "serve" => cmd_serve(rest),
+        #[cfg(target_os = "macos")]
+        "host-phones" | "host-phone" if rest.is_empty() => {
+            phone::run(command == "host-phones").map_err(|error| error.to_string())
+        }
+        #[cfg(target_os = "macos")]
+        "host-certificate" if rest.len() == 1 => {
+            let pem = mcp::http::identity::certificate(std::path::Path::new(&rest[0]))
+                .map_err(|error| error.to_string())?;
+            print!("{pem}");
+            Ok(())
+        }
+        #[cfg(target_os = "macos")]
+        "host-bridge" if (4..=11).contains(&rest.len()) => {
+            mcp::http::host::run(PathBuf::from(&rest[0]), &rest[1..])
+                .map_err(|error| error.to_string())
+        }
         "mcp" => cmd_mcp(rest),
         "status" => cmd_status(rest),
         "audit" => cmd_audit(rest),
@@ -67,6 +86,11 @@ fn print_usage() {
         "Usage:\n\
   sheprd-machine-broker serve [--socket PATH] [--mcp-http ADDR] [--tokens PATH]\n\
   sheprd-machine-broker mcp [--socket PATH] [--owner-id ID] [--owner-label LABEL] [--ttl SECONDS]\n\
+    Use tools/list for VM controls including vm_settings, vm_configure, vm_frame,\n\
+    vm_file_read, vm_file_write, vm_clipboard_read and vm_clipboard_write. Get a live preview at GET /mcp/watch\n\
+    with Authorization, Mcp-Session-Id and X-Sheprd-Machine headers.\n\
+  macOS host-certificate DIR prints the public TLS certificate for Sheprd Host Sharing.\n\
+  macOS host-bridge, host-phones and host-phone are private to Sheprd Host Sharing. VM tokens never grant host access.\n\
   sheprd-machine-broker status [--socket PATH] [--json]\n\
   sheprd-machine-broker audit [--socket PATH] [--since N] [--limit N] [--json]\n\
   sheprd-machine-broker disconnect [--socket PATH] [--tokens PATH] [--reason TEXT]\n\

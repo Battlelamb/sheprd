@@ -10,6 +10,7 @@ mod cell;
 pub(crate) mod cull;
 mod device_drag;
 mod front_watch;
+mod group_sections;
 mod host_drop;
 mod host_row;
 pub(crate) mod hosted;

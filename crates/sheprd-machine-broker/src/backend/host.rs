@@ -118,6 +118,26 @@ impl Backend for HostBackend {
         })
     }
 
+    fn configure(
+        &self,
+        name: &Name,
+        patch: sheprd_machine_host::Patch,
+    ) -> Result<sheprd_machine_host::Settings> {
+        use sheprd_machine_host::{Limits, Patch, store};
+        if patch == Patch::default() {
+            return store::list()?
+                .into_iter()
+                .find(|item| &item.name == name)
+                .map(|item| item.settings)
+                .ok_or_else(|| Error::NotFound(name.as_str().into()));
+        }
+        Ok(store::update_settings_with_guest(name, |os, current| {
+            let settings = patch.apply(current);
+            Limits::host_for_guest(os).check(&settings)?;
+            Ok(settings)
+        })?)
+    }
+
     fn start(&self, name: &Name) -> Result<MachineState> {
         self.runtime.start(name)
     }

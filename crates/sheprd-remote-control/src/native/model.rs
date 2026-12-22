@@ -73,6 +73,8 @@ pub(crate) struct Home {
     /// reads (`GET /api/v2/signing/requests`); none from older servers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) signatures: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) host_request: Option<uuid::Uuid>,
     /// The tags this computer carries; older servers leave them out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) tags: Option<ComputerTags>,
@@ -783,6 +785,7 @@ impl Home {
             connected: layout.connected,
             waiting,
             signatures: Vec::new(),
+            host_request: None,
             load,
             working: Some(layout.working),
             tags: Some(tags),

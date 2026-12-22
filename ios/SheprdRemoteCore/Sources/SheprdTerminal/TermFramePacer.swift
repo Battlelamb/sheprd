@@ -19,8 +19,10 @@ public struct TermFramePacer: Sendable {
 
     public init() {}
 
-    /// A display link tick, drawn or not.
-    public mutating func tick(at time: Double, interval: Double) {
+    /// A display link tick, drawn or not; returns the refreshes missed
+    /// before it.
+    @discardableResult
+    public mutating func tick(at time: Double, interval: Double) -> Int {
         stats.tick(at: time, interval: interval)
     }
 

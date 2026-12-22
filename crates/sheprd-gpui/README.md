@@ -4733,9 +4733,9 @@ Ctrl+Shift+U is left unbound for
   enabling Close, the dialog checks every affected local checkout for uncommitted
   files (including staged, untracked, and submodule changes) and commits absent
   from all local remote-tracking refs. It does not fetch. If either is present,
-  type `close` to consent explicitly. Unverifiable status, including remote
-  endpoints and missing Git metadata, also requires this consent. Cancel keeps
-  the workspaces open. New
+  or the status cannot be verified (remote endpoints, missing Git metadata),
+  the dialog warns; pressing Close, as for deleting a worktree, closes anyway
+  with no typing. Cancel keeps the workspaces open. New
   worktree proposes a random `worktree/adjective-noun-xxxx` branch, previews the
   checkout path derived from it, rejects invalid Git branch names before submission,
   reports failures in the active dialog tab rather than the connection status, and selects

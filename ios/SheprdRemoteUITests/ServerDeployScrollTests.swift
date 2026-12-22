@@ -111,6 +111,10 @@ final class ServerDeployScrollTests: XCTestCase {
         }
         app.launch()
         XCTAssertTrue(app.navigationBars["Deploy Server"].waitForExistence(timeout: 10))
+        // The pairing screen beneath asks for the camera on a new simulator,
+        // and the question covers the sheet.
+        let camera = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
+        if camera.waitForExistence(timeout: 2) { camera.tap() }
         return app
     }
 

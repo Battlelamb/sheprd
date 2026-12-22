@@ -4,7 +4,7 @@ final class ShareSessionTests: XCTestCase {
     @MainActor
     func testLongRelayUsesTheSameRowHeightAsAShortRelay() {
         let app = XCUIApplication()
-        app.launchArguments = ["-sampleChat", "YES", "-session", "YES", "-share", "YES",
+        app.launchArguments = ["-sampleChat", "YES", "-session", "YES", "-share", "YES", "-appFont", "system",
                                "-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
         app.launch()
 

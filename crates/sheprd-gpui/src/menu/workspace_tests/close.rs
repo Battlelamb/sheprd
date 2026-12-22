@@ -27,9 +27,6 @@ fn close_dialog_blocks_submission_until_risks_are_explicitly_accepted(
                 unknown: true,
                 ..Default::default()
             });
-            view.menu.input = Some(DialogInput::new(String::new()));
-            view.submit_workspace_dialog(window, cx);
-            assert!(view.menu.error.is_none());
         });
         window.draw(cx).clear(cx);
     });
@@ -39,16 +36,12 @@ fn close_dialog_blocks_submission_until_risks_are_explicitly_accepted(
     assert!(panel.contains(&warning.origin));
     assert!(warning.bottom() <= submit.top());
     assert!(submit.bottom() <= panel.bottom());
+    // The warning asks for no typing: Enter, like pressing Delete on a
+    // worktree, is the consent and reaches the absent fixture connection.
+    assert!(cx.debug_bounds("dialog-input").is_none());
     cx.simulate_keystrokes("enter");
-    view.read_with(cx, |view, _| {
-        assert!(view.menu.error.is_none());
-        assert!(view.menu.page.is_some());
-    });
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.menu.input = Some(DialogInput::new("close".into()));
-            view.submit_workspace_dialog(window, cx);
-            // Only after consent does submission reach the absent fixture connection.
             assert!(view.menu.error.is_some());
             view.dismiss_menu(window, cx);
             assert!(view.menu.close_check.is_none());

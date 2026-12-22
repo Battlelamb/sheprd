@@ -27,6 +27,8 @@ struct TermScene {
     var rows: [TermGridRow] = []
     var below: TermGridRow?
     var cursor = TermCursor()
+    /// Off for the half of a blink that hides the cursor.
+    var cursorShown = true
     var foreground = TermRGB(220, 220, 220)
     var background = TermRGB(18, 18, 23)
 }
@@ -74,6 +76,9 @@ final class TermRenderer {
 
     var metrics: TermCellMetrics { atlas.metrics }
     var quadCount: Int { quads.count }
+    /// The rows the built quads leave a gap in, for a glyph still being
+    /// drawn or one the atlas has no room for.
+    private(set) var incomplete: Set<Int> = []
 
     // MARK: Building
 
@@ -83,6 +88,7 @@ final class TermRenderer {
         let generation = atlas.generation
         quads = makeQuads(scene)
         if atlas.generation != generation { quads = makeQuads(scene) }
+        atlas.fetch()
         background = Self.color(scene.background)
     }
 
@@ -90,13 +96,17 @@ final class TermRenderer {
         let cellWidth = Float(metrics.cellWidth), lineHeight = Float(metrics.lineHeight)
         let pad = Float(atlas.pad)
         var backs: [TermQuad] = [], glyphs: [TermQuad] = [], decorations: [TermQuad] = [], marks: [TermQuad] = []
-        let cursor = scene.cursor
+        var cursor = scene.cursor
+        cursor.visible = cursor.visible && scene.cursorShown
         let cursorColor = Self.color(cursor.color ?? scene.foreground)
         let block = cursor.visible && (cursor.shape == .block)
         var all = scene.rows
         if let below = scene.below { all.append(below) }
+        incomplete.removeAll(keepingCapacity: true)
         for (index, row) in all.enumerated() {
             let y = Float(index) * lineHeight
+            let misses = atlas.misses
+            defer { if atlas.misses != misses { incomplete.insert(index) } }
             if let selected = row.selected {
                 marks.append(TermQuad(origin: SIMD2(Float(selected.lowerBound) * cellWidth, y),
                                       size: SIMD2(Float(selected.count) * cellWidth, lineHeight), color: Self.selection))
@@ -200,8 +210,10 @@ final class TermRenderer {
     /// Encodes the built quads into `layer`'s next drawable, the rows moved
     /// up `scroll` pixels. Returns how long that took, without the time
     /// spent waiting for a free buffer or drawable, which is the display's
-    /// back-pressure rather than work; nil when none was free.
-    func draw(in layer: CAMetalLayer, scroll: Float) -> TimeInterval? {
+    /// back-pressure rather than work; nil when none was free. `shown` hears
+    /// when the frame reached the display, zero if it never did, on Metal's
+    /// thread.
+    func draw(in layer: CAMetalLayer, scroll: Float, shown: (@Sendable (CFTimeInterval) -> Void)? = nil) -> TimeInterval? {
         guard layer.drawableSize.width > 0, inFlight.wait(timeout: .now() + .milliseconds(50)) == .success else {
             return nil
         }
@@ -237,6 +249,14 @@ final class TermRenderer {
         encoder.endEncoding()
         let semaphore = inFlight
         commands.addCompletedHandler { _ in semaphore.signal() }
+        if let shown {
+            #if targetEnvironment(simulator)
+            // The simulator does not say when; done drawing is near enough.
+            commands.addCompletedHandler { _ in shown(CACurrentMediaTime()) }
+            #else
+            drawable.addPresentedHandler { shown($0.presentedTime) }
+            #endif
+        }
         commands.present(drawable)
         commands.commit()
         return CACurrentMediaTime() - start

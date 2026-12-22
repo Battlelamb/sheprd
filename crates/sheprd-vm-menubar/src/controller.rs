@@ -59,6 +59,23 @@ struct SharedState {
     quit_requested: bool,
 }
 
+/// Asks the worker to take or release a VM's human lease, without blocking.
+#[derive(Clone, Debug)]
+pub struct LeaseRequests(Sender<MenuAction>);
+
+impl LeaseRequests {
+    /// Takes over `machine` for the person (preempting any agent) when
+    /// `take` is true, or releases the menu bar's lease on it.
+    pub fn request(&self, machine: &str, take: bool) {
+        let action = if take {
+            MenuAction::TakeOverVm(machine.to_owned())
+        } else {
+            MenuAction::ReleaseHumanLease(machine.to_owned())
+        };
+        let _ = self.0.send(action);
+    }
+}
+
 /// Handle used by the UI thread to read state and send non-blocking actions.
 pub struct MenuController {
     shared: Arc<Mutex<SharedState>>,
@@ -172,6 +189,11 @@ impl MenuController {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .quit_requested
+    }
+
+    /// A handle viewer windows use to take or give back a VM's human lease.
+    pub fn lease_requests(&self) -> LeaseRequests {
+        LeaseRequests(self.tx.clone())
     }
 
     /// Queues an action for background execution (non-blocking).

@@ -101,6 +101,17 @@ impl Transcript {
         Ok(())
     }
 
+    /// Forgets the oldest brief but the first, which the chat was usually
+    /// started with, when no other fits. Returns whether it did: no change
+    /// says so, so clients then need a new snapshot.
+    pub fn make_room_for_brief(&mut self) -> bool {
+        let full = self.briefs.len() >= MAX_BRIEFS;
+        if full {
+            self.briefs.remove(1);
+        }
+        full
+    }
+
     /// Forgets the briefs of entries dropped from the front.
     pub(crate) fn drop_briefs_before(&mut self, before: EntryId) {
         self.briefs.retain(|brief| brief.entry >= before);

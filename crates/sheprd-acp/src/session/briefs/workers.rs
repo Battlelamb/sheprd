@@ -45,7 +45,8 @@ pub(super) struct Reporter {
     endpoint: EndpointId,
     label: String,
     ended: Option<Ended>,
-    asked: Option<(PermissionId, Instant)>,
+    /// Questions still open and not reported, oldest first.
+    asked: Vec<(PermissionId, Instant)>,
     asks: usize,
 }
 
@@ -64,7 +65,7 @@ impl Reporter {
             endpoint,
             label,
             ended: None,
-            asked: None,
+            asked: Vec::new(),
             asks: 0,
         }
     }
@@ -88,7 +89,7 @@ impl super::Briefs {
     pub(in crate::session) fn worker_deadline(&self) -> Option<Instant> {
         let reporter = self.reporter.as_ref()?;
         let ended = reporter.ended.as_ref().map(|ended| ended.due);
-        let asked = reporter.asked.map(|(_, due)| due);
+        let asked = reporter.asked.first().map(|(_, due)| *due);
         ended.into_iter().chain(asked).min()
     }
 }
@@ -117,10 +118,12 @@ impl<R: FnMut(Update)> Session<R> {
             Change::PermissionAsked { permission }
                 if permission.guest.is_none() && reporter.asks < MAX_ASKS =>
             {
-                reporter.asked = Some((permission.id, Instant::now() + ASK_AFTER));
+                reporter
+                    .asked
+                    .push((permission.id, Instant::now() + ASK_AFTER));
             }
             Change::PermissionResolved { id } => {
-                reporter.asked = reporter.asked.filter(|(asked, _)| asked != id);
+                reporter.asked.retain(|(asked, _)| asked != id);
             }
             _ => {}
         }
@@ -137,19 +140,9 @@ impl<R: FnMut(Update)> Session<R> {
             let _ = std::thread::Builder::new()
                 .name("sheprd-worker-report".into())
                 .spawn(move || {
-                    // One id for every try, so the parent takes it once.
-                    let id = CommandId::random();
-                    for wait in TRIES {
-                        std::thread::sleep(Duration::from_secs(wait));
-                        let command = Command::ReportWorker {
-                            report: Box::new(report.clone()),
-                        };
-                        // A lost connection may be a parent restarting.
-                        match ask(&address, id, command) {
-                            Err(_) | Ok(Some(Rejection::QueueFull)) => {}
-                            Ok(_) => return,
-                        }
-                    }
+                    deliver(&report, std::thread::sleep, |id, command| {
+                        ask(&address, id, command)
+                    });
                 });
         }
     }
@@ -159,12 +152,17 @@ impl<R: FnMut(Update)> Session<R> {
         let working = self.turn.is_some() || self.transcript.status == Status::Working;
         let running = self.transcript.still_running();
         let reporter = self.briefs.reporter.as_mut()?;
-        if let Some((id, due)) = reporter.asked
-            && now >= due
+        while let Some((id, _)) = reporter
+            .asked
+            .first()
+            .copied()
+            .filter(|(_, due)| now >= *due)
         {
-            reporter.asked = None;
+            reporter.asked.remove(0);
             let question = self.transcript.permissions.iter().find(|p| p.id == id);
-            if let Some(question) = question {
+            if let Some(question) = question
+                && reporter.asks < MAX_ASKS
+            {
                 reporter.asks += 1;
                 let text = question.title.clone();
                 return Some(self.worker_report(WorkerState::Asking, text, 0));
@@ -323,6 +321,30 @@ impl<R: FnMut(Update)> Session<R> {
                     _ => None,
                 })
                 .unwrap_or(false)
+    }
+}
+
+/// Tries to hand `report` to the parent through `ask`, pausing before each
+/// try with `wait`.
+pub(in crate::session) fn deliver(
+    report: &WorkerReport,
+    wait: impl Fn(Duration),
+    mut ask: impl FnMut(CommandId, Command) -> std::io::Result<Option<Rejection>>,
+) {
+    let mut id = CommandId::random();
+    for pause in TRIES {
+        wait(Duration::from_secs(pause));
+        let command = Command::ReportWorker {
+            report: Box::new(report.clone()),
+        };
+        match ask(id, command) {
+            // Perhaps a parent restarting, or one that took the report and
+            // whose answer was lost: the same id has it taken only once.
+            Err(_) => {}
+            // The parent answers an id it refused with the same refusal.
+            Ok(Some(Rejection::QueueFull)) => id = CommandId::random(),
+            Ok(_) => return,
+        }
     }
 }
 

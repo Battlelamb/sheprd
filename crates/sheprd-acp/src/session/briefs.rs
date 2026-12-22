@@ -4,6 +4,9 @@
 
 mod workers;
 
+#[cfg(test)]
+pub(super) use workers::deliver;
+
 use std::path::PathBuf;
 
 use sheprd_chat_protocol::{Brief, Change, CommandId, EntryId, EntryKind, MAX_BRIEFS, NoticeLevel};
@@ -168,7 +171,14 @@ impl<R: FnMut(Update)> Session<R> {
         if self.transcript.brief(id) == Some(&brief) {
             return;
         }
-        self.emit(Change::Brief { brief });
+        if self.transcript.make_room_for_brief() {
+            // Clients refuse a mark past the limit and no change takes one
+            // away, so they get the marks as they are now.
+            self.transcript.briefs.push(brief);
+            self.resend_snapshot();
+        } else {
+            self.emit(Change::Brief { brief });
+        }
         self.save_brief(id);
     }
 

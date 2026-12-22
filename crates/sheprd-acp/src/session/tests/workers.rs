@@ -224,3 +224,142 @@ fn a_settled_parent_is_not_woken() {
     );
     assert!(harness.sent().is_empty());
 }
+
+#[test]
+fn an_older_question_is_still_reported_when_a_newer_one_is_answered() {
+    let mut harness = worker();
+    prompt(&mut harness, 0, "Fix the relay");
+    ask_permission(&mut harness, 40);
+    let newer = ask_permission(&mut harness, 41);
+    harness.command(
+        0,
+        Command::Answer {
+            option: "allow".to_owned(),
+            permission: newer,
+        },
+    );
+    assert_eq!(due(&mut harness, LATER).unwrap().state, WorkerState::Asking);
+    assert!(due(&mut harness, LATER).is_none(), "once");
+}
+
+#[test]
+fn each_of_two_waiting_questions_is_reported() {
+    let mut harness = worker();
+    prompt(&mut harness, 0, "Fix the relay");
+    ask_permission(&mut harness, 40);
+    ask_permission(&mut harness, 41);
+    for _ in 0..2 {
+        assert_eq!(due(&mut harness, LATER).unwrap().state, WorkerState::Asking);
+    }
+    assert!(due(&mut harness, LATER).is_none());
+}
+
+#[test]
+fn a_report_a_full_queue_refused_is_taken_once_there_is_room() {
+    let mut harness = ready();
+    let turn = prompt(&mut harness, 0, "delegate it");
+    for index in 0..crate::session::commands::MAX_QUEUED {
+        harness.command(
+            0,
+            Command::Prompt {
+                origin: None,
+                attachments: Vec::new(),
+                text: format!("next {index}"),
+            },
+        );
+    }
+    let acks = harness.subscribe(9, false, None);
+    let mut tries = 0;
+    super::super::briefs::deliver(
+        &report("Relay", "Fixed."),
+        |_| {},
+        |id, command| {
+            tries += 1;
+            if tries == 2 {
+                // One prompt leaves the queue.
+                end(&mut harness, turn, "end_turn");
+            }
+            harness.input(Input::Command {
+                command,
+                conn: ConnId(9),
+                id,
+            });
+            Ok(drain(&acks)
+                .into_iter()
+                .find_map(|message| match message {
+                    ServerMessage::Ack {
+                        id: acked,
+                        rejected,
+                    } if acked == id => Some(rejected),
+                    _ => None,
+                })
+                .expect("an answer"))
+        },
+    );
+    assert_eq!(tries, 2);
+    let queued = &harness.transcript().queued;
+    assert!(queued.last().unwrap().text.contains("> Fixed."));
+}
+
+#[test]
+fn a_report_whose_answer_was_lost_is_sent_again_under_its_id() {
+    let mut ids = Vec::new();
+    super::super::briefs::deliver(
+        &report("Relay", "Fixed."),
+        |_| {},
+        |id, _| {
+            ids.push(id);
+            Err(std::io::ErrorKind::TimedOut.into())
+        },
+    );
+    assert_eq!(ids.len(), 3);
+    assert!(ids.iter().all(|id| *id == ids[0]));
+}
+
+#[test]
+fn reports_past_the_mark_limit_are_still_marked_for_every_client() {
+    let mut harness = ready();
+    let mut client = Transcript::new("Claude");
+    let updates = harness.subscribe(5, false, None);
+    let mut last = None;
+    for index in 0..sheprd_chat_protocol::MAX_BRIEFS + 3 {
+        let text = format!("Done {index}.");
+        assert_eq!(hear(&mut harness, report("Relay", &text)), None);
+        let turn = harness.last_request("session/prompt")["id"]
+            .as_i64()
+            .unwrap();
+        end(&mut harness, turn, "end_turn");
+        for message in drain(&updates) {
+            match message {
+                ServerMessage::Snapshot { cursor, transcript } => {
+                    client = *transcript;
+                    last = Some(cursor);
+                }
+                ServerMessage::Change { change, cursor } => {
+                    client.apply(&change).unwrap();
+                    last = Some(cursor);
+                }
+                _ => {}
+            }
+        }
+    }
+    let transcript = harness.transcript();
+    assert_eq!(client.briefs, transcript.briefs);
+    assert_eq!(client.entries, transcript.entries);
+    let prompts: Vec<_> = transcript
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.kind, EntryKind::User { .. }))
+        .map(|entry| entry.id)
+        .collect();
+    assert!(transcript.brief(prompts[0]).is_some(), "the first");
+    assert!(transcript.brief(*prompts.last().unwrap()).is_some());
+    assert_eq!(transcript.briefs.len(), sheprd_chat_protocol::MAX_BRIEFS);
+    // A client that saw the last change is up to date.
+    let again = drain(&harness.subscribe(6, false, last));
+    assert!(
+        !again
+            .iter()
+            .any(|message| matches!(message, ServerMessage::Snapshot { .. }))
+    );
+}

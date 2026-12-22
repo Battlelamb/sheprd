@@ -36,6 +36,12 @@ fn typing_a_model_re_asks_which_voices_it_serves(cx: &mut TestAppContext) {
             match listener.accept() {
                 Ok((mut socket, _)) => {
                     quiet_since = Instant::now();
+                    // macOS hands on the listener's mode, and a read before
+                    // the request arrives would then record an empty one.
+                    socket.set_nonblocking(false).unwrap();
+                    socket
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
                     let mut head = Vec::new();
                     while !head.ends_with(b"\r\n\r\n") {
                         let mut byte = [0];

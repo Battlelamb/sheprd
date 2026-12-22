@@ -67,6 +67,9 @@ return style {
 		[".mf-spaces-inline"] = { transition = "slide-fade 180ms ease-out" },
 		[".mf-spaces-pane"] = { transition = "slide-fade 180ms ease-out" },
 		[".mf-chip:hover"] = { opacity = 0.88 },
+		-- The Settled Stream's rows and headings ease to their new places as
+		-- the order changes, and close up as one goes.
+		[".mf-stream-item"] = { transition = "slide-fade 260ms ease-in-out" },
 		[".mf-agent-card:hover"] = { background = "secondary" },
 		[".mf-settled-row:hover"] = { background = "secondary" },
 		-- New worktree dialog controls (mods/new_worktree).

@@ -1,8 +1,8 @@
 -- One agent of the Settled Stream, laid out as the iOS and Android apps lay
 -- out their agent rows: a rail in the status's color, the title on up to two
 -- lines with its time, the latest reply (or the question it waits on) as a
--- preview, and a line of project › space · host · status with the pull
--- request. Lanes in a gutter on the left join agents that share a space.
+-- preview, and a line of project › space · host with the pull request, the
+-- status and its mark at the right edge. Lanes in a gutter on the left join agents that share a space.
 
 type Lane = {
 	color: string,
@@ -53,6 +53,26 @@ local function status_words(status: string?, unread: boolean, theme: any): (stri
 	return "Idle", nil
 end
 
+-- The status's mark, as the phones' StatusGlyph draws it: the turning orbit
+-- while it works, a dot when it waits on the person or finished, a ring at
+-- rest.
+local function status_mark(status: string, color: string?, theme: any)
+	if status == "working" then
+		return ui.icon { "app-status-orbit", spin = true, size = TEXT, style = { color = color } }
+	end
+	return ui.row {
+		width = 8,
+		height = 8,
+		shrink = false,
+		style = {
+			radius = 4,
+			background = color,
+			border = if color then nil else "all",
+			border_color = if color then nil else theme.muted,
+		},
+	}
+end
+
 local function bar(color: string?, grow: boolean?, height: number?)
 	return ui.row {
 		width = 2,
@@ -87,7 +107,7 @@ return component {
 	title = "Sheprd Stream Row",
 	category = "Sheprd",
 	icon = "message-square-text",
-	description = "An agent row as the phone apps draw it: status rail, title and time, preview, and project › space · host · status with the pull request; optional lanes join agents of one space.",
+	description = "An agent row as the phone apps draw it: status rail, title and time, preview, and project › space · host with the pull request and, at the right, the status and its mark; optional lanes join agents of one space.",
 	when = "In the Settled Stream's list, inside the clickable row.",
 	props = {
 		["title"] = "the agent's title (up to `title_lines`, 2)",
@@ -177,23 +197,35 @@ return component {
 					ui.row {
 						align = "center",
 						gap = "small",
-						place[1],
-						place[2],
-						if props.space then ui.row { shrink = true, ui.text { props.space, size = TEXT, tone = "muted", truncate = true } } else false,
-						if props.host then ui.text { `· {props.host}`, size = TEXT, tone = "muted" } else false,
-						ui.text {
-							if props.project or props.space or props.host then `· {words}` else words,
-							size = TEXT,
-							weight = if color then "semibold" else "normal",
-							tone = if color then nil else "muted",
-							style = if color then { color = color } else nil,
+						ui.row {
+							grow = true,
+							shrink = true,
+							align = "center",
+							gap = "small",
+							place[1],
+							place[2],
+							if props.space then ui.row { shrink = true, ui.text { props.space, size = TEXT, tone = "muted", truncate = true } } else false,
+							if props.host then ui.text { `· {props.host}`, size = TEXT, tone = "muted" } else false,
 						},
-						ui.spacer(),
 						if props.pr then ui.row {
 							shrink = false,
 							style = { padding = { x = 6, y = 0 }, radius = 7, background = `{props.pr_color or theme.success or "#0d9488"}22` },
 							ui.text { props.pr, size = TEXT, weight = "semibold", style = { color = props.pr_color or theme.success } },
 						} else false,
+						ui.row {
+							class = "mf-stream-status",
+							shrink = false,
+							align = "center",
+							style = { gap = 4 },
+							status_mark(status, color, theme),
+							ui.text {
+								words,
+								size = TEXT,
+								weight = if color then "semibold" else "normal",
+								tone = if color then nil else "muted",
+								style = if color then { color = color } else nil,
+							},
+						},
 					},
 				},
 			},

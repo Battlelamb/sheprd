@@ -674,7 +674,7 @@ return mod {
 					table.insert(gutter, ui.column { width = 9, shrink = false, align = "center", ui.row { width = 2, grow = true, style = { background = line } } })
 				end
 				return ui.row {
-					key = plain_key("sec", sec.id),
+					key = plain_key("sec", sec.id), class = if is_3p then nil else "mf-stream-item",
 					align = "stretch",
 					gap = "none",
 					if #gutter > 0 then ui.row { shrink = false, gap = "none", align = "stretch", style = { padding = { left = 4 } }, table.unpack(gutter) } else false,
@@ -787,7 +787,8 @@ return mod {
 					},
 				}
 				return ui.column {
-					key = plain_key("ag2", item.key),
+					key = plain_key("ag2", item.key), class = "mf-stream-item",
+					style = { background = theme.sidebar }, -- opaque, as rows pass over each other
 					grow = true,
 					gap = "none",
 					agent_menu {
@@ -826,7 +827,7 @@ return mod {
 				}
 			elseif entry.kind == "settled_header" then
 				return ui.column {
-					key = "settled_header",
+					key = "settled_header", class = if is_3p then nil else "mf-stream-item",
 					gap = "none",
 					style = { padding = { x = 8, top = 6, bottom = 2 } },
 					ui.row {

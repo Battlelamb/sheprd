@@ -39,7 +39,7 @@ fn claim(engine: &Engine) -> LeaseId {
 fn take_over(engine: &Engine) -> LeaseId {
     let request = Request::TakeOver {
         machine: "dev".into(),
-        owner: Owner::new("person", "Fabien", OwnerKind::Human).unwrap(),
+        owner: Owner::new("person", "Alex", OwnerKind::Human).unwrap(),
         ttl_seconds: None,
         keep_machine: false,
         keep_driver: true,
@@ -110,7 +110,7 @@ fn a_hand_back_makes_three_turns_that_survive_a_restart() {
     let expected = |last| {
         vec![
             (CLAUDE.to_owned(), Some(TurnEnd::Parked)),
-            ("Fabien".to_owned(), Some(TurnEnd::HandedBack)),
+            ("Alex".to_owned(), Some(TurnEnd::HandedBack)),
             (CLAUDE.to_owned(), last),
         ]
     };
@@ -276,7 +276,7 @@ fn a_renamed_machine_keeps_its_past() {
     engine.handle(Request::Release { lease_id }).unwrap();
     engine
         .handle(Request::RenameMachine {
-            owner: Owner::new("person", "Fabien", OwnerKind::Human).unwrap(),
+            owner: Owner::new("person", "Alex", OwnerKind::Human).unwrap(),
             machine: "dev".into(),
             name: "work".into(),
         })

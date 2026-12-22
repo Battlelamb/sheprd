@@ -102,6 +102,7 @@ impl SheprdWindow {
     }
 
     /// The name of the agent in `pane_id`, in its chat or its terminal.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn pane_agent(&self, pane_id: &str) -> Option<String> {
         if let Some(pane) = self.chats.pane(pane_id) {
             let agent = pane.session.agent();

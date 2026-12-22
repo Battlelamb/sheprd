@@ -2,6 +2,7 @@
 
 mod context;
 mod parity;
+#[cfg(unix)]
 mod paused;
 
 use super::{

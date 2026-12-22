@@ -5,7 +5,10 @@ use crate::control::{
 };
 use gpui::App;
 
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod shared;
+#[cfg(all(test, not(any(target_os = "macos", target_os = "linux"))))]
+#[path = "machine_claims/unshared.rs"]
 mod shared;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

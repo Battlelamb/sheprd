@@ -3,8 +3,8 @@
 use super::suite::FakeBackend;
 use crate::{BrokerEngine, Error, Result};
 use sheprd_machine_broker_client::protocol::{
-    BrokerSettings, ClaimTarget, LeaseId, LeaseInfo, LeasePolicy, MachineState, NewMachineDefaults,
-    OnQuit, Owner, OwnerKind, Reply, Request, SettingsChange,
+    BrokerSettings, ClaimTarget, LeaseId, LeaseInfo, LeasePolicy, MachineState, OnQuit, Owner,
+    OwnerKind, Reply, Request, SettingsChange,
 };
 use sheprd_machine_protocol::Request as AgentRequest;
 use tempfile::TempDir;
@@ -255,6 +255,7 @@ fn settings_that_cannot_be_read_give_agents_nothing() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn defaults_for_new_machines_reach_their_installer() {
+    use sheprd_machine_broker_client::protocol::NewMachineDefaults;
     let backend = FakeBackend::default();
     let engine = BrokerEngine::new(backend.clone());
     let defaults = NewMachineDefaults {

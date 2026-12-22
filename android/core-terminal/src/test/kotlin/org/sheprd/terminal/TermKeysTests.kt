@@ -1,5 +1,6 @@
 package org.sheprd.terminal
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,7 +14,8 @@ class TermKeysTests {
 
     @Test
     fun defaultsMatchIosAndKeepTheKeyboardKey() {
-        assertEquals(listOf("esc", "tab", "enter", "ctrl+j", "|", "slash", "minus", "~", "backtick", "up"), TermKeysLayout.defaultTop.map { it.key })
+        assertEquals(listOf("esc", "tab", "enter", "ctrl+j", "|", "slash", "minus", "~", "backtick"), TermKeysLayout.defaultTop.map { it.key })
+        assertEquals(listOf("ctrl+e", TermKeySpec.JOYSTICK, TermKeySpec.KEYBOARD), TermKeysLayout.defaultBottom.map { it.key }.takeLast(3))
         assertTrue(TermKeysLayout().bottom.any { it.isKeyboard })
         assertTrue(TermKeysLayout().isDefault)
     }
@@ -53,5 +55,36 @@ class TermKeysTests {
         assertFalse(TermKeysLayout.choice("enter")!!.spec.repeats)
         assertFalse(TermKeysLayout.choice(TermKeySpec.DICTATION)!!.spec.repeats)
         assertTrue(TermKeysLayout.choice("up")!!.spec.repeats)
+    }
+
+    @Test
+    fun arrowsStayOnOfferAndTheJoystickNeverRepeats() {
+        for (key in listOf("up", "down", "left", "right", TermKeySpec.JOYSTICK)) assertTrue(key, TermKeysLayout.choice(key) != null)
+        assertFalse(TermKeysLayout.choice(TermKeySpec.JOYSTICK)!!.spec.repeats)
+    }
+
+    @Test
+    fun layoutsSavedBeforeTheJoystickKeepTheirKeys() {
+        val json = Json { ignoreUnknownKeys = true }
+        val esc = """[{"id":"esc","label":"esc","key":"esc"}]"""
+        // Earlier builds left out a row that was the default.
+        val top = json.decodeFromString<TermKeysLayout>("""{"top":$esc}""").normalized()
+        assertEquals(listOf("esc"), top.top.map { it.key })
+        assertEquals(listOf("left", "down", "right", TermKeySpec.KEYBOARD), top.bottom.map { it.key }.takeLast(4))
+        assertFalse(top.bottom.any { it.isJoystick })
+        val bottom = json.decodeFromString<TermKeysLayout>("""{"bottom":$esc}""")
+        assertEquals("up", bottom.top.last().key)
+        // Someone who never changed them follows the new defaults.
+        assertEquals(TermKeysLayout(), json.decodeFromString<TermKeysLayout>("{}").normalized())
+    }
+
+    @Test
+    fun savingKeepsBothRowsUnlessBothAreTheDefaults() {
+        val json = Json { ignoreUnknownKeys = true }
+        val custom = TermKeysLayout().toggled(TermKeysLayout.choice("esc")!!, TermKeysLayout.Row.TOP)
+        val saved = json.encodeToString(TermKeysLayout.serializer(), custom)
+        assertTrue(saved, "\"bottom\"" in saved)
+        assertEquals(custom, json.decodeFromString<TermKeysLayout>(saved))
+        assertEquals("{}", json.encodeToString(TermKeysLayout.serializer(), TermKeysLayout()))
     }
 }

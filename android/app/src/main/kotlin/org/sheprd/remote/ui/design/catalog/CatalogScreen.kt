@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.ToggleOn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -53,6 +54,7 @@ enum class CatalogPage(val id: String, val title: String, val subtitle: String, 
     LISTS("lists", "Lists", "Agent rows, section headers, grouped rows, Library", Icons.AutoMirrored.Rounded.ViewList),
     CONTROLS("controls", "Controls", "Buttons, search, chips, segments, composer", Icons.Rounded.ToggleOn),
     SURFACES("surfaces", "Surfaces and feedback", "Needs-you card, banners, toasts, empty state, sheet, card picker", Icons.Rounded.Layers),
+    TERMINAL("terminal", "Terminal", "Key caps, joystick, size pill, pane dots, theme cards", Icons.Rounded.Terminal),
     AGENT_VIEWS("agent-views", "Agent views", "What agents draw in a chat: four looks, every element", Icons.Rounded.Extension),
     SPECIMEN_HOME("specimen-home", "Specimen · Home", "A Home screen from catalog parts", Icons.Rounded.Home),
     SPECIMEN_SETTINGS("specimen-settings", "Specimen · Settings", "A Settings screen from catalog parts", Icons.Rounded.Settings),
@@ -109,6 +111,7 @@ fun CatalogScreen(initialPage: CatalogPage?, onClose: () -> Unit) {
                     CatalogPage.LISTS -> ListsPage()
                     CatalogPage.CONTROLS -> ControlsPage()
                     CatalogPage.SURFACES -> SurfacesPage()
+                    CatalogPage.TERMINAL -> TerminalPartsPage()
                     CatalogPage.AGENT_VIEWS -> AgentViewsPage()
                     CatalogPage.SPECIMEN_HOME -> SpecimenHome()
                     CatalogPage.SPECIMEN_SETTINGS -> SpecimenSettings()

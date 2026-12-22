@@ -24,12 +24,18 @@ object TermInput {
         "backspace", "backtick", "down", "enter", "esc", "left", "minus", "plus", "right", "slash", "space", "tab", "up",
     )
 
-    /** Held modifiers for the next key. */
-    data class Modifiers(val ctrl: Boolean = false, val alt: Boolean = false, val shift: Boolean = false) {
+    /** Held modifiers for the next key; a locked one stays held for every key until it is tapped again. */
+    data class Modifiers(
+        val ctrl: Boolean = false,
+        val alt: Boolean = false,
+        val shift: Boolean = false,
+        val ctrlLocked: Boolean = false,
+        val altLocked: Boolean = false,
+    ) {
         val isEmpty: Boolean get() = !ctrl && !alt && !shift
 
-        /** What stays held after a key: ctrl and alt are for one key, shift latches for runs of shift+arrows. */
-        val afterKey: Modifiers get() = Modifiers(shift = shift)
+        /** What stays held after a key: ctrl and alt only while locked, shift latches for runs of shift+arrows. */
+        val afterKey: Modifiers get() = copy(ctrl = ctrlLocked, alt = altLocked)
 
         fun withoutShift(): Modifiers = copy(shift = false)
 
@@ -51,7 +57,7 @@ object TermInput {
 
     /**
      * Typed text as keys; [modifiers] apply to the first character only, as
-     * a sticky ctrl on the key row does. Text longer than one request goes as
+     * a sticky ctrl on the key row does, unless they are locked. Text longer than one request goes as
      * pastes, split as [pastes] does, unless a modifier is held. A character the daemon cannot take
      * as one key (an emoji with a variation selector, a flag) goes as its own
      * paste in place, so nothing typed is dropped.
@@ -72,7 +78,7 @@ object TermInput {
             keys = mutableListOf()
         }
         characters.forEachIndexed { index, character ->
-            val key = key(character, if (index == 0) modifiers else Modifiers.NONE)
+            val key = key(character, if (index == 0) modifiers else modifiers.afterKey.withoutShift())
             when {
                 key != null -> {
                     keys += key

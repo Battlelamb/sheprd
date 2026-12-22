@@ -19,7 +19,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.sheprd.model.PaneKey
 import org.sheprd.terminal.TermInput
+import org.sheprd.terminal.TermJoystick
 import org.sheprd.terminal.TermLink
+import org.sheprd.terminal.TermModifierTaps
 import org.sheprd.terminal.TermSendQueue
 import org.sheprd.terminal.TermSent
 
@@ -255,7 +257,7 @@ class TermTypingTests {
     @Test
     fun cursorMovesAreBoundedAndKeepAHeldModifier() = runTest {
         val typing = typing()
-        typing.modifiers = TermInput.Modifiers(ctrl = true)
+        typing.tap(TermModifierTaps.Key.CTRL)
         typing.move(-3)
         typing.move(0)
         assertTrue(typing.modifiers.ctrl)
@@ -350,5 +352,37 @@ class TermTypingTests {
         gate.complete(TermSent.NotSent("stopped"))
         runCurrent()
         assertFalse(typing.busy)
+    }
+
+    @Test
+    fun aLockedModifierLastsUntilTheTerminalIsLeft() = runTest {
+        val typing = typing()
+        typing.tap(TermModifierTaps.Key.CTRL)
+        typing.tap(TermModifierTaps.Key.CTRL)
+        typing.type("a")
+        typing.type("b")
+        typing.press("up")
+        gate.complete(TermSent.Delivered)
+        advanceUntilIdle()
+        assertEquals(listOf("ctrl+a", "ctrl+b", "ctrl+up"), sent.flatMap { (it as TermInput.Send.Keys).keys })
+        assertTrue(typing.modifiers.ctrlLocked)
+        typing.leave()
+        assertEquals(TermInput.Modifiers.NONE, typing.modifiers)
+    }
+
+    @Test
+    fun theJoystickStopsWhileTooManyArrowsAreUnsent() = runTest {
+        val typing = typing()
+        typing.relink(TermLink.DOWN)
+        repeat(200) { typing.steer(TermJoystick.Direction.LEFT) }
+        typing.relink(TermLink.UP)
+        repeat(4) {
+            gate.complete(TermSent.Delivered)
+            advanceTimeBy(1)
+        }
+        advanceUntilIdle()
+        // Those pending when it stopped, and the one that passed the limit.
+        assertEquals(TermInput.MAX_KEYS + 1, sent.sumOf { (it as TermInput.Send.Keys).keys.size })
+        assertNull(typing.problem)
     }
 }

@@ -193,6 +193,7 @@ internal fun DetailContent(
     place: () -> String,
     onBack: () -> Unit,
     onPush: (DetailRoute) -> Unit,
+    onSwap: (DetailRoute) -> Unit,
 ) {
     when (val route = entry.route) {
         is DetailRoute.Chat -> ChatScreen(
@@ -219,6 +220,7 @@ internal fun DetailContent(
             showBack = showBack,
             onBack = onBack,
             onSwitchPane = { k, t -> onPush(DetailRoute.Term(k, t)) },
+            onSwipePane = { k, t -> onSwap(DetailRoute.Term(k, t)) },
             onOpenConvertedChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
         )
 

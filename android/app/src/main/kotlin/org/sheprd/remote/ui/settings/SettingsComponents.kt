@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.data.UserSettings
+import org.sheprd.terminal.TermThemes
 
 /** Harmonious semantic accent tints for Settings icon badges across light, dark, and monochrome dynamic themes. */
 internal object SettingsAccents {
@@ -30,6 +31,9 @@ internal object SettingsFormatting {
         val paired = if (machines.size == 1) "1 paired" else "${machines.size} paired"
         return if (online > 0) "$paired · $online online" else "$paired · Offline"
     }
+
+    fun terminalSummary(settings: UserSettings): String =
+        "${TermThemes.named(settings.termTheme).name} · ${settings.termFont.title}"
 
     fun relaysSummary(settings: UserSettings): String {
         val total = settings.relays.size

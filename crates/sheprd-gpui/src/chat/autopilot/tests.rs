@@ -39,8 +39,11 @@ fn the_newest_prompt_and_whether_its_turn_was_stopped() {
         user(3, "Carry on"),
         turn(4, TurnEnd::Done),
     ];
-    assert_eq!(latest(&transcript), (Some((3, "Carry on".into())), false));
+    assert_eq!(
+        latest(&transcript),
+        (Some((3, "Carry on".into(), true)), false)
+    );
     transcript.entries.push(user(5, "Again"));
     transcript.entries.push(turn(6, TurnEnd::Cancelled));
-    assert_eq!(latest(&transcript), (Some((5, "Again".into())), true));
+    assert_eq!(latest(&transcript), (Some((5, "Again".into(), true)), true));
 }

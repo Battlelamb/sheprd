@@ -39,7 +39,8 @@ impl Chat {
     fn tick(&mut self, suggestions: &Recommendations, busy: bool) -> Option<Action> {
         let prompt = self.prompts.last().map(|text| Prompt {
             id: self.prompts.len() as u64,
-            text,
+            text: text.strip_prefix("guest: ").unwrap_or(text),
+            person: !text.starts_with("guest: "),
         });
         let action = self.auto.tick(Input {
             suggestions,
@@ -227,4 +228,25 @@ fn turning_on_acts_at_once_and_never_merges() {
     };
     assert_eq!(chat.turn(&merged), None);
     assert_eq!(chat.auto.phase(), Phase::Idle);
+}
+
+#[test]
+fn a_guests_prompt_does_not_restart_auto_and_old_sends_are_forgotten_first() {
+    let mut chat = Chat::new();
+    for step in 0..MAX_STEPS {
+        let fix = with_pr(vec![hint(&step.to_string(), "Fix CI", Step::Work)]);
+        sent(chat.turn(&fix));
+    }
+    let more = with_pr(vec![hint("last", "Fix CI", Step::Work)]);
+    chat.turn(&more);
+    assert_eq!(chat.auto.phase(), Phase::Stopped(Stop::Limit));
+    chat.person("guest: Keep going");
+    chat.turn(&more);
+    assert_eq!(chat.auto.phase(), Phase::Stopped(Stop::Limit));
+
+    let mut auto = Autopilot::default();
+    for text in ["1", "2", "3", "4", "5"] {
+        auto.sent(text);
+    }
+    assert_eq!(auto.texts, ["2", "3", "4", "5"]);
 }

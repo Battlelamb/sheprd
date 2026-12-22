@@ -41,9 +41,10 @@ fn claim(chat: &str, key: &str, now: Instant) -> bool {
     true
 }
 
-/// The newest prompt in `transcript`, from any device, and whether the turn
+/// The newest prompt in `transcript`, from any device, with whether the
+/// person rather than a guest wrote it, and whether the turn
 /// since ended because someone stopped it.
-fn latest(transcript: &Transcript) -> (Option<(u64, String)>, bool) {
+fn latest(transcript: &Transcript) -> (Option<(u64, String, bool)>, bool) {
     // Only the newest turn's end counts.
     let mut newest: Option<bool> = None;
     for entry in transcript.entries.iter().rev() {
@@ -51,8 +52,9 @@ fn latest(transcript: &Transcript) -> (Option<(u64, String)>, bool) {
             EntryKind::Turn(summary) if newest.is_none() => {
                 newest = Some(summary.end == sheprd_chat_protocol::TurnEnd::Cancelled);
             }
-            EntryKind::User { text, .. } => {
-                return (Some((entry.id.0, text.clone())), newest.unwrap_or(false));
+            EntryKind::User { text, guest, .. } => {
+                let prompt = (entry.id.0, text.clone(), guest.is_none());
+                return (Some(prompt), newest.unwrap_or(false));
             }
             _ => {}
         }
@@ -106,7 +108,11 @@ impl SheprdWindow {
                 asking,
                 composing,
                 cancelled,
-                prompt: prompt.as_ref().map(|(id, text)| Prompt { id: *id, text }),
+                prompt: prompt.as_ref().map(|(id, text, person)| Prompt {
+                    id: *id,
+                    text,
+                    person: *person,
+                }),
                 now,
             });
             changed |= before != pane.autopilot.phase();

@@ -75,6 +75,8 @@ pub struct Prompt<'a> {
     /// Stable for the prompt's life in the transcript.
     pub id: u64,
     pub text: &'a str,
+    /// The person wrote it, rather than a guest they let in.
+    pub person: bool,
 }
 
 /// What the chat looks like this tick.
@@ -149,8 +151,10 @@ impl Autopilot {
 
     /// The client sent `text` for the step [`Action::Send`] named.
     pub fn sent(&mut self, text: &str) {
+        if self.texts.len() == 4 {
+            self.texts.remove(0);
+        }
         self.texts.push(text.to_owned());
-        self.texts.truncate(4);
     }
 
     /// What the band shows, as of the last [`Self::tick`].
@@ -183,7 +187,9 @@ impl Autopilot {
             Some(index) => {
                 self.texts.remove(index);
             }
-            None => self.person_sent(),
+            // Only the person's own prompt starts the count over.
+            None if prompt.person => self.person_sent(),
+            None => {}
         }
     }
 

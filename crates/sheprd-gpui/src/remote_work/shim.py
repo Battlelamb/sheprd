@@ -140,6 +140,9 @@ def parse(arguments):
                     prompt = next(iterator, "") if arg == "--prompt" else arg.split("=", 1)[1]
                     if not prompt.strip() or len(prompt.encode()) > 16384:
                         raise ValueError("--prompt needs text up to 16 KiB")
+                elif arg == "--host" or arg.startswith("--host="):
+                    # Another host is named only from a terminal on the desktop.
+                    raise Unsupported("--host works only from a terminal on the computer running Sheprd; a terminal on an SSH host creates on its own host")
                 elif arg == "--yes":
                     yes = True
                 elif arg.startswith("-"):

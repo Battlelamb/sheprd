@@ -104,3 +104,30 @@ pub fn resolve_base(
         .and_then(|meant| meant.strip_prefix("refs/heads/").map(str::to_owned));
     Ok(Base::Missing { local })
 }
+
+/// The commit checked out in the worktree of `checkout` on `host`: a linked
+/// worktree's own `HEAD`, not its main checkout's, for a branch made from it
+/// in another clone. Blocking.
+pub fn head_commit(host: &Host, checkout: &str, cancelled: &AtomicBool) -> Result<Base> {
+    // `--ignore-missing` answers nothing, not an error, for a repository
+    // with no commit yet, so a failure to run Git keeps its own cause.
+    let found = git(
+        host,
+        checkout,
+        &[
+            "rev-list",
+            "--max-count=1",
+            "--ignore-missing",
+            "HEAD^{commit}",
+            "--",
+        ],
+        cancelled,
+    )?;
+    Ok(
+        if !found.is_empty() && found.chars().all(|c| c.is_ascii_hexdigit()) {
+            Base::Found(found)
+        } else {
+            Base::Missing { local: None }
+        },
+    )
+}

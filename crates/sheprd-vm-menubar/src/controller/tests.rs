@@ -193,16 +193,22 @@ fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
 fn keys_that_cannot_be_removed_close_the_door_and_are_not_called_gone() {
     let dir = TempDir::new().unwrap();
     let tokens_path = dir.path().join("tokens.json");
-    let config = ControllerConfig {
-        socket_path: dir.path().join("broker.sock"),
-        tokens_path: tokens_path.clone(),
-        broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
-        embed_broker_if_offline: true,
-        mcp_http_bind: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
-        login: None,
+    let start = || {
+        let config = ControllerConfig {
+            socket_path: dir.path().join("broker.sock"),
+            tokens_path: tokens_path.clone(),
+            broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
+            embed_broker_if_offline: true,
+            mcp_http_bind: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+            login: None,
+        };
+        MenuController::start_with_backend(config, EmptyBackend::default)
     };
-    let controller = MenuController::start_with_backend(config, EmptyBackend::default);
+    let controller = start();
     wait_for(&controller, "listener", |snap| snap.mcp_http_url.is_some());
+    controller.dispatch(MenuAction::ConnectAgent("Old".into()));
+    wait_for(&controller, "a key", |snap| snap.active_tokens == 1);
+    let with_key = std::fs::read(&tokens_path).unwrap();
 
     std::fs::write(&tokens_path, b"not json").unwrap();
     controller.dispatch(MenuAction::EmergencyDisconnect);
@@ -226,12 +232,35 @@ fn keys_that_cannot_be_removed_close_the_door_and_are_not_called_gone() {
     let snap = controller.snapshot();
     assert!(snap.mcp_http_url.is_none() && !snap.prefs.connections);
 
-    // Once the keys can be removed, they are, and only then does it open.
-    std::fs::remove_file(&tokens_path).unwrap();
+    // Nor does the switch, before or after a restart.
+    let refused = |controller: &MenuController| {
+        controller.dispatch(MenuAction::SetPref(Pref::Notify(false)));
+        wait_for(controller, "a clean slate", |snap| {
+            snap.last_error.is_none()
+        });
+        controller.dispatch(MenuAction::SetPref(Pref::Connections(true)));
+        wait_for(controller, "switch refused", |snap| {
+            snap.last_error
+                .as_deref()
+                .is_some_and(|error| error.contains("stay off"))
+        });
+        let snap = controller.snapshot();
+        assert!(snap.mcp_http_url.is_none() && !snap.prefs.connections);
+    };
+    refused(&controller);
+    controller.shutdown();
+    let controller = start();
+    wait_for(&controller, "restart", |snap| snap.connected);
+    assert_eq!(controller.snapshot().mcp_http_url, None);
+    refused(&controller);
+
+    // Once the old keys can be removed they are, and only then does it open.
+    std::fs::write(&tokens_path, &with_key).unwrap();
     controller.dispatch(MenuAction::SetPref(Pref::Connections(true)));
     wait_for(&controller, "open again", |snap| {
-        snap.mcp_http_url.is_some()
+        snap.mcp_http_url.is_some() && snap.active_tokens == 0
     });
+    assert!(!controller.snapshot().prefs.keys_left);
     controller.shutdown();
 }
 

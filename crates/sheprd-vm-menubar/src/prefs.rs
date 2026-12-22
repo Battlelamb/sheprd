@@ -21,6 +21,9 @@ pub struct Prefs {
     pub shortcut: bool,
     /// Listen for agents on this Mac that hold a key.
     pub connections: bool,
+    /// Disconnecting everyone could not remove their keys. Kept through a
+    /// restart, as nothing may listen for agents until they are removed.
+    pub keys_left: bool,
 }
 
 impl Default for Prefs {
@@ -30,6 +33,7 @@ impl Default for Prefs {
             // One more app holding a shortcut is the person's choice.
             shortcut: false,
             connections: true,
+            keys_left: false,
         }
     }
 }

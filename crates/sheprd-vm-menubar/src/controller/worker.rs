@@ -57,9 +57,6 @@ pub(super) struct WorkerRuntime<B: Backend + 'static> {
     embedded_engine: Option<Arc<BrokerEngine<B>>>,
     _embedded_socket: Option<ServerHandle>,
     http_mcp: Option<HttpMcpHandle<B>>,
-    /// Disconnecting everyone could not remove their keys, so nothing listens
-    /// for agents until that works.
-    keys_left: bool,
     watching_history: Arc<AtomicBool>,
     /// Where slow operations report back.
     results: Sender<Message>,
@@ -92,7 +89,6 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
             embedded_engine: None,
             _embedded_socket: None,
             http_mcp: None,
-            keys_left: false,
             watching_history,
             results,
             human_leases: HashMap::new(),
@@ -154,25 +150,28 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
     }
 
     fn start_http_mcp(&mut self, bind: SocketAddr) {
-        let Some(engine) = &self.embedded_engine else {
+        let Some(engine) = self.embedded_engine.clone() else {
             self.last_error =
                 Some("Another program runs the machines, so it decides about connections".into());
             return;
         };
-        if self.keys_left {
+        if self.prefs.keys_left {
             if let Err(error) = self.tokens.revoke_all() {
+                // Whoever turned them on is told they are off.
+                self.set_pref(Pref::Connections(false));
                 self.last_error = Some(format!(
                     "Connections stay off while old keys cannot be removed: {error}"
                 ));
                 return;
             }
-            self.keys_left = false;
+            self.prefs.keys_left = false;
+            self.save_prefs();
         }
         let cfg = HttpMcpConfig {
             bind,
             ..HttpMcpConfig::loopback(bind.port())
         };
-        match mcp::http::serve_http(cfg, Arc::clone(engine), Arc::clone(&self.tokens)) {
+        match mcp::http::serve_http(cfg, engine, Arc::clone(&self.tokens)) {
             Ok(handle) => {
                 tracing::info!(url = %handle.url(), "Agents with a key can connect");
                 self.last_error = None;
@@ -307,16 +306,16 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
     /// Keeps out agents whose keys still work, as far as this app can, and
     /// says how far that is.
     fn close_door(&mut self) -> &'static str {
-        self.keys_left = true;
+        self.last_error = None;
+        // Saved, so a restart does not let them in either.
+        self.prefs.keys_left = true;
+        self.set_pref(Pref::Connections(false));
         if self.embedded_engine.is_none() {
             return "Another program runs the machines, so agents can connect again until you stop it";
         }
         if let Some(handle) = self.http_mcp.take() {
             handle.shutdown();
         }
-        self.last_error = None;
-        // Saved, so a restart does not let them in either.
-        self.set_pref(Pref::Connections(false));
         if self.last_error.is_none() {
             "Connections are now off"
         } else {
@@ -548,6 +547,10 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
 
     fn set_pref(&mut self, pref: Pref) {
         self.prefs = self.prefs.with(pref);
+        self.save_prefs();
+    }
+
+    fn save_prefs(&mut self) {
         if let Err(error) = self.prefs.save(&self.beside(PREFS_NAME)) {
             self.last_error = Some(format!("could not save that choice: {error}"));
         }

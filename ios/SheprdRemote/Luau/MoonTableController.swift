@@ -103,8 +103,8 @@ struct MoonListHost: View {
             prompt: chrome.search?.prompt ?? "Search"
         )
         .onChange(of: query) { _, next in
-            guard let change = chrome.search?.change, next != chrome.search?.value else { return }
-            echoes.sent(next)
+            guard let search = chrome.search, echoes.edited(to: next, published: search.value) else { return }
+            let change = search.change
             workspace.send(.fields(["msg": .string(change), "value": .string(next)]), to: Workspace.shell)
         }
         .onChange(of: chrome.search?.value) { _, external in
@@ -181,12 +181,23 @@ struct MoonListHost: View {
 struct SearchEchoes {
     private var pending: [String] = []
 
-    mutating func sent(_ text: String) { pending.append(text) }
+    /// The field now holds `text`: whether to send it. Compared with the
+    /// last text sent rather than with what Luau still shows, so a letter
+    /// typed and deleted before the answer sends the deletion too.
+    mutating func edited(to text: String, published: String) -> Bool {
+        guard text != pending.last ?? published else { return false }
+        pending.append(text)
+        return true
+    }
 
     /// Whether `text` answers a text sent, rather than being Luau's own.
     /// Answers come in order, so those sent before it are answered too.
+    /// Luau's own text replaces the field, so nothing is left to protect.
     mutating func returned(_ text: String) -> Bool {
-        guard let index = pending.firstIndex(of: text) else { return false }
+        guard let index = pending.firstIndex(of: text) else {
+            pending = []
+            return false
+        }
         pending.removeSubrange(...index)
         return true
     }

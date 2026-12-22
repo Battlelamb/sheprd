@@ -83,7 +83,7 @@ final class TermSharedPaneTests: XCTestCase {
         XCTAssertNil(recorder.summary, "nothing is kept while off")
 
         recorder.record(true)
-        recorder.opened(.bytes)
+        recorder.opened(.bytes, key)
         recorder.received(bytes, bytes: 2048)
         recorder.received(.termUnsupported(pane: "secret:pane"), bytes: 999)
         recorder.pressed(in: key)

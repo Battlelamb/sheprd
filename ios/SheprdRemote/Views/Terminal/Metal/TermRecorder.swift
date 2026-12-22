@@ -23,6 +23,8 @@ final class TermRecorder: @unchecked Sendable {
     /// Terminals open now, counted always, so a recording that starts with
     /// one open knows.
     private var open: [TermMeasurements.Path: Int] = [:]
+    /// How each terminal was last followed, so its keys count there.
+    private var paths: [String: TermMeasurements.Path] = [:]
 
     var isRecording: Bool { lock.withLock { recording } }
 
@@ -90,8 +92,11 @@ final class TermRecorder: @unchecked Sendable {
     // MARK: Reports
 
     @MainActor
-    func opened(_ path: TermMeasurements.Path) {
-        lock.withLock { open[path, default: 0] += 1 }
+    func opened(_ path: TermMeasurements.Path, _ key: PaneKey? = nil) {
+        lock.withLock {
+            open[path, default: 0] += 1
+            if let key { paths[Self.name(key)] = path }
+        }
         record { $0.opened(path, at: CACurrentMediaTime()) }
         TermScreenWatch.shared.follow()
     }
@@ -129,7 +134,16 @@ final class TermRecorder: @unchecked Sendable {
     }
 
     /// Something was typed into `key`'s terminal: only when, never what.
-    func pressed(in key: PaneKey) { record { $0.pressed(in: Self.name(key), at: CACurrentMediaTime()) } }
+    func pressed(in key: PaneKey) {
+        let name = Self.name(key)
+        guard let path = lock.withLock({ paths[name] }) else { return }
+        record { $0.pressed(path, in: name, at: CACurrentMediaTime()) }
+    }
+
+    /// When the key `pane` has yet to echo was pressed; nil without one.
+    func waiting(in pane: String) -> Double? {
+        lock.withLock { recording ? current?.waiting(in: pane, at: CACurrentMediaTime()) : nil }
+    }
 
     func answered(_ path: TermMeasurements.Path, in pane: String) -> Double? {
         var pressed: Double?

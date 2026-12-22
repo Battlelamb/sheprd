@@ -80,6 +80,9 @@ final class TermGlyphAtlas {
     /// Bumped each time the atlas fills and starts over, so a frame built
     /// with older slots is built again.
     private(set) var generation = 0
+    /// Counts the times a glyph that draws something was asked for and is
+    /// not in the texture, so a frame knows which rows it leaves gaps in.
+    private(set) var misses = 0
     private let rasterizer: TermGlyphRasterizer
     private let queue = DispatchQueue(label: "so.pen.herdr.remote.term-glyphs", qos: .userInitiated)
     private var slots: [TermGlyphKey: Slot?] = [:]
@@ -91,6 +94,9 @@ final class TermGlyphAtlas {
     private var wanted: [TermGlyphKey] = []
     /// Whether the texture already started over for what shows now.
     private var startedOver = false
+    /// Those the full texture had no room for, asked for again once what
+    /// shows changes: unlike a glyph that draws nothing, never cached.
+    private var unplaced: Set<TermGlyphKey> = []
 
     init?(device: MTLDevice, metrics: TermCellMetrics) {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
@@ -115,9 +121,10 @@ final class TermGlyphAtlas {
         if cell.scalar < 128, cell.extra.isEmpty {
             let index = Int(cell.scalar) * 4 + styleIndex
             if let cached = ascii[index] { return cached }
-            let slot = add(rasterizer.draw(.text(scalar: cell.scalar, extra: [], bold: bold, italic: italic, cells: 1)))
-            ascii[index] = .some(slot)
-            return slot
+            let key = TermGlyphKey.text(scalar: cell.scalar, extra: [], bold: bold, italic: italic, cells: 1)
+            guard let drawn = draw(key) else { return nil }
+            ascii[index] = drawn
+            return drawn
         }
         let cells: UInt8 = cell.width == .wide ? 2 : 1
         guard cell.extra.isEmpty, TermSprites.draws(cell.scalar) else {
@@ -129,18 +136,38 @@ final class TermGlyphAtlas {
     func slot(for underline: TermUnderline) -> Slot? { now(.underline(underline)) }
 
     /// What shows changed, so a full texture may start over for it.
-    func contentChanged() { startedOver = false }
+    func contentChanged() {
+        startedOver = false
+        unplaced.removeAll(keepingCapacity: true)
+    }
 
     private func now(_ key: TermGlyphKey) -> Slot? {
         if let cached = slots[key] { return cached }
-        let slot = add(rasterizer.draw(key))
-        slots[key] = .some(slot)
-        return slot
+        guard let drawn = draw(key) else { return nil }
+        slots[key] = drawn
+        return drawn
+    }
+
+    /// Draws `key` at once: its slot, `.some(nil)` when it draws nothing,
+    /// and nil when the texture has no room for it.
+    private func draw(_ key: TermGlyphKey) -> Slot?? {
+        guard !unplaced.contains(key) else {
+            misses += 1
+            return nil
+        }
+        guard let bitmap = rasterizer.draw(key) else { return .some(nil) }
+        guard let slot = add(bitmap) else {
+            unplaced.insert(key)
+            misses += 1
+            return nil
+        }
+        return .some(slot)
     }
 
     private func later(_ key: TermGlyphKey) -> Slot? {
         if let cached = slots[key] { return cached }
-        if pending.count < Self.mostPending, pending.insert(key).inserted { wanted.append(key) }
+        misses += 1
+        if !unplaced.contains(key), pending.count < Self.mostPending, pending.insert(key).inserted { wanted.append(key) }
         return nil
     }
 
@@ -169,15 +196,19 @@ final class TermGlyphAtlas {
                 slots[key] = .some(nil)
                 continue
             }
-            guard let slot = add(bitmap) else { continue }
+            guard let slot = add(bitmap) else {
+                unplaced.insert(key)
+                continue
+            }
             slots[key] = slot
             added = true
         }
         if added { onArrival?() }
     }
 
-    private func add(_ bitmap: TermGlyphBitmap?) -> Slot? {
-        guard let bitmap, let origin = place(width: bitmap.width, height: bitmap.height) else { return nil }
+    /// Nil when the texture has no room.
+    private func add(_ bitmap: TermGlyphBitmap) -> Slot? {
+        guard let origin = place(width: bitmap.width, height: bitmap.height) else { return nil }
         bitmap.pixels.withUnsafeBytes { bytes in
             guard let base = bytes.baseAddress else { return }
             texture.replace(region: MTLRegionMake2D(origin.x, origin.y, bitmap.width, bitmap.height), mipmapLevel: 0,

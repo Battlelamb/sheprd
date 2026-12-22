@@ -121,6 +121,75 @@ final class TermRendererTests: XCTestCase {
         XCTAssertNil(view.blinkTimer)
     }
 
+    func testACursorHiddenGoingToTheBackgroundIsDrawnOnTheWayBack() async throws {
+        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Reduce Motion keeps the cursor steady")
+        let host = try await host("\u{1B}[1 q$ ")
+        let view = host.terminal
+        try await wait { view.isResting && !view.blink.shown }
+        XCTAssertFalse(view.needsBuild)
+        let state = view.sceneState
+        view.sceneState = { .background }
+        view.blinkAllowedChanged()
+        XCTAssertTrue(view.blink.shown)
+        XCTAssertFalse(view.blink.running)
+        XCTAssertTrue(view.needsBuild, "not drawn in the background")
+        XCTAssertTrue(view.isResting)
+
+        view.sceneState = state
+        view.blinkAllowedChanged()
+        XCTAssertFalse(view.isResting, "a frame is due")
+        try await wait { !view.needsBuild }
+        XCTAssertTrue(view.blink.running)
+    }
+
+    func testAKeyIsTimedOnceItsGlyphShows() async throws {
+        let host = try await host("$ ")
+        let view = host.terminal
+        let key = PaneKey(device: "mac", pane: "timed"), name = TermRecorder.name(key)
+        view.measured = (.bytes, name)
+        let recorder = TermRecorder.shared
+        recorder.record(true)
+        recorder.opened(.bytes, key)
+        defer {
+            recorder.closed(.bytes)
+            recorder.record(false)
+        }
+        try await wait { view.isResting }
+        recorder.pressed(in: key)
+        XCTAssertNotNil(recorder.waiting(in: name))
+        // Their first frame leaves gaps, for glyphs still being drawn.
+        view.emulator.write(Data("\u{1F680}\u{1F9EA}\u{1F433}\u{1F996}\u{4E2D}\u{6587}\u{D55C}\u{AE00}".utf8))
+        try await wait { recorder.waiting(in: name) == nil }
+        XCTAssertEqual(view.renderer?.incomplete, [], "timed by a frame with every glyph in it")
+        try await wait { recorder.summary?.contains("(1); 0 without an echo") == true }
+    }
+
+    func testLettersTheFullAtlasRefusedComeBack() async throws {
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        let atlas = try XCTUnwrap(TermGlyphAtlas(device: device, metrics: TermCellMetrics(fontSize: 80, scale: 3)))
+        func cell(_ scalar: UInt32, _ style: TermCellStyle = []) -> TermGridCell {
+            var cell = TermGridCell()
+            cell.scalar = scalar
+            cell.style = style
+            return cell
+        }
+        // More letters and shapes than the texture holds, twice over.
+        let styles: [TermCellStyle] = [[], .bold, .italic, [.bold, .italic]]
+        let shapes = (0x2500...0x259F).map { cell(UInt32($0)) }
+        let letters = (33...126).flatMap { scalar in styles.map { cell(UInt32(scalar), $0) } }
+        for cell in shapes + letters { _ = atlas.slot(for: cell) }
+        let refused = letters.filter { atlas.slot(for: $0) == nil }
+        XCTAssertGreaterThan(refused.count, 20)
+        XCTAssertEqual(atlas.generation, 1, "once for the same content")
+        let misses = atlas.misses
+        XCTAssertNil(atlas.slot(for: try XCTUnwrap(refused.first)))
+        XCTAssertEqual(atlas.misses, misses + 1)
+
+        // New output, a prompt say, shows them.
+        atlas.contentChanged()
+        for cell in refused.prefix(20) + shapes.prefix(5) { XCTAssertNotNil(atlas.slot(for: cell)) }
+    }
+
     func testGlyphsFromOtherFontsArriveLater() async throws {
         let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let atlas = try XCTUnwrap(TermGlyphAtlas(device: device, metrics: TermCellMetrics(fontSize: 12, scale: 3)))

@@ -80,8 +80,9 @@ public struct TermMeasurements: Sendable {
     }
 
     private(set) var runs: [Path: Run] = [:]
-    /// When the key being timed in each terminal was pressed.
-    private var keys: [String: Double] = [:]
+    /// The key being timed in each terminal: when it was pressed, and how
+    /// the terminal was followed then.
+    private var keys: [String: (path: Path, pressed: Double)] = [:]
     public private(set) var started: Double
     private var footprint: (start: Int, last: Int, most: Int)?
     /// What the memory test measured: panes open at once, and bytes each.
@@ -148,23 +149,33 @@ public struct TermMeasurements: Sendable {
     }
 
     /// A key was pressed in `pane`. Keys pressed before the last one showed
-    /// are not timed: which echo is whose cannot be told.
-    public mutating func pressed(in pane: String, at time: Double) {
-        if let pressed = keys[pane], time - pressed < Self.echoLimit { return }
-        keys[pane] = time
+    /// are not timed: which echo is whose cannot be told. One that showed
+    /// nothing in time gives way, counted as silent.
+    public mutating func pressed(_ path: Path, in pane: String, at time: Double) {
+        if let key = keys[pane] {
+            if time - key.pressed < Self.echoLimit { return }
+            run(key.path) { $0.silent += 1 }
+        }
+        keys[pane] = (path, time)
     }
 
-    /// `pane`'s screen changed at `time`, for a frame about to show it: when
-    /// the key it echoes was pressed, nil without one. Whether the change is
-    /// an echo cannot be told apart, so a terminal busy with other output
-    /// times too short.
+    /// When the key `pane` has yet to show was pressed; nil without one, or
+    /// once it is too late to be an echo.
+    public func waiting(in pane: String, at time: Double) -> Double? {
+        keys[pane].flatMap { time - $0.pressed < Self.echoLimit ? $0.pressed : nil }
+    }
+
+    /// `pane` shows a change at `time`: when the key it echoes was pressed,
+    /// nil without one, and that key is done. Whether the change is an echo
+    /// cannot be told apart, so a terminal busy with other output times too
+    /// short.
     public mutating func answered(_ path: Path, in pane: String, at time: Double) -> Double? {
-        guard let pressed = keys.removeValue(forKey: pane) else { return nil }
-        guard time - pressed < Self.echoLimit else {
-            run(path) { $0.silent += 1 }
+        guard let key = keys.removeValue(forKey: pane) else { return nil }
+        guard time - key.pressed < Self.echoLimit else {
+            run(key.path) { $0.silent += 1 }
             return nil
         }
-        return pressed
+        return key.pressed
     }
 
     /// The frame with a key's echo showed this long after the key.
@@ -189,7 +200,10 @@ public struct TermMeasurements: Sendable {
     public func summary(at time: Double, header: [String]) -> String {
         var lines = ["Sheprd terminal measurements"] + header + ["Recorded for \(Self.duration(time - started))"]
         for path in Path.allCases {
-            guard let run = runs[path] else { continue }
+            // Keys still without an echo, too late for one to come.
+            let expired = keys.values.count { $0.path == path && time - $0.pressed >= Self.echoLimit }
+            guard var run = runs[path] ?? (expired > 0 ? Run() : nil) else { continue }
+            run.silent += expired
             let seconds = run.seconds(at: time)
             lines += ["", path.title]
             lines.append("  Open: \(Self.duration(seconds)), at most \(run.mostOpen) at once")

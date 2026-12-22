@@ -104,7 +104,7 @@ final class TermPaneSource {
         case .screen:
             let store = fleet.openTerm(key)
             self.store = store
-            TermRecorder.shared.opened(.screen)
+            TermRecorder.shared.opened(.screen, key)
             if let size = TerminalScreen.termSize(fitting: space) { fleet.sizeTerm(store, to: size) }
         case .bytes:
             if let size = Self.liveSize(fitting: space, scale: scale) {
@@ -122,7 +122,7 @@ final class TermPaneSource {
             return
         }
         live = session
-        TermRecorder.shared.opened(.bytes)
+        TermRecorder.shared.opened(.bytes, key)
     }
 
     private func stop() {

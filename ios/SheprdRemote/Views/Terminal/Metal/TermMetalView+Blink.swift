@@ -19,9 +19,15 @@ extension TermMetalView {
 
     @objc func blinkAllowedChanged() {
         let still = UIAccessibility.isReduceMotionEnabled || AccessibilitySettings.prefersNonBlinkingTextInsertionIndicator
-        // Metal refuses work from the background.
-        let away = window?.windowScene.map { $0.activationState == .background || $0.activationState == .unattached } ?? true
-        step(blink.allow(!still && !away))
+        step(blink.allow(!still && !isAway))
+        // What changed while away was not drawn.
+        if !isAway, needsBuild { wake() }
+    }
+
+    /// Off the screen or in the background, where Metal refuses work.
+    var isAway: Bool {
+        let state = sceneState()
+        return window == nil || state == .background || state == .unattached
     }
 
     func step(_ step: TermCursorBlink.Step) {

@@ -76,6 +76,9 @@ final class TermRenderer {
 
     var metrics: TermCellMetrics { atlas.metrics }
     var quadCount: Int { quads.count }
+    /// The rows the built quads leave a gap in, for a glyph still being
+    /// drawn or one the atlas has no room for.
+    private(set) var incomplete: Set<Int> = []
 
     // MARK: Building
 
@@ -99,8 +102,11 @@ final class TermRenderer {
         let block = cursor.visible && (cursor.shape == .block)
         var all = scene.rows
         if let below = scene.below { all.append(below) }
+        incomplete.removeAll(keepingCapacity: true)
         for (index, row) in all.enumerated() {
             let y = Float(index) * lineHeight
+            let misses = atlas.misses
+            defer { if atlas.misses != misses { incomplete.insert(index) } }
             if let selected = row.selected {
                 marks.append(TermQuad(origin: SIMD2(Float(selected.lowerBound) * cellWidth, y),
                                       size: SIMD2(Float(selected.count) * cellWidth, lineHeight), color: Self.selection))

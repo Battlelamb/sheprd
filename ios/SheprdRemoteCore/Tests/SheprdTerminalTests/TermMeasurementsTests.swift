@@ -20,9 +20,9 @@ struct TermMeasurementsTests {
 
     @Test func aKeyIsTimedOnceUntilItsEcho() {
         var all = TermMeasurements(started: 0)
-        all.pressed(in: "a", at: 1)
+        all.pressed(.bytes, in: "a", at: 1)
         // Typed before the echo: not timed, and the first still is.
-        all.pressed(in: "a", at: 1.02)
+        all.pressed(.bytes, in: "a", at: 1.02)
         let other = all.answered(.bytes, in: "b", at: 1.025)
         let echoed = all.answered(.bytes, in: "a", at: 1.03)
         let again = all.answered(.bytes, in: "a", at: 1.5)
@@ -35,15 +35,46 @@ struct TermMeasurementsTests {
 
     @Test func aKeyWithoutAnEchoIsCountedApart() {
         var all = TermMeasurements(started: 0)
-        all.pressed(in: "a", at: 0)
+        all.pressed(.screen, in: "a", at: 0)
         let late = all.answered(.screen, in: "a", at: 9)
         #expect(late == nil)
         #expect(all.runs[.screen]?.silent == 1)
         // One never answered gives way to a later key.
-        all.pressed(in: "a", at: 10)
-        all.pressed(in: "a", at: 20)
+        all.pressed(.screen, in: "a", at: 10)
+        all.pressed(.screen, in: "a", at: 20)
         let echoed = all.answered(.screen, in: "a", at: 20.04)
         #expect(echoed == 20)
+        #expect(all.runs[.screen]?.silent == 2)
+    }
+
+    @Test func aKeyNothingEverAnswersIsInTheSummary() {
+        var all = TermMeasurements(started: 0)
+        all.pressed(.bytes, in: "a", at: 1)
+        all.pressed(.screen, in: "b", at: 5)
+        #expect(all.waiting(in: "a", at: 2) == 1)
+        #expect(all.waiting(in: "a", at: 3) == nil)
+        // The second key may still echo.
+        let text = all.summary(at: 6, header: [])
+        #expect(text.contains("Key to glyph: none; 1 without an echo"))
+        #expect(!text.contains("term_screen"))
+        // Read twice, counted once; and once more for the other key.
+        #expect(all.summary(at: 6, header: []) == text)
+        #expect(all.summary(at: 9, header: []).components(separatedBy: "1 without an echo").count == 3)
+        let late = all.answered(.bytes, in: "a", at: 9)
+        #expect(late == nil)
+        #expect(all.summary(at: 9, header: []).components(separatedBy: "1 without an echo").count == 3)
+    }
+
+    @Test func aKeyWaitsUntilItsEchoIsTaken() {
+        var all = TermMeasurements(started: 0)
+        all.pressed(.bytes, in: "a", at: 1)
+        #expect(all.waiting(in: "a", at: 1.1) == 1)
+        // Typed before the first one showed: still the first.
+        all.pressed(.bytes, in: "a", at: 1.2)
+        #expect(all.waiting(in: "a", at: 1.3) == 1)
+        let echoed = all.answered(.bytes, in: "a", at: 1.3)
+        #expect(echoed == 1)
+        #expect(all.waiting(in: "a", at: 1.4) == nil)
     }
 
     @Test func ratesCountOnlyTheTimeATerminalWasOpen() {

@@ -41,7 +41,7 @@ final class TermMetalView: UIView {
     private var scrollbar = TermScrollbar(total: 0, offset: 0, visible: 0)
     private var link: CADisplayLink?
     private var pacer = TermFramePacer()
-    private var needsBuild = true
+    private(set) var needsBuild = true
     private var needsDraw = true
     /// Every row next frame, as after the selection changed.
     private var forceFrame = true
@@ -49,8 +49,13 @@ final class TermMetalView: UIView {
     /// how far past it, in pixels. Nil follows the output.
     private var wanted: (row: Int, pixel: CGFloat)?
     private var shown: (row: Int, pixel: CGFloat) = (0, 0)
-    /// The key press the frame being built echoes, while recording.
-    private var echoing: Double?
+    /// The key press the screen echoes, while recording, and the rows that
+    /// changed with it: timed by the first frame showing all their glyphs.
+    private var echo: (pressed: Double, rows: Set<Int>)?
+    /// The window scene's state; tests set their own.
+    lazy var sceneState: () -> UIScene.ActivationState = { [weak self] in
+        self?.window?.windowScene?.activationState ?? .unattached
+    }
     /// Times frames as the display shows them, while recording.
     private let presented = TermPresentedFrames()
     private var drewLastTick = false
@@ -142,7 +147,7 @@ final class TermMetalView: UIView {
         if let frame = emulator.frame(force: forceFrame || scene.rows.isEmpty) {
             // Rows read again for a selection are nobody's echo.
             if !forceFrame, let pane = measured.pane {
-                echoing = TermRecorder.shared.answered(measured.path, in: pane) ?? echoing
+                follow(echoIn: frame, of: pane)
             }
             forceFrame = false
             apply(frame)
@@ -160,9 +165,14 @@ final class TermMetalView: UIView {
         // Work is reading and building the frame plus encoding it, without
         // waits for a drawable.
         let built = CACurrentMediaTime() - start
-        guard let encoded = renderer.draw(in: layer, scroll: Float(shown.pixel), shown: presentation()) else {
+        let echoed = echoShown(by: renderer)
+        guard let encoded = renderer.draw(in: layer, scroll: Float(shown.pixel), shown: presentation(of: echoed)) else {
             drewLastTick = false
             return
+        }
+        if echoed != nil, let pane = measured.pane {
+            _ = TermRecorder.shared.answered(measured.path, in: pane)
+            echo = nil
         }
         needsBuild = false
         needsDraw = false
@@ -173,11 +183,25 @@ final class TermMetalView: UIView {
 
     /// What times the frame about to be drawn as it shows; nil unless
     /// recording.
-    private func presentation() -> (@Sendable (CFTimeInterval) -> Void)? {
+    private func presentation(of pressed: Double?) -> (@Sendable (CFTimeInterval) -> Void)? {
         guard TermRecorder.shared.isRecording else { return nil }
-        let pressed = echoing
-        echoing = nil
         return presented.frame(path: measured.path, pressed: pressed, follows: drewLastTick)
+    }
+
+    /// Notes the rows `frame` changed for a key not timed yet. Later output
+    /// leaves them alone, unless it moved every row.
+    private func follow(echoIn frame: TermFrame, of pane: String) {
+        guard let pressed = TermRecorder.shared.waiting(in: pane) else { return echo = nil }
+        if echo?.pressed != pressed || frame.full { echo = (pressed, Set(frame.changed.keys)) }
+    }
+
+    /// When the key was pressed whose echo the built frame shows whole; nil
+    /// while a glyph of it is missing, or without one.
+    private func echoShown(by renderer: TermRenderer) -> Double? {
+        guard let echo, let pane = measured.pane, echo.rows.isDisjoint(with: renderer.incomplete),
+              TermRecorder.shared.waiting(in: pane) == echo.pressed
+        else { return nil }
+        return echo.pressed
     }
 
     /// Shows or hides the cursor in a frame of its own, drawn now: waking
@@ -185,10 +209,18 @@ final class TermMetalView: UIView {
     func showCursor(_ shows: Bool) {
         guard scene.cursorShown != shows else { return }
         scene.cursorShown = shows
-        guard !scene.rows.isEmpty, window != nil, let renderer, let layer = layer as? CAMetalLayer else { return }
+        // A frame that is due anyway shows it, and so does the first one
+        // back on the screen: Metal refuses work from the background.
+        guard !needsBuild, !isAway, let renderer, let layer = layer as? CAMetalLayer else {
+            needsBuild = true
+            return
+        }
         renderer.build(scene)
         // Without a free drawable the next frame shows it.
-        if renderer.draw(in: layer, scroll: Float(shown.pixel)) == nil { needsBuild = true }
+        if renderer.draw(in: layer, scroll: Float(shown.pixel)) == nil {
+            needsBuild = true
+            wake()
+        }
     }
 
     /// Moves the emulator's viewport to the row the scroll view asks for,

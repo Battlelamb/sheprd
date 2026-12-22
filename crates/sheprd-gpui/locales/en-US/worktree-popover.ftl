@@ -65,7 +65,7 @@ worktree-popover-note-unavailable = Notes are kept on Git checkouts with a branc
 # Flashes after the menu's protection toggle. { $branch } is the checkout's branch.
 worktree-popover-protected = { $branch } is protected: merged cleanup leaves it alone
 worktree-popover-unprotected = { $branch } can be cleaned up once its pull request merges
-worktree-popover-protect-too-long = This checkout's repository or branch name is too long to protect
+worktree-popover-protect-too-long = This checkout cannot be protected: its repository or branch name is too long, or 512 checkouts already are
 
 # Building the repository's cloud sandbox images.
 worktree-popover-images-no-checkout = This repository has no checkout to build an image from

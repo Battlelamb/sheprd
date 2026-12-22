@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 /// Notes kept; the least recently edited go first beyond this.
 const MAX_NOTES: usize = 512;
-/// Protected checkouts kept; the least recently protected go first beyond this.
+/// Protected checkouts kept; beyond this a new protection is refused.
 const MAX_PROTECTED: usize = 512;
 /// Characters in one note. A note is a reminder, not a document.
 pub(crate) const MAX_CHARS: usize = 500;
@@ -89,16 +89,23 @@ pub(crate) fn clean(text: &str) -> String {
         .to_owned()
 }
 
+/// Reads the saved file. Notes and protections are checked apart: a damaged
+/// note costs the notes, never the protections, and a damaged protection
+/// costs only itself, so cleanup keeps leaving every readable one alone.
 fn parse(bytes: &[u8]) -> crate::Result<Saved> {
-    let saved: Saved = serde_json::from_slice(bytes)?;
-    if saved.notes.len() > MAX_NOTES
-        || !saved.notes.iter().all(Note::valid)
-        || saved.protected.len() > MAX_PROTECTED
-        || !saved.protected.iter().all(Checkout::valid)
-    {
-        return Err(crate::Error::InvalidWorktreeNotes);
-    }
-    Ok(saved)
+    let Saved { notes, protected } = serde_json::from_slice(bytes)?;
+    let notes = if notes.len() > MAX_NOTES || !notes.iter().all(Note::valid) {
+        tracing::warn!(error = %crate::Error::InvalidWorktreeNotes, "Dropping damaged worktree notes");
+        Vec::new()
+    } else {
+        notes
+    };
+    let protected = protected
+        .into_iter()
+        .filter(Checkout::valid)
+        .take(MAX_PROTECTED)
+        .collect();
+    Ok(Saved { notes, protected })
 }
 
 /// The app's notes, oldest edit first.
@@ -202,7 +209,9 @@ impl Notes {
     }
 
     /// Protects the checkout from cleanup, or lifts its protection.
-    /// Returns whether anything changed; an invalid key is never protected.
+    /// Returns whether anything changed. An invalid key is never protected,
+    /// and once the store is full a new protection is refused rather than
+    /// dropping an older one, which cleanup would then remove.
     pub(crate) fn set_protected(&mut self, checkout: Checkout, protected: bool) -> bool {
         if !checkout.valid() {
             return false;
@@ -213,13 +222,8 @@ impl Notes {
             (Some(index), false) => {
                 self.protected.remove(index);
             }
-            (None, true) => {
-                self.protected.push(checkout);
-                if self.protected.len() > MAX_PROTECTED {
-                    let excess = self.protected.len() - MAX_PROTECTED;
-                    self.protected.drain(..excess);
-                }
-            }
+            (None, true) if self.protected.len() >= MAX_PROTECTED => return false,
+            (None, true) => self.protected.push(checkout),
         }
         self.revision += 1;
         self.save();

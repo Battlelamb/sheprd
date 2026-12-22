@@ -48,7 +48,7 @@ fn the_oldest_edits_go_first_beyond_the_bound() {
 }
 
 #[test]
-fn saved_notes_load_back_and_damaged_files_are_rejected() {
+fn saved_notes_load_back_and_damaged_ones_are_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("gpui").join(FILE);
     let mut notes = Notes::at(Some(path.clone()));
@@ -61,15 +61,9 @@ fn saved_notes_load_back_and_damaged_files_are_rejected() {
     );
 
     let unclean = br#"{"notes":[{"endpoint":"local","repo_key":"/r/.git","branch":"b","text":"two\nlines"}]}"#;
-    assert!(matches!(
-        parse(unclean),
-        Err(crate::Error::InvalidWorktreeNotes)
-    ));
+    assert!(parse(unclean).unwrap().notes.is_empty());
     let empty = br#"{"notes":[{"endpoint":"","repo_key":"/r/.git","branch":"b","text":"x"}]}"#;
-    assert!(matches!(
-        parse(empty),
-        Err(crate::Error::InvalidWorktreeNotes)
-    ));
+    assert!(parse(empty).unwrap().notes.is_empty());
     std::fs::write(&path, b"{not json").unwrap();
     assert_eq!(Notes::at(Some(path)).recent().count(), 0);
 }
@@ -141,10 +135,31 @@ fn protection_is_per_checkout_and_survives_a_restart() {
     // Files from before protection existed still load.
     let old = br#"{"notes":[{"endpoint":"local","repo_key":"/r/.git","branch":"b","text":"x"}]}"#;
     assert!(parse(old).unwrap().protected.is_empty());
+    // A damaged note or protection costs only itself, never the others.
     let damaged =
-        br#"{"notes":[],"protected":[{"endpoint":"","repo_key":"/r/.git","branch":"b"}]}"#;
-    assert!(matches!(
-        parse(damaged),
-        Err(crate::Error::InvalidWorktreeNotes)
-    ));
+        br#"{"notes":[{"endpoint":"local","repo_key":"/r/.git","branch":"b","text":"two\nlines"}],
+        "protected":[{"endpoint":"","repo_key":"/r/.git","branch":"b"},
+                     {"endpoint":"local","repo_key":"/r/.git","branch":"keep"}]}"#;
+    let saved = parse(damaged).unwrap();
+    assert!(saved.notes.is_empty());
+    assert_eq!(saved.protected, [checkout("keep")]);
+}
+
+#[test]
+fn a_full_store_refuses_a_protection_rather_than_dropping_one() {
+    let mut notes = Notes::default();
+    for index in 0..MAX_PROTECTED {
+        assert!(notes.set_protected(checkout(&format!("b{index}")), true));
+    }
+    let revision = notes.revision();
+    assert!(!notes.set_protected(checkout("one-more"), true));
+    assert_eq!(notes.revision(), revision);
+    assert!(
+        notes.is_protected("local", "/r/.git", "b0"),
+        "the oldest stays"
+    );
+    assert!(!notes.is_protected("local", "/r/.git", "one-more"));
+    // Lifting one makes room again.
+    assert!(notes.set_protected(checkout("b0"), false));
+    assert!(notes.set_protected(checkout("one-more"), true));
 }

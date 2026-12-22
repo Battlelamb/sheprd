@@ -56,4 +56,4 @@ worktree-popover-protect = 정리에서 보호
 worktree-popover-allow-cleanup = 정리 허용
 worktree-popover-protected = { $branch } 보호됨: 병합 후 정리에서 제외합니다
 worktree-popover-unprotected = { $branch }은(는) 풀 리퀘스트가 병합되면 정리될 수 있습니다
-worktree-popover-protect-too-long = 이 체크아웃의 저장소나 브랜치 이름이 너무 길어 보호할 수 없습니다
+worktree-popover-protect-too-long = 이 체크아웃은 보호할 수 없습니다: 저장소나 브랜치 이름이 너무 길거나, 이미 512개가 보호되어 있습니다

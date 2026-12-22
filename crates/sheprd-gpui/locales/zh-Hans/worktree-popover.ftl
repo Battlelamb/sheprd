@@ -54,4 +54,4 @@ worktree-popover-protect = 防止清理
 worktree-popover-allow-cleanup = 允许清理
 worktree-popover-protected = { $branch } 已受保护：合并后的清理会跳过它
 worktree-popover-unprotected = { $branch } 的拉取请求合并后即可被清理
-worktree-popover-protect-too-long = 此工作树的仓库或分支名称过长，无法保护
+worktree-popover-protect-too-long = 无法保护此工作树：仓库或分支名称过长，或已有 512 个工作树受保护

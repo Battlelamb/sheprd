@@ -52,7 +52,7 @@ pub(super) fn set_at(checkout: Checkout, protected: bool, cx: &mut App) -> Respo
     if saved != protected {
         return Response::error(
             ErrorCode::InvalidRequest,
-            "This checkout's repository or branch name is too long to protect",
+            "This checkout cannot be protected: its repository or branch name is too long, or 512 checkouts already are",
         );
     }
     reply(&checkout, cx)

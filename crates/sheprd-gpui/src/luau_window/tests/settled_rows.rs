@@ -7,7 +7,7 @@
 use super::Data;
 use super::three_pane::slot_texts;
 use crate::luau_window::{Action, action};
-use moonframe::moonframe_core::{Node, Roots, Stack, Workspace};
+use moonframe::moonframe_core::{Node, Part, Roots, Stack, TransitionKind, Workspace};
 
 fn agent(pane: &str, title: &str, status: &str, preview: &str, time: &str) -> Data {
     Data::map([
@@ -220,6 +220,57 @@ fn rows_keep_their_key_as_the_order_changes_so_they_can_move() {
     sorted.sort();
     after.sort();
     assert_eq!(sorted, after);
+}
+
+/// The rows a `ui.list` under `node` holds itself.
+fn list_rows<'a>(node: &'a Node, found: &mut Vec<&'a Node>) {
+    match node {
+        Node::List(list) => found.extend(&list.rows),
+        Node::Stack(stack) => {
+            for child in &stack.children {
+                list_rows(child, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Moonframe eases a list's own row to a new place only when it has a key
+/// and its rules, resolved as here, give it a transition that takes time.
+/// Its tests cover the motion (`e2e/list_leaving.rs`, `render/list/moving`);
+/// this one, that the app's stylesheet asks for it.
+#[test]
+fn every_settled_stream_row_has_a_transition_to_move_with() {
+    let workspace = settled_stream(false);
+    let slot = workspace
+        .slot("settled_agents")
+        .unwrap_or_else(|| panic!("missing the settled_agents slot"));
+    let view = slot
+        .view()
+        .unwrap_or_else(|| panic!("missing the Settled Stream's view"));
+    let mut rows = Vec::new();
+    list_rows(view, &mut rows);
+    // Three agents under their headings, and the Settled heading.
+    assert!(rows.len() > 3, "{} rows", rows.len());
+    for row in rows {
+        let Node::Stack(stack) = row else {
+            panic!("a row that cannot move: {row:?}");
+        };
+        assert!(stack.key.is_some(), "a row without a key: {stack:?}");
+        let transition = workspace
+            .stylesheet()
+            .resolve(Part::Column, &stack.look, false, slot.rules())
+            .base
+            .transition
+            .unwrap_or_else(|| panic!("{:?} has no transition", stack.key));
+        assert_ne!(transition.kind, TransitionKind::None, "{:?}", stack.key);
+        assert_eq!(
+            transition.duration,
+            std::time::Duration::from_millis(260),
+            "{:?}",
+            stack.key
+        );
+    }
 }
 
 #[test]

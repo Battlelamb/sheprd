@@ -79,12 +79,12 @@ esac
 }
 
 /// Whether restarting `service` on `target` may drop the SSH tunnel carrying
-/// the restart command (any relay-routed target, or restarting the relay agent
-/// itself).
+/// the restart command (any target its daemon tunnels, through a relay or
+/// directly, or restarting the relay agent itself).
 pub(crate) fn needs_detached(target: &ConnectTarget, service: Service) -> bool {
     let relay_route = matches!(
         target,
-        ConnectTarget::Ssh { target, .. } if relay_host::is_relay_target(target)
+        ConnectTarget::Ssh { target, .. } if relay_host::is_tunneled_target(target)
     );
     relay_route || service == Service::RelayAgent
 }

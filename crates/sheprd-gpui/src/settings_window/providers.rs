@@ -13,9 +13,22 @@ use super::{SettingsWindow, ui};
 use crate::{config::Config, direction::Logical, i18n::fl, search_input::SearchInput};
 use gpui::{prelude::*, *};
 
+/// Opens Settings > Providers on `tab`, as the title bar's account asks.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn open(source: WeakEntity<crate::SheprdWindow>, tab: ProviderTab, cx: &mut App) {
+    super::open(source, cx);
+    super::open::once_open(
+        move |view, window, cx| {
+            view.providers.tab = tab;
+            view.select_section(super::Section::Providers, window, cx);
+        },
+        cx,
+    );
+}
+
 /// One provider tab inside Settings > Providers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum ProviderTab {
+pub(crate) enum ProviderTab {
     #[default]
     GitHub,
     GitLab,

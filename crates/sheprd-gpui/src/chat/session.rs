@@ -93,6 +93,10 @@ pub(crate) struct Session {
     received_media: VecDeque<(String, Option<Image>)>,
     /// The last command the program refused, shown until the next one.
     rejection: Option<Rejection>,
+    /// The rail tabs' Luau loaded so far.
+    tab_sources: super::rail_tabs::Sources,
+    /// The tab the agent last published, until the rail takes it.
+    tab_written: Option<String>,
     /// The revision each entry last changed at, so the view redraws only
     /// the entries that did.
     revisions: HashMap<EntryId, u64>,
@@ -180,6 +184,8 @@ impl Session {
             self.history_state = HistoryState::Available;
         }
         self.outline.lost();
+        // A load the connection dropped is asked again on the next one.
+        self.tab_sources.lost();
         if error.desynced() {
             self.cursor = None;
         }
@@ -338,6 +344,21 @@ impl Session {
     /// Cancels an unsent `Command::LoadMedia` slot.
     pub(crate) fn cancel_media_request(&mut self, media_id: &str) {
         self.in_flight_media.remove(media_id);
+    }
+
+    /// The tab the agent published since the last call, even unchanged.
+    pub(crate) fn take_tab_written(&mut self) -> Option<String> {
+        self.tab_written.take()
+    }
+
+    /// The rail tabs' Luau loaded so far.
+    pub(crate) fn loaded_tabs(&self) -> &super::rail_tabs::Sources {
+        &self.tab_sources
+    }
+
+    /// The rail tabs' loaded Luau, beside the transcript naming their versions.
+    pub(crate) fn tab_sources(&mut self) -> (&mut super::rail_tabs::Sources, &Transcript) {
+        (&mut self.tab_sources, &self.transcript)
     }
 
     /// Drains received `ServerMessage::Media` replies for the view's visual pipeline.
@@ -747,6 +768,12 @@ impl Session {
                 self.received_media.push_back((media_id, image));
                 Ok(true)
             }
+            ServerMessage::RailTabSource {
+                id,
+                tab,
+                hash,
+                source,
+            } => Ok(self.tab_sources.receive(id, tab, hash, source)),
             ServerMessage::Outline { id, turns, gap } => Ok(self.outline.receive(id, turns, gap)),
             ServerMessage::Ack { id, rejected } => {
                 // A previous-version host can decline the optional feature
@@ -757,6 +784,9 @@ impl Session {
                 }
                 if self.outline.refused(id) {
                     return Ok(false);
+                }
+                if self.tab_sources.acked(id, rejected) {
+                    return Ok(rejected.is_some());
                 }
                 if self.history_state == HistoryState::Loading(id) {
                     self.history_state = if self.transcript.truncated {
@@ -915,6 +945,9 @@ impl Session {
 
     fn touch(&mut self, change: &Change) {
         self.revision += 1;
+        if let Change::RailTabWrite { tab } = change {
+            self.tab_written = Some(tab.id.clone());
+        }
         if self.affects_summary(change) {
             self.summary_revision += 1;
         }

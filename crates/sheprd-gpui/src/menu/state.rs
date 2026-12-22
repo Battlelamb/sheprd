@@ -70,6 +70,10 @@ pub(crate) struct MenuState {
     /// Whether Add provider asked for Settings > Cloud devices itself.
     #[cfg(all(test, feature = "cloud"))]
     pub(super) cloud_settings_opened: bool,
+    /// The Settings > Providers tab the title bar's account last asked for.
+    /// Unit tests record it rather than open a Settings window.
+    #[cfg(test)]
+    pub(crate) provider_settings_opened: Option<crate::settings_window::ProviderTab>,
     /// The saved distribution the removal confirmation names.
     pub(super) wsl_remove: Option<String>,
     pub(super) session_edit: Option<super::sessions::Edit>,
@@ -190,6 +194,11 @@ pub(crate) struct MenuState {
     pub(crate) history: Option<crate::window::history::HistoryMenu>,
     pub(crate) new_space: Option<super::new_space::NewSpaceState>,
     pub(crate) host: Option<super::devices::HostMenu>,
+    /// Move to group, or a sidebar group heading's menu.
+    pub(crate) space_group: Option<super::space_group::SpaceGroupMenu>,
+    /// Whether the open workspace menu's workspace can join a sidebar group,
+    /// settled as it opens since its rows are built without the app.
+    pub(crate) space_groupable: bool,
     pub(crate) pane: Option<crate::pane_menu::PaneMenu>,
     /// The standalone window owns this draft. Resetting a popup leaves it alone.
     pub(super) draft: Option<Box<crate::menu::worktree_draft::Draft>>,
@@ -447,6 +456,8 @@ impl MenuState {
             settings_opened: None,
             #[cfg(all(test, feature = "cloud"))]
             cloud_settings_opened: false,
+            #[cfg(test)]
+            provider_settings_opened: None,
             wsl_remove: None,
             session_edit: None,
             hosted_picker: false,
@@ -543,6 +554,8 @@ impl MenuState {
             history: None,
             new_space: None,
             host: None,
+            space_group: None,
+            space_groupable: false,
             pane: None,
             draft: None,
             worktree: None,
@@ -594,6 +607,8 @@ impl MenuState {
         self.history = None;
         self.new_space = None;
         self.host = None;
+        self.space_group = None;
+        self.space_groupable = false;
         self.pane = None;
         self.github_selected = None;
         self.github_scroll.set_offset(Point::default());

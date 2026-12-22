@@ -176,19 +176,19 @@ impl SheprdWindow {
                 let sessions = self.sidebar_sessions(index, cx);
                 let session = sessions.merged();
                 let endpoint = &self.endpoints[index];
-                let entries = visible_workspace_rows(
-                    &session.workspaces,
-                    collapsed,
-                    &self.config.sidebar_style.workspace_groups,
-                );
-                // Stepping skips worktrees folded behind an "N older" row
-                // only while the list that folds them is the one drawn: the
-                // rail and the merged-hosts list show every row.
+                // Stepping skips worktrees folded behind an "N older" row,
+                // and follows the user's groups, only while the list that
+                // draws them is the one drawn: the rail and the merged-hosts
+                // list show every row in the daemon's order.
                 if !self.folds_older_rows() {
-                    return entries
-                        .into_iter()
-                        .map(|(row, _, _)| (index, session.workspaces[row].id.clone()))
-                        .collect::<Vec<_>>();
+                    return visible_workspace_rows(
+                        &session.workspaces,
+                        collapsed,
+                        &self.config.sidebar_style.workspace_groups,
+                    )
+                    .into_iter()
+                    .map(|(row, _, _)| (index, session.workspaces[row].id.clone()))
+                    .collect::<Vec<_>>();
                 }
                 let activity = self.device_activity(
                     index,
@@ -198,12 +198,11 @@ impl SheprdWindow {
                     self.kept_in_front(),
                     cx,
                 );
-                self.fold_older_rows(
-                    &endpoint.id,
+                self.sectioned_rows(
+                    endpoint,
                     &session.workspaces,
-                    entries,
-                    Some(&activity),
                     collapsed,
+                    Some(&activity),
                     cx,
                 )
                 .entries

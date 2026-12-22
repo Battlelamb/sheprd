@@ -254,6 +254,7 @@ fn fleet_machines_restart_individual_and_all_services(cx: &mut TestAppContext) {
                             grants: Vec::new(),
                             relays: Vec::new(),
                             target: None,
+                            direct_target: None,
                             ssh_host_keys: Vec::new(),
                             rev: 1,
                             held: false,

@@ -59,6 +59,11 @@ assets/icons/LICENSE-codicons has the details. Visual Studio Code and its icon
 are trademarks of Microsoft Corporation, which does not make or endorse this
 app.
 
+The iOS app's Labs terminal renderer links libghostty-vt, built unmodified by
+ios/tools/build-ghostty-vt.sh from Ghostty (https://github.com/ghostty-org/ghostty)
+at the revision that script pins, Copyright (c) 2024 Mitchell Hashimoto, Ghostty
+contributors, MIT License. ios/GHOSTTY-NOTICE.md has the full license text.
+
 The sidebar agent icons in assets/icons named agent-pi.svg, agent-claude.svg,
 agent-codex.svg (OpenAI mark), agent-gemini.svg, agent-cursor.svg,
 agent-devin.svg, agent-agy.svg (Antigravity), agent-cline.svg,

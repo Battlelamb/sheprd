@@ -55,6 +55,9 @@ impl<R: FnMut(Update)> Session<R> {
             );
             return;
         }
+        if let Command::LoadRailTab { id: tab } = command {
+            return self.load_rail_tab(conn, id, tab);
+        }
         if let Command::LoadMedia { id: media_id } = command {
             self.load_media(conn, id, media_id);
             return;
@@ -216,6 +219,10 @@ impl<R: FnMut(Update)> Session<R> {
             Command::CancelAuth => self.cancel_auth(),
             Command::Restart => self.restart_stopped(),
             Command::ShowComponent { id, source } => self.show_component(&id, &source),
+            command @ (Command::WriteRailTab { .. }
+            | Command::CloseRailTab { .. }
+            | Command::ReopenRailTab { .. }
+            | Command::SetRailTabs { .. }) => self.rail_tab_command(command),
             Command::UpsertRailPanel { panel } => self.upsert_rail_panel(*panel),
             Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
             Command::UpsertWorktreeRailPanel { panel } => self.upsert_worktree_rail_panel(*panel),
@@ -224,6 +231,7 @@ impl<R: FnMut(Update)> Session<R> {
             // Answered above.
             Command::LoadHistory { .. }
             | Command::LoadMedia { .. }
+            | Command::LoadRailTab { .. }
             | Command::LoadOutline { .. }
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
@@ -390,6 +398,10 @@ impl<R: FnMut(Update)> Session<R> {
         let mut hook_parts = Vec::with_capacity(prepared.len() + 3);
         self.context
             .running(crate::context::Running::of(&self.transcript));
+        self.context.rail_tabs(super::rail_tabs::note(
+            &self.transcript.rail_tabs,
+            self.rail_tabs_dir.as_deref(),
+        ));
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
         // An agent runs one of its slash commands only when the prompt
         // starts with it: the note and handoff wait for the next prompt.
@@ -809,43 +821,6 @@ impl<R: FnMut(Update)> Session<R> {
         let draft = Draft { text, editor };
         if self.transcript.draft.as_ref() != Some(&draft) {
             self.emit(Change::Draft { draft });
-        }
-        Ok(())
-    }
-
-    pub(super) fn upsert_rail_panel(
-        &mut self,
-        panel: sheprd_chat_protocol::RailPanel,
-    ) -> Result<(), Rejection> {
-        if panel.validate().is_err() {
-            return Err(Rejection::InvalidRailPanel);
-        }
-        let exists = self
-            .transcript
-            .rail_panels
-            .iter()
-            .any(|known| known.id == panel.id);
-        if !exists && self.transcript.rail_panels.len() >= sheprd_chat_protocol::MAX_RAIL_PANELS {
-            return Err(Rejection::TooManyRailPanels);
-        }
-        self.list_merge_targets(&panel)?;
-        self.emit(Change::RailPanelUpsert {
-            panel: Box::new(panel),
-        });
-        Ok(())
-    }
-
-    pub(super) fn remove_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
-        if !sheprd_chat_protocol::rail::valid_id(id) {
-            return Err(Rejection::InvalidRailPanel);
-        }
-        if self
-            .transcript
-            .rail_panels
-            .iter()
-            .any(|panel| panel.id == id)
-        {
-            self.emit(Change::RailPanelRemove { id: id.to_owned() });
         }
         Ok(())
     }

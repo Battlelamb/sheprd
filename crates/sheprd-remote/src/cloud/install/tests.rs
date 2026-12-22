@@ -20,6 +20,16 @@ fn local(home: &std::path::Path) -> Command {
 /// whatever HOME is: the test's PATH and the probe's fixed roots are not the
 /// test's own.
 fn system_install() -> bool {
+    system_has(&["herdr", "herdr-core"])
+}
+
+/// Whether a herdr-core outside HOME already counts as installed, as the
+/// one an installed Sheprd.app bundles: then no download is tried.
+fn system_core() -> bool {
+    system_has(&["herdr-core"])
+}
+
+fn system_has(names: &[&str]) -> bool {
     [
         "/usr/bin",
         "/bin",
@@ -31,8 +41,14 @@ fn system_install() -> bool {
     ]
     .iter()
     .filter(|dir| cfg!(target_os = "linux") || !dir.starts_with("/home/linuxbrew"))
-    .flat_map(|dir| ["herdr", "herdr-core"].map(|name| std::path::Path::new(dir).join(name)))
+    .flat_map(|dir| {
+        names
+            .iter()
+            .map(|name| std::path::Path::new(dir).join(name))
+    })
     .any(|path| path.exists())
+        || (names.contains(&"herdr-core")
+            && std::path::Path::new("/Applications/Sheprd.app/Contents/MacOS/herdr-core").exists())
 }
 
 fn executable(path: &std::path::Path) {
@@ -144,6 +160,9 @@ fn on(home: &std::path::Path) -> Command {
 
 #[test]
 fn a_core_that_cannot_be_installed_fails_the_setup_with_why() {
+    if system_core() {
+        return;
+    }
     let home = machine_without_core_downloads();
     install(on(home.path()), &|| false).unwrap();
     // The core's download fails: the step says so rather than going on.

@@ -65,6 +65,9 @@ impl<B: Backend> BrokerEngine<B> {
                 "watcher leases are read-only; claim a driver lease first".into(),
             ));
         }
+        if lease.paused_for_human.is_some() {
+            return Err(Error::Unauthorized("VM is paused for human control".into()));
+        }
         if lease.machine != expected_machine {
             return Err(Error::LeaseExpired);
         }
@@ -305,12 +308,46 @@ impl<B: Backend> BrokerEngine<B> {
         Ok(Reply::Claimed { lease: info })
     }
 
+    /// A viewer may have lost its lease while encoding or waiting on I/O.
+    pub(crate) fn may_view(&self, name: &str, lease_id: &LeaseId) -> bool {
+        self.lock_state().drivers.get(name).is_some_and(|lease| {
+            &lease.id == lease_id
+                && lease.paused_for_human.is_none()
+                && lease.expires_at > std::time::Instant::now()
+        })
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(super) fn configure(
+        &self,
+        lease_id: &LeaseId,
+        patch: sheprd_machine_host::Patch,
+        clock: Clock,
+    ) -> Result<Reply> {
+        let machine = self.lock_state().lookup_machine(lease_id)?;
+        let name = parse_name(&machine)?;
+        let _gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
+        let (owner, _, _flight) = self.verify_driver_under_gate(lease_id, &machine, clock)?;
+        let settings = self.backend.configure(&name, patch)?;
+        if patch != sheprd_machine_host::Patch::default() {
+            self.lock_state()
+                .audit
+                .record("configure", Some(machine), Some(owner), "ok");
+        }
+        Ok(Reply::Settings {
+            cpus: settings.cpus,
+            memory_gib: settings.memory_gib,
+            display: settings.display.to_string(),
+        })
+    }
+
     pub(super) fn agent(
         &self,
         lease_id: &LeaseId,
         mut request: AgentRequest,
         clock: Clock,
     ) -> Result<Reply> {
+        let read_only = request.is_read_only();
         let release_gate_before_io = match &mut request {
             AgentRequest::Exec { timeout_ms, .. } => {
                 *timeout_ms = (*timeout_ms).clamp(1, MAX_EXEC_TIMEOUT_MS);
@@ -324,7 +361,8 @@ impl<B: Backend> BrokerEngine<B> {
                 }
                 true
             }
-            _ => false,
+            // Watching the screen must not hold up the driver's input.
+            _ => read_only,
         };
         let machine = self.lock_state().lookup_machine(lease_id)?;
         let name = parse_name(&machine)?;
@@ -333,7 +371,18 @@ impl<B: Backend> BrokerEngine<B> {
         let (owner, _in_flight) = {
             let now = clock.now();
             let mut guard = self.lock_state();
+            // Captures run outside the machine gate, so without this a stream
+            // of overlapping watcher requests could keep a queued disposable
+            // clone in flight, and never deleted, for as long as they last.
+            if guard.pending_deletes.contains(name.as_str())
+                || guard.in_progress_deletes.contains(name.as_str())
+            {
+                return Err(Error::NotFound(format!("machine {}", name.as_str())));
+            }
             let lease = guard.find_lease_mut(lease_id)?;
+            if lease.paused_for_human.is_some() {
+                return Err(Error::Unauthorized("VM is paused for human control".into()));
+            }
             if lease.machine != name.as_str() {
                 return Err(Error::LeaseExpired);
             }
@@ -361,6 +410,9 @@ impl<B: Backend> BrokerEngine<B> {
         // once authorized so human `take_over` / `handoff` can preempt
         // immediately without blocking behind guest execution, while
         // `InFlightGuard` still shields the lease from premature expiry.
+        // Read-only captures release it too, so a watcher's screenshot never
+        // delays the driver's clicks (the guest agent serves each connection
+        // on its own thread).
         if release_gate_before_io {
             drop(gate);
         }

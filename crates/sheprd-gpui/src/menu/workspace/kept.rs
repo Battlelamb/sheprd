@@ -145,6 +145,7 @@ impl SheprdWindow {
             fold_key: self.sidebar_fold_key(id, cx),
             ..WorkspaceTarget::kept(workspace)
         });
+        self.menu.space_groupable = self.groupable_menu_workspace(cx).is_some();
         self.menu.anchor = anchor;
         self.menu.page = Some(Page::Workspace);
         self.refresh_workspace_pr();

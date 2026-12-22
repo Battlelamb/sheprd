@@ -1,4 +1,5 @@
 mod concurrency;
+mod install;
 
 #[allow(clippy::expect_used)]
 mod suite {
@@ -27,6 +28,7 @@ mod suite {
         limit: u32,
         other_vms: u32,
         agent_calls: Vec<(String, String)>,
+        installs: Vec<Arc<crate::install::Install>>,
     }
 
     impl Default for FakeState {
@@ -37,11 +39,17 @@ mod suite {
                 limit: 2,
                 other_vms: 0,
                 agent_calls: Vec::new(),
+                installs: Vec::new(),
             }
         }
     }
 
     impl FakeBackend {
+        /// Installs begun, for a test to drive as the worker would.
+        pub(crate) fn installs(&self) -> Vec<Arc<crate::install::Install>> {
+            self.inner.lock().expect("lock").installs.clone()
+        }
+
         pub(crate) fn with_machine(self, name: &str, state: MachineState) -> Self {
             self.inner.lock().expect("lock").machines.insert(
                 name.to_owned(),
@@ -243,6 +251,11 @@ mod suite {
                 }),
                 _ => json!({ "ok": true }),
             })
+        }
+
+        fn begin_linux_install(&self, install: Arc<crate::install::Install>) -> Result<()> {
+            self.inner.lock().expect("lock").installs.push(install);
+            Ok(())
         }
     }
 

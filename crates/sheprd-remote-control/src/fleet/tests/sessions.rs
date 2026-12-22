@@ -16,6 +16,7 @@ fn host_name(to: &Node) -> String {
         fleet: true,
         host: None,
         opening: true,
+        direct: Vec::new(),
     };
     sheprd_client::relay_host::host_name(&record.id().unwrap())
 }

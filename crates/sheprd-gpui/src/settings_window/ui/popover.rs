@@ -26,6 +26,18 @@ impl Dropdown {
         cx: &mut App,
     ) -> Self {
         let choices = options.into_iter().map(Choice::from).collect();
+        Self::open_choices(field, choices, selected, face, window, cx)
+    }
+
+    /// Like [`Self::open`], with options that may carry a detail line.
+    pub(in crate::settings_window) fn open_choices(
+        field: DropdownField,
+        choices: Vec<Choice>,
+        selected: usize,
+        face: Font,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
         Self {
             field,
             list: dropdown::Dropdown::open(field.selector(), choices, selected, window, cx)

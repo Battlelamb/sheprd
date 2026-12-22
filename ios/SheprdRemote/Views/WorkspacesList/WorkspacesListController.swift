@@ -24,6 +24,7 @@ private final class IndexedWorkspacesDataSource: UITableViewDiffableDataSource<S
 final class WorkspacesListController: UIViewController, UITableViewDelegate {
     struct Actions {
         var openWorkspace: (WorkspaceKey) -> Void = { _ in }
+        var openHostSharing: (String) -> Void = { _ in }
         var openAutomations: (String) -> Void = { _ in }
         var openDetails: (String) -> Void = { _ in }
         var forget: (Computer) -> Void = { _ in }
@@ -367,6 +368,11 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
                 image: UIImage(systemName: "folder.badge.plus")
             ) { [weak self] _ in
                 self?.model.creating = .project(device: data.device)
+            })
+        }
+        if case .online = data.status {
+            topItems.append(UIAction(title: "Host Sharing", image: UIImage(systemName: "macwindow.on.rectangle")) { [weak self] _ in
+                self?.actions.openHostSharing(data.device)
             })
         }
         topItems.append(UIAction(title: "Automations", image: UIImage(systemName: "bolt")) { [weak self] _ in

@@ -79,6 +79,7 @@ fn sample_fleet() -> FleetView {
         ],
         hosts: vec![
             HostView {
+                direct_target: None,
                 id: "h_me".into(),
                 name: "This Mac".into(),
                 kind: HostKind::Member,
@@ -93,6 +94,7 @@ fn sample_fleet() -> FleetView {
                 flagged: false,
             },
             HostView {
+                direct_target: None,
                 id: "h_build".into(),
                 name: "Build Mac".into(),
                 kind: HostKind::Member,
@@ -107,6 +109,7 @@ fn sample_fleet() -> FleetView {
                 flagged: false,
             },
             HostView {
+                direct_target: None,
                 id: "h_studio".into(),
                 name: "Studio Linux".into(),
                 kind: HostKind::Member,
@@ -124,6 +127,7 @@ fn sample_fleet() -> FleetView {
                 flagged: false,
             },
             HostView {
+                direct_target: None,
                 id: "h_gpu".into(),
                 name: "gpu-box-01".into(),
                 kind: HostKind::Agent,

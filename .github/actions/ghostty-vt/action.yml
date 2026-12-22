@@ -1,0 +1,45 @@
+name: libghostty-vt
+description: >-
+  Builds GhosttyVT.xcframework, the Labs terminal renderer's emulator
+  (ios/tools/build-ghostty-vt.sh), from the pinned Ghostty commit with a
+  checksum-verified Zig 0.16.
+inputs:
+  cache:
+    description: >-
+      Restore and save the framework with actions/cache, keyed by the pinned
+      commit and the build script. Jobs that sign releases pass 'false' and
+      build from source rather than link what another job cached.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Pinned Ghostty commit
+      id: ghostty
+      shell: sh
+      run: echo "commit=$(sh ios/tools/build-ghostty-vt.sh --commit)" >> "$GITHUB_OUTPUT"
+    - name: Restore libghostty-vt
+      # Zig only runs when the pin or the script moves.
+      if: inputs.cache == 'true'
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ios/SheprdRemoteCore/Frameworks/GhosttyVT.xcframework
+        key: ghostty-vt-${{ runner.os }}-${{ steps.ghostty.outputs.commit }}-${{ hashFiles('ios/tools/build-ghostty-vt.sh') }}
+    - name: Build libghostty-vt
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: sh
+      run: |
+        # Zig 0.16, checked against ziglang.org's published digest.
+        version=0.16.0
+        case $(uname -m) in
+        arm64) arch=aarch64 sum=b23d70deaa879b5c2d486ed3316f7eaa53e84acf6fc9cc747de152450d401489 ;;
+        x86_64) arch=x86_64 sum=0387557ed1877bc6a2e1802c8391953baddba76081876301c522f52977b52ba7 ;;
+        *) echo "::error::no Zig for $(uname -m)"; exit 1 ;;
+        esac
+        dir=$RUNNER_TEMP/zig
+        rm -rf "$dir" && mkdir -p "$dir"
+        curl --retry 3 --retry-delay 5 --proto '=https' --tlsv1.2 -sSfL -o "$dir/zig.tar.xz" \
+          "https://ziglang.org/download/$version/zig-$arch-macos-$version.tar.xz"
+        echo "$sum  $dir/zig.tar.xz" | shasum -a 256 -c -
+        tar -xJf "$dir/zig.tar.xz" -C "$dir" --strip-components 1
+        ZIG=$dir/zig GHOSTTY_CACHE=$RUNNER_TEMP/ghostty sh ios/tools/build-ghostty-vt.sh

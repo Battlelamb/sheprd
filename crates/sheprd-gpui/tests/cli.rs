@@ -27,16 +27,31 @@ fn cli(args: &[&str]) -> Output {
 
 /// Runs with `state` as the only state directory, and without the variables
 /// a Herdr pane would set, so no running app or daemon is ever reached.
+/// What tells the CLI which pane, terminal, or chat runs it.
+const CALLER_VARIABLES: &[&str] = &[
+    "HERDR_SOCKET_PATH",
+    "HERDR_CLIENT_SOCKET_PATH",
+    "HERDR_WORKSPACE_ID",
+    "HERDR_PANE_ID",
+    "HERDR_TAB_ID",
+    "HC_SOCKET",
+    "HC_SCOPE",
+    "HC_TERMINAL_ID",
+    "HC_TERMINAL_SOCKET",
+    "SHEPRD_TERMINAL_ID",
+    "SHEPRD_CHAT_ENDPOINT",
+];
+
 fn cli_in(args: &[&str], state: Option<&std::path::Path>) -> Output {
     warm_up();
     let mut command = Command::new(env!("CARGO_BIN_EXE_sheprd"));
     if let Some(state) = state {
-        command
-            .env("XDG_STATE_HOME", state)
-            .env_remove("HERDR_SOCKET_PATH")
-            .env_remove("HERDR_CLIENT_SOCKET_PATH")
-            .env_remove("HERDR_WORKSPACE_ID")
-            .env_remove("HERDR_PANE_ID");
+        command.env("XDG_STATE_HOME", state);
+        // Run from inside a Herdr pane, herdr-core terminal, tmux tab, or
+        // Sheprd chat, the command would otherwise act as that caller.
+        for name in CALLER_VARIABLES {
+            command.env_remove(name);
+        }
     }
     let child = command
         .args(args)

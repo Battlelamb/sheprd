@@ -22,6 +22,8 @@ impl SheprdWindow {
         let active = theme.active;
         let pane_cust = chat.target.pane_id.clone();
         let customize_open = chat.rail_state.customize_open;
+        let has_tabs = !chat.session.transcript().rail_tabs.open.is_empty();
+        let on_context = chat.rail_state.tabs.front == crate::chat::rail_tabs::Front::Context;
 
         div()
             .flex_none()
@@ -33,44 +35,53 @@ impl SheprdWindow {
             .py(px(6.))
             .border_b_1()
             .border_color(rgb(theme.active))
+            .child(self.render_chat_rail_tab_row(chat, visible_count, cx))
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .items_center()
-                    .gap(px(5.))
-                    .text_size(small)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme.muted))
-                    .child(fl!("chat-rail-context"))
-                    .child(chat_rail_badge(
-                        visible_count.to_string(),
-                        rgb(theme.muted),
-                        small * 0.9,
-                    )),
-            )
-            .child(
-                div().flex().items_center().gap(px(4.)).child(
-                    div()
-                        .id("chat-rail-customize")
-                        .debug_selector(|| "chat-rail-customize".into())
-                        .px(px(6.))
-                        .py(px(2.))
-                        .rounded(px(corners::SMALL))
-                        .cursor_pointer()
-                        .when(customize_open, |b| b.bg(rgb(active)))
-                        .hover(move |b| b.bg(rgb(active)))
-                        .text_size(small * 0.95)
-                        .text_color(rgb(theme.subtext()))
-                        .child(fl!("chat-rail-sections"))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(pane) = this.chats.pane_mut(&pane_cust) {
-                                pane.rail_state.customize_open = !pane.rail_state.customize_open;
-                            }
-                            cx.notify();
-                        })),
-                ),
+                    .gap(px(4.))
+                    .children(self.render_chat_rail_closed_toggle(chat, cx))
+                    .when(on_context, |row| {
+                        row.child(
+                            div()
+                                .id("chat-rail-customize")
+                                .debug_selector(|| "chat-rail-customize".into())
+                                .px(px(6.))
+                                .py(px(2.))
+                                .rounded(px(corners::SMALL))
+                                .cursor_pointer()
+                                .when(customize_open, |b| b.bg(rgb(active)))
+                                .hover(move |b| b.bg(rgb(active)))
+                                .text_size(small * 0.95)
+                                .text_color(rgb(theme.subtext()))
+                                .role(Role::Button)
+                                .aria_label(fl!("chat-rail-sections"))
+                                // Beside the agent's tabs, a gear leaves them room.
+                                .map(|button| {
+                                    if has_tabs {
+                                        button.child(
+                                            svg()
+                                                .path("icons/settings.svg")
+                                                .size(px(12.))
+                                                .text_color(rgb(theme.subtext())),
+                                        )
+                                    } else {
+                                        button.child(fl!("chat-rail-sections"))
+                                    }
+                                })
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(pane) = this.chats.pane_mut(&pane_cust) {
+                                        pane.rail_state.customize_open =
+                                            !pane.rail_state.customize_open;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             )
     }
 

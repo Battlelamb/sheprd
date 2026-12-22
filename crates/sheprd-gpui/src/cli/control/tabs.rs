@@ -88,8 +88,9 @@ pub enum MachineCommand {
     Delete {
         name: String,
     },
-    /// From an image, from a guest OS/ISO (`--os linux|windows|custom`), or
-    /// without options opens Settings > Virtual Machines.
+    /// From an image, from a guest OS/ISO (`--os linux|windows|custom`; a Mac
+    /// makes `linux` only, and `macos` in Settings), or without options opens
+    /// Settings > Virtual Machines.
     New {
         name: Option<String>,
         image: Option<String>,

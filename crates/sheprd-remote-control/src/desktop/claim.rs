@@ -134,6 +134,7 @@ pub(crate) async fn claim(
             fleet: false,
             host: None,
             opening: false,
+            direct: Vec::new(),
         },
         login,
         fleet,

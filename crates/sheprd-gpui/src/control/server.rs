@@ -147,6 +147,9 @@ pub(super) fn window_for(caller: &Caller, cx: &mut App) -> Result<MainWindow, Re
         ));
     }
     let windows = main_windows(cx);
+    if let Some(terminal) = &caller.terminal_id {
+        adopt_core_terminal(&windows, caller.window, terminal, cx);
+    }
     if let Some(id) = caller.window {
         return windows
             .into_iter()
@@ -230,6 +233,33 @@ pub(super) fn window_for(caller: &Caller, cx: &mut App) -> Result<MainWindow, Re
         .into_iter()
         .next()
         .ok_or_else(|| Response::error(ErrorCode::NoWindow, "Sheprd has no window open"))
+}
+
+/// Makes sure a window knows the tab holding the caller's herdr-core
+/// `terminal`, whatever workspace or host it shows: windows read a tab only
+/// once they show its workspace. When none knows it, the window `--window`
+/// names takes it up, else the frontmost that keeps its host. Nothing on
+/// screen changes.
+fn adopt_core_terminal(windows: &[MainWindow], named: Option<u64>, terminal: &str, cx: &mut App) {
+    let holds = |handle: &MainWindow, cx: &mut App| {
+        handle
+            .read_with(cx, |view, _| view.holds_core_terminal(terminal))
+            .unwrap_or(false)
+    };
+    if windows.iter().any(|handle| holds(handle, cx)) {
+        return;
+    }
+    for handle in windows {
+        if named.is_some_and(|id| handle.window_id().as_u64() != id) {
+            continue;
+        }
+        let adopted = handle
+            .update(cx, |view, _, cx| view.adopt_core_terminal(terminal, cx))
+            .unwrap_or(false);
+        if adopted {
+            return;
+        }
+    }
 }
 
 pub(super) fn target(caller: &Caller) -> Target<'_> {

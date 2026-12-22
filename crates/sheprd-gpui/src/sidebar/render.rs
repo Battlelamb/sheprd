@@ -15,8 +15,7 @@ use super::{
     scaled, sidebar_width, sticky,
     tokens::{self, SpaceContext},
     workspaces::{
-        displayed_workspace_status, visible_workspace_rows, workspace_badge_with_saved_pr,
-        workspace_label, workspace_note,
+        displayed_workspace_status, workspace_badge_with_saved_pr, workspace_label, workspace_note,
     },
 };
 use crate::direction::Logical;
@@ -32,6 +31,7 @@ mod agent_rows;
 mod device_tree;
 mod edges;
 mod fold_hosts;
+mod group_heading;
 mod header;
 mod lines_under;
 mod menu_overlay;
@@ -325,22 +325,13 @@ impl SheprdWindow {
                 collapsed_repos,
                 &self.config.sidebar_style.workspace_groups,
             );
-            let entries = visible_workspace_rows(
-                workspaces,
-                collapsed_repos,
-                &self.config.sidebar_style.workspace_groups,
-            );
-            let super::older::Folded {
+            let group_heading::Sectioned {
                 entries,
-                folds: older,
-            } = self.fold_older_rows(
-                &endpoint_id,
-                workspaces,
-                entries,
-                activity.as_ref(),
-                collapsed_repos,
-                cx,
-            );
+                older,
+                headings,
+                sectioned,
+            } = self.sectioned_rows(endpoint, workspaces, collapsed_repos, activity.as_ref(), cx);
+            let mut headings = headings.into_iter().peekable();
             // A drag reorders both keepers' rows as one list. Retained rows
             // follow all live rows and have no reorder target.
             let live = |row: &sheprd_session::Workspace| {
@@ -364,9 +355,9 @@ impl SheprdWindow {
                     &drag.workspace,
                 )
             });
-            let units = plan
-                .as_ref()
-                .map_or_else(Vec::new, |plan| plan.units(&entries));
+            let units = plan.as_ref().map_or_else(Vec::new, |plan| {
+                group_heading::draggable(plan.units(&entries), sectioned)
+            });
             // Each unit's shift for the drop in preview, from the heights the
             // last frame laid out: shifting moves rows, never resizes them.
             let base = space_rows;
@@ -399,6 +390,10 @@ impl SheprdWindow {
             for (position, (index, depth, group)) in entries.into_iter().enumerate() {
                 if multi && endpoint.collapsed {
                     break;
+                }
+                while let Some((_, heading)) = headings.next_if(|(at, _)| *at == position) {
+                    spaces = spaces.child(self.group_heading(&heading, indicators, look, cx));
+                    space_rows += 1;
                 }
                 while let Some((fold, place)) = older.next_if(|(fold, _)| fold.before == position) {
                     let row = self.older_row(&endpoint_id, &fold, place, rows, &row_cx, cx);
@@ -921,6 +916,10 @@ impl SheprdWindow {
                 } else {
                     spaces.child(element)
                 };
+            }
+            for (_, heading) in headings.filter(|_| !(multi && endpoint.collapsed)) {
+                spaces = spaces.child(self.group_heading(&heading, indicators, look, cx));
+                space_rows += 1;
             }
             for (fold, place) in older.filter(|(fold, _)| fold.before == listed) {
                 let row = self.older_row(&endpoint_id, &fold, place, rows, &row_cx, cx);

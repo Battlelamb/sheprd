@@ -50,6 +50,7 @@ fn view() -> View {
         grants: grants.iter().map(|grant| (*grant).to_owned()).collect(),
         relays: Vec::new(),
         target: None,
+        direct_target: None,
         ssh_host_keys: Vec::new(),
         rev: 1,
         held: false,

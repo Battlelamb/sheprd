@@ -36,6 +36,9 @@ pub enum ChatOp {
         prompt: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         no_push: bool,
+        /// The host to create on, by ID or label; absent, the caller's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
     },
     /// Moves a pane's terminal agent into a chat in the same pane and
     /// conversation: stops its CLI, then continues its session in the chat.
@@ -78,6 +81,14 @@ pub enum ChatOp {
     /// Stars (`on`) or unstars (`off`) a pane's agent, which the agents
     /// panel and phones then list first. Any agent, not only a chat's.
     Favorite {
+        switch: Switch,
+        /// The pane, else the caller's own, else the focused one.
+        #[serde(default)]
+        pane: Option<String>,
+    },
+    /// Turns Auto on or off in a pane's chat: it sends the Next suggestions
+    /// itself after each turn until the pull request is ready.
+    Auto {
         switch: Switch,
         /// The pane, else the caller's own, else the focused one.
         #[serde(default)]
@@ -242,6 +253,13 @@ pub enum Reply {
     Favorite {
         pane_id: String,
         favorite: bool,
+    },
+    /// Whether Auto is on in the pane's chat now, and what its band says.
+    Auto {
+        pane_id: String,
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
     },
     /// Whether the pane's agent is unread now.
     Unread {

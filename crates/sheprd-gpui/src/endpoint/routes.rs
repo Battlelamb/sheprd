@@ -47,7 +47,8 @@ pub(crate) enum RouteSource {
     Saved,
     /// Another saved profile merged into this host by matching SSH host keys.
     Merged,
-    /// Fleet relay route (`USER@r-ID.sheprd.invalid`).
+    /// Fleet relay route (`USER@r-ID.sheprd.invalid`), or the same machine
+    /// reached directly on the local network (`USER@d-ID.sheprd.invalid`).
     Fleet,
     /// Auto-discovered over local Bonjour (`_ssh._tcp`) and verified by host key.
     LocalDiscovery,
@@ -381,11 +382,11 @@ impl HostRoutes {
         {
             return false;
         }
-        self.candidates.push(RouteEntry::new(
-            target,
-            RouteKind::Relay,
-            RouteSource::Fleet,
-        ));
+        // A relay route, or the same machine reached directly on the local
+        // network (`USER@d-ID.sheprd.invalid`), which is preferred over it.
+        let kind = sheprd_client::classify_ssh_target(&target);
+        self.candidates
+            .push(RouteEntry::new(target, kind, RouteSource::Fleet));
         self.sort_candidates();
         true
     }

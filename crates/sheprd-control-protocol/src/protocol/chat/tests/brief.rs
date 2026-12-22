@@ -79,6 +79,7 @@ fn a_briefed_chat_new_waits_for_its_copy() {
 #[test]
 fn new_space_waits_for_the_first_tab_and_rejects_a_pane() {
     let op = ChatOp::NewSpace {
+        host: None,
         no_push: true,
         label: "Review".into(),
         agent: None,

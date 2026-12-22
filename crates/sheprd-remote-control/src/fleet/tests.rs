@@ -38,6 +38,8 @@ mod catch_up;
 #[cfg(unix)]
 mod checkpoint;
 #[cfg(unix)]
+mod direct;
+#[cfg(unix)]
 mod earlier_shapes;
 #[cfg(unix)]
 mod flood;

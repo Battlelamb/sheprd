@@ -256,6 +256,12 @@ pub struct SidebarStyle {
     /// icon, which keeps a light scan of this computer's ports running.
     /// On unless turned off.
     pub ports_count: bool,
+    /// `pull_requests_count`: the number of open pull requests on the bar's
+    /// Pull requests icon. On unless turned off.
+    pub pull_requests_count: bool,
+    /// `issues_count`: the number of open issues on the bar's Issues icon.
+    /// On unless turned off.
+    pub issues_count: bool,
     pub select: SelectMode,
 }
 
@@ -265,6 +271,8 @@ impl Default for SidebarStyle {
             activity_bar: true,
             automations: true,
             ports_count: true,
+            pull_requests_count: true,
+            issues_count: true,
             change_counts: ChangeCounts::default(),
             coordinator_suffix: None,
             device_footer: DeviceFooter::default(),
@@ -311,6 +319,8 @@ pub(super) struct SidebarSettings {
     pub(super) activity_bar: Option<bool>,
     pub(super) automations: Option<bool>,
     pub(super) ports_count: Option<bool>,
+    pub(super) pull_requests_count: Option<bool>,
+    pub(super) issues_count: Option<bool>,
 }
 
 impl SidebarSettings {
@@ -333,6 +343,8 @@ impl SidebarSettings {
             activity_bar: self.activity_bar.unwrap_or(true),
             automations: self.automations.unwrap_or(true),
             ports_count: self.ports_count.unwrap_or(true),
+            pull_requests_count: self.pull_requests_count.unwrap_or(true),
+            issues_count: self.issues_count.unwrap_or(true),
             change_counts: self.change_counts,
             coordinator_suffix: self
                 .coordinator_suffix
@@ -399,6 +411,10 @@ impl<'de> Deserialize<'de> for SidebarSettings {
                         "activity_bar" => settings.activity_bar = Some(map.next_value()?),
                         "automations" => settings.automations = Some(map.next_value()?),
                         "ports_count" => settings.ports_count = Some(map.next_value()?),
+                        "pull_requests_count" => {
+                            settings.pull_requests_count = Some(map.next_value()?);
+                        }
+                        "issues_count" => settings.issues_count = Some(map.next_value()?),
                         "hosts" => settings.hosts = map.next_value()?,
                         "merge_hosts" => settings.merge_hosts = Some(map.next_value()?),
                         "workspace_groups" => settings.workspace_groups = map.next_value()?,

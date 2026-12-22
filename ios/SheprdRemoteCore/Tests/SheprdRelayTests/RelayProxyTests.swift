@@ -96,6 +96,71 @@ private func closed(_ connection: NWConnection) async -> Bool {
 
 @Suite(.timeLimit(.minutes(1)))
 struct RelayProxyTests {
+    private static let record = RelayRecord(
+        relays: [RelayEndpoint("https://a.example.org")!, RelayEndpoint("https://b.example.org")!],
+        route: Data([1]), identity: Data([2]), dialKey: Data([3]), tunnelKey: Data([4])
+    )
+
+    @Test func refreshingRankingsKeepsTheLiveSocketAndUpdatesTheNextDial() async throws {
+        let live = WaitingSession()
+        let next = WaitingSession()
+        let proxy = try RelayProxy(carrying: { live })
+        let port = try await proxy.start()
+        defer { proxy.stop() }
+        let first = await connect(port: port)
+        defer { first.cancel() }
+        try #require(await eventually { await proxy.sessions() == 1 })
+
+        let old = Self.record
+        let info = API.RelayInfo(
+            identity: Base64URL.encode(old.identity), relays: old.relays.reversed().map(\.description),
+            route: Base64URL.encode(old.route), rttMs: ["https://b.example.org": 12],
+            labels: ["https://b.example.org": RelayLabel(name: "West")]
+        )
+        let updated = try #require(old.refreshed(with: info))
+        let kept = proxy.refresh(from: old, to: updated) { record in
+            #expect(record == updated)
+            return next
+        }
+        try #require(kept)
+        let second = await connect(port: port)
+        defer { second.cancel() }
+        first.send(content: Data([1]), completion: .idempotent)
+        second.send(content: Data([2]), completion: .idempotent)
+        #expect(await eventually { await live.sent == Data([1]) })
+        #expect(await eventually { await next.sent == Data([2]) })
+        #expect(await proxy.sessions() == 2)
+    }
+
+    @Test func aLatencySpikeAloneKeepsTheProxy() throws {
+        let proxy = try RelayProxy(carrying: { WaitingSession() })
+        defer { proxy.stop() }
+        var old = Self.record
+        let endpoint = old.relays[0].description
+        old.listenerRtt = [endpoint: 35]
+        let info = API.RelayInfo(
+            identity: Base64URL.encode(old.identity), relays: old.relays.map(\.description),
+            route: Base64URL.encode(old.route), rttMs: [endpoint: 178]
+        )
+        let updated = try #require(old.refreshed(with: info))
+        #expect(proxy.refresh(from: old, to: updated, dialing: RelayDialing()))
+    }
+
+    @Test func changingKeysRouteOrEndpointsRequiresProxyReplacement() throws {
+        let proxy = try RelayProxy(carrying: { WaitingSession() })
+        defer { proxy.stop() }
+        let old = Self.record
+        for key in [\RelayRecord.route, \.identity, \.dialKey, \.tunnelKey] {
+            var changed = old
+            changed[keyPath: key] = Data([5])
+            #expect(!proxy.refresh(from: old, to: changed, dialing: RelayDialing()))
+        }
+        var fewer = old
+        fewer.relays.removeLast()
+        #expect(!proxy.refresh(from: old, to: fewer, dialing: RelayDialing()))
+        #expect(!proxy.refresh(from: old, to: nil, dialing: RelayDialing()))
+    }
+
     @Test func aDroppedRelayEndsTheConnectionAndFreesItsSlot() async throws {
         let session = WaitingSession()
         let proxy = try RelayProxy(carrying: { session })

@@ -17,6 +17,7 @@ error-machine-image-not-found = { $name }(이)라는 이미지가 없습니다.
 error-machine-install-cancelled = 멈췄습니다. 다운로드는 남아 있어서 다시 시도하면 이어서 받습니다.
 error-machine-install-download = macOS를 내려받을 수 없습니다: { $error }
 error-machine-install-failed = macOS를 설치하지 못했습니다: { $message }
+error-machine-install-another = 이 컴퓨터의 다른 앱(예: VM 메뉴 막대)이 이미 Linux 머신을 만들고 있습니다. 끝난 뒤 다시 시도하세요.
 error-machine-install-fetch = 이 Mac에서 실행할 macOS를 Apple에 물을 수 없습니다: { $message }
 error-machine-install-incomplete = 다운로드가 { $expected }GB 중 { $got }GB에서 멈췄습니다. 마저 받으려면 다시 시도하세요.
 error-machine-install-no-room = 가상 Mac을 만들려면 다운로드와 거기서 설치할 macOS를 위해 이 Mac에 { $needed }GB가 비어 있어야 하는데, { $free }GB만 남았습니다. 공간을 확보한 뒤 다시 시도하세요.

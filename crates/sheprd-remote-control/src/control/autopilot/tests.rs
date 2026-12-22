@@ -92,7 +92,7 @@ fn on_by_default_only_with_a_pull_request() {
     assert!(auto.enabled(&with_pr(Vec::new())));
     assert!(!auto.enabled(&Recommendations::default()));
     // An explicit off holds once a pull request opens.
-    auto.choose(false);
+    auto.choose(false, true);
     assert!(!auto.enabled(&with_pr(Vec::new())));
 }
 
@@ -132,8 +132,10 @@ fn follows_suggestions_after_a_turn_until_ready_then_rests() {
     );
     assert_eq!(chat.auto.steps(), 2);
 
-    // Ready, it rests: new work waits for the person's next turn.
+    // Ready, it rests: new work waits for the person's next turn, even
+    // when a script asks again for Auto on.
     let review = with_pr(vec![hint("d", "Address review feedback", Step::Work)]);
+    chat.auto.choose(true, true);
     assert_eq!(chat.tick(&review, false), None);
     chat.person("Look at the new review");
     assert_eq!(sent(chat.turn(&review)), "Address review feedback");
@@ -248,8 +250,8 @@ fn a_guests_prompt_or_a_script_does_not_restart_auto() {
     chat.turn(&more);
     assert_eq!(chat.auto.phase(), Phase::Stopped(Stop::Limit));
     // A script turning it off and on keeps the limit.
-    chat.auto.choose(false);
-    chat.auto.choose(true);
+    chat.auto.choose(false, true);
+    chat.auto.choose(true, false);
     chat.tick(&more, false);
     assert_eq!(chat.auto.phase(), Phase::Stopped(Stop::Limit));
     assert_eq!(chat.auto.steps(), MAX_STEPS);

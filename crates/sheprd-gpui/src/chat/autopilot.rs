@@ -261,12 +261,13 @@ impl SheprdWindow {
         &mut self,
         pane_id: &str,
         on: bool,
+        was: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
-        pane.autopilot.choose(on);
+        pane.autopilot.choose(on, was);
         self.chats.autopilot_at = None;
         cx.notify();
     }

@@ -136,9 +136,13 @@ impl Autopilot {
     /// Turns Auto on or off without starting over, for callers that may not
     /// be the person, such as a script: its steps and any stop stay, so only
     /// the person ([`Self::set`], or a prompt of theirs) clears a limit.
-    pub fn choose(&mut self, on: bool) {
+    /// `was` is whether it was on: asking again for the same state only
+    /// keeps the choice, and never wakes a chat that rests.
+    pub fn choose(&mut self, on: bool, was: bool) {
         self.choice = Some(on);
-        self.armed = on;
+        if on != was {
+            self.armed = on;
+        }
         self.phase = Some(match (on, self.stopped) {
             (false, _) => Phase::Off,
             (true, Some(stop)) => Phase::Stopped(stop),

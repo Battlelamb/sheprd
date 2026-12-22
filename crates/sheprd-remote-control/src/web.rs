@@ -63,7 +63,7 @@ pub(crate) use fragments::folders;
 pub(crate) use indicators::{Indicators, Look};
 pub(crate) use log::report_limit;
 pub(crate) use origins::Origins;
-pub(crate) use pace::{Pace, Typed};
+pub(crate) use pace::{OwnTyping, Pace, Typed};
 pub(crate) use recent_workspace::RecentWorkspaces;
 pub(crate) use render::{Folders, now_ms};
 #[cfg(any(target_os = "macos", target_os = "linux"))]

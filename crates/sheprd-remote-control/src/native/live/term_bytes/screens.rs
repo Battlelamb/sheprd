@@ -23,7 +23,7 @@ use crate::{
     ansi,
     control::DeviceId,
     vt_paint,
-    web::{Pace, Shared},
+    web::{OwnTyping, Pace, Shared},
 };
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc};
@@ -258,10 +258,10 @@ async fn follow<R: Reader>(
 pub(super) struct HubScreens {
     state: Shared,
     pane: String,
-    /// When to read, and whether the phone following typed, which shows the
-    /// live screen again. One for the whole view, so typing between two
-    /// attaches, as while the phone catches up, is heard by the next.
-    pace: Arc<Mutex<Pace>>,
+    /// The following phone's typing, which shows the live screen again. One
+    /// for the whole view, so typing between two attaches, as while the
+    /// phone catches up, is heard by the next.
+    typing: OwnTyping,
     /// Dropped with the view, which sizes the terminal back. Shared with
     /// the readers, which read where the view is scrolled, and make the
     /// hold again when another client took the terminal, as a
@@ -271,11 +271,11 @@ pub(super) struct HubScreens {
 
 impl HubScreens {
     pub(super) fn new(state: Shared, device: DeviceId, pane: String) -> Self {
-        let pace = state.typed.pace_for(&pane, &device);
+        let typing = state.typed.own_typing(&pane, &device);
         Self {
             state,
             pane,
-            pace: Arc::new(Mutex::new(pace)),
+            typing,
             sizing: Arc::default(),
         }
     }
@@ -298,11 +298,8 @@ impl Screens for HubScreens {
         // it; a tmux or Sheprd view moves its reads through the history.
         // Either way the scrolled screen is read at once, as after typing.
         let mut sizing = self.sizing.lock().await;
-        // Typing not heard yet came before this scroll. A reader waiting
-        // with the pace hears it on its own.
-        if let Ok(mut pace) = self.pace.try_lock()
-            && pace.typed_here()
-        {
+        // Typing no read has heard yet came before this scroll.
+        if self.typing.take() {
             sizing.live();
         }
         let scrolled = sizing.scroll(&self.state, &self.pane, lines).await;
@@ -321,7 +318,8 @@ impl Screens for HubScreens {
         HubReader {
             state: self.state.clone(),
             pane: self.pane.clone(),
-            pace: self.pace.clone(),
+            pace: self.state.typed.pace(&self.pane),
+            typing: self.typing.clone(),
             sizing: self.sizing.clone(),
         }
     }
@@ -330,7 +328,8 @@ impl Screens for HubScreens {
 pub(super) struct HubReader {
     state: Shared,
     pane: String,
-    pace: Arc<Mutex<Pace>>,
+    pace: Pace,
+    typing: OwnTyping,
     sizing: Arc<Mutex<term_size::Sizing>>,
 }
 
@@ -345,7 +344,7 @@ impl Reader for HubReader {
         sizing.keep(&self.state, &self.pane).await;
         // What this phone typed shows at the live screen, as typing into a
         // scrolled terminal does.
-        if self.pace.lock().await.typed_here() {
+        if self.typing.take() {
             sizing.live();
         }
         sizing
@@ -355,7 +354,7 @@ impl Reader for HubReader {
     }
 
     async fn wait(&mut self) {
-        self.pace.lock().await.wait().await;
+        self.pace.wait().await;
     }
 }
 

@@ -4,12 +4,16 @@
 //! shortly after, so the echo comes back without waiting out the timer.
 
 use crate::control::DeviceId;
-use std::{collections::VecDeque, time::Duration};
-use tokio::{
-    sync::broadcast::{
-        self,
-        error::{RecvError, TryRecvError},
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc, Mutex, PoisonError, Weak,
+        atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
+};
+use tokio::{
+    sync::broadcast::{self, error::RecvError},
     time::Instant,
 };
 
@@ -27,38 +31,86 @@ const ECHO_READS: [Duration; 3] = [
 const TYPED_QUEUE: usize = 64;
 
 /// The panes phones type into, as they do.
-pub(crate) struct Typed(broadcast::Sender<(String, Option<DeviceId>)>);
+pub(crate) struct Typed {
+    /// The pane of each input, for every follower's echo reads.
+    signals: broadcast::Sender<String>,
+    /// Who hears of their own typing. Marked in place rather than sent, so
+    /// a follower that reads nothing for a while misses none of it, however
+    /// much is typed elsewhere.
+    own: Mutex<Vec<Own>>,
+}
+
+struct Own {
+    pane: String,
+    device: DeviceId,
+    typed: Weak<AtomicBool>,
+}
+
+/// Whether one device typed into one pane, marked as it does.
+#[derive(Clone)]
+pub(crate) struct OwnTyping(Arc<AtomicBool>);
+
+impl OwnTyping {
+    /// Whether it typed since the last time this was asked.
+    pub(crate) fn take(&self) -> bool {
+        self.0.swap(false, Ordering::AcqRel)
+    }
+}
 
 impl Default for Typed {
     fn default() -> Self {
-        Self(broadcast::channel(TYPED_QUEUE).0)
+        Self {
+            signals: broadcast::channel(TYPED_QUEUE).0,
+            own: Mutex::default(),
+        }
     }
 }
 
 impl Typed {
     /// Input reached `pane`.
     pub(crate) fn typed(&self, pane: &str) {
-        self.send(pane, None);
+        // No follower is not a failure: nobody watches that pane.
+        let _ = self.signals.send(pane.to_owned());
     }
 
     /// `device` typed into `pane`.
     pub(crate) fn typed_by(&self, pane: &str, device: &DeviceId) {
-        self.send(pane, Some(device.clone()));
+        // Marked first, so the reads the signal brings see it.
+        for own in self.own().iter() {
+            if own.pane == pane
+                && own.device == *device
+                && let Some(typed) = own.typed.upgrade()
+            {
+                typed.store(true, Ordering::Release);
+            }
+        }
+        self.typed(pane);
     }
 
-    fn send(&self, pane: &str, device: Option<DeviceId>) {
-        // No follower is not a failure: nobody watches that pane.
-        let _ = self.0.send((pane.to_owned(), device));
+    /// Hears when `device` types into `pane`, from now until dropped.
+    pub(crate) fn own_typing(&self, pane: &str, device: &DeviceId) -> OwnTyping {
+        let typed = Arc::new(AtomicBool::new(false));
+        let mut own = self.own();
+        own.retain(|own| own.typed.strong_count() > 0);
+        own.push(Own {
+            pane: pane.to_owned(),
+            device: device.clone(),
+            typed: Arc::downgrade(&typed),
+        });
+        OwnTyping(typed)
+    }
+
+    fn own(&self) -> std::sync::MutexGuard<'_, Vec<Own>> {
+        self.own.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The read timing for one follower of `pane`.
     pub(crate) fn pace(&self, pane: &str) -> Pace {
         Pace {
-            device: None,
             echoes: VecDeque::new(),
-            own: false,
+            own: None,
             pane: pane.to_owned(),
-            typed: Some(self.0.subscribe()),
+            typed: Some(self.signals.subscribe()),
         }
     }
 
@@ -66,7 +118,7 @@ impl Typed {
     /// when that device typed into it.
     pub(crate) fn pace_for(&self, pane: &str, device: &DeviceId) -> Pace {
         Pace {
-            device: Some(device.clone()),
+            own: Some(self.own_typing(pane, device)),
             ..self.pace(pane)
         }
     }
@@ -75,15 +127,13 @@ impl Typed {
 /// One follower's read timing: every [`SCREEN_INTERVAL`], and the
 /// [`ECHO_READS`] after its pane is typed into.
 pub(crate) struct Pace {
-    /// The device following, whose own typing [`Pace::typed_here`] reports.
-    device: Option<DeviceId>,
     /// Reads due for an echo, earliest first.
     echoes: VecDeque<Instant>,
-    /// Whether the following device typed into the pane since asked.
-    own: bool,
+    /// The following device's typing, when it is known.
+    own: Option<OwnTyping>,
     pane: String,
     /// `None` once the sender is gone, which leaves only the timer.
-    typed: Option<broadcast::Receiver<(String, Option<DeviceId>)>>,
+    typed: Option<broadcast::Receiver<String>>,
 }
 
 impl Pace {
@@ -104,8 +154,9 @@ impl Pace {
             tokio::select! {
                 () = tokio::time::sleep_until(due) => break,
                 signal = typed => match signal {
-                    Ok((pane, device)) => self.heard(&pane, device.as_ref()),
-                    Err(RecvError::Lagged(_)) => self.missed(),
+                    Ok(pane) if pane == self.pane => self.typed_now(),
+                    Ok(_) => {}
+                    Err(RecvError::Lagged(_)) => self.typed_now(),
                     Err(RecvError::Closed) => self.typed = None,
                 },
             }
@@ -118,30 +169,9 @@ impl Pace {
     }
 
     /// Whether the following device typed into the pane since the last
-    /// time this was asked, waited for or not: a follower that stopped
-    /// reading a while hears here what it missed.
-    pub(crate) fn typed_here(&mut self) -> bool {
-        while let Some(signal) = self.typed.as_mut().map(broadcast::Receiver::try_recv) {
-            match signal {
-                Ok((pane, device)) => self.heard(&pane, device.as_ref()),
-                Err(TryRecvError::Lagged(_)) => self.missed(),
-                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
-            }
-        }
-        std::mem::take(&mut self.own)
-    }
-
-    fn heard(&mut self, pane: &str, device: Option<&DeviceId>) {
-        if pane == self.pane {
-            self.own |= device.is_some() && device == self.device.as_ref();
-            self.typed_now();
-        }
-    }
-
-    /// Signals were dropped, which may have been the device's own typing.
-    fn missed(&mut self) {
-        self.own |= self.device.is_some();
-        self.typed_now();
+    /// time this was asked.
+    pub(crate) fn typed_here(&self) -> bool {
+        self.own.as_ref().is_some_and(OwnTyping::take)
     }
 
     fn typed_now(&mut self) {

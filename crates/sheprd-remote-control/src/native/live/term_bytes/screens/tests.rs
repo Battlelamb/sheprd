@@ -482,9 +482,16 @@ async fn typing_between_two_attaches_shows_the_live_screen_in_the_next() {
     // The phone falls behind: no reader hears another phone type, then this
     // one.
     drop(reader);
-    state.typed.typed_by(PANE, &DeviceId("another".into()));
+    // However much is typed elsewhere, the view keeps its place.
+    for _ in 0..200 {
+        state.typed.typed_by(PANE, &DeviceId("another".into()));
+        state.typed.typed_by("p9", &device);
+    }
     assert_eq!(screens.reader().read().await.unwrap(), history);
     state.typed.typed_by(PANE, &device);
+    for _ in 0..200 {
+        state.typed.typed("p9");
+    }
     assert_eq!(screens.reader().read().await.unwrap(), live);
 
     // A scroll after typing not heard yet is kept.

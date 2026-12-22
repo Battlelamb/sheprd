@@ -501,7 +501,7 @@ impl SheprdWindow {
             .min_h_0()
             .overflow_y_scroll();
         let shown = self.activity_panel();
-        let reveal = self.activity_reveal();
+        let reveal = self.activity_reveal(cx);
         for &panel in ActivityPanel::ALL {
             if !self.activity_panel_in_bar(panel, &reveal, cx) {
                 continue;

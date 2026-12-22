@@ -700,7 +700,7 @@ impl SheprdWindow {
     /// The window's state for a host's layout.
     pub(crate) fn hosted_state(&self, cx: &App) -> HostedState {
         let counts = self.activity_counts(cx);
-        let reveal = self.activity_reveal();
+        let reveal = self.activity_reveal(cx);
         let panels: Vec<Value> = ActivityPanel::ALL
             .iter()
             .copied()

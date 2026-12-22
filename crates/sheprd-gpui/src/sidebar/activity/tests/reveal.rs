@@ -10,7 +10,7 @@ use std::sync::Arc;
 fn in_bar(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Vec<ActivityPanel> {
     cx.update(|_, cx| {
         let view = view.read(cx);
-        let reveal = view.activity_reveal();
+        let reveal = view.activity_reveal(cx);
         ActivityPanel::ALL
             .iter()
             .copied()

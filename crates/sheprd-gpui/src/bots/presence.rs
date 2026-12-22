@@ -1,5 +1,5 @@
-//! Whether any bot is set up, read now and then on a worker while the Bots
-//! section is hidden, so the activity bar offers it once there is one
+//! Whether any bot is set up, a coordinator's home or a phone bot, read now
+//! and then on a worker while the Bots section is hidden, so the activity bar offers it once there is one
 //! (`sidebar::activity::reveal`).
 
 use crate::SheprdWindow;
@@ -36,9 +36,10 @@ impl SheprdWindow {
         }
         self.bots.presence.checked = Some(Instant::now());
         let work = cx.background_executor().spawn(async {
-            default_bots_root()
+            let coordinators = default_bots_root()
                 .and_then(|root| BotHome::list_in(&root))
-                .is_ok_and(|homes| !homes.is_empty())
+                .is_ok_and(|homes| !homes.is_empty());
+            coordinators || phone_bots()
         });
         self.bots.presence.task = Some(cx.spawn(async move |this, cx| {
             let found = work.await;
@@ -51,4 +52,17 @@ impl SheprdWindow {
             });
         }));
     }
+}
+
+/// Whether the phone bots' store holds one, as the section's list reads it.
+/// A store not yet written is none, and is not created by looking.
+fn phone_bots() -> bool {
+    let Ok(dir) = crate::remote::state_dir() else {
+        return false;
+    };
+    if !dir.join("bots-v1").join("data.json").is_file() {
+        return false;
+    }
+    sheprd_remote_control::bots::owner(&dir, sheprd_remote_control::bots::Owner::List)
+        .is_ok_and(|view| !view.bots.is_empty())
 }

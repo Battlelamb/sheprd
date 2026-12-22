@@ -1,11 +1,11 @@
 use super::*;
 
 #[test]
-fn pending_and_risky_reports_cannot_close_without_consent() {
+fn only_a_pending_check_holds_close_and_risky_reports_warn() {
     let snapshot = crate::sidebar::layout_tests::snapshot(7);
     let target = WorkspaceTarget::new(&snapshot, &snapshot.workspaces[3]);
     let mut check = CloseCheck::fixture(&snapshot, &target, None);
-    assert!(!check.ready("close"));
+    assert!(!check.ready());
     for report in [
         Report {
             dirty: true,
@@ -20,14 +20,14 @@ fn pending_and_risky_reports_cannot_close_without_consent() {
             ..Report::default()
         },
     ] {
+        assert!(report.warns());
         check.report = Some(report);
-        for text in ["", "Close", "yes", "clos"] {
-            assert!(!check.ready(text));
-        }
-        assert!(check.ready("close"));
+        // Pressing Close is the consent, as for deleting a worktree.
+        assert!(check.ready());
     }
     check.report = Some(Report::default());
-    assert!(check.ready(""));
+    assert!(check.ready());
+    assert!(check.report.as_ref().is_some_and(|report| !report.warns()));
 }
 
 #[test]
@@ -41,13 +41,13 @@ fn changed_sibling_checkout_invalidates_group_consent() {
 }
 
 #[test]
-fn disconnected_worker_requires_consent_and_drop_cancels() {
+fn disconnected_worker_warns_and_drop_cancels() {
     let snapshot = crate::sidebar::layout_tests::snapshot(7);
     let target = WorkspaceTarget::new(&snapshot, &snapshot.workspaces[3]);
     let mut check = CloseCheck::fixture(&snapshot, &target, None);
     assert!(check.poll());
-    assert!(!check.ready(""));
-    assert!(check.ready("close"));
+    assert!(check.report.as_ref().is_some_and(|report| report.unknown));
+    assert!(check.ready());
     let cancelled = check.cancelled.clone();
     drop(check);
     assert!(cancelled.load(Ordering::Relaxed));

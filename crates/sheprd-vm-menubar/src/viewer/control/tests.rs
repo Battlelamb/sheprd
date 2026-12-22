@@ -38,6 +38,33 @@ fn a_request_that_never_lands_is_reported_then_forgotten() {
 }
 
 #[test]
+fn late_completion_clears_the_stalled_notice() {
+    let mut switch = ControlSwitch::default();
+    let t0 = Instant::now();
+    assert_eq!(switch.press(false, t0), Some(true));
+    let timeout = t0 + SWITCH_TIMEOUT;
+    assert_eq!(switch.button(false, timeout), ControlButton::TakeOver);
+    assert!(switch.stalled(timeout));
+
+    let late = timeout + Duration::from_secs(1);
+    assert_eq!(switch.button(true, late), ControlButton::Release);
+    assert!(!switch.stalled(late));
+
+    // A later lease change does not bring the cleared notice back.
+    assert_eq!(switch.button(false, late), ControlButton::TakeOver);
+    assert!(!switch.stalled(late));
+
+    // Same for a late Release.
+    assert_eq!(switch.press(true, late), Some(false));
+    let release_timeout = late + SWITCH_TIMEOUT;
+    assert_eq!(switch.button(true, release_timeout), ControlButton::Release);
+    assert!(switch.stalled(release_timeout));
+    let late_release = release_timeout + Duration::from_secs(1);
+    assert_eq!(switch.button(false, late_release), ControlButton::TakeOver);
+    assert!(!switch.stalled(late_release));
+}
+
+#[test]
 fn labels_and_enabled_states() {
     assert_eq!(ControlButton::TakeOver.label(), "Take Over");
     assert_eq!(ControlButton::Releasing.label(), "Releasing…");

@@ -42,7 +42,8 @@ impl ControlButton {
 pub struct ControlSwitch {
     /// Whether they asked for control, and when.
     requested: Option<(bool, Instant)>,
-    stalled_at: Option<Instant>,
+    /// The target that timed out, and when the notice started.
+    stalled: Option<(bool, Instant)>,
 }
 
 impl ControlSwitch {
@@ -54,7 +55,7 @@ impl ControlSwitch {
             return None;
         }
         self.requested = Some((!controlling, now));
-        self.stalled_at = None;
+        self.stalled = None;
         Some(!controlling)
     }
 
@@ -64,14 +65,20 @@ impl ControlSwitch {
         if let Some((want, at)) = self.requested {
             if want == controlling {
                 self.requested = None;
+                self.stalled = None;
             } else if now.saturating_duration_since(at) >= SWITCH_TIMEOUT {
                 self.requested = None;
-                self.stalled_at = Some(now);
+                self.stalled = Some((want, now));
             } else if want {
                 return ControlButton::TakingOver;
             } else {
                 return ControlButton::Releasing;
             }
+        }
+        if let Some((want, at)) = self.stalled
+            && (want == controlling || now.saturating_duration_since(at) >= STALLED_NOTICE)
+        {
+            self.stalled = None;
         }
         if controlling {
             ControlButton::Release
@@ -82,8 +89,8 @@ impl ControlSwitch {
 
     /// Whether the last request did not happen in time, for a while after.
     pub fn stalled(&self, now: Instant) -> bool {
-        self.stalled_at
-            .is_some_and(|at| now.saturating_duration_since(at) < STALLED_NOTICE)
+        self.stalled
+            .is_some_and(|(_, at)| now.saturating_duration_since(at) < STALLED_NOTICE)
     }
 }
 

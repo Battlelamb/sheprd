@@ -150,6 +150,7 @@ impl SheprdWindow {
         self.poll_chat_start(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
+        self.poll_chat_autopilot(now, cx);
         self.chats.set_selected_route(route.clone());
         self.chats
             .set_cache_enabled(super::cache::TranscriptCache::is_enabled(cx));

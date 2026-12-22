@@ -57,6 +57,9 @@ pub struct PrFacts {
     conflicts: bool,
     failed: Option<u64>,
     passed: bool,
+    /// Checks still run and none failed yet.
+    #[serde(default)]
+    pending: bool,
     requested: bool,
     behind: bool,
     main: bool,
@@ -83,6 +86,7 @@ impl PrFacts {
             conflicts: pr.merge_state_status == MergeState::Dirty,
             failed: (!failures.is_empty()).then(|| revision(failures)),
             passed: pr.checks_outcome() == Some(Outcome::Passed),
+            pending: pr.checks_outcome() == Some(Outcome::Pending),
             requested: pr.review_decision == ReviewDecision::ChangesRequested,
             behind: pr.merge_state_status == MergeState::Behind,
             main: pr.base_ref_name == "main",
@@ -105,6 +109,12 @@ pub struct RailFacts {
 pub struct Recommendations {
     pub hints: Vec<Hint>,
     pub passed: bool,
+    /// The open pull request's checks still run: Auto waits for them.
+    #[serde(skip)]
+    pub pending: bool,
+    /// The open pull request's number, which turns Auto on by default.
+    #[serde(skip)]
+    pub pull_request: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +122,21 @@ pub struct Hint {
     pub key: String,
     pub label: String,
     pub shortcut: Option<String>,
+    /// What following it does, which Auto goes by.
+    #[serde(skip)]
+    pub step: Step,
+}
+
+/// Work an agent can do on its own, or one of the last steps, which stay
+/// the person's to take.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Step {
+    #[default]
+    Work,
+    /// Merging the ready pull request.
+    Merge,
+    /// Removing the merged worktree.
+    Cleanup,
 }
 
 #[derive(Default)]
@@ -126,27 +151,28 @@ impl Checkout {
     pub fn suggest(&self, rail: &RailFacts) -> Recommendations {
         let mut hints = Vec::new();
         let head = self.pr.as_ref().map(|pr| pr.revision);
-        let mut add = |label: &str, shortcut: Option<&str>, detail: Option<u64>| {
+        let mut add = |label: &str, shortcut: Option<&str>, detail: Option<u64>, step: Step| {
             if hints.len() < sheprd_chat_protocol::next_step::MAX_NEXT_STEPS {
                 hints.push(Hint {
                     key: format!("{:016x}", revision((head, label, detail))),
                     label: label.to_owned(),
                     shortcut: shortcut.map(str::to_owned),
+                    step,
                 });
             }
         };
         let mut blocked = rail.tests.is_some();
         if let Some(pr) = &self.pr {
             if pr.conflicts {
-                add("Resolve conflicts", None, None);
+                add("Resolve conflicts", None, None, Step::Work);
             }
             if pr.failed.is_some() {
-                add("Fix CI", Some("Fix CI"), pr.failed);
+                add("Fix CI", Some("Fix CI"), pr.failed, Step::Work);
             }
             blocked |= pr.conflicts || pr.failed.is_some() || pr.requested || pr.behind;
         }
         if rail.tests.is_some() {
-            add("Fix failing tests", None, rail.tests);
+            add("Fix failing tests", None, rail.tests, Step::Work);
         }
         if let Some(pr) = &self.pr {
             if let Some((rev, count, id)) = rail.issues
@@ -154,34 +180,41 @@ impl Checkout {
                 && count > 0
             {
                 let noun = if count == 1 { "issue" } else { "issues" };
-                add(&format!("Address {count} review {noun}"), None, Some(id));
+                add(
+                    &format!("Address {count} review {noun}"),
+                    None,
+                    Some(id),
+                    Step::Work,
+                );
                 blocked = true;
             } else if pr.requested {
-                add("Address review feedback", None, None);
+                add("Address review feedback", None, None, Step::Work);
             }
             if pr.behind {
                 if pr.main {
-                    add("Merge main", Some("Merge main"), None);
+                    add("Merge main", Some("Merge main"), None, Step::Work);
                 } else {
-                    add("Update from the PR base branch", None, None);
+                    add("Update from the PR base branch", None, None, Step::Work);
                 }
             }
             if !blocked && pr.ready && !self.dirty {
-                add(&format!("Merge PR #{}", pr.number), None, None);
+                add(&format!("Merge PR #{}", pr.number), None, None, Step::Merge);
             }
         } else if !blocked && self.unpublished {
             if self.dirty {
-                add("Commit and open a PR", Some("Commit"), None);
+                add("Commit and open a PR", Some("Commit"), None, Step::Work);
             } else {
-                add("Open a PR", None, None);
+                add("Open a PR", None, None, Step::Work);
             }
-            add("Review changes", None, None);
+            add("Review changes", None, None, Step::Work);
         } else if !blocked && self.cleanup.is_some() && !self.dirty {
-            add("Clean up worktree", None, self.cleanup);
+            add("Clean up worktree", None, self.cleanup, Step::Cleanup);
         }
         Recommendations {
             hints,
             passed: self.pr.as_ref().is_some_and(|pr| pr.passed),
+            pending: self.pr.as_ref().is_some_and(|pr| pr.pending),
+            pull_request: self.pr.as_ref().map(|pr| pr.number),
         }
     }
 }

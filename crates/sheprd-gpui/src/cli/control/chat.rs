@@ -60,6 +60,12 @@ pub enum ChatCommand {
         /// The pane, else the caller's own.
         pane: Option<String>,
     },
+    /// Turn Auto on or off in a pane's chat.
+    Auto {
+        switch: Switch,
+        /// The pane, else the caller's own.
+        pane: Option<String>,
+    },
     /// Mark a pane's agent unread (`On`) or read (`Off`).
     Unread {
         switch: Switch,
@@ -250,6 +256,10 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         Some("favorite") => {
             let (switch, pane) = pane_switch(args, "chat favorite")?;
             return Ok(ChatCommand::Favorite { switch, pane });
+        }
+        Some("auto") => {
+            let (switch, pane) = pane_switch(args, "chat auto")?;
+            return Ok(ChatCommand::Auto { switch, pane });
         }
         Some("unread") => {
             let (switch, pane) = pane_switch(args, "chat unread")?;

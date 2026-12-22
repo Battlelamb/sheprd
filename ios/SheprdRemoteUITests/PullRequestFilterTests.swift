@@ -2,10 +2,19 @@ import XCTest
 
 final class PullRequestFilterTests: XCTestCase {
     @MainActor
-    func testTheFilterListsMergedPullRequests() throws {
+    func testTheFilterListsMergedPullRequests() { filtersToMerged(engine: "swift") }
+
+    /// The Luau list names rows by place, so filtering changes what a row
+    /// that stays shows.
+    @MainActor
+    func testTheLuauListFiltersToMergedPullRequests() { filtersToMerged(engine: "luau") }
+
+    @MainActor
+    private func filtersToMerged(engine: String) {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-tab", "pullRequests", "-gitHubDemo", "signedIn", "-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
+        app.launchArguments = ["-tab", "pullRequests", "-gitHubDemo", "signedIn", "-pullRequestsEngine", engine,
+                               "-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
         app.launch()
         let merged = app.staticTexts["Docs: pairing with a QR code"]
         let filter = app.buttons["Filter pull requests"]

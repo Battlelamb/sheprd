@@ -47,6 +47,8 @@ pub(super) struct CreateArgs {
     pub(super) label: Option<String>,
     pub(super) backend: Option<TerminalBackend>,
     pub(super) focus: bool,
+    /// The host to create on, by ID or label; absent, the caller's.
+    pub(super) host: Option<String>,
 }
 
 struct Plan {
@@ -398,10 +400,29 @@ struct CapturedTarget {
     default_cwd: Option<String>,
 }
 
+/// The host and default folder of a new space: the caller's own host and
+/// workspace folder, else the window's selected host and front workspace.
+/// A named `host` other than the caller's takes the space there instead,
+/// starting in `--cwd` or the host's default folder.
 fn capture_target(
     view: &SheprdWindow,
     caller: &Caller,
+    host: Option<&str>,
 ) -> Result<(usize, CapturedTarget), Response> {
+    if let Some(host) = host {
+        let index = super::host_index(view, host)?;
+        let own = find(view, caller).is_ok_and(|found| found.index == index);
+        if !own {
+            return Ok((
+                index,
+                CapturedTarget {
+                    endpoint_id: view.endpoints[index].id.clone(),
+                    caller_ws: None,
+                    default_cwd: None,
+                },
+            ));
+        }
+    }
     let caller_addressed = caller.workspace_id.is_some()
         || caller.terminal_id.is_some()
         || caller.pane_id.is_some()
@@ -447,7 +468,7 @@ fn prepare_or_probe(
     args: &CreateArgs,
     cx: &App,
 ) -> Result<PrepareResult, Response> {
-    let (index, target) = capture_target(view, caller)?;
+    let (index, target) = capture_target(view, caller, args.host.as_deref())?;
     let caller_ref = target
         .caller_ws
         .as_ref()
@@ -518,7 +539,7 @@ fn prepare(
     args: CreateArgs,
     cx: &App,
 ) -> Result<(Plan, Option<String>), Response> {
-    let (_, target) = capture_target(view, caller)?;
+    let (_, target) = capture_target(view, caller, args.host.as_deref())?;
     prepare_for_target(view, target, args, cx)
 }
 

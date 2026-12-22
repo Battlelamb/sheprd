@@ -661,6 +661,8 @@ impl SheprdWindow {
             panel = panel.child(self.render_fan_out(cx));
         } else if page == Page::SpaceAutomations {
             panel = panel.child(self.render_space_automations(cx));
+        } else if matches!(page, Page::SpaceGroups | Page::SpaceGroupMenu) {
+            panel = panel.child(self.render_space_group(cx));
         } else if page == Page::Git {
             panel = panel.child(self.render_git_menu(cx));
         } else if page == Page::GitCommit {

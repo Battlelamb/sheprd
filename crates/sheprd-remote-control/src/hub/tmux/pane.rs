@@ -40,7 +40,8 @@ impl Hub {
         params: Value,
     ) -> Result<Value> {
         let request = request(method, &params, &self.layout())?;
-        tokio::task::spawn_blocking(move || answer(&Tmux::new(0), request))
+        let tmux = self.tmux.clone();
+        tokio::task::spawn_blocking(move || answer(&tmux, request))
             .await
             .map_err(|_| Error::NotConnected)?
     }
@@ -133,7 +134,7 @@ fn listed_pane(pane: Option<&str>, layout: &Layout) -> Result<TerminalId> {
     terminal_id(pane).ok_or(Error::UnknownChat)
 }
 
-pub(super) fn terminal_id(pane: &str) -> Option<TerminalId> {
+pub(in crate::hub) fn terminal_id(pane: &str) -> Option<TerminalId> {
     pane.strip_prefix("tmux:")
         .and_then(|id| TerminalId::new(id).ok())
         .filter(TerminalId::is_tmux)

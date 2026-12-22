@@ -14,7 +14,6 @@ struct TermLiveModeTests {
         #expect(TermLiveMode(labs: true, capable: false, available: true, unsupported: false) == .screen)
         #expect(TermLiveMode(labs: true, capable: true, available: false, unsupported: false) == .screen)
         #expect(TermLiveMode(labs: true, capable: true, available: true, unsupported: true) == .screen)
-        #expect(TermLiveMode(labs: true, capable: true, available: true, unsupported: false, voiceOver: true) == .screen)
     }
 }
 

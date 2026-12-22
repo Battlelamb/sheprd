@@ -5,7 +5,8 @@
 //! drained on a thread of its own and dropped: the view reads the screen.
 
 use crate::hub::{Error, Result};
-use sheprd_backend::{Backend, Role, Size, SurfaceUpdate, Terminal, TerminalId};
+use sheprd_backend::{Backend, Role, Size, SurfaceUpdate, Terminal};
+use sheprd_tmux::Tmux;
 use std::{
     sync::{
         Arc,
@@ -34,16 +35,12 @@ pub(crate) struct Hold {
 }
 
 impl Hold {
-    /// Holds `pane`'s terminal at `cols` by `rows`. Blocks on tmux: call it
-    /// off the async threads.
-    pub(in crate::hub) fn open(pane: &str, cols: u16, rows: u16) -> Result<Self> {
-        let id = pane
-            .strip_prefix("tmux:")
-            .and_then(|id| TerminalId::new(id).ok())
-            .filter(TerminalId::is_tmux)
-            .ok_or(Error::UnknownChat)?;
+    /// Holds `pane`'s terminal on `tmux` at `cols` by `rows`. Blocks on
+    /// tmux: call it off the async threads.
+    pub(in crate::hub) fn open(tmux: &Tmux, pane: &str, cols: u16, rows: u16) -> Result<Self> {
+        let id = super::terminal_id(pane).ok_or(Error::UnknownChat)?;
         let size = Size::new(cols, rows).map_err(|_| Error::Response)?;
-        let mut terminal = sheprd_tmux::Tmux::new(0).attach(&id, size, Role::Active)?;
+        let mut terminal = tmux.attach(&id, size, Role::Active)?;
         // An attach shows the pane at its size; a driver then asks for its own.
         terminal.resize(size)?;
         let wake = terminal.waker();

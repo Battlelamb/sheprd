@@ -101,9 +101,9 @@ public actor ComputerLink {
     private var sizes: [LiveView: TermSize] = [:]
     /// The chats watched while no screen shows them, so again on reconnect.
     private var background: Set<LiveView> = []
-    /// Terminals followed as raw output, by pane: the size each asked for,
-    /// attached again on reconnect, and where its events go.
-    private var byteStreams: [String: ByteStream] = [:]
+    /// Terminals followed as raw output, by pane: the windows that share
+    /// each one's attach, made again on reconnect.
+    private var byteStreams: [String: TermByteStream] = [:]
     /// Whether agents on the computer may drive the app, once its person
     /// has turned the switch on at all: `nil` sends nothing, as an older
     /// computer would answer an error.
@@ -147,9 +147,7 @@ public actor ComputerLink {
         connection?.close()
         connection = nil
         wakeUp()
-        let streams = byteStreams.values
-        byteStreams = [:]
-        for stream in streams { stream.continuation.finish() }
+        for pane in Array(byteStreams.keys) { endBytes(pane: pane) }
         continuation.finish()
     }
 
@@ -161,7 +159,7 @@ public actor ComputerLink {
     /// asks for one of them only.
     public func watch(_ view: LiveView, since: Cursor? = nil, size: TermSize? = nil, background: Bool = false) async {
         if case let .term(pane) = view {
-            byteStreams.removeValue(forKey: pane)?.continuation.finish()
+            endBytes(pane: pane)
         }
         watched[view] = .some(since)
         sizes[view] = size
@@ -177,68 +175,78 @@ public actor ComputerLink {
         try? await connection?.send(.termScroll(pane: pane, lines: lines))
     }
 
-    /// Follows `pane` as raw output at `size` (`term_attach`), in place of
-    /// any earlier stream of it, which ends. Its `term_bytes` go to the
-    /// stream returned and not to `updates`; apply each, then `ackBytes`
-    /// its `seq`. After a reconnect the computer paints afresh with
-    /// `reset`. Ask only a computer whose home `streamsTermBytes`. It
-    /// replaces a `watch` of the pane's screen, as the computer does.
-    public func attachBytes(pane: String, size: TermSize) async -> AsyncStream<TermPaneEvent> {
-        byteStreams.removeValue(forKey: pane)?.continuation.finish()
+    /// Follows `pane` as raw output at `size` (`term_attach`) for `reader`,
+    /// one window's emulator, which shares the pane's one attach with any
+    /// other window's (`TermByteStream`). Its `term_bytes` go to the stream
+    /// returned and not to `updates`; apply each, then `ackBytes` its `seq`.
+    /// It starts with a `reset` paint, as every reconnect does and every
+    /// window that joins, for all of them. Ask only a computer whose home
+    /// `streamsTermBytes`. It replaces a `watch` of the pane's screen, as
+    /// the computer does.
+    public func attachBytes(pane: String, size: TermSize, reader: UUID) async -> AsyncStream<TermPaneEvent> {
         let screen = LiveView.term(pane: pane)
         if watched.removeValue(forKey: screen) != nil {
             sizes[screen] = nil
             background.remove(screen)
         }
         let (events, continuation) = AsyncStream.makeStream(of: TermPaneEvent.self)
-        let id = UUID()
-        byteStreams[pane] = ByteStream(id: id, size: size, continuation: continuation)
+        byteStreams[pane, default: TermByteStream()].join(reader, size: size, continuation: continuation)
+        // A window that lets go of its stream detaches.
         continuation.onTermination = { [weak self] _ in
-            Task { await self?.streamEnded(pane: pane, id: id) }
+            Task { await self?.detachBytes(pane: pane, reader: reader) }
         }
-        try? await connection?.send(.termAttach(pane: pane, size: size))
+        await sendAttach(pane: pane)
         return events
     }
 
-    /// Holds a terminal followed as bytes at a new size; the computer
-    /// paints it afresh.
-    public func resizeBytes(pane: String, size: TermSize) async {
-        guard let stream = byteStreams[pane], stream.size != size else { return }
-        byteStreams[pane]?.size = size
+    /// `reader`'s room changed. The computer paints the terminal afresh when
+    /// that changes the size its windows share.
+    public func resizeBytes(pane: String, size: TermSize, reader: UUID) async {
+        guard byteStreams[pane]?.resize(reader, to: size) == true else { return }
+        await sendAttach(pane: pane)
+    }
+
+    /// Says `reader` applied the bytes through `seq`; the computer hears it,
+    /// and may send more, once every window has. Dropped while the link is
+    /// down, as a reconnect starts over.
+    public func ackBytes(pane: String, seq: UInt64, reader: UUID) async {
+        byteStreams[pane]?.applied(reader, through: seq)
+        await sendAck(pane: pane)
+    }
+
+    /// `reader` stops following `pane` as bytes, which ends its stream; the
+    /// computer stops with the last window, and sizes the terminal for the
+    /// others until then.
+    public func detachBytes(pane: String, reader: UUID) async {
+        guard let size = byteStreams[pane]?.size, byteStreams[pane]?.leave(reader) == true else { return }
+        guard let stream = byteStreams[pane], !stream.isEmpty else {
+            byteStreams[pane] = nil
+            try? await connection?.send(.termDetach(pane: pane))
+            return
+        }
+        // Credit first: a computer waiting for this window's must not go on
+        // waiting.
+        let resized = stream.size != size
+        await sendAck(pane: pane)
+        if resized { await sendAttach(pane: pane) }
+    }
+
+    /// Attaches `pane`, or attached already, resizes and paints it afresh.
+    private func sendAttach(pane: String) async {
+        guard let size = byteStreams[pane]?.size else { return }
         try? await connection?.send(.termAttach(pane: pane, size: size))
     }
 
-    /// Says the bytes through `seq` were applied, which lets the computer
-    /// send more; dropped while the link is down, as a reconnect starts over.
-    public func ackBytes(pane: String, seq: UInt64) async {
-        guard byteStreams[pane] != nil else { return }
+    private func sendAck(pane: String) async {
+        guard connection != nil, let seq = byteStreams[pane]?.dueAck() else { return }
         try? await connection?.send(.termAck(pane: pane, seq: seq))
     }
 
-    /// Stops following `pane` as bytes, which ends its stream.
-    public func detachBytes(pane: String) async {
-        guard let stream = byteStreams.removeValue(forKey: pane) else { return }
-        stream.continuation.finish()
-        try? await connection?.send(.termDetach(pane: pane))
-    }
-
-    /// A stream its reader let go of detaches, unless another replaced it.
-    private func streamEnded(pane: String, id: UUID) async {
-        guard byteStreams[pane]?.id == id else { return }
-        await detachBytes(pane: pane)
-    }
-
-    /// Ends `pane`'s byte stream with `event`; the computer has stopped it.
-    private func endBytes(pane: String, with event: TermPaneEvent) {
-        guard let stream = byteStreams.removeValue(forKey: pane) else { return }
-        stream.continuation.yield(event)
-        stream.continuation.finish()
-    }
-
-    private struct ByteStream {
-        let id: UUID
-        var size: TermSize
-        let continuation: AsyncStream<TermPaneEvent>.Continuation
+    /// Ends `pane`'s byte stream for every window, with `event` when the
+    /// computer has stopped it.
+    private func endBytes(pane: String, with event: TermPaneEvent? = nil) {
+        guard var stream = byteStreams.removeValue(forKey: pane) else { return }
+        stream.end(with: event)
     }
 
     public func unwatch(_ view: LiveView) async {
@@ -340,8 +348,10 @@ public actor ComputerLink {
                 for (view, since) in watched {
                     try await opened.send(.subscribe(view, since: since, size: sizes[view], background: background.contains(view)))
                 }
-                for (pane, stream) in byteStreams {
-                    try await opened.send(.termAttach(pane: pane, size: stream.size))
+                for pane in Array(byteStreams.keys) {
+                    byteStreams[pane]?.restart()
+                    guard let size = byteStreams[pane]?.size else { continue }
+                    try await opened.send(.termAttach(pane: pane, size: size))
                 }
                 if agentControl == true { try await opened.send(.agentControl(allowed: true)) }
                 let ending = try await follow(opened)
@@ -405,7 +415,8 @@ public actor ComputerLink {
             case let .termBytes(bytes):
                 // A busy terminal's bytes stay off `updates`, which every
                 // screen shares.
-                byteStreams[bytes.pane]?.continuation.yield(.bytes(bytes))
+                byteStreams[bytes.pane]?.deliver(bytes)
+                await sendAck(pane: bytes.pane)
                 continue
             case let .termUnsupported(pane):
                 endBytes(pane: pane, with: .unsupported)

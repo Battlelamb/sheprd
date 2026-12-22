@@ -127,7 +127,7 @@ it can contact GitHub.
 
 ## Project groups and Details
 
-Select **Groups** in the Spaces header on the local device. Use **+** to create a group and drag projects onto its folder. Clicking the folder name opens its own terminal workspace. The workspace’s agent instructions point to the current roster in `project-groups/groups.json` in Sheprd’s state directory. Removing a group returns its projects to **Ungrouped** and keeps their files and terminals. **Spaces** returns to the native sidebar.
+The native Spaces list shows the same groups as sections above the repositories: a workspace's menu offers **Move to Group…**, and a group heading folds on a click and opens Rename, mark, color, Move up, Move down and Ungroup on a right click. A linked worktree can sit in a group apart from its project. Select **Groups** in the Spaces header on the local device. Use **+** to create a group and drag projects onto its folder. Clicking the folder name opens its own terminal workspace. The workspace’s agent instructions point to the current roster in `project-groups/groups.json` in Sheprd’s state directory. Removing a group returns its projects to **Ungrouped** and keeps their files and terminals. **Spaces** returns to the native sidebar.
 
 With **Moonframe tools** enabled, the title bar’s **Details** button opens the pane on the right. Further clicks hide it, place it on the left, and return it to the right. The position is saved. **Git** lists local checkouts, changes and recent commits. **Files** browses the focused local folder. **Agents** shows the agents in the focused workspace on the selected device. The Git and file reads run on a native provider thread while Details is open.
 

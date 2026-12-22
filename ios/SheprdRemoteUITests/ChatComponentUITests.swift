@@ -7,7 +7,7 @@ final class ChatComponentUITests: XCTestCase {
     func testAResultWaitsInTheMessageBox() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-sampleChat", "components", "-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
+        app.launchArguments = ["-sampleChat", "components", "-appFont", "system", "-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
         app.launch()
 
         let use = app.buttons["Use these"].firstMatch
@@ -25,7 +25,7 @@ final class ChatComponentUITests: XCTestCase {
     func testTypingOutrunsTheComponent() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-sampleChat", "components", "-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
+        app.launchArguments = ["-sampleChat", "components", "-appFont", "system", "-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
         app.launch()
 
         let note = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "Add a note")).firstMatch

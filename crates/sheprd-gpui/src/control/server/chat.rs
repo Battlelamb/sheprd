@@ -193,7 +193,7 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             let Some(chat) = view.chats.pane(&pane_id).filter(|chat| chat.available()) else {
                 return not_found(format!("Pane {pane_id} has no available chat"));
             };
-            let was = chat.autopilot.enabled(&view.chat_recommendations(chat));
+            let was = chat.autopilot.enabled();
             let on = switch.apply(was);
             // A chat's own agent may turn Auto off but never on: turning it
             // off and on again would reset its step limit and stops.
@@ -205,9 +205,8 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             }
             // Asking again for the state it is in changes nothing, so the
             // step count and any stop stay.
-            // Kept as a choice even when it matches the default, so an off
-            // holds once a pull request opens; a script never clears the
-            // step limit or a stop, whoever it claims to be.
+            // A script never clears the step limit or a stop, whoever it
+            // claims to be.
             view.choose_chat_autopilot(&pane_id, on, was, cx);
             let status = view.chats.pane(&pane_id).and_then(|chat| {
                 crate::chat::autopilot_status(&chat.autopilot.phase(), chat.autopilot.steps())
@@ -325,7 +324,8 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
 #[derive(Clone)]
 enum Destination {
     Tab(Option<String>),
-    Space(String),
+    /// A new space with this label, on the named host or else the caller's.
+    Space(String, Option<String>),
 }
 
 struct Opening {
@@ -449,8 +449,8 @@ fn start_new(
             .map(|pane| pane.target.endpoint.clone());
         let beside = match destination {
             Destination::Tab(pane) => pane.or(own),
-            Destination::Space(label) => {
-                let space = match spaces::ChatSpace::plan(view, caller, label, cx) {
+            Destination::Space(label, host) => {
+                let space = match spaces::ChatSpace::plan(view, caller, label, host, cx) {
                     Ok(space) => space,
                     Err(response) => return Started::Answered(response),
                 };
@@ -581,7 +581,8 @@ pub(super) fn serve_parked(
             label,
             prompt,
             no_push,
-        } => (agent, Destination::Space(label), prompt, no_push),
+            host,
+        } => (agent, Destination::Space(label, host), prompt, no_push),
         op => {
             incoming.respond(serve(Call { caller, op }, cx));
             return;

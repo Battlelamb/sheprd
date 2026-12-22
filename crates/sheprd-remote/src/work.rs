@@ -23,7 +23,7 @@ mod reuse;
 /// marker format is shared with fan-out so saved receipts remain readable.
 pub use fanout::checkouts as owned_checkout;
 
-pub use base::{Base, resolve_base};
+pub use base::{Base, head_commit, resolve_base};
 pub use deadline::identity_before;
 pub use inspect::{git, identity, open};
 pub use output::{Output, recent_output};

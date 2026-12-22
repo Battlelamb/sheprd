@@ -1,11 +1,15 @@
 package org.sheprd.terminal
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 /**
  * A button on a terminal's key rows: the key it presses in Herdr's syntax
  * (`esc`, `ctrl+c`, `up`), or a special the app handles itself
- * ([DICTATION], [KEYBOARD]), and what it shows (iOS `TermKey`).
+ * ([DICTATION], [JOYSTICK], [KEYBOARD]), and what it shows (iOS `TermKey`).
  */
 @Serializable
 data class TermKeySpec(
@@ -15,6 +19,7 @@ data class TermKeySpec(
     val key: String,
 ) {
     val isDictation: Boolean get() = key == DICTATION
+    val isJoystick: Boolean get() = key == JOYSTICK
     val isKeyboard: Boolean get() = key == KEYBOARD
 
     /** Held down, one key repeats as a keyboard's does; Enter and specials do not, so a long press cannot answer an agent twice. */
@@ -26,13 +31,16 @@ data class TermKeySpec(
     companion object {
         const val DICTATION = "@dictation"
 
+        /** Dragged, sends arrows ([TermJoystick]). */
+        const val JOYSTICK = "@joystick"
+
         /** Shows and hides the keyboard. It cannot be removed from the rows: the keyboard could not come back. */
         const val KEYBOARD = "@keyboard"
     }
 }
 
 /** The keys of a terminal's two key rows, after the ctrl, alt and shift modifiers that start the top row. */
-@Serializable
+@Serializable(with = TermKeysLayout.Serializer::class)
 data class TermKeysLayout(
     val top: List<TermKeySpec> = defaultTop,
     val bottom: List<TermKeySpec> = defaultBottom,
@@ -107,6 +115,7 @@ data class TermKeysLayout(
             Choice("backtick", "`", "Backtick"),
         ) + "acdeklruwz".map { Choice("ctrl+$it", "^${it.uppercaseChar()}", "Control ${it.uppercaseChar()}") } + listOf(
             Choice(TermKeySpec.DICTATION, "🎙\uFE0E", "Dictation"),
+            Choice(TermKeySpec.JOYSTICK, "✥", "Arrow joystick"),
             Choice(TermKeySpec.KEYBOARD, "⌨\uFE0E", "Keyboard"),
         )
 
@@ -114,9 +123,16 @@ data class TermKeysLayout(
 
         private fun specs(vararg keys: String) = keys.map { choice(it)!!.spec }
 
-        val defaultTop: List<TermKeySpec> = specs("esc", "tab", "enter", "ctrl+j", "|", "slash", "minus", "~", "backtick", "up")
+        val defaultTop: List<TermKeySpec> = specs("esc", "tab", "enter", "ctrl+j", "|", "slash", "minus", "~", "backtick")
 
         val defaultBottom: List<TermKeySpec> = specs(
+            "ctrl+c", TermKeySpec.DICTATION, "ctrl+d", "ctrl+z", "ctrl+r", "ctrl+l", "ctrl+a", "ctrl+e",
+            TermKeySpec.JOYSTICK, TermKeySpec.KEYBOARD,
+        )
+
+        /** The defaults before the joystick key, which a layout saved then left out where its row was one of them. */
+        private val earlierTop: List<TermKeySpec> = defaultTop + specs("up")
+        private val earlierBottom: List<TermKeySpec> = specs(
             "ctrl+c", TermKeySpec.DICTATION, "ctrl+d", "ctrl+z", "ctrl+r", "ctrl+l", "ctrl+a", "ctrl+e",
             "left", "down", "right", TermKeySpec.KEYBOARD,
         )
@@ -131,5 +147,28 @@ data class TermKeysLayout(
 
         private val legacyTopIds = listOf("esc", "tab", "ctrl", "alt", "ctrl_c", "ctrl_d", "ctrl_l", "ctrl_z")
         private val legacyBottomIds = listOf("up", "down", "left", "right", "home", "end", "pgup", "pgdn")
+    }
+    /**
+     * Saves the default layout as nothing, so it follows the app's, and any
+     * other with both its rows. Builds before the joystick key left out a row
+     * that was the default of the time, so a layout with one row missing gets
+     * that row back as it was.
+     */
+    internal object Serializer : KSerializer<TermKeysLayout> {
+        @Serializable
+        private class Saved(val top: List<TermKeySpec>? = null, val bottom: List<TermKeySpec>? = null)
+
+        override val descriptor: SerialDescriptor = Saved.serializer().descriptor
+
+        override fun serialize(encoder: Encoder, value: TermKeysLayout) = encoder.encodeSerializableValue(
+            Saved.serializer(),
+            if (value == TermKeysLayout()) Saved() else Saved(value.top, value.bottom),
+        )
+
+        override fun deserialize(decoder: Decoder): TermKeysLayout {
+            val saved = decoder.decodeSerializableValue(Saved.serializer())
+            if (saved.top == null && saved.bottom == null) return TermKeysLayout()
+            return TermKeysLayout(saved.top ?: earlierTop, saved.bottom ?: earlierBottom)
+        }
     }
 }

@@ -5,8 +5,7 @@ use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
-    fs,
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -28,7 +27,60 @@ pub(crate) struct Group {
     pub(crate) id: Uuid,
     pub(crate) name: String,
     pub(crate) folded: bool,
+    /// The mark beside its name in the native sidebar; files written before
+    /// groups had one read as none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) icon: Option<GroupIcon>,
+    /// The ANSI palette entry (1 to 6) its mark takes; none is muted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) hue: Option<u8>,
 }
+
+/// The marks a group can show, each one of the app's own icons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum GroupIcon {
+    // keep-sorted start
+    Bell,
+    Coffee,
+    Lightbulb,
+    Pause,
+    Pin,
+    PullRequest,
+    Shield,
+    Star,
+    // keep-sorted end
+}
+
+impl GroupIcon {
+    /// In the order the icon chooser offers them.
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Star,
+        Self::Pin,
+        Self::PullRequest,
+        Self::Pause,
+        Self::Lightbulb,
+        Self::Shield,
+        Self::Bell,
+        Self::Coffee,
+    ];
+
+    pub(crate) fn path(self) -> &'static str {
+        match self {
+            Self::Bell => "icons/bell.svg",
+            Self::Coffee => "icons/coffee.svg",
+            Self::Lightbulb => "icons/lightbulb.svg",
+            Self::Pause => "icons/pause.svg",
+            Self::Pin => "icons/pin.svg",
+            Self::PullRequest => "icons/pull-request.svg",
+            Self::Shield => "icons/shield.svg",
+            Self::Star => "icons/star-full.svg",
+        }
+    }
+}
+
+/// The palette entries a group's color can be: red through cyan.
+pub(crate) const HUES: std::ops::RangeInclusive<u8> = 1..=6;
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Membership {
@@ -111,6 +163,7 @@ impl Groups {
         self.entries().iter().find(|group| group.id == id)
     }
 
+    #[cfg(feature = "moonframe")]
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
@@ -129,30 +182,135 @@ impl Groups {
         self.get(id).map(|_| id)
     }
 
+    #[cfg(feature = "moonframe")]
     pub(crate) fn create(&mut self, name: &str) -> io::Result<()> {
-        let name = name.trim();
-        if !valid_text(name, MAX_NAME_BYTES) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                fl!("project-group-name-invalid", limit = MAX_NAME_BYTES),
-            ));
-        }
+        self.create_with(name, None, None).map(|_| ())
+    }
+
+    /// Creates a group with its mark and color, and returns its ID.
+    pub(crate) fn create_with(
+        &mut self,
+        name: &str,
+        icon: Option<GroupIcon>,
+        hue: Option<u8>,
+    ) -> io::Result<Uuid> {
+        let name = checked_name(name)?;
         if self.saved.groups.len() == MAX_GROUPS {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 fl!("project-group-limit", limit = MAX_GROUPS),
             ));
         }
+        let id = Uuid::new_v4();
         self.saved.groups.push(Group {
-            id: Uuid::new_v4(),
+            id,
             name: name.to_owned(),
             folded: false,
+            icon,
+            hue: hue.filter(|hue| HUES.contains(hue)),
         });
         self.changed();
-        Ok(())
+        Ok(id)
     }
 
-    pub(super) fn remove(&mut self, id: Uuid) -> bool {
+    /// The group named `name`, whatever its case, as a typed name finds it.
+    pub(crate) fn named(&self, name: &str) -> Option<Uuid> {
+        let name = name.trim().to_lowercase();
+        self.entries()
+            .iter()
+            .find(|group| group.name.to_lowercase() == name)
+            .map(|group| group.id)
+    }
+
+    /// Renames group `id`. Returns whether anything changed.
+    pub(crate) fn rename(&mut self, id: Uuid, name: &str) -> io::Result<bool> {
+        let name = checked_name(name)?;
+        let Some(group) = self.saved.groups.iter_mut().find(|group| group.id == id) else {
+            return Ok(false);
+        };
+        if group.name == name {
+            return Ok(false);
+        }
+        name.clone_into(&mut group.name);
+        self.changed();
+        Ok(true)
+    }
+
+    /// Sets group `id`'s mark and color; a hue outside [`HUES`] is muted.
+    pub(crate) fn set_look(&mut self, id: Uuid, icon: Option<GroupIcon>, hue: Option<u8>) {
+        let hue = hue.filter(|hue| HUES.contains(hue));
+        if let Some(group) = self.saved.groups.iter_mut().find(|group| group.id == id)
+            && (group.icon, group.hue) != (icon, hue)
+        {
+            group.icon = icon;
+            group.hue = hue;
+            self.changed();
+        }
+    }
+
+    /// Moves group `id` one place up (`up`) or down the list, which is the
+    /// order the sidebar shows them in. Returns whether it moved.
+    pub(crate) fn shift(&mut self, id: Uuid, up: bool) -> bool {
+        let Some(index) = self.saved.groups.iter().position(|group| group.id == id) else {
+            return false;
+        };
+        let other = if up {
+            index.checked_sub(1)
+        } else {
+            Some(index + 1).filter(|&next| next < self.saved.groups.len())
+        };
+        let Some(other) = other else {
+            return false;
+        };
+        self.saved.groups.swap(index, other);
+        self.changed();
+        true
+    }
+
+    /// The group `workspace` lists under, and whether it was placed there on
+    /// its own rather than with its project: its own folder's entry first, so
+    /// one linked worktree can sit apart from its repository, then its
+    /// project's, then the group whose workspace it is.
+    pub(crate) fn member(&self, workspace: &sheprd_session::Workspace) -> Option<(Uuid, bool)> {
+        let project = super::group_actions::project_key(workspace);
+        let own = project
+            .filter(|project| *project != workspace.cwd)
+            .and_then(|_| self.group_of(&workspace.cwd));
+        own.map(|id| (id, true))
+            .or_else(|| {
+                project
+                    .and_then(|key| self.group_of(key))
+                    .map(|id| (id, false))
+            })
+            .or_else(|| {
+                self.workspace_group(Path::new(&workspace.cwd))
+                    .map(|id| (id, false))
+            })
+    }
+
+    /// Whether `workspace` can join a group: a folder on this computer,
+    /// and not a group's own workspace.
+    pub(crate) fn placeable(&self, workspace: &sheprd_session::Workspace) -> bool {
+        super::group_actions::project_key(workspace).is_some()
+            && self.workspace_group(Path::new(&workspace.cwd)).is_none()
+    }
+
+    /// Puts `workspace` in `group`, or takes it out with `None`. A linked
+    /// worktree moves on its own; a project's main checkout moves the whole
+    /// project, its worktrees with it unless placed elsewhere themselves.
+    pub(crate) fn place(&mut self, workspace: &sheprd_session::Workspace, group: Option<Uuid>) {
+        let Some(project) = super::group_actions::project_key(workspace) else {
+            return;
+        };
+        let key = if project == workspace.cwd {
+            project.to_owned()
+        } else {
+            workspace.cwd.clone()
+        };
+        self.assign(&key, &workspace.cwd, &workspace.label, group);
+    }
+
+    pub(crate) fn remove(&mut self, id: Uuid) -> bool {
         let Some(index) = self.saved.groups.iter().position(|group| group.id == id) else {
             return false;
         };
@@ -171,6 +329,7 @@ impl Groups {
         }
     }
 
+    #[cfg(feature = "moonframe")]
     pub(crate) fn fold_all(&mut self, folded: bool) {
         let mut changed = false;
         for group in &mut self.saved.groups {
@@ -221,6 +380,7 @@ impl Groups {
         self.changed();
     }
 
+    #[cfg(feature = "moonframe")]
     pub(crate) fn session_dir(&self, id: Uuid) -> Option<PathBuf> {
         self.get(id)?;
         let mut buffer = Uuid::encode_buffer();
@@ -248,6 +408,7 @@ impl Saved {
             || saved.groups.iter().any(|group| {
                 group.id.is_nil()
                     || !valid_text(&group.name, MAX_NAME_BYTES)
+                    || group.hue.is_some_and(|hue| !HUES.contains(&hue))
                     || !ids.insert(group.id)
             })
             || saved
@@ -263,6 +424,27 @@ impl Saved {
         }
         saved.projects.retain(|_, entry| ids.contains(&entry.group));
         Ok(saved)
+    }
+}
+
+/// The color a new group takes: from its name, so the same name always
+/// lands on the same color.
+pub(crate) fn hue_for(name: &str) -> u8 {
+    let span = HUES.end() - HUES.start() + 1;
+    let sum: u32 = name.to_lowercase().bytes().map(u32::from).sum();
+    HUES.start() + u8::try_from(sum % u32::from(span)).unwrap_or(0)
+}
+
+/// `name` trimmed, or the error the group dialogs show for it.
+fn checked_name(name: &str) -> io::Result<&str> {
+    let name = name.trim();
+    if valid_text(name, MAX_NAME_BYTES) {
+        Ok(name)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            fl!("project-group-name-invalid", limit = MAX_NAME_BYTES),
+        ))
     }
 }
 
@@ -285,6 +467,7 @@ fn workspace_id(path: &Path) -> Option<Uuid> {
     (leaf == canonical).then_some(id)
 }
 
+#[cfg(feature = "moonframe")]
 /// Call on a background worker with the directory from [`Groups::session_dir`].
 /// Only app metadata is created; paths from the membership map are never used
 /// for disk writes. Existing instructions are left alone.
@@ -305,6 +488,7 @@ pub(crate) fn prepare_session(dir: &Path, id: Uuid) -> io::Result<()> {
     create_directory(root)?;
     create_directory(dir)?;
     write_if_absent(&dir.join("AGENTS.md"), |file| {
+        use std::io::Write as _;
         writeln!(
             file,
             "# Project group workspace\n\n\
@@ -317,6 +501,7 @@ pub(crate) fn prepare_session(dir: &Path, id: Uuid) -> io::Result<()> {
         )
     })?;
     write_if_absent(&dir.join("CLAUDE.md"), |file| {
+        use std::io::Write as _;
         file.write_all(b"@AGENTS.md\n")
     })
 }
@@ -333,6 +518,7 @@ fn exists_as(path: &Path, valid: impl Fn(&fs::Metadata) -> bool) -> io::Result<b
     }
 }
 
+#[cfg(feature = "moonframe")]
 fn create_directory(path: &Path) -> io::Result<()> {
     match fs::create_dir(path) {
         Err(error)
@@ -345,6 +531,7 @@ fn create_directory(path: &Path) -> io::Result<()> {
     }
 }
 
+#[cfg(feature = "moonframe")]
 fn write_if_absent(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,

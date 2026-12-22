@@ -13,6 +13,7 @@ import org.sheprd.model.TextShortcuts
 import org.sheprd.relay.SavedRelay
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
+import org.sheprd.remote.data.AppRepository
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.ui.design.SettingsItemPosition
 import org.sheprd.remote.ui.design.settingsPositionFor
@@ -128,6 +129,14 @@ class SettingsFormattingTest {
             "Fira Code · Large",
             SettingsFormatting.fontSummary(base.copy(appFont = AppFont.FIRA_CODE, textSize = AppTextSize.LARGE)),
         )
+    }
+
+    @Test
+    fun terminalLookFallsBackToTheDefaults() {
+        assertEquals("Sheprd Dark · System Mono", SettingsFormatting.terminalSummary(UserSettings()))
+        assertEquals("Sheprd Dark · Fira Code", SettingsFormatting.terminalSummary(UserSettings(termTheme = "gone", termFont = AppFont.FIRA_CODE)))
+        assertEquals(AppFont.VICTOR_MONO, AppRepository.termFont("VICTOR_MONO"))
+        for (odd in listOf(null, "COMIC", "SERIF")) assertEquals(AppFont.MONO, AppRepository.termFont(odd))
     }
 
     @Test

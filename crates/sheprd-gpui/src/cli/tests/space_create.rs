@@ -24,6 +24,7 @@ fn space_create_parses_defaults_and_all_options() {
     assert_eq!(
         space(&["create"]),
         Ok(control::SpaceCommand::Create {
+            host: None,
             cwd: None,
             label: None,
             backend: None,
@@ -41,6 +42,7 @@ fn space_create_parses_defaults_and_all_options() {
             "--focus",
         ]),
         Ok(control::SpaceCommand::Create {
+            host: None,
             cwd: Some(absolute("/work/app")),
             label: Some("api".into()),
             backend: Some(TerminalBackend::Tmux),
@@ -50,6 +52,7 @@ fn space_create_parses_defaults_and_all_options() {
     assert_eq!(
         space(&["create", "--no-focus", "--backend", "herdr-core"]),
         Ok(control::SpaceCommand::Create {
+            host: None,
             cwd: None,
             label: None,
             backend: Some(TerminalBackend::Core),
@@ -59,6 +62,7 @@ fn space_create_parses_defaults_and_all_options() {
     assert_eq!(
         space(&["create", "--backend", "herdr"]),
         Ok(control::SpaceCommand::Create {
+            host: None,
             cwd: None,
             label: None,
             backend: Some(TerminalBackend::Herdr),
@@ -68,6 +72,7 @@ fn space_create_parses_defaults_and_all_options() {
     assert_eq!(
         space(&["create", "--backend", "sheprd"]),
         Ok(control::SpaceCommand::Create {
+            host: None,
             cwd: None,
             label: None,
             backend: Some(TerminalBackend::Sheprd),
@@ -102,4 +107,13 @@ fn space_create_resolves_relative_dir_and_rejects_invalid_args() {
     ] {
         assert!(space(args).is_err(), "{args:?}");
     }
+}
+
+#[test]
+fn space_create_names_another_host() {
+    assert!(matches!(
+        space(&["create", "--host", "studio"]),
+        Ok(control::SpaceCommand::Create { host: Some(host), .. }) if host == "studio"
+    ));
+    assert!(space(&["create", "--host", " "]).is_err());
 }

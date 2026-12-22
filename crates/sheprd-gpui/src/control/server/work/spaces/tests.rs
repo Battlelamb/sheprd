@@ -87,6 +87,7 @@ fn parses_herdr_workspace_created_and_filters_control_sequences() {
 fn rejects_invalid_args_and_nonexistent_local_dir() {
     assert!(
         validate(CreateArgs {
+            host: None,
             cwd: Some(String::new()),
             label: None,
             backend: None,
@@ -96,6 +97,7 @@ fn rejects_invalid_args_and_nonexistent_local_dir() {
     );
     assert!(
         validate(CreateArgs {
+            host: None,
             cwd: None,
             label: Some("   ".into()),
             backend: None,
@@ -105,6 +107,7 @@ fn rejects_invalid_args_and_nonexistent_local_dir() {
     );
     assert!(
         validate(CreateArgs {
+            host: None,
             cwd: None,
             label: Some("bad\nlabel".into()),
             backend: None,
@@ -259,6 +262,7 @@ fn kept_space_waits_for_terminal_start_returns_pane_and_cleans_up_on_failure(
                     view,
                     &Caller::default(),
                     CreateArgs {
+                        host: None,
                         cwd: None,
                         label: None,
                         backend: None,
@@ -634,6 +638,7 @@ fn prepare_or_probe_checks_unknown_tmux_and_falls_back_when_unavailable(
             Remembered::record_space_backend(TerminalBackend::Tmux, cx);
 
             let args = CreateArgs {
+                host: None,
                 cwd: None,
                 label: None,
                 backend: None,
@@ -685,5 +690,43 @@ fn prepare_or_probe_checks_unknown_tmux_and_falls_back_when_unavailable(
                 PrepareResult::Ready { plan, .. } if plan.backend == TerminalBackend::Core
             ));
         });
+    });
+}
+
+/// `space create --host` and `chat new --new-space --host` take the space to
+/// the named host, starting in its default folder rather than the caller's;
+/// naming the caller's own host changes nothing.
+#[gpui::test]
+fn a_named_host_takes_the_space_there(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.endpoints.push(crate::endpoint::Endpoint::new(
+                "studio".into(),
+                "Studio".into(),
+                sheprd_client::ConnectTarget::Ssh {
+                    target: "studio.invalid".into(),
+                    session: "default".into(),
+                },
+                true,
+            ));
+            let (index, target) = capture_target(view, &Caller::default(), Some("studio")).unwrap();
+            assert_eq!(index, 1);
+            assert_eq!(target.endpoint_id, "studio");
+            assert!(target.caller_ws.is_none() && target.default_cwd.is_none());
+            // A label works, ignoring case.
+            let (index, _) = capture_target(view, &Caller::default(), Some("STUDIO")).unwrap();
+            assert_eq!(index, 1);
+            let own = view.endpoints[0].id.clone();
+            let (index, _) = capture_target(view, &Caller::default(), Some(&own)).unwrap();
+            assert_eq!(index, 0, "the caller's own host, as without --host");
+            let Err(Response::Error { code, message }) =
+                capture_target(view, &Caller::default(), Some("nowhere"))
+            else {
+                panic!("an unknown host is refused");
+            };
+            assert_eq!(code, ErrorCode::NotFound);
+            assert!(message.contains("Studio (studio)"), "{message}");
+        })
     });
 }

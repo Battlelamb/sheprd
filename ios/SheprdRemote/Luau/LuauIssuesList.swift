@@ -12,6 +12,7 @@ struct LuauIssuesList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.stackPush) private var stackPush
+    @Environment(\.valuePush) private var valuePush
     var section: Binding<GitHubTabSection>? = nil
     @State private var store = LuauIssuesScreenStore()
     @State private var openedRoute: LuauRoute?
@@ -25,7 +26,7 @@ struct LuauIssuesList: View {
     var body: some View {
         let screen = store.screen(model: model)
         MoonListHost(workspace: screen.workspace, provider: screen.provider) { route in
-            openedRoute = LuauRoute(value: route)
+            if let valuePush { valuePush.push(route) } else { openedRoute = LuauRoute(value: route) }
         }
             .onAppear {
                 let (opened, creating, showingGitHub, filter, openURL) = (

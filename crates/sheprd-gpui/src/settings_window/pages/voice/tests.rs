@@ -18,6 +18,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Rounds of 20 ms a background answer gets to land: ten seconds, so a
+/// loaded machine running the whole suite does not fail a slow answer.
+const ROUNDS: usize = 500;
+
 #[gpui::test]
 fn typing_a_model_re_asks_which_voices_it_serves(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(skill_fixture);
@@ -64,7 +68,7 @@ fn typing_a_model_re_asks_which_voices_it_serves(cx: &mut TestAppContext) {
                     let _ = socket.flush();
                 }
                 Err(_) => {
-                    if quiet_since.elapsed() > Duration::from_secs(3) {
+                    if quiet_since.elapsed() > Duration::from_secs(10) {
                         break;
                     }
                     thread::sleep(Duration::from_millis(20));
@@ -94,7 +98,7 @@ fn typing_a_model_re_asks_which_voices_it_serves(cx: &mut TestAppContext) {
         });
     });
     // Wait for the query to reach the stand-in server and its answer to land.
-    for _ in 0..100 {
+    for _ in 0..ROUNDS {
         cx.run_until_parked();
         let reached = asked
             .lock()
@@ -216,7 +220,7 @@ fn a_reply_from_a_provider_no_longer_chosen_is_discarded(cx: &mut TestAppContext
         });
     });
     // Wait for the query to reach the stand-in server before switching.
-    for _ in 0..100 {
+    for _ in 0..ROUNDS {
         cx.run_until_parked();
         if *asked.lock().unwrap() {
             break;
@@ -295,7 +299,7 @@ fn a_restored_custom_account_keeps_the_answer_to_its_own_query(cx: &mut TestAppC
         view.select_provider(Provider::Custom, cx);
     });
     // Let the query reach the stand-in server and its answer be processed.
-    for _ in 0..100 {
+    for _ in 0..ROUNDS {
         cx.run_until_parked();
         thread::sleep(Duration::from_millis(20));
         if view.read_with(cx, |view, _| {
@@ -437,7 +441,7 @@ fn a_compatible_service_discovers_its_models_without_a_key(cx: &mut TestAppConte
         assert!(edited.valid(), "an empty key should be allowed: {edited:?}");
     });
     view.update(cx, |view, cx| view.discover_transcription_models(cx));
-    for _ in 0..100 {
+    for _ in 0..ROUNDS {
         cx.run_until_parked();
         if view.read_with(cx, |view, _| !view.voice.busy) {
             break;

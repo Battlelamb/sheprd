@@ -1,4 +1,4 @@
-//! A Herdr 1 pane followed as bytes: its first paint resets at the held
+//! A pane read as screens and followed as bytes: its first paint resets at the held
 //! size, a change goes out as a diff, an unchanged screen sends nothing, a
 //! resize or a phone that fell behind and caught up gets a fresh paint, and
 //! the bytes, fed to the emulator herdr-core panes use, draw the screen.
@@ -252,6 +252,54 @@ async fn the_first_paint_resets_at_the_held_size_and_changes_follow_as_diffs() {
     harness.quiet().await;
 }
 
+/// Whether a phone's swipe goes to the computer: a wheel turn means
+/// something to the program only on the alternate screen.
+fn swipes_reach_the_computer(emulator: &Emulator) -> bool {
+    use sheprd_backend::{ClientMouseKind, ClientMousePosition, ClientPaneInputEvent};
+    let wheel = ClientPaneInputEvent::Mouse {
+        kind: ClientMouseKind::ScrollUp,
+        position: ClientMousePosition::Cell { column: 1, row: 1 },
+        geometry: None,
+        modifiers: 0,
+        lines: 1,
+    };
+    !emulator.encode(&wheel).is_empty()
+}
+
+#[tokio::test]
+async fn screens_are_painted_where_a_swipe_reaches_the_computer() {
+    let mut harness = Harness::start(FIRST);
+    let mut emulator = phone(PHONE);
+    assert!(!swipes_reach_the_computer(&emulator));
+    emulator.feed(&harness.bytes().await.2);
+    assert!(swipes_reach_the_computer(&emulator));
+    harness.show(SECOND);
+    emulator.feed(&harness.bytes().await.2);
+    assert!(swipes_reach_the_computer(&emulator), "and stay there");
+    // A fresh paint does so for a phone that reset its emulator.
+    harness
+        .size
+        .send_replace(Some(TermSize { cols: 60, rows: 12 }));
+    let mut emulator = phone(TermSize { cols: 60, rows: 12 });
+    emulator.feed(&harness.bytes().await.2);
+    assert!(swipes_reach_the_computer(&emulator));
+}
+
+#[tokio::test]
+async fn wide_characters_survive_a_paint_and_a_change_beside_them() {
+    let first = "漢字 👍 ok\n日本語";
+    let mut harness = Harness::start(first);
+    let mut emulator = phone(PHONE);
+    emulator.feed(&harness.bytes().await.2);
+    assert_eq!(shown(&emulator), expected(first, PHONE));
+    let second = "漢子 👍 no\n日x本語";
+    harness.show(second);
+    let (_, reset, diff, _) = harness.bytes().await;
+    assert!(!reset);
+    emulator.feed(&diff);
+    assert_eq!(shown(&emulator), expected(second, PHONE));
+}
+
 #[tokio::test]
 async fn a_new_size_holds_the_terminal_at_it_and_paints_afresh() {
     let mut harness = Harness::start(FIRST);
@@ -414,4 +462,40 @@ fn an_unheld_screen_past_the_bounds_stays_attached_and_clips() {
     );
     let bytes = frame.next(&huge("b")).expect("still attached");
     assert!(!bytes.windows(4).any(|bytes| bytes == b"\x1b[2J"), "a diff");
+}
+
+#[cfg(all(unix, feature = "tmux"))]
+#[tokio::test]
+async fn typing_between_two_attaches_shows_the_live_screen_in_the_next() {
+    use crate::native::tests::term_bytes_tmux::{PANE, lines, with_tmux};
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _tmux) = with_tmux(dir.path());
+    let device = DeviceId("phone".into());
+    let mut screens = HubScreens::new(state.clone(), device.clone(), PANE.into());
+    let live = lines(16..=20).join("\n");
+    let history = lines(12..=16).join("\n");
+    let mut reader = screens.reader();
+    assert_eq!(reader.read().await.unwrap(), live);
+    screens.scroll(4).await;
+    assert_eq!(reader.read().await.unwrap(), history);
+
+    // The phone falls behind: no reader hears another phone type, then this
+    // one.
+    drop(reader);
+    // However much is typed elsewhere, the view keeps its place.
+    for _ in 0..200 {
+        state.typed.typed_by(PANE, &DeviceId("another".into()));
+        state.typed.typed_by("p9", &device);
+    }
+    assert_eq!(screens.reader().read().await.unwrap(), history);
+    state.typed.typed_by(PANE, &device);
+    for _ in 0..200 {
+        state.typed.typed("p9");
+    }
+    assert_eq!(screens.reader().read().await.unwrap(), live);
+
+    // A scroll after typing not heard yet is kept.
+    state.typed.typed_by(PANE, &device);
+    screens.scroll(4).await;
+    assert_eq!(screens.reader().read().await.unwrap(), history);
 }

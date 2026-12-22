@@ -6,6 +6,3 @@ workspace-close-dirty = Uncommitted files are present.
 workspace-close-unpushed = Unpushed commits are present.
 workspace-close-unknown = Git status could not be verified for every checkout.
 workspace-close-clean = No uncommitted files or unpushed commits found (using local remote-tracking refs).
-# $word is what the user types to agree, "close" in every language; keep it
-# as it is. "Cancel" names the dialog's Cancel button.
-workspace-close-consent = Type { $word } to consent to closing anyway, or Cancel to keep working.

@@ -36,7 +36,12 @@ pub struct BrokerSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuAction {
     StartVm(String),
-    StopVm { name: String, force: bool },
+    /// Opens the window showing a VM's screen (and taking input while held).
+    ViewVm(String),
+    StopVm {
+        name: String,
+        force: bool,
+    },
     SuspendVm(String),
     TakeOverVm(String),
     ReleaseHumanLease(String),
@@ -345,6 +350,15 @@ fn build_vm_submenu(machine: &MachineInfo, human_leases: &BTreeSet<String>) -> M
     }
 
     items.push(MenuEntry::Separator);
+    items.push(MenuEntry::Action {
+        title: if has_human_lease {
+            "View and Control Screen…".to_owned()
+        } else {
+            "View Screen…".to_owned()
+        },
+        action: MenuAction::ViewVm(machine.name.clone()),
+        enabled: is_live,
+    });
 
     if has_agent_driver {
         items.push(MenuEntry::Action {

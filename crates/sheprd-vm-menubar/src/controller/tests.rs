@@ -2,12 +2,72 @@
 
 use super::{ControllerConfig, MenuController};
 use crate::model::MenuAction;
+use sheprd_machine_broker::{Backend, BackendMachine, Error, Result};
+use sheprd_machine_broker_client::{
+    agent::Request as AgentRequest,
+    protocol::{CapacityInfo, ImageInfo, MachineState},
+};
+use sheprd_machine_host::Name;
 use std::{
     net::SocketAddr,
     thread,
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
+
+/// A host with no machines, so the embedded broker never reaches this Mac's
+/// VM service or machine store.
+struct EmptyBackend;
+
+impl Backend for EmptyBackend {
+    fn list_machines(&self) -> Result<Vec<BackendMachine>> {
+        Ok(Vec::new())
+    }
+
+    fn list_images(&self) -> Result<Vec<ImageInfo>> {
+        Ok(Vec::new())
+    }
+
+    fn capacity(&self) -> Result<CapacityInfo> {
+        Ok(CapacityInfo::new(0, 0, 2))
+    }
+
+    fn create_from_image(&self, _name: &Name, _image: &Name) -> Result<()> {
+        Err(unsupported())
+    }
+
+    fn fork_machine(&self, _source: &Name, _name: &Name) -> Result<()> {
+        Err(unsupported())
+    }
+
+    fn delete_machine(&self, _name: &Name) -> Result<()> {
+        Err(unsupported())
+    }
+
+    fn save_image(&self, _machine: &Name, _image: &Name) -> Result<ImageInfo> {
+        Err(unsupported())
+    }
+
+    fn start(&self, _name: &Name) -> Result<MachineState> {
+        Err(unsupported())
+    }
+
+    fn suspend(&self, _name: &Name) -> Result<MachineState> {
+        Err(unsupported())
+    }
+
+    fn stop(&self, _name: &Name, _force: bool) -> Result<MachineState> {
+        Err(unsupported())
+    }
+
+    fn agent_request(&self, _name: &Name, _request: &AgentRequest) -> Result<serde_json::Value> {
+        Err(unsupported())
+    }
+}
+
+fn unsupported() -> Error {
+    Error::Unsupported("no machines in tests".into())
+}
 
 #[test]
 fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
@@ -20,7 +80,7 @@ fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
         mcp_http_bind: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
     };
 
-    let controller = MenuController::start(config);
+    let controller = MenuController::start_with_backend(config, || EmptyBackend);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let snap = controller.snapshot();
@@ -30,7 +90,7 @@ fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
         }
         assert!(
             Instant::now() < deadline,
-            "embedded broker did not come online"
+            "embedded broker did not come online: {snap:?}"
         );
         thread::sleep(Duration::from_millis(25));
     }

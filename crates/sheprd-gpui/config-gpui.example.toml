@@ -465,6 +465,14 @@ project_roots = []
 
 # Preferences offers a searchable picker for all four families together or each row.
 # Platform default removes the local family override; fallback cascades remain active.
+[project_size]
+# The Details project-size pill, in megabytes: gray below green, then green,
+# yellow, orange, and red from red up. Bands must stay increasing.
+# green = 100
+# yellow = 500
+# orange = 1000
+# red = 2000
+
 [sidebar]
 # Additional open folders whose direct child projects form a foldable group.
 # workspace_groups = ["~/Projects"]

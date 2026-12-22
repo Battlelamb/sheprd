@@ -304,3 +304,4 @@ settings-tabs-backend-herdr = Herdr 1
 settings-tabs-backend-core = Herdr 2
 settings-tabs-backend-tmux = tmux
 settings-tabs-backend-sheprd = Sheprd
+settings-unit-megabytes = MB

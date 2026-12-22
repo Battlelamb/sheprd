@@ -4,8 +4,8 @@
 use super::{SettingsWindow, on_value, ui};
 use crate::{
     config::{
-        AgentsPlacement, ChangeCounts, Config, DeviceFooter, LayoutMode, SelectMode,
-        SidebarOverrides, preferences::Preference, status_bar::Detail,
+        AgentsPlacement, Band, ChangeCounts, Config, DeviceFooter, LayoutMode, ProjectSizeScale,
+        SelectMode, SidebarOverrides, preferences::Preference, status_bar::Detail,
     },
     i18n::{self, fl},
     settings_window::{
@@ -132,7 +132,86 @@ impl Spacing {
     }
 }
 
+/// One colour change of the Details pill's size scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::settings_window) enum SizeBand {
+    Green,
+    Yellow,
+    Orange,
+    Red,
+}
+
+impl SizeBand {
+    pub(in crate::settings_window) const ALL: [Self; 4] =
+        [Self::Green, Self::Yellow, Self::Orange, Self::Red];
+
+    fn band(self) -> Band {
+        match self {
+            Self::Green => Band::Green,
+            Self::Yellow => Band::Yellow,
+            Self::Orange => Band::Orange,
+            Self::Red => Band::Red,
+        }
+    }
+
+    pub(in crate::settings_window) fn row(self) -> &'static str {
+        match self {
+            Self::Green => "sidebar-project-size-green",
+            Self::Yellow => "sidebar-project-size-yellow",
+            Self::Orange => "sidebar-project-size-orange",
+            Self::Red => "sidebar-project-size-red",
+        }
+    }
+
+    pub(in crate::settings_window) fn control(self) -> &'static str {
+        match self {
+            Self::Green => "sidebar-project-size-green-control",
+            Self::Yellow => "sidebar-project-size-yellow-control",
+            Self::Orange => "sidebar-project-size-orange-control",
+            Self::Red => "sidebar-project-size-red-control",
+        }
+    }
+
+    fn messages(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Green => (
+                "settings-sidebar-size-green-label",
+                "settings-sidebar-size-green-description",
+            ),
+            Self::Yellow => (
+                "settings-sidebar-size-yellow-label",
+                "settings-sidebar-size-yellow-description",
+            ),
+            Self::Orange => (
+                "settings-sidebar-size-orange-label",
+                "settings-sidebar-size-orange-description",
+            ),
+            Self::Red => (
+                "settings-sidebar-size-red-label",
+                "settings-sidebar-size-red-description",
+            ),
+        }
+    }
+
+    pub(in crate::settings_window) fn value(self, scale: ProjectSizeScale) -> u32 {
+        scale.band(self.band())
+    }
+}
+
 impl SettingsWindow {
+    /// Saves one band's lower bound; the scale keeps its bands ordered.
+    pub(in crate::settings_window) fn set_size_threshold(
+        &mut self,
+        band: SizeBand,
+        value: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let mut scale = self.config.project_size;
+        scale.set(band.band(), value);
+        let scale = scale.normalized();
+        self.save_native(move || Config::save_project_size(scale), cx);
+    }
+
     /// Previews or commits one spacing number; `None` removes an override.
     pub(in crate::settings_window) fn set_spacing(
         &mut self,
@@ -595,6 +674,14 @@ impl SettingsWindow {
             }
             spacing_card = spacing_card.child(row);
         }
+        let mut size_card = ui::card(theme);
+        for (index, band) in SizeBand::ALL.into_iter().enumerate() {
+            let mut row = self.size_row(band, ready && !self.busy(), cx);
+            if index + 1 == SizeBand::ALL.len() {
+                row = row.last();
+            }
+            size_card = size_card.child(row);
+        }
         let mut hosts_card = ui::card(theme);
         let rows = self.host_rows(cx);
         if rows.is_empty() {
@@ -667,6 +754,12 @@ impl SettingsWindow {
                 None,
             ))
             .child(spacing_card)
+            .child(ui::section(
+                theme,
+                &fl!("settings-sidebar-section-project-size"),
+                None,
+            ))
+            .child(size_card)
             .child(ui::section(theme, &fl!("settings-drill-surfaces"), None))
             .child(drill_card)
             .child(
@@ -721,6 +814,35 @@ impl SettingsWindow {
                 let _ = dismisser.update(cx, |this, cx| this.close_dropdown(window, cx));
             },
         )
+    }
+
+    fn size_row(&self, band: SizeBand, ready: bool, cx: &mut Context<Self>) -> ui::Row {
+        let field = NumberField::SizeThreshold(band);
+        let value = band.value(self.config.project_size) as f32;
+        let view = cx.entity().downgrade();
+        let (title, description) = band.messages();
+        ui::row(&self.theme, band.row(), i18n::message(title, &[]))
+            .description(i18n::message(description, &[]))
+            .control(ui::number(
+                &self.theme,
+                ui::Number {
+                    id: field.selector(),
+                    value,
+                    range: field.range(),
+                    unit: ui::Unit::Megabytes,
+                    look: ui::Look::Field,
+                    enabled: ready,
+                },
+                self.number_edit_for(field),
+                on_value(cx, move |this, change, _, cx| {
+                    this.commit_number(field, change, cx)
+                }),
+                move |window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.begin_number_edit(field, value, window, cx)
+                    });
+                },
+            ))
     }
 
     fn spacing_row(&self, spacing: Spacing, ready: bool, cx: &mut Context<Self>) -> ui::Row {

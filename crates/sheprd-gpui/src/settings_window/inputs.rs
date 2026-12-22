@@ -3,7 +3,7 @@
 // i18n: migrated
 use super::{
     SettingsWindow,
-    pages::{Spacing, padding_ids, size_control},
+    pages::{SizeBand, Spacing, padding_ids, size_control},
     ui,
 };
 use crate::{
@@ -28,6 +28,7 @@ pub(in crate::settings_window) enum NumberField {
     EdgeLightWidth,
     EdgeLightTrail,
     Spacing(Spacing),
+    SizeThreshold(SizeBand),
     FontSize(FontFace),
     ToastDelay,
     SoundVolume,
@@ -47,6 +48,7 @@ impl NumberField {
             Self::EdgeLightWidth => "edge-light-width-control",
             Self::EdgeLightTrail => "edge-light-trail-control",
             Self::Spacing(spacing) => spacing.control(),
+            Self::SizeThreshold(band) => band.control(),
             Self::FontSize(face) => size_control(face),
             Self::ToastDelay => "notif-delay-control",
             Self::SoundVolume => "notif-volume-control",
@@ -80,6 +82,7 @@ impl NumberField {
                 f32::from(*range.start())..=f32::from(*range.end())
             }
             Self::Spacing(spacing) => spacing.range(),
+            Self::SizeThreshold(_) => 1.0..=crate::config::MAX_MB as f32,
             Self::FontSize(_) => FONT_SIZE_RANGE,
             Self::ToastDelay => 0.0..=3600.0,
             Self::SoundVolume => 0.0..=f32::from(SoundConfig::MAX_VOLUME),
@@ -504,6 +507,9 @@ impl SettingsWindow {
                 NumberField::RemotePort => {
                     let edit = crate::config::remote::Edit::Port(value as u16);
                     self.save_preference(Preference::Remote(edit), cx);
+                }
+                NumberField::SizeThreshold(band) => {
+                    self.set_size_threshold(band, value.round() as u32, cx);
                 }
                 NumberField::Spacing(_) => {}
             }

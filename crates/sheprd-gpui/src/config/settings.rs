@@ -60,6 +60,7 @@ pub(super) struct Settings {
     pub(super) palette: crate::palette::PaletteConfig,
     pub(super) pane_keys: PaneKeys,
     pub(super) power: Power,
+    pub(super) project_size: ProjectSizeScale,
     pub(super) px0: crate::px0::Config,
     pub(super) record_capacity: Option<bool>,
     pub(super) remote: RemoteConfig,

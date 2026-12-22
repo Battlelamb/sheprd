@@ -784,6 +784,12 @@ impl SheprdWindow {
                 "layout": layout_state(self.config.layout.mode.name(), &self.hosted_metrics()),
                 "connected": self.live.status.is_connected(),
                 "moonframe_tools": self.config.features.moonframe_tools,
+                "project_size": {
+                    "green": self.config.project_size.green,
+                    "yellow": self.config.project_size.yellow,
+                    "orange": self.config.project_size.orange,
+                    "red": self.config.project_size.red,
+                },
                 "details_visible": self.details_position.visible(),
                 "details_left": self.details_position == crate::preferences::DetailsPosition::Left,
                 "panel": panel_id(self.activity_panel()),

@@ -465,12 +465,9 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                     name,
                     image: None,
                 }) {
-                    Ok(Reply::Install {
-                        install: Some(install),
-                    }) => {
-                        self.notice =
-                            Some(format!("Making {} from Ubuntu (Wayland)", install.machine));
-                    }
+                    // The install row the refresh after this shows is its only
+                    // progress message, so nothing stale outlives it.
+                    Ok(Reply::Install { install: Some(_) }) => self.notice = None,
                     Ok(_) => self.last_error = Some("unexpected reply to create_linux".into()),
                     Err(error) => self.last_error = Some(error),
                 }
@@ -479,10 +476,8 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 match self.call_broker(Request::CancelInstall {
                     owner: self.human_owner(),
                 }) {
-                    Ok(Reply::Install {
-                        install: Some(install),
-                    }) => self.notice = Some(format!("Stopping {}", install.machine)),
-                    Ok(_) => self.notice = None,
+                    Ok(Reply::Install { .. }) => self.notice = None,
+                    Ok(_) => self.last_error = Some("unexpected reply to cancel_install".into()),
                     Err(error) => self.last_error = Some(error),
                 }
             }

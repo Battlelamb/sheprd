@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::{ControllerConfig, MenuController};
-use crate::model::MenuAction;
-use sheprd_machine_broker::{Backend, BackendMachine, Error, Result};
+use crate::model::{BrokerSnapshot, MenuAction};
+use sheprd_machine_broker::{Backend, BackendMachine, Error, Result, install::Install};
 use sheprd_machine_broker_client::{
     agent::Request as AgentRequest,
     protocol::{CapacityInfo, ImageInfo, MachineState},
@@ -10,14 +10,19 @@ use sheprd_machine_broker_client::{
 use sheprd_machine_host::Name;
 use std::{
     net::SocketAddr,
+    sync::{Arc, Mutex, PoisonError, atomic::Ordering},
     thread,
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
 
 /// A host with no machines, so the embedded broker never reaches this Mac's
-/// VM service or machine store.
-struct EmptyBackend;
+/// VM service or machine store. It keeps the Linux installs it is asked to
+/// run, so a test plays the installer.
+#[derive(Clone, Default)]
+struct EmptyBackend {
+    installs: Arc<Mutex<Vec<Arc<Install>>>>,
+}
 
 impl Backend for EmptyBackend {
     fn list_machines(&self) -> Result<Vec<BackendMachine>> {
@@ -63,6 +68,14 @@ impl Backend for EmptyBackend {
     fn agent_request(&self, _name: &Name, _request: &AgentRequest) -> Result<serde_json::Value> {
         Err(unsupported())
     }
+
+    fn begin_linux_install(&self, install: Arc<Install>) -> Result<()> {
+        self.installs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(install);
+        Ok(())
+    }
 }
 
 fn unsupported() -> Error {
@@ -81,7 +94,7 @@ fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
         sheprd_app: None,
     };
 
-    let controller = MenuController::start_with_backend(config, || EmptyBackend);
+    let controller = MenuController::start_with_backend(config, EmptyBackend::default);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let snap = controller.snapshot();
@@ -215,4 +228,75 @@ fn probe_http_mcp_health_reads_split_headers_and_body() {
     });
     assert!(super::probe_http_mcp_health(addr));
     server.join().unwrap();
+}
+
+/// Waits until `done` holds for the controller's snapshot.
+fn wait_for(controller: &MenuController, what: &str, done: impl Fn(&BrokerSnapshot) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let snap = controller.snapshot();
+        if done(&snap) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}: {snap:?}");
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// The install row is the only word on a Linux install: starting one or
+/// stopping it leaves no message behind once the install has ended.
+#[test]
+fn install_messages_end_with_the_install() {
+    let dir = TempDir::new().unwrap();
+    let config = ControllerConfig {
+        socket_path: dir.path().join("broker.sock"),
+        tokens_path: dir.path().join("tokens.json"),
+        broker_bin_path: "/usr/local/bin/sheprd-machine-broker".into(),
+        embed_broker_if_offline: true,
+        mcp_http_bind: None,
+        sheprd_app: None,
+    };
+    let backend = EmptyBackend::default();
+    let installs = Arc::clone(&backend.installs);
+    let controller = MenuController::start_with_backend(config, move || backend.clone());
+    wait_for(&controller, "broker online", |snap| snap.connected);
+    let last = || {
+        installs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last()
+            .cloned()
+            .expect("an install")
+    };
+
+    controller.dispatch(MenuAction::CreateLinuxVm(Some("dev".into())));
+    wait_for(&controller, "install row", |snap| {
+        snap.install
+            .as_ref()
+            .is_some_and(|install| install.machine == "dev")
+    });
+    assert_eq!(controller.snapshot().notice, None);
+    last().finish(Ok(()));
+    wait_for(&controller, "made", |snap| snap.install.is_none());
+    assert_eq!(controller.snapshot().notice, None);
+
+    controller.dispatch(MenuAction::CreateLinuxVm(Some("qa".into())));
+    wait_for(&controller, "second install row", |snap| {
+        snap.install.is_some()
+    });
+    controller.dispatch(MenuAction::CancelInstall);
+    let stopping = last();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !stopping.counter.cancel.load(Ordering::Relaxed) {
+        assert!(Instant::now() < deadline, "stop never reached the install");
+        thread::sleep(Duration::from_millis(25));
+    }
+    stopping.finish(Err("Stopped".into()));
+    wait_for(&controller, "stopped", |snap| {
+        snap.install
+            .as_ref()
+            .is_some_and(|install| !install.running())
+    });
+    assert_eq!(controller.snapshot().notice, None);
+    assert_eq!(controller.snapshot().last_error, None);
 }

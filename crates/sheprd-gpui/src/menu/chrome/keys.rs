@@ -228,6 +228,13 @@ impl SheprdWindow {
             self.device_theme_key(event, window, cx);
             return;
         }
+        if matches!(
+            self.menu.page,
+            Some(Page::SpaceGroups | Page::SpaceGroupMenu)
+        ) {
+            self.space_group_key(event, window, cx);
+            return;
+        }
         if self.menu.page == Some(Page::DeviceTags) {
             self.device_tags_key(event, window, cx);
             return;

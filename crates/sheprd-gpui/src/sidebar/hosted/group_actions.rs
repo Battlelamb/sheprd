@@ -1,20 +1,23 @@
 //! The Moonframe sidebar's project groups wrap ordinary local workspaces.
 
-use super::project_groups::{Groups, prepare_session};
-use crate::{
-    endpoint::Endpoint,
-    window::{Flash, SheprdWindow},
-};
-use gpui::{App, Context, Window};
+use super::project_groups::Groups;
+use crate::endpoint::Endpoint;
+use gpui::App;
 use sheprd_session::Workspace;
 use std::path::Path;
-use uuid::Uuid;
+#[cfg(feature = "moonframe")]
+use {
+    super::project_groups::prepare_session,
+    crate::window::{Flash, SheprdWindow},
+    gpui::{Context, Window},
+    uuid::Uuid,
+};
 
 pub(super) fn is_local(endpoint: &Endpoint) -> bool {
     endpoint.id == crate::endpoint::LOCAL && !endpoint.connection.target.is_remote()
 }
 
-pub(super) fn for_endpoint<'a>(endpoint: &Endpoint, cx: &'a App) -> Option<&'a Groups> {
+pub(crate) fn for_endpoint<'a>(endpoint: &Endpoint, cx: &'a App) -> Option<&'a Groups> {
     if is_local(endpoint) {
         cx.try_global::<Groups>()
     } else {
@@ -42,6 +45,7 @@ pub(super) fn project_key(workspace: &Workspace) -> Option<&str> {
     Some(main.unwrap_or(&workspace.cwd))
 }
 
+#[cfg(feature = "moonframe")]
 impl SheprdWindow {
     pub(super) fn create_project_group(&mut self, name: &str, cx: &mut Context<Self>) {
         if cx.try_global::<Groups>().is_none() {

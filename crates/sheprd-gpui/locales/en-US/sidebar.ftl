@@ -196,3 +196,5 @@ sidebar-project-group-remove = Remove group
 sidebar-project-group-cancel = Cancel
 sidebar-project-group-ungrouped = Ungrouped
 sidebar-project-group-empty = No project groups yet. Click + to group repos together.
+sidebar-groups-by-repository = By repository
+sidebar-group-folded = { $group }, folded

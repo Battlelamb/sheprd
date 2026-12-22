@@ -462,10 +462,15 @@ impl SheprdWindow {
         #[cfg(feature = "moonframe")]
         let project_key = group.and_then(|_| super::group_actions::project_key(workspace));
         #[cfg(feature = "moonframe")]
-        let (membership, session) = (
-            group.and_then(|g| g.group_of(project_key?)),
-            group.and_then(|g| g.workspace_group(Path::new(&workspace.cwd))),
-        );
+        let session = group.and_then(|g| g.workspace_group(Path::new(&workspace.cwd)));
+        // The saved placement, as the native sidebar reads it: a linked
+        // worktree placed on its own lists there rather than with its
+        // project. A group's own workspace stays out of its member list.
+        #[cfg(feature = "moonframe")]
+        let membership = group
+            .filter(|_| session.is_none())
+            .and_then(|g| g.member(workspace))
+            .map(|(id, _)| id);
         #[cfg(not(feature = "moonframe"))]
         let (membership, session): (Option<uuid::Uuid>, Option<uuid::Uuid>) = (None, None);
         #[cfg(not(feature = "moonframe"))]

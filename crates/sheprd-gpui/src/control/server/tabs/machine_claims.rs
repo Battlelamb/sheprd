@@ -5,6 +5,9 @@ use crate::control::{
 };
 use gpui::App;
 
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+mod shared;
+
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn serve(_: Caller, _: TabOp, incoming: socket::Incoming, _: &mut App) {
     incoming.respond(Response::error(
@@ -39,39 +42,50 @@ pub(super) fn serve(caller: Caller, op: TabOp, incoming: socket::Incoming, cx: &
     let read = cx
         .background_executor()
         .spawn(async { (machine::list(), machine::lend::Survey::read()) });
+    let who = (!release).then(|| shared::Who::of(&caller, cx));
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
         let (listed, survey) = read.await;
-        let response = cx.update(|cx| match listed {
+        let mut response = cx.update(|cx| match listed {
             Ok(listed) if listed.iter().any(|item| item.name == name) => {
                 if !release && let Some(refusal) = not_lending(&caller, survey, cx) {
                     return refusal;
                 }
                 let capacity = survey.capacity(machine::capacity().in_use);
-                let response = cx.default_global::<Reservations>().change(
+                cx.default_global::<Reservations>().change(
                     &caller,
                     name.as_str(),
                     release,
                     Instant::now(),
                     machine::check_capacity_in(&name, capacity),
-                );
-                if matches!(response, Response::Done { .. }) {
-                    let pane = crate::control::origin(
-                        caller.pane_id.as_deref(),
-                        caller.terminal_id.as_deref(),
-                    )
-                    .map(std::borrow::Cow::into_owned);
-                    if release {
-                        machine::live::note_pane_release(pane, name.as_str(), None, cx);
-                    } else {
-                        machine::live::note_pane_use(pane, name.to_string(), None, true, cx);
-                    }
-                    cx.refresh_windows();
-                }
-                response
+                )
             }
             Ok(_) => Response::error(ErrorCode::NotFound, "No such virtual machine"),
             Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
         });
+        // Agents outside Sheprd claim through the broker, which has the last
+        // word on who drives.
+        if matches!(response, Response::Done { .. })
+            && let Some(who) = who
+            && let Some(refusal) = shared::claim(&caller, &name, who, cx).await
+        {
+            response = refusal;
+        }
+        if matches!(response, Response::Done { .. }) {
+            cx.update(|cx| {
+                let pane = crate::control::origin(
+                    caller.pane_id.as_deref(),
+                    caller.terminal_id.as_deref(),
+                )
+                .map(std::borrow::Cow::into_owned);
+                if release {
+                    machine::live::note_pane_release(pane, name.as_str(), None, cx);
+                } else {
+                    machine::live::note_pane_use(pane, name.to_string(), None, true, cx);
+                }
+                shared::keep_up(cx);
+                cx.refresh_windows();
+            });
+        }
         incoming.respond(response);
     })
     .detach();
@@ -213,10 +227,26 @@ fn owner(caller: &Caller) -> Option<Owner> {
 struct Reservation {
     owner: Owner,
     until: Instant,
+    /// The same claim at the machine broker.
+    shared: shared::Shared,
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 impl Reservation {
+    /// Why its owner may not drive just now, though the claim is theirs.
+    fn held_up(&self, name: &str) -> Option<Response> {
+        let message = match &self.shared.state {
+            shared::State::Driving => return None,
+            shared::State::Paused(reason) => {
+                format!("{name} is paused: {reason}. Your claim is kept; claim again with --wait")
+            }
+            shared::State::Ended(reason) => {
+                format!("{name} is no longer yours: {reason}. Claim it again to go on")
+            }
+        };
+        Some(Response::error(ErrorCode::Busy, message))
+    }
+
     fn describe(&self, now: Instant) -> String {
         if let Some(borrower) = &self.owner.borrower {
             return format!(
@@ -241,14 +271,27 @@ impl Reservation {
 
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 #[derive(Default)]
-struct Reservations(BTreeMap<String, Reservation>);
+struct Reservations(BTreeMap<String, Reservation>, Vec<shared::Lease>);
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 impl gpui::Global for Reservations {}
 
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 impl Reservations {
     fn prune(&mut self, now: Instant) {
-        self.0.retain(|_, lease| lease.until > now);
+        let ended = &mut self.1;
+        self.0.retain(|_, reservation| {
+            let kept = reservation.until > now;
+            if !kept {
+                ended.extend(reservation.shared.lease.take());
+            }
+            kept
+        });
+    }
+
+    fn remove(&mut self, name: &str) {
+        if let Some(reservation) = self.0.remove(name) {
+            self.1.extend(reservation.shared.lease);
+        }
     }
 
     fn change(
@@ -263,6 +306,14 @@ impl Reservations {
         let Some(owner) = owner(caller) else {
             return Response::error(ErrorCode::InvalidRequest, "Reserve from a pane or terminal");
         };
+        // The broker ended that claim: only its owner still has to hear so.
+        if self
+            .0
+            .get(name)
+            .is_some_and(|lease| matches!(lease.shared.state, shared::State::Ended(_)))
+        {
+            self.remove(name);
+        }
         if let Some(lease) = self.0.get(name)
             && lease.owner != owner
         {
@@ -280,20 +331,28 @@ impl Reservations {
             return Response::error(ErrorCode::Busy, error.to_string());
         }
         if release {
-            self.0.remove(name);
+            self.remove(name);
             Response::done(format!("Released {name}"))
         } else {
             // Bound even malformed clients; installed machine count is normally tiny.
             if self.0.len() >= 64 && !self.0.contains_key(name) {
                 return Response::error(ErrorCode::Busy, "Too many machine reservations");
             }
-            self.0.insert(
-                name.to_owned(),
-                Reservation {
-                    owner,
-                    until: now + IDLE,
-                },
-            );
+            if let Some(held) = self.0.get_mut(name) {
+                held.until = now + IDLE;
+                if let Some(paused) = held.held_up(name) {
+                    return paused;
+                }
+            } else {
+                self.0.insert(
+                    name.to_owned(),
+                    Reservation {
+                        owner,
+                        until: now + IDLE,
+                        shared: shared::Shared::default(),
+                    },
+                );
+            }
             Response::done(format!(
                 "Reserved {name} for this pane for 15 idle minutes; release when finished"
             ))
@@ -302,6 +361,14 @@ impl Reservations {
 
     fn check(&mut self, caller: &Caller, name: &str, now: Instant) -> Option<Response> {
         self.prune(now);
+        let ended = |lease: &Reservation| matches!(lease.shared.state, shared::State::Ended(_));
+        if self
+            .0
+            .get(name)
+            .is_some_and(|lease| ended(lease) && owner(caller).as_ref() != Some(&lease.owner))
+        {
+            self.remove(name);
+        }
         let lease = self.0.get_mut(name)?;
         if owner(caller).as_ref() != Some(&lease.owner) {
             return Some(Response::error(
@@ -311,7 +378,7 @@ impl Reservations {
         }
         // Guest commands take at most 600s, less than the idle lease.
         lease.until = now + IDLE;
-        None
+        lease.held_up(name)
     }
 }
 
@@ -349,10 +416,11 @@ pub(super) fn holds(caller: &Caller, name: &str, cx: &App) -> bool {
         return false;
     };
     let now = Instant::now();
-    reservations
-        .0
-        .get(name)
-        .is_some_and(|lease| lease.until > now && lease.owner == owner)
+    reservations.0.get(name).is_some_and(|lease| {
+        lease.until > now
+            && lease.owner == owner
+            && !matches!(lease.shared.state, shared::State::Ended(_))
+    })
 }
 
 #[cfg(all(
@@ -636,7 +704,11 @@ pub(super) fn describe(name: &str, cx: &mut App) -> Option<String> {
     let now = Instant::now();
     let reservations = cx.default_global::<Reservations>();
     reservations.prune(now);
-    reservations.0.get(name).map(|lease| lease.describe(now))
+    reservations
+        .0
+        .get(name)
+        .filter(|lease| !matches!(lease.shared.state, shared::State::Ended(_)))
+        .map(|lease| lease.describe(now))
 }
 
 #[cfg(test)]

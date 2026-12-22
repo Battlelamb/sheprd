@@ -93,3 +93,21 @@ fn separate_store_handles_preserve_revocations_under_concurrency() {
     assert!(store_b.verify(&raw_victim).unwrap().is_none());
     assert!(!store_a.is_active(&victim.id).unwrap());
 }
+
+#[test]
+fn a_key_remembers_when_it_was_used_and_stays_revoked() {
+    let dir = TempDir::new().unwrap();
+    let store = TokenStore::new(dir.path().join("tokens.json"));
+    let (summary, raw) = store.create("Codex", OwnerKind::Agent).unwrap();
+    assert_eq!(store.list().unwrap()[0].last_used_unix, None);
+
+    let used = store.verify(&raw).unwrap().unwrap().last_used_unix;
+    assert!(used.is_some());
+    assert_eq!(store.list().unwrap()[0].last_used_unix, used);
+
+    store.revoke(&summary.id).unwrap();
+    assert!(store.verify(&raw).unwrap().is_none());
+    let listed = store.list().unwrap();
+    assert!(listed[0].revoked);
+    assert_eq!(listed[0].last_used_unix, used);
+}

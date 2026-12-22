@@ -3,6 +3,7 @@
 //! Records every lease transition, lifecycle action, and guest-agent dispatch
 //! without ever recording secrets, typed text, or command output.
 
+use crate::history::Sink;
 use sheprd_machine_broker_client::protocol::{AuditEntry, MAX_AUDIT_LIMIT, Owner};
 use std::{
     collections::VecDeque,
@@ -16,9 +17,15 @@ pub const MAX_AUDIT_ENTRIES: usize = 1024;
 pub struct AuditLog {
     next_seq: u64,
     entries: VecDeque<AuditEntry>,
+    /// Passes each entry on to the history on disk, when one is kept.
+    history: Option<Sink>,
 }
 
 impl AuditLog {
+    pub(crate) fn pass_on(&mut self, history: Sink) {
+        self.history = Some(history);
+    }
+
     pub fn record(
         &mut self,
         action: impl Into<String>,
@@ -34,14 +41,18 @@ impl AuditLog {
         if self.entries.len() >= MAX_AUDIT_ENTRIES {
             self.entries.pop_front();
         }
-        self.entries.push_back(AuditEntry {
+        let entry = AuditEntry {
             seq: self.next_seq,
             timestamp_ms,
             action: action.into(),
             machine,
             owner,
             outcome: outcome.into(),
-        });
+        };
+        if let Some(history) = &self.history {
+            history.send(&entry);
+        }
+        self.entries.push_back(entry);
     }
 
     /// Returns entries with `seq > since` (or all entries if `since` is `None`),

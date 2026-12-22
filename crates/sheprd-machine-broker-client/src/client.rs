@@ -8,7 +8,7 @@ use crate::protocol::{
 use crate::{
     Error, Result, paths,
     protocol::{
-        AuditEntry, CapacityInfo, ClaimTarget, ImageInfo, InstallInfo, LeaseId, LeaseInfo,
+        AuditEntry, CapacityInfo, ClaimTarget, History, ImageInfo, InstallInfo, LeaseId, LeaseInfo,
         LeasePolicy, MachineInfo, Owner, Reply, Request,
     },
 };
@@ -138,7 +138,10 @@ impl Client {
 
     pub fn hello(&mut self, client: Owner) -> Result<(u32, String, String)> {
         client.validate()?;
-        match self.call(&Request::Hello { client })? {
+        match self.call(&Request::Hello {
+            client,
+            knows_paused: true,
+        })? {
             Reply::Hello {
                 protocol,
                 broker_version,
@@ -170,6 +173,18 @@ impl Client {
     ) -> Result<InstallInfo> {
         owner.validate()?;
         match self.call(&Request::CreateLinux { owner, name, image })? {
+            Reply::Install {
+                install: Some(install),
+            } => Ok(install),
+            _ => Err(Error::Protocol("expected install reply")),
+        }
+    }
+
+    /// Starts making a Mac from Apple's newest macOS; `None` picks a free
+    /// name. Returns the install as it starts.
+    pub fn create_macos(&mut self, owner: Owner, name: Option<String>) -> Result<InstallInfo> {
+        owner.validate()?;
+        match self.call(&Request::CreateMacos { owner, name })? {
             Reply::Install {
                 install: Some(install),
             } => Ok(install),
@@ -266,7 +281,18 @@ impl Client {
         owner: Owner,
         ttl_seconds: Option<u64>,
     ) -> Result<LeaseInfo> {
-        self.take_over_with_options(machine, owner, ttl_seconds, false)
+        self.take_over_with_options(machine, owner, ttl_seconds, false, false)
+    }
+
+    /// Takes the machine from an agent for a while: the agent's lease waits,
+    /// and resumes on [`Self::hand_back`] or when this lease ends.
+    pub fn take_over_parking(
+        &mut self,
+        machine: impl Into<String>,
+        owner: Owner,
+        ttl_seconds: Option<u64>,
+    ) -> Result<LeaseInfo> {
+        self.take_over_with_options(machine, owner, ttl_seconds, false, true)
     }
 
     /// Preempts any active driver on `machine` as a human caller and promotes
@@ -278,15 +304,18 @@ impl Client {
         owner: Owner,
         ttl_seconds: Option<u64>,
     ) -> Result<LeaseInfo> {
-        self.take_over_with_options(machine, owner, ttl_seconds, true)
+        self.take_over_with_options(machine, owner, ttl_seconds, true, false)
     }
 
-    fn take_over_with_options(
+    /// Takes `machine` over, saying what stands: `keep_machine` makes a
+    /// temporary clone permanent, `keep_driver` lets an agent wait for it.
+    pub fn take_over_with_options(
         &mut self,
         machine: impl Into<String>,
         owner: Owner,
         ttl_seconds: Option<u64>,
         keep_machine: bool,
+        keep_driver: bool,
     ) -> Result<LeaseInfo> {
         owner.validate()?;
         match self.call(&Request::TakeOver {
@@ -294,9 +323,37 @@ impl Client {
             owner,
             ttl_seconds,
             keep_machine,
+            keep_driver,
         })? {
             Reply::Claimed { lease } => Ok(lease),
             _ => Err(Error::Protocol("expected claimed reply")),
+        }
+    }
+
+    /// Returns the machine to the agent waiting for it, as `(machine, agent)`.
+    pub fn hand_back(&mut self, lease_id: &LeaseId) -> Result<(String, Owner)> {
+        match self.call(&Request::HandBack {
+            lease_id: lease_id.clone(),
+        })? {
+            Reply::HandedBack { machine, owner } => Ok((machine, owner)),
+            _ => Err(Error::Protocol("expected handed_back reply")),
+        }
+    }
+
+    /// Who used which machine between two times (Unix milliseconds).
+    pub fn history(
+        &mut self,
+        since_ms: Option<u64>,
+        until_ms: Option<u64>,
+        limit: Option<u32>,
+    ) -> Result<History> {
+        match self.call(&Request::History {
+            since_ms,
+            until_ms,
+            limit,
+        })? {
+            Reply::History { history } => Ok(history),
+            _ => Err(Error::Protocol("expected history reply")),
         }
     }
 
@@ -642,6 +699,9 @@ fn request_timeout(request: &Request) -> Duration {
         | Request::Suspend { .. }
         | Request::Stop { .. }
         | Request::Snapshot { .. }
+        | Request::CreateMachine { .. }
+        | Request::DeleteMachine { .. }
+        | Request::DeleteImage { .. }
         | Request::Fork { .. } => Duration::from_secs(120),
         _ => Duration::ZERO,
     }

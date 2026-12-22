@@ -19,6 +19,9 @@ use std::{
 const TOKEN_PREFIX: &str = "shvm_";
 const MAX_TOKENS: usize = 64;
 const MAX_STORE_BYTES: u64 = 256 * 1024;
+/// How stale "last used" may be, so that a busy agent does not rewrite the
+/// store with every request.
+const USED_STEP_SECONDS: u64 = 60;
 
 /// Non-secret metadata for one issued MCP bearer token.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +31,9 @@ pub struct TokenSummary {
     pub owner_kind: OwnerKind,
     pub created_at_unix: u64,
     pub revoked: bool,
+    /// When it last let a client in, to the minute.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_unix: Option<u64>,
 }
 
 impl TokenSummary {
@@ -49,6 +55,8 @@ struct StoredToken {
     sha256_hex: String,
     created_at_unix: u64,
     revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_used_unix: Option<u64>,
 }
 
 impl StoredToken {
@@ -59,6 +67,7 @@ impl StoredToken {
             owner_kind: self.owner_kind,
             created_at_unix: self.created_at_unix,
             revoked: self.revoked,
+            last_used_unix: self.last_used_unix,
         }
     }
 }
@@ -182,6 +191,7 @@ impl TokenStore {
             sha256_hex: hex_encode(&digest),
             created_at_unix: now_unix(),
             revoked: false,
+            last_used_unix: None,
         };
         let summary = record.summary();
         store.tokens.push(record);
@@ -201,8 +211,37 @@ impl TokenStore {
         Ok((summary, raw_token))
     }
 
-    /// Verifies `raw_token` in constant time against all active tokens on disk.
+    /// Verifies `raw_token` in constant time against all active tokens on disk,
+    /// and notes that it was used.
     pub fn verify(&self, raw_token: &str) -> Result<Option<TokenSummary>> {
+        let mut matched = self.find(raw_token)?;
+        if let Some(token) = &mut matched {
+            let now = now_unix();
+            let stale = token
+                .last_used_unix
+                .is_none_or(|used| now.saturating_sub(used) >= USED_STEP_SECONDS);
+            if stale {
+                // Only a note for the person: failing to write it refuses nobody.
+                match self.note_used(&token.id, now) {
+                    Ok(()) => token.last_used_unix = Some(now),
+                    Err(error) => tracing::warn!(%error, "Cannot note that an access key was used"),
+                }
+            }
+        }
+        Ok(matched)
+    }
+
+    fn note_used(&self, id: &str, now: u64) -> Result<()> {
+        let _guard = self.lock_exclusive()?;
+        let mut store = self.load_locked()?;
+        if let Some(token) = store.tokens.iter_mut().find(|token| token.id == id) {
+            token.last_used_unix = Some(now);
+            self.save_locked(&store)?;
+        }
+        Ok(())
+    }
+
+    fn find(&self, raw_token: &str) -> Result<Option<TokenSummary>> {
         if !raw_token.starts_with(TOKEN_PREFIX) || raw_token.len() > 256 {
             return Ok(None);
         }
@@ -310,21 +349,6 @@ impl TokenStore {
     }
 
     fn save_locked(&self, store: &StoreFile) -> Result<()> {
-        let Some(parent) = self.path.parent() else {
-            return Err(Error::InvalidRequest(
-                "token store path has no parent".into(),
-            ));
-        };
-        ensure_private_parent(parent)?;
-        if let Ok(meta) = fs::symlink_metadata(&self.path)
-            && meta.file_type().is_symlink()
-        {
-            return Err(Error::InvalidRequest(format!(
-                "refusing to overwrite symlinked token store at {}",
-                self.path.display()
-            )));
-        }
-
         let mut payload = StoreFile {
             version: 1,
             tokens: store.tokens.clone(),
@@ -332,23 +356,36 @@ impl TokenStore {
         payload.version = 1;
         let json = serde_json::to_vec_pretty(&payload)
             .map_err(|error| Error::Internal(format!("failed to encode token store: {error}")))?;
-
-        let mut nonce = [0u8; 6];
-        fill_random(&mut nonce)?;
-        let tmp_name = format!(".machine-broker-tokens-{}.tmp", hex_encode(&nonce));
-        let tmp_path = parent.join(tmp_name);
-
-        let write_result = write_private_file(&tmp_path, &json);
-        if let Err(error) = write_result {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(error);
-        }
-        if let Err(error) = fs::rename(&tmp_path, &self.path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(Error::Io(error));
-        }
-        Ok(())
+        replace_private_file(&self.path, &json)
     }
+}
+
+/// Puts `bytes` at `path`, whole or not at all, readable by this user alone.
+pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let Some(parent) = path.parent() else {
+        return Err(Error::InvalidRequest(format!(
+            "{} has no parent folder",
+            path.display()
+        )));
+    };
+    ensure_private_parent(parent)?;
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(Error::InvalidRequest(format!(
+            "refusing to overwrite the symlink at {}",
+            path.display()
+        )));
+    }
+    let mut nonce = [0u8; 6];
+    fill_random(&mut nonce)?;
+    let staged = parent.join(format!(".machine-broker-{}.tmp", hex_encode(&nonce)));
+    let written = write_private_file(&staged, bytes)
+        .and_then(|()| fs::rename(&staged, path).map_err(Error::Io));
+    if written.is_err() {
+        let _ = fs::remove_file(&staged);
+    }
+    written
 }
 
 fn open_lock_file(store_path: &Path, lock_path: &Path, create: bool) -> Result<fs::File> {

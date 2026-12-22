@@ -7,7 +7,8 @@ use sheprd_machine_broker::{
 };
 use sheprd_machine_broker_client::{
     Client, paths,
-    protocol::{Owner, OwnerKind},
+    protocol::{Owner, OwnerContext, OwnerKind},
+    workspace,
 };
 use std::{
     io::{BufReader, stdin, stdout},
@@ -85,7 +86,7 @@ fn print_usage() {
     eprintln!(
         "Usage:\n\
   sheprd-machine-broker serve [--socket PATH] [--mcp-http ADDR] [--tokens PATH]\n\
-  sheprd-machine-broker mcp [--socket PATH] [--owner-id ID] [--owner-label LABEL] [--ttl SECONDS]\n\
+  sheprd-machine-broker mcp [--socket PATH] [--owner-id ID] [--owner-label LABEL] [--project NAME [--worktree NAME]] [--ttl SECONDS]\n\
     Use tools/list for VM controls including vm_settings, vm_configure, vm_frame,\n\
     vm_file_read, vm_file_write, vm_clipboard_read and vm_clipboard_write. Get a live preview at GET /mcp/watch\n\
     with Authorization, Mcp-Session-Id and X-Sheprd-Machine headers.\n\
@@ -112,6 +113,8 @@ struct Options {
     limit: Option<u32>,
     owner_id: Option<String>,
     owner_label: Option<String>,
+    project: Option<String>,
+    worktree: Option<String>,
     ttl: Option<u64>,
     label: Option<String>,
     kind: Option<String>,
@@ -149,6 +152,10 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
             }
             "--owner-label" => {
                 opts.owner_label = Some(next_value(args, &mut i, "--owner-label")?.to_owned())
+            }
+            "--project" => opts.project = Some(next_value(args, &mut i, "--project")?.to_owned()),
+            "--worktree" => {
+                opts.worktree = Some(next_value(args, &mut i, "--worktree")?.to_owned())
             }
             "--ttl" => {
                 let raw = next_value(args, &mut i, "--ttl")?;
@@ -193,8 +200,19 @@ fn cmd_serve(args: &[String]) -> Result<(), String> {
     let opts = parse_options(args)?;
     let socket = resolve_socket(&opts)?;
     let engine = Arc::new(BrokerEngine::new(HostBackend::new()));
+    // Before anyone can connect, so no agent slips past the person's rules.
+    if let Err(error) =
+        engine.keep_settings(resolve_tokens(&opts)?.with_file_name(paths::SETTINGS_NAME))
+    {
+        tracing::warn!(%error, "Agents get the strictest rules until the settings are set again");
+    }
     let handle =
         server::serve_on(&socket, Arc::clone(&engine)).map_err(|error| error.to_string())?;
+    if let Err(error) =
+        engine.keep_history(resolve_tokens(&opts)?.with_file_name(paths::HISTORY_NAME))
+    {
+        tracing::warn!(%error, "Machine history is off");
+    }
     tracing::info!(socket = %handle.socket_path().display(), "Machine broker listening");
 
     let _http_handle = if let Some(addr_raw) = opts.mcp_http.as_deref() {
@@ -233,6 +251,23 @@ fn cmd_serve(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Where the MCP client works: the names it was started with, else those of
+/// the checkout it was started in.
+fn mcp_context(
+    project: Option<String>,
+    worktree: Option<String>,
+) -> Result<Option<OwnerContext>, String> {
+    match (project, worktree) {
+        (Some(project), worktree) => OwnerContext::new(project, worktree)
+            .map(Some)
+            .map_err(|error| error.to_string()),
+        (None, Some(_)) => Err("--worktree requires --project".into()),
+        (None, None) => Ok(std::env::current_dir()
+            .ok()
+            .and_then(|dir| workspace::context_of(&dir))),
+    }
+}
+
 fn cmd_mcp(args: &[String]) -> Result<(), String> {
     let opts = parse_options(args)?;
     let socket = resolve_socket(&opts)?;
@@ -241,10 +276,12 @@ fn cmd_mcp(args: &[String]) -> Result<(), String> {
         .unwrap_or_else(|| format!("mcp-stdio-{}", std::process::id()));
     let adopt_client_label = opts.owner_label.is_none();
     let owner_label = opts.owner_label.unwrap_or_else(|| "MCP Client".to_owned());
-    let owner =
-        Owner::new(owner_id, owner_label, OwnerKind::Agent).map_err(|error| error.to_string())?;
+    let context = mcp_context(opts.project, opts.worktree)?;
+    let owner = Owner::new(owner_id, owner_label, OwnerKind::Agent)
+        .map_err(|error| error.to_string())?
+        .with_context(context);
     let handler = mcp::BrokerMcpHandler::new(
-        mcp::SocketTransport::new(socket),
+        mcp::SocketTransport::new(socket, owner.clone()),
         owner,
         adopt_client_label,
         opts.ttl,
@@ -275,7 +312,7 @@ fn cmd_status(args: &[String]) -> Result<(), String> {
             let driver = machine
                 .driver
                 .as_ref()
-                .map(|lease| format!(" [driver: {}]", lease.owner.label))
+                .map(|lease| format!(" [driver: {}]", lease.owner.display_name()))
                 .unwrap_or_default();
             println!(
                 "  {} ({:?}, {:?}, watchers={}){}",
@@ -306,8 +343,7 @@ fn cmd_audit(args: &[String]) -> Result<(), String> {
             let owner = entry
                 .owner
                 .as_ref()
-                .map(|owner| owner.label.as_str())
-                .unwrap_or("-");
+                .map_or_else(|| "-".to_owned(), Owner::display_name);
             println!(
                 "#{} {} machine={} owner={} outcome={}",
                 entry.seq, entry.action, machine, owner, entry.outcome

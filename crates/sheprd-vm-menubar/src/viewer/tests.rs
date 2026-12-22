@@ -1,54 +1,30 @@
 use super::*;
 
 #[test]
-fn title_says_whether_input_reaches_the_guest() {
+fn the_screen_says_why_it_shows_nothing_or_takes_no_input() {
     let now = Instant::now();
     let mut state = ViewerState::default();
-    assert_eq!(
-        window_title("cast", &state, false, false, now),
-        "cast — Connecting…"
-    );
+    let line = |state: &ViewerState, controlling, now| status_line(state, controlling, now);
+    assert_eq!(line(&state, false, now).as_deref(), Some("Connecting…"));
 
     state.status = ViewerStatus::Live;
-    assert_eq!(
-        window_title("cast", &state, false, false, now),
-        "cast — View only"
-    );
-    assert_eq!(
-        window_title("cast", &state, true, false, now),
-        "cast — Controlling"
-    );
+    assert_eq!(line(&state, false, now), None);
+    assert_eq!(line(&state, true, now), None);
 
     state.view_only_hint_at = Some(now);
-    assert!(window_title("cast", &state, false, false, now).contains("click Take Over"));
-    let later = now + Duration::from_secs(10);
-    assert_eq!(
-        window_title("cast", &state, false, false, later),
-        "cast — View only"
-    );
+    assert!(line(&state, false, now).is_some_and(|text| text.contains("Take over")));
+    assert_eq!(line(&state, false, now + Duration::from_secs(10)), None);
 
     state.input_error = Some("Sheprd Agent refused: no access".into());
     assert_eq!(
-        window_title("cast", &state, true, false, now),
-        "cast — Controlling · Sheprd Agent refused: no access"
+        line(&state, true, now).as_deref(),
+        Some("Sheprd Agent refused: no access")
     );
 
     state.status = ViewerStatus::Failed("VM is not running".into());
     assert_eq!(
-        window_title("cast", &state, true, false, now),
-        "cast — VM is not running"
-    );
-}
-
-#[test]
-fn title_says_when_control_did_not_change() {
-    let state = ViewerState {
-        status: ViewerStatus::Live,
-        ..ViewerState::default()
-    };
-    assert_eq!(
-        window_title("cast", &state, false, true, Instant::now()),
-        "cast — View only · control did not change, see the menu bar"
+        line(&state, true, now).as_deref(),
+        Some("VM is not running")
     );
 }
 

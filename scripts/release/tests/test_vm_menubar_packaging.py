@@ -89,6 +89,7 @@ class VmMenuBarWorkflowTests(unittest.TestCase):
             self.assertTrue((app / "Contents/Helpers/SheprdVM.app/Contents/MacOS/sheprd-vm").is_file())
             self.assertTrue((app / "Contents/Resources/LICENSE").is_file())
             self.assertTrue((app / "Contents/Resources/NOTICE").is_file())
+            self.assertTrue((app / "Contents/Resources/Sheprd.icns").is_file())
 
             def plist_get(plist_path: Path, key: str) -> str:
                 return subprocess.check_output(

@@ -8,12 +8,14 @@
   <string>Sheprd VM</string>
   <key>CFBundleExecutable</key>
   <string>sheprd-vm-menubar</string>
+  <key>CFBundleIconFile</key>
+  <string>Sheprd.icns</string>
   <key>CFBundleIdentifier</key>
   <string>so.pen.sheprd.vm-menubar</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>SheprdVMMenuBar</string>
+  <string>Sheprd VM</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

@@ -9,6 +9,7 @@ pub mod client;
 mod error;
 pub mod paths;
 pub mod protocol;
+pub mod workspace;
 
 pub use client::{Client, LeaseGuard};
 pub use error::{Error, Result};

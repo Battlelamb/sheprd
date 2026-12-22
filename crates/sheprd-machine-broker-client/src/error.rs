@@ -52,4 +52,10 @@ impl Error {
     pub fn is_preempted(&self) -> bool {
         self.broker_code() == Some(ErrorCode::Preempted)
     }
+
+    /// Whether a person is using the machine for now, and the lease still
+    /// stands.
+    pub fn is_paused(&self) -> bool {
+        self.broker_code() == Some(ErrorCode::Paused)
+    }
 }

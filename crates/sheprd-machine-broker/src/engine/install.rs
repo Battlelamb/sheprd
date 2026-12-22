@@ -1,17 +1,19 @@
-//! Making Linux desktop machines: one install at a time, started and stopped
+//! Making Linux desktop machines and Macs: one install at a time, started and stopped
 //! by a human, run on a backend worker, and reported in status replies.
 
 use super::{BrokerEngine, parse_name};
 use crate::{Error, Result, backend::Backend, install::Install};
 use sheprd_machine_broker_client::protocol::{
-    DEFAULT_LINUX_IMAGE, InstallInfo, Owner, OwnerKind, Reply,
+    DEFAULT_LINUX_IMAGE, InstallInfo, MACOS_INSTALL, Owner, OwnerKind, Reply,
 };
 use sheprd_machine_host::Name;
 use std::sync::{Arc, PoisonError};
 
 /// Name a Linux machine gets when the request gives none; later ones are
 /// `ubuntu-2` and on.
-const DEFAULT_NAME: &str = "ubuntu";
+const LINUX_NAME: &str = "ubuntu";
+/// The same for a Mac.
+const MACOS_NAME: &str = "mac";
 /// Most numbered names tried before giving up.
 const MAX_NAME_TRIES: u32 = 999;
 
@@ -29,13 +31,24 @@ impl<B: Backend> BrokerEngine<B> {
         name: Option<String>,
         image: Option<String>,
     ) -> Result<Reply> {
+        let image = image.unwrap_or_else(|| DEFAULT_LINUX_IMAGE.to_owned());
+        if image == MACOS_INSTALL {
+            return Err(Error::InvalidRequest("macOS is not a Linux image".into()));
+        }
+        self.create(owner, name, image)
+    }
+
+    pub(super) fn create_macos(&self, owner: Owner, name: Option<String>) -> Result<Reply> {
+        self.create(owner, name, MACOS_INSTALL.to_owned())
+    }
+
+    fn create(&self, owner: Owner, name: Option<String>, image: String) -> Result<Reply> {
         owner.validate()?;
         if owner.kind != OwnerKind::Human {
             return Err(Error::Unauthorized(
                 "only a human caller may create a machine".into(),
             ));
         }
-        let image = image.unwrap_or_else(|| DEFAULT_LINUX_IMAGE.to_owned());
         let mut slot = self.lock_install();
         if let Some(current) = &slot.current
             && current.info().is_some_and(|info| info.running())
@@ -59,12 +72,19 @@ impl<B: Backend> BrokerEngine<B> {
                 }
                 name
             }
-            None => free_name(&taken)?,
+            None if image == MACOS_INSTALL => free_name(MACOS_NAME, &taken)?,
+            None => free_name(LINUX_NAME, &taken)?,
         };
         // The install this one replaces ended; its outcome is logged first.
         self.record_outcome(&mut slot);
-        let install = Arc::new(Install::new(machine.clone(), image.clone()));
-        self.backend.begin_linux_install(Arc::clone(&install))?;
+        let defaults = self.lock_state().settings.new_machines.clone();
+        let install = Arc::new(Install::new(machine.clone(), image.clone(), defaults));
+        if install.is_macos() {
+            self.backend.begin_macos_install(Arc::clone(&install))?;
+        } else {
+            self.backend.begin_linux_install(Arc::clone(&install))?;
+        }
+        let action = action(&install);
         let info = install.info();
         *slot = Slot {
             current: Some(install),
@@ -72,7 +92,7 @@ impl<B: Backend> BrokerEngine<B> {
         };
         drop(slot);
         self.lock_state().audit.record(
-            "create_linux",
+            action,
             Some(machine.as_str().to_owned()),
             Some(owner),
             format!("started from {image}"),
@@ -151,7 +171,7 @@ impl<B: Backend> BrokerEngine<B> {
             },
         };
         self.lock_state().audit.record(
-            "create_linux",
+            action(&current),
             Some(current.machine().as_str().to_owned()),
             None,
             outcome,
@@ -163,14 +183,23 @@ impl<B: Backend> BrokerEngine<B> {
     }
 }
 
-/// `ubuntu`, or the first of `ubuntu-2`, `ubuntu-3`, … no machine has.
-fn free_name(taken: &[String]) -> Result<Name> {
+/// What the audit log calls making `install`'s machine.
+fn action(install: &Install) -> &'static str {
+    if install.is_macos() {
+        "create_macos"
+    } else {
+        "create_linux"
+    }
+}
+
+/// `base`, or the first of `base-2`, `base-3`, … no machine has.
+fn free_name(base: &str, taken: &[String]) -> Result<Name> {
     let free = |text: &str| !taken.iter().any(|item| item == text);
-    if free(DEFAULT_NAME) {
-        return parse_name(DEFAULT_NAME);
+    if free(base) {
+        return parse_name(base);
     }
     (2..=MAX_NAME_TRIES)
-        .map(|number| format!("{DEFAULT_NAME}-{number}"))
+        .map(|number| format!("{base}-{number}"))
         .find(|text| free(text))
         .map_or_else(
             || Err(Error::AlreadyExists("no free machine name".into())),
@@ -186,11 +215,13 @@ mod tests {
     fn free_names_skip_taken_ones() {
         let taken = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
         assert_eq!(
-            free_name(&taken(&[])).map(|n| n.to_string()).ok(),
+            free_name(LINUX_NAME, &taken(&[]))
+                .map(|n| n.to_string())
+                .ok(),
             Some("ubuntu".into())
         );
         assert_eq!(
-            free_name(&taken(&["ubuntu", "ubuntu-2"]))
+            free_name(LINUX_NAME, &taken(&["ubuntu", "ubuntu-2"]))
                 .map(|n| n.to_string())
                 .ok(),
             Some("ubuntu-3".into())

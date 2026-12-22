@@ -7,6 +7,7 @@
 - **[Standalone VM controls](cli.md#standalone-vm-broker-over-mcp)** include boot settings, guest file and clipboard transfer, incremental JPEG frames and authenticated HTTP live viewing. Desktop human input and lifecycle events already notify a running broker on a best-effort basis.
 - **[Optional Mac sharing](cli.md#share-this-mac-over-mcp)** runs in a separate foreground app. It serves HTTPS with a per-owner certificate, issues temporary or explicitly saved per-agent keys and enforces view or control permissions independently of VM leases. A selected paired iPhone can approve requests, watch active sessions and stop sharing.
 - **Still ahead:** wiring `sheprd-gpui` tabs/CLI onto the broker and retiring the in-process path.
+- **Next:** a window, settings, and who-is-using-what history for the menu bar app: [vm-app-plan.md](vm-app-plan.md).
 
 ## Where things stand
 

@@ -59,7 +59,8 @@ plutil -lint "$vm/Contents/Info.plist"
 # Recording keys); reuses Sheprd.app's Contents/Helpers/SheprdVM.app and
 # Contents/MacOS/sheprd-machine-broker without duplicating either binary.
 menubar=$app/Contents/Helpers/SheprdVMMenuBar.app
-mkdir -p "$menubar/Contents/MacOS"
+mkdir -p "$menubar/Contents/MacOS" "$menubar/Contents/Resources"
+cp "$release_root/assets/icons/Sheprd.icns" "$menubar/Contents/Resources/"
 lipo -create "$(dirname -- "$2")/sheprd-vm-menubar" "$(dirname -- "$3")/sheprd-vm-menubar" -output "$menubar/Contents/MacOS/sheprd-vm-menubar"
 cp "$release_root/assets/macos/SheprdVMMenuBar-Info.plist" "$menubar/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$1" "$menubar/Contents/Info.plist"

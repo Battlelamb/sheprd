@@ -650,6 +650,7 @@ mod suite {
                 owner: owner("menubar", OwnerKind::Human),
                 ttl_seconds: Some(60),
                 keep_machine: false,
+                keep_driver: false,
             })
             .expect("takeover succeeds during exec")
         else {
@@ -836,6 +837,7 @@ mod suite {
                     owner: owner("sheprd-ui", OwnerKind::Human),
                     ttl_seconds: Some(30),
                     keep_machine: true,
+                    keep_driver: false,
                 },
                 t0,
             )
@@ -863,6 +865,7 @@ mod suite {
                     owner: owner("sheprd-ui", OwnerKind::Human),
                     ttl_seconds: Some(30),
                     keep_machine: false,
+                    keep_driver: false,
                 },
                 t0 + Duration::from_secs(121),
             )

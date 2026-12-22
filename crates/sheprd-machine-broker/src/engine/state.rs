@@ -3,10 +3,11 @@
 
 use crate::{Error, Result, audit::AuditLog};
 use sheprd_machine_broker_client::protocol::{
-    LeaseId, LeaseInfo, LeaseRole, LeaseSummary, NetworkPolicy, Owner,
+    BrokerSettings, LeaseId, LeaseInfo, LeaseRole, LeaseSummary, NetworkPolicy, Owner,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -82,6 +83,9 @@ struct Waiter {
 #[derive(Default)]
 pub(super) struct LeaseState {
     pub(super) drivers: BTreeMap<String, ActiveLease>,
+    /// Agents' leases waiting for a person to finish. One exists only while a
+    /// person drives that machine, and becomes its driver again when they stop.
+    pub(super) parked: BTreeMap<String, ActiveLease>,
     pub(super) watchers: BTreeMap<String, Vec<ActiveLease>>,
     pub(super) by_id: HashMap<LeaseId, LeaseLocator>,
     /// Number of in-flight backend operations currently executing on each
@@ -117,6 +121,13 @@ pub(super) struct LeaseState {
     /// non-human lease after the kill switch completes.
     pub(super) disconnect_epoch: u64,
     pub(super) last_disconnect_reason: Option<String>,
+    /// Machines agents started, which count against the slot kept for the
+    /// person until they stop, whoever drives them by then.
+    pub(super) started_by_agents: BTreeSet<String>,
+    pub(super) settings: BrokerSettings,
+    /// Why the saved settings could not be read.
+    pub(super) settings_problem: Option<String>,
+    pub(super) settings_path: Option<PathBuf>,
     pub(super) audit: AuditLog,
 }
 
@@ -152,7 +163,9 @@ impl LeaseState {
         }
         // Extend the lease from operation completion so slow calls never leave
         // the lease immediately expired.
-        if let Ok(lease) = self.find_lease_mut(lease_id) {
+        if let Some(lease) = self.find_parked_mut(lease_id) {
+            lease.expires_at = lease.expires_at.max(now + lease.ttl);
+        } else if let Ok(lease) = self.find_lease_mut(lease_id) {
             lease.expires_at = lease.expires_at.max(now + lease.ttl);
         }
     }
@@ -166,6 +179,26 @@ impl LeaseState {
     /// Returns true if any new pending deletes were queued.
     pub(super) fn prune_expired(&mut self, now: Instant) -> bool {
         let mut queued_delete = false;
+        // Before the drivers, so a lapsed person never resumes an agent that
+        // has left. Its clone stays: the person drives it, and their lease
+        // deletes it when it ends.
+        let expired_parked: Vec<String> = self
+            .parked
+            .iter()
+            .filter(|(_, lease)| lease.expires_at <= now && !self.is_in_flight(&lease.id))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in expired_parked {
+            if let Some(lease) = self.parked.remove(&name) {
+                self.by_id.remove(&lease.id);
+                self.audit.record(
+                    "lease_expired",
+                    Some(name),
+                    Some(lease.owner),
+                    "expired while waiting for a person",
+                );
+            }
+        }
         let expired_drivers: Vec<String> = self
             .drivers
             .iter()
@@ -181,7 +214,7 @@ impl LeaseState {
                     Some(lease.owner),
                     "expired",
                 );
-                if lease.disposable {
+                if !self.resume_parked(&name, now) && lease.disposable {
                     self.pending_deletes.insert(name);
                     queued_delete = true;
                 }
@@ -225,7 +258,61 @@ impl LeaseState {
         self.preempted.push_back((lease_id, reason));
     }
 
-    pub(super) fn lookup_machine(&self, lease_id: &LeaseId) -> Result<String> {
+    pub(super) fn find_parked_mut(&mut self, lease_id: &LeaseId) -> Option<&mut ActiveLease> {
+        self.parked.values_mut().find(|lease| lease.id == *lease_id)
+    }
+
+    /// What the agent waiting for `machine` is told.
+    pub(super) fn parked_reason(&self, machine: &str) -> String {
+        let person = self
+            .drivers
+            .get(machine)
+            .map_or("A person", |lease| lease.owner.label.as_str());
+        format!("{person} is using {machine}; it is yours again when they hand it back")
+    }
+
+    /// Makes the agent waiting for `machine` its driver again, with a fresh
+    /// lifetime. The caller has just removed the person's lease.
+    pub(super) fn resume_parked(&mut self, machine: &str, now: Instant) -> bool {
+        let Some(mut lease) = self.parked.remove(machine) else {
+            return false;
+        };
+        lease.expires_at = now + lease.ttl;
+        lease.paused_for_human = None;
+        self.audit.record(
+            "resumed",
+            Some(machine.to_owned()),
+            Some(lease.owner.clone()),
+            "ok",
+        );
+        self.drivers.insert(machine.to_owned(), lease);
+        true
+    }
+
+    /// Ends the lease waiting for `machine`, if any.
+    pub(super) fn end_parked(&mut self, machine: &str, reason: &str) -> bool {
+        let Some(lease) = self.parked.remove(machine) else {
+            return false;
+        };
+        self.by_id.remove(&lease.id);
+        self.record_preempted(lease.id, reason.to_owned());
+        self.audit.record(
+            "preempted",
+            Some(machine.to_owned()),
+            Some(lease.owner),
+            reason,
+        );
+        true
+    }
+
+    /// Finds the machine a lease may act on. A refused call from a waiting
+    /// agent shows it is still there, so it keeps its place.
+    pub(super) fn lookup_machine(&mut self, lease_id: &LeaseId, now: Instant) -> Result<String> {
+        if let Some(lease) = self.find_parked_mut(lease_id) {
+            lease.expires_at = lease.expires_at.max(now + lease.ttl);
+            let machine = lease.machine.clone();
+            return Err(Error::Paused(self.parked_reason(&machine)));
+        }
         if let Some(reason) = self.lookup_preempted(lease_id) {
             return Err(Error::Preempted(reason.to_owned()));
         }
@@ -244,6 +331,13 @@ impl LeaseState {
             .get(lease_id)
             .cloned()
             .ok_or(Error::LeaseExpired)?;
+        if self
+            .parked
+            .get(&locator.machine)
+            .is_some_and(|lease| lease.id == *lease_id)
+        {
+            return Err(Error::Paused(self.parked_reason(&locator.machine)));
+        }
         match locator.role {
             LeaseRole::Driver => self
                 .drivers

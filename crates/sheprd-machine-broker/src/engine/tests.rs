@@ -1,8 +1,13 @@
 mod concurrency;
+mod hand_back;
 mod install;
+mod manage;
+mod rules;
+
+pub(crate) use suite::FakeBackend;
 
 #[allow(clippy::expect_used)]
-mod suite {
+pub(crate) mod suite {
     use super::super::*;
     use crate::backend::{Backend, BackendMachine};
     use serde_json::json;
@@ -171,6 +176,40 @@ mod suite {
             Ok(())
         }
 
+        fn rename_machine(&self, name: &Name, new_name: &Name) -> Result<()> {
+            let mut state = self.inner.lock().expect("lock");
+            if state.machines.contains_key(new_name.as_str()) {
+                return Err(Error::AlreadyExists(new_name.as_str().to_owned()));
+            }
+            let mut machine = state
+                .machines
+                .remove(name.as_str())
+                .ok_or_else(|| Error::NotFound(name.as_str().to_owned()))?;
+            machine.name = new_name.as_str().to_owned();
+            state.machines.insert(machine.name.clone(), machine);
+            Ok(())
+        }
+
+        fn delete_image(&self, image: &Name) -> Result<()> {
+            self.inner
+                .lock()
+                .expect("lock")
+                .images
+                .remove(image.as_str());
+            Ok(())
+        }
+
+        fn rename_image(&self, image: &Name, new_name: &Name) -> Result<()> {
+            let mut state = self.inner.lock().expect("lock");
+            let mut info = state
+                .images
+                .remove(image.as_str())
+                .ok_or_else(|| Error::NotFound(image.as_str().to_owned()))?;
+            info.name = new_name.as_str().to_owned();
+            state.images.insert(info.name.clone(), info);
+            Ok(())
+        }
+
         fn save_image(&self, machine: &Name, image: &Name) -> Result<ImageInfo> {
             let mut state = self.inner.lock().expect("lock");
             if !state.machines.contains_key(machine.as_str()) {
@@ -256,6 +295,10 @@ mod suite {
         fn begin_linux_install(&self, install: Arc<crate::install::Install>) -> Result<()> {
             self.inner.lock().expect("lock").installs.push(install);
             Ok(())
+        }
+
+        fn begin_macos_install(&self, install: Arc<crate::install::Install>) -> Result<()> {
+            self.begin_linux_install(install)
         }
     }
 
@@ -343,6 +386,7 @@ mod suite {
                     owner: owner("moltis-2", OwnerKind::Agent),
                     ttl_seconds: None,
                     keep_machine: false,
+                    keep_driver: false,
                 },
                 t0,
             )
@@ -357,6 +401,7 @@ mod suite {
                     owner: owner("menubar", OwnerKind::Human),
                     ttl_seconds: Some(120),
                     keep_machine: false,
+                    keep_driver: false,
                 },
                 t0,
             )

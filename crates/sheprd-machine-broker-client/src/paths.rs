@@ -15,6 +15,12 @@ pub const SOCKET_NAME: &str = "machine-broker.sock";
 /// File name of the hashed MCP bearer token store inside Sheprd's state directory.
 pub const TOKENS_NAME: &str = "machine-broker-tokens.json";
 
+/// File name of the broker's history, beside its token store.
+pub const HISTORY_NAME: &str = "machine-broker-history.sqlite3";
+
+/// File name of the person's broker settings, beside its token store.
+pub const SETTINGS_NAME: &str = "machine-broker-settings.json";
+
 /// Resolves the default state directory for this user's machine broker.
 pub fn default_state_dir() -> Result<PathBuf> {
     default_state_dir_with(|name| std::env::var_os(name))

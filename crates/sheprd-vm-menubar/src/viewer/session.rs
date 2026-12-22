@@ -34,6 +34,9 @@ const WATCH_TTL_SECONDS: u64 = 60;
 const WATCH_RENEW_EVERY: Duration = Duration::from_secs(20);
 /// Frame width asked of the guest; it scales down larger screens.
 const FRAME_WIDTH: u32 = 1920;
+/// A small picture beside a machine's name needs neither.
+const PREVIEW_INTERVAL: Duration = Duration::from_secs(2);
+const PREVIEW_WIDTH: u32 = 640;
 const FRAME_QUALITY: u8 = 70;
 /// Broker socket timeouts, so a stalled broker cannot wedge a viewer thread.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -90,6 +93,27 @@ pub struct ViewerSession {
 impl ViewerSession {
     /// Starts streaming `machine` from the broker at `socket_path`.
     pub fn open(socket_path: PathBuf, machine: String, leases: HumanLeases) -> Self {
+        Self::start(socket_path, machine, leases, FRAME_INTERVAL, FRAME_WIDTH)
+    }
+
+    /// Follows `machine` with a small picture every two seconds, and no input.
+    pub fn preview(socket_path: PathBuf, machine: String) -> Self {
+        Self::start(
+            socket_path,
+            machine,
+            HumanLeases::default(),
+            PREVIEW_INTERVAL,
+            PREVIEW_WIDTH,
+        )
+    }
+
+    fn start(
+        socket_path: PathBuf,
+        machine: String,
+        leases: HumanLeases,
+        interval: Duration,
+        width: u32,
+    ) -> Self {
         let shared: Shared = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
         let (input, input_rx) = mpsc::channel();
@@ -99,6 +123,8 @@ impl ViewerSession {
             machine: machine.clone(),
             shared: Arc::clone(&shared),
             stop: Arc::clone(&stop),
+            interval,
+            width,
         };
         if let Err(error) = thread::Builder::new()
             .name("vm-viewer-frames".into())
@@ -209,6 +235,8 @@ struct FrameLoop {
     machine: String,
     shared: Shared,
     stop: Arc<AtomicBool>,
+    interval: Duration,
+    width: u32,
 }
 
 struct Watch {
@@ -233,8 +261,8 @@ impl FrameLoop {
                 }),
             };
             let interval = match watch.as_ref() {
-                Some(current) if !current.frames => SCREENSHOT_INTERVAL,
-                _ => FRAME_INTERVAL,
+                Some(current) if !current.frames => self.interval.max(SCREENSHOT_INTERVAL),
+                _ => self.interval,
             };
             let pause = match result {
                 Ok(()) => interval.saturating_sub(started.elapsed()),
@@ -294,12 +322,7 @@ impl FrameLoop {
     fn frame(&self, watch: &mut Watch) -> Result<(), FrameError> {
         let frame = watch
             .client
-            .agent_frame(
-                &watch.lease,
-                FRAME_WIDTH,
-                FRAME_QUALITY,
-                watch.since.clone(),
-            )
+            .agent_frame(&watch.lease, self.width, FRAME_QUALITY, watch.since.clone())
             .map_err(FrameError::from_client)?;
         if !valid_screen_size(frame.width, frame.height) {
             return Err(FrameError::retry("guest sent an impossible screen size"));
@@ -310,7 +333,7 @@ impl FrameLoop {
                     .decode(encoded)
                     .map_err(|error| FrameError::retry(format!("bad frame: {error}")))?;
                 // AppKit decodes whatever format and size the bytes declare.
-                if !frame_fits(&bytes, (frame.width, frame.height), FRAME_WIDTH) {
+                if !frame_fits(&bytes, (frame.width, frame.height), self.width) {
                     return Err(FrameError::retry(
                         "guest sent a frame that is not a JPEG of its screen",
                     ));

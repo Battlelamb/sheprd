@@ -26,6 +26,7 @@ use crate::{Error, Result, auth::TokenStore, backend::Backend, engine::BrokerEng
 use connection::Connection;
 use credentials::Credentials;
 use serde_json::{Value, json};
+use sheprd_machine_broker_client::protocol::OwnerContext;
 use sheprd_mcp::Dispatcher;
 use std::{
     collections::HashMap,
@@ -39,6 +40,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Headers naming where a client works, in lower case as requests are parsed.
+const PROJECT_HEADER: &str = "x-sheprd-project";
+const WORKTREE_HEADER: &str = "x-sheprd-worktree";
 const MAX_HTTP_CONNECTIONS: usize = 32;
 const MAX_HTTP_SESSIONS: usize = 16;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -459,6 +463,16 @@ fn handle_connection<B: Backend + 'static>(
     }
 }
 
+/// Where an HTTP client says it works, from the headers of its first request.
+fn header_context(
+    headers: &HashMap<String, String>,
+) -> sheprd_machine_broker_client::Result<Option<OwnerContext>> {
+    let header = |name| headers.get(name).filter(|value| !value.is_empty()).cloned();
+    header(PROJECT_HEADER)
+        .map(|project| OwnerContext::new(project, header(WORKTREE_HEADER)))
+        .transpose()
+}
+
 fn handle_mcp_post<B: Backend + 'static>(
     stream: &mut impl Write,
     request: &ParsedHttpRequest,
@@ -522,6 +536,19 @@ fn handle_mcp_post<B: Backend + 'static>(
                 return;
             }
         };
+        let context = match header_context(&request.headers) {
+            Ok(context) => context,
+            Err(error) => {
+                let _ = write_json_response(
+                    stream,
+                    400,
+                    "Bad Request",
+                    None,
+                    &json!({ "error": error.to_string() }),
+                );
+                return;
+            }
+        };
         let session_id = match generate_session_id() {
             Ok(id) => id,
             Err(error) => {
@@ -548,7 +575,7 @@ fn handle_mcp_post<B: Backend + 'static>(
         } else {
             Endpoint::Vm(BrokerMcpHandler::new(
                 InProcessTransport::new(Arc::clone(engine)),
-                owner,
+                owner.with_context(context),
                 false,
                 None,
             ))

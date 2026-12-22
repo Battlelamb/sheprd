@@ -140,6 +140,39 @@ fn definition_path_in_home(home: &Path) -> PathBuf {
         .join(LINUX_UNIT)
 }
 
+/// Whether the service is set up, without asking the system about it.
+pub fn is_installed() -> bool {
+    definition_path().is_ok_and(|path| path.is_file())
+}
+
+/// Restarts the installed service with its program as it is on disk now. Every
+/// lease it granted ends.
+pub fn restart() -> Result<()> {
+    if !is_installed() {
+        return Err(Error::NotFound("the background broker service".into()));
+    }
+    #[cfg(target_os = "macos")]
+    let output = {
+        let target = format!("{}/{MACOS_LABEL}", macos_domain());
+        run_command("launchctl", &["kickstart", "-k", &target])?
+    };
+    #[cfg(target_os = "linux")]
+    let output = run_command("systemctl", &["--user", "restart", LINUX_UNIT])?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(Error::Internal(format!(
+            "could not restart the background broker: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    Err(Error::Unsupported(
+        "user service management is supported on macOS and Linux".into(),
+    ))
+}
+
 /// Installs and starts the per-user background broker service.
 #[cfg(target_os = "macos")]
 pub fn install(config: &ServiceConfig) -> Result<ServiceStatus> {

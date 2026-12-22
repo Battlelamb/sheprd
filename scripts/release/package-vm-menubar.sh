@@ -74,7 +74,7 @@ plutil -replace CFBundleShortVersionString -string "$version" "$vm/Contents/Info
 plutil -replace CFBundleVersion -string "$version" "$vm/Contents/Info.plist"
 plutil -lint "$vm/Contents/Info.plist" >/dev/null
 
-cp "$release_root/LICENSE" "$release_root/NOTICE" "$app/Contents/Resources/"
+cp "$release_root/LICENSE" "$release_root/NOTICE" "$release_root/assets/icons/Sheprd.icns" "$app/Contents/Resources/"
 
 if [[ $ad_hoc_sign == 1 ]]; then
     codesign --force --sign - --entitlements "$release_root/assets/macos/SheprdVM.entitlements" "$vm"

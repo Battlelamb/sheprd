@@ -1,49 +1,45 @@
-//! The AppKit "View Screen" window: draws a [`ViewerSession`]'s frames and
-//! turns the person's mouse and keyboard into guest-agent requests.
+//! The AppKit view of a machine's screen, which the window embeds: draws a
+//! [`ViewerSession`]'s frames and turns the person's mouse and keyboard into
+//! guest-agent requests.
 //!
 //! All broker I/O stays on the session's threads; this view only reads the
 //! session's latest state on a timer and queues input.
 
 #![allow(unsafe_code)]
 
-use crate::{
-    controller::LeaseRequests,
-    viewer::{
-        HumanLeases, ViewerSession,
-        control::{ControlButton, ControlSwitch},
-        input::{
-            ClickSequencer, ScrollAccumulator, direct_key, fit_rect, named_key, pointer_release,
-            to_guest, to_guest_clamped, typed_text,
-        },
-        window_title,
+use crate::viewer::{
+    HumanLeases, ViewerSession,
+    input::{
+        ClickSequencer, ScrollAccumulator, direct_key, fit_rect, named_key, pointer_release,
+        to_guest, to_guest_clamped, typed_text,
     },
+    status_line,
 };
 use objc2::{
     DefinedClass, MainThreadOnly, define_class, msg_send,
     rc::Retained,
-    runtime::{AnyObject, ProtocolObject, Sel},
+    runtime::{AnyObject, Sel},
     sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSButton, NSColor, NSControlSize, NSEvent,
-    NSEventModifierFlags, NSImage, NSLayoutAttribute, NSRectFill, NSResponder, NSTextInputClient,
-    NSTitlebarAccessoryViewController, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSColor, NSEvent, NSImage, NSRectFill, NSResponder, NSTextInputClient, NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSData, NSNotFound,
-    NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect,
-    NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSUInteger,
+    NSObject, NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect, NSRunLoop,
+    NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSUInteger,
 };
 use sheprd_machine_broker_client::agent::{MachineButton, Request as AgentRequest};
 use std::{
     cell::RefCell,
+    ffi::c_void,
     path::PathBuf,
+    ptr::NonNull,
     time::{Duration, Instant},
 };
 
-/// How often the window picks up a new frame or title.
+/// How often the view picks up a new frame.
 const REFRESH_SECONDS: f64 = 1.0 / 30.0;
-const INITIAL_SIZE: NSSize = NSSize::new(1280.0, 800.0);
 
 struct Press {
     view: (f64, f64),
@@ -58,8 +54,6 @@ struct ViewState {
     image: Option<Retained<NSImage>>,
     generation: u64,
     guest: Option<(u32, u32)>,
-    title: String,
-    aspect_set: bool,
     press: Option<Press>,
     clicks: ClickSequencer,
     scroll: ScrollAccumulator,
@@ -67,12 +61,6 @@ struct ViewState {
     marked: String,
     /// The key being interpreted, for `doCommandBySelector:`.
     command_key: Option<AgentRequest>,
-    /// Asks the menu bar's worker for the human lease.
-    requests: Option<LeaseRequests>,
-    /// The title bar's Take Over / Release button.
-    button: Option<Retained<NSButton>>,
-    shown_button: Option<ControlButton>,
-    switch: ControlSwitch,
 }
 
 define_class!(
@@ -85,21 +73,6 @@ define_class!(
     struct ViewerView;
 
     unsafe impl NSObjectProtocol for ViewerView {}
-
-    unsafe impl NSWindowDelegate for ViewerView {
-        #[unsafe(method(windowWillClose:))]
-        fn window_will_close(&self, _notification: &NSNotification) {
-            let mut state = self.ivars().borrow_mut();
-            if let Some(timer) = state.timer.take() {
-                timer.invalidate();
-            }
-            // Stops the session's threads, which release the watcher lease,
-            // and drops any click still held back.
-            state.session = None;
-            state.clicks = ClickSequencer::default();
-            state.image = None;
-        }
-    }
 
     impl ViewerView {
         #[unsafe(method(isOpaque))]
@@ -165,6 +138,13 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
+            // Looking on, a scroll moves the page the screen is part of.
+            if !self.controlling() {
+                unsafe {
+                    let _: () = msg_send![super(self), scrollWheel: event];
+                }
+                return;
+            }
             let Some((_, guest)) = self.locate(event) else {
                 return;
             };
@@ -191,11 +171,6 @@ define_class!(
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
             self.key_equivalent(event)
-        }
-
-        #[unsafe(method(onTakeOver:))]
-        fn on_take_over(&self, _sender: &NSButton) {
-            self.toggle_control();
         }
 
         #[unsafe(method(onTick:))]
@@ -301,14 +276,9 @@ fn text_of(string: &AnyObject) -> String {
 }
 
 impl ViewerView {
-    fn new(
-        mtm: MainThreadMarker,
-        session: ViewerSession,
-        requests: LeaseRequests,
-    ) -> Retained<Self> {
+    fn new(mtm: MainThreadMarker, session: ViewerSession) -> Retained<Self> {
         let this = mtm.alloc::<Self>().set_ivars(RefCell::new(ViewState {
             session: Some(session),
-            requests: Some(requests),
             ..ViewState::default()
         }));
         unsafe { msg_send![super(this), init] }
@@ -330,25 +300,33 @@ impl ViewerView {
         self.ivars().borrow_mut().timer = Some(timer);
     }
 
-    /// Picks up a new frame and title from the session.
+    /// Stops the timer, which keeps the view alive, and the session's threads,
+    /// which release the watcher lease. Drops any click still held back.
+    fn stop(&self) {
+        let mut state = self.ivars().borrow_mut();
+        if let Some(timer) = state.timer.take() {
+            timer.invalidate();
+        }
+        state.session = None;
+        state.clicks = ClickSequencer::default();
+        state.image = None;
+    }
+
+    fn controlling(&self) -> bool {
+        self.ivars()
+            .borrow()
+            .session
+            .as_ref()
+            .is_some_and(ViewerSession::controlling)
+    }
+
+    /// Picks up a new frame from the session.
     fn refresh(&self) {
         let mut state = self.ivars().borrow_mut();
         let Some(session) = state.session.as_ref() else {
             return;
         };
         let latest = session.state();
-        let now = Instant::now();
-        let controlling = session.controlling();
-        let machine = session.machine().to_owned();
-        let control = state.switch.button(controlling, now);
-        let stalled = state.switch.stalled(now);
-        let title = window_title(&machine, &latest, controlling, stalled, now);
-        let button = (state.shown_button != Some(control))
-            .then(|| state.button.clone())
-            .flatten();
-        if button.is_some() {
-            state.shown_button = Some(control);
-        }
         let mut redraw = false;
         if latest.generation != state.generation
             && let Some(encoded) = latest.image.as_ref()
@@ -366,31 +344,7 @@ impl ViewerView {
             state.guest = latest.guest_size;
             redraw = true;
         }
-        let first_size = (!state.aspect_set).then_some(state.guest).flatten();
-        let title_changed = state.title != title;
-        if title_changed {
-            state.title.clone_from(&title);
-        }
-        state.aspect_set |= first_size.is_some();
         drop(state);
-
-        if let Some(button) = button {
-            button.setTitle(&NSString::from_str(control.label()));
-            button.setEnabled(control.enabled());
-        }
-
-        if let Some(window) = self.window() {
-            if title_changed {
-                window.setTitle(&NSString::from_str(&title));
-            }
-            if let Some((width, height)) = first_size {
-                // Keep the window the guest's shape so the picture fills it.
-                window.setContentAspectRatio(NSSize::new(f64::from(width), f64::from(height)));
-                let content = window.contentRectForFrameRect(window.frame());
-                let fitted_height = content.size.width * f64::from(height) / f64::from(width);
-                window.setContentSize(NSSize::new(content.size.width, fitted_height));
-            }
-        }
         if redraw {
             self.setNeedsDisplay(true);
         }
@@ -470,36 +424,24 @@ impl ViewerView {
         }
     }
 
-    /// Whether a shortcut was handled: while controlling, every shortcut goes
-    /// to the guest; otherwise only ⌘W, which closes the viewer.
+    /// Whether the guest took a shortcut: every one while controlling, and
+    /// none otherwise, so the app's own work.
     fn key_equivalent(&self, event: &NSEvent) -> bool {
-        let controlling = self
-            .ivars()
-            .borrow()
-            .session
-            .as_ref()
-            .is_some_and(ViewerSession::controlling);
-        if controlling {
-            // Shortcuts belong to the guest; other keys come back as keyDown.
-            let Some(request) = direct_key(event.keyCode(), event.modifierFlags().0) else {
-                return false;
-            };
-            self.send(request);
-            return true;
+        // AppKit offers shortcuts to every view of the window.
+        let this: &NSResponder = self;
+        let focused = self
+            .window()
+            .and_then(|window| window.firstResponder())
+            .is_some_and(|responder| std::ptr::eq(&*responder, this));
+        if !focused || !self.controlling() {
+            return false;
         }
-        let command = event
-            .modifierFlags()
-            .contains(NSEventModifierFlags::Command);
-        let key = event
-            .charactersIgnoringModifiers()
-            .map(|text| text.to_string());
-        if command && key.as_deref() == Some("w") {
-            if let Some(window) = self.window() {
-                window.performClose(None);
-            }
-            return true;
-        }
-        false
+        // Shortcuts belong to the guest; other keys come back as keyDown.
+        let Some(request) = direct_key(event.keyCode(), event.modifierFlags().0) else {
+            return false;
+        };
+        self.send(request);
+        true
     }
 
     fn forward_key(&self, event: &NSEvent) {
@@ -516,67 +458,6 @@ impl ViewerView {
         self.ivars().borrow_mut().command_key = None;
     }
 
-    /// Takes control of the VM, or gives it back, through the menu bar's
-    /// worker. The button shows the request at once; `refresh` settles it
-    /// when the published lease changes.
-    fn toggle_control(&self) {
-        let request = {
-            let mut state = self.ivars().borrow_mut();
-            let Some(session) = state.session.as_ref() else {
-                return;
-            };
-            let (machine, controlling) = (session.machine().to_owned(), session.controlling());
-            state
-                .switch
-                .press(controlling, Instant::now())
-                .map(|take| (machine, take, state.requests.clone()))
-        };
-        if let Some((machine, take, Some(requests))) = request {
-            requests.request(&machine, take);
-        }
-        self.refresh();
-        // Keep typing going to the guest, not the button.
-        if let Some(window) = self.window() {
-            window.makeFirstResponder(Some(self));
-        }
-    }
-
-    /// Adds the Take Over / Release button to the window's title bar.
-    fn add_control_button(&self, mtm: MainThreadMarker, window: &NSWindow) {
-        let target: &AnyObject = self.as_ref();
-        let button = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                &NSString::from_str(ControlButton::TakingOver.label()),
-                Some(target),
-                Some(sel!(onTakeOver:)),
-                mtm,
-            )
-        };
-        button.setControlSize(NSControlSize::Small);
-        // Sized for its longest label so it never jumps when the label changes.
-        button.sizeToFit();
-        let size = button.frame().size;
-        let container = NSView::initWithFrame(
-            mtm.alloc::<NSView>(),
-            NSRect::new(
-                NSPoint::new(0.0, 0.0),
-                NSSize::new(size.width + 16.0, size.height + 6.0),
-            ),
-        );
-        button.setFrameOrigin(NSPoint::new(8.0, 3.0));
-        container.addSubview(&button);
-        let accessory = NSTitlebarAccessoryViewController::new(mtm);
-        accessory.setView(&container);
-        accessory.setLayoutAttribute(NSLayoutAttribute::Right);
-        window.addTitlebarAccessoryViewController(&accessory);
-        {
-            let mut state = self.ivars().borrow_mut();
-            state.button = Some(button);
-            state.shown_button = None;
-        }
-        self.refresh();
-    }
-
     fn send(&self, request: AgentRequest) {
         let held = self.ivars().borrow_mut().clicks.before(&request);
         if let Some(session) = self.ivars().borrow().session.as_ref() {
@@ -584,70 +465,54 @@ impl ViewerView {
                 session.send(input);
             }
         }
-        // Show the "view only" hint (or a refusal) without waiting a tick.
-        self.refresh();
     }
 }
 
-/// Open viewer windows, one per machine.
-#[derive(Default)]
-pub(crate) struct Viewers {
-    open: Vec<(String, Retained<NSWindow>)>,
+/// A machine's live screen as an `NSView`, to embed in a window. Dropping it
+/// stops the stream and releases the watcher lease.
+pub struct GuestView {
+    machine: String,
+    view: Retained<ViewerView>,
 }
 
-impl Viewers {
-    /// Brings `machine`'s viewer forward, opening one if it has none.
-    pub(crate) fn show(
-        &mut self,
-        mtm: MainThreadMarker,
-        socket_path: PathBuf,
-        machine: &str,
-        leases: HumanLeases,
-        requests: LeaseRequests,
-    ) {
-        self.open.retain(|(_, window)| window.isVisible());
-        let app = NSApplication::sharedApplication(mtm);
-        app.activate();
-        if let Some((_, window)) = self.open.iter().find(|(name, _)| name == machine) {
-            window.makeKeyAndOrderFront(None);
-            return;
-        }
-
+impl GuestView {
+    /// Starts showing `machine`. Input reaches it only while `leases` holds
+    /// the person's lease on it. `None` off the main thread.
+    pub fn open(socket_path: PathBuf, machine: &str, leases: HumanLeases) -> Option<Self> {
+        let mtm = MainThreadMarker::new()?;
         let session = ViewerSession::open(socket_path, machine.to_owned(), leases);
-        let view = ViewerView::new(mtm, session, requests);
-        let style = NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable;
-        let window = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(
-                mtm.alloc::<NSWindow>(),
-                NSRect::new(NSPoint::new(0.0, 0.0), INITIAL_SIZE),
-                style,
-                NSBackingStoreType::Buffered,
-                false,
-            )
-        };
-        unsafe {
-            window.setReleasedWhenClosed(false);
-        }
-        window.setTitle(&NSString::from_str(&format!("{machine} — Connecting…")));
-        window.setContentMinSize(NSSize::new(320.0, 200.0));
-        window.setContentView(Some(&view));
-        window.setDelegate(Some(ProtocolObject::from_ref(&*view)));
-        window.setAcceptsMouseMovedEvents(true);
-        window.makeFirstResponder(Some(&view));
-        view.add_control_button(mtm, &window);
-        window.center();
-        window.makeKeyAndOrderFront(None);
+        let view = ViewerView::new(mtm, session);
         view.start_timer();
-        self.open.push((machine.to_owned(), window));
+        Some(Self {
+            machine: machine.to_owned(),
+            view,
+        })
     }
 
-    /// Closes every viewer, releasing their watcher leases.
-    pub(crate) fn close_all(&mut self) {
-        for (_, window) in self.open.drain(..) {
-            window.close();
-        }
+    pub fn machine(&self) -> &str {
+        &self.machine
+    }
+
+    /// The `NSView`, alive for as long as this value.
+    pub fn as_ptr(&self) -> NonNull<c_void> {
+        NonNull::from(&*self.view).cast()
+    }
+
+    /// The guest's screen in pixels, once known.
+    pub fn guest_size(&self) -> Option<(u32, u32)> {
+        self.view.ivars().borrow().guest
+    }
+
+    /// What to say over the picture, if anything.
+    pub fn status(&self) -> Option<String> {
+        let state = self.view.ivars().borrow();
+        let session = state.session.as_ref()?;
+        status_line(&session.state(), session.controlling(), Instant::now())
+    }
+}
+
+impl Drop for GuestView {
+    fn drop(&mut self) {
+        self.view.stop();
     }
 }

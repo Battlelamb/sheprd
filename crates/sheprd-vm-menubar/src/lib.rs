@@ -5,11 +5,16 @@
 //! `sheprd-machine-broker` requests Accessibility or Screen Recording
 //! permissions on the host Mac.
 
+pub mod activity;
+pub mod agents;
+pub mod clock;
 pub mod controller;
+#[cfg(target_os = "macos")]
+pub mod guest_view;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod model;
-pub mod sheprd_app;
+pub mod names;
+pub mod overview;
+pub mod prefs;
 pub mod viewer;
-#[cfg(target_os = "macos")]
-mod viewer_window;

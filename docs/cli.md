@@ -601,8 +601,13 @@ Reserve a shared VM with `machine claim NAME` before opening or using it,
 and release it with `machine release NAME` after stopping your guest jobs.
 Claims are shared across windows, expire after 15 idle minutes, and clear
 when Sheprd quits. Guest commands renew the holder's claim and refuse other
-panes while it is held. These coordinate this app's callers, not external
-SSH/VM tools. After expiry or restart, reserve again. `machine list --json`
+panes while it is held. While a [machine broker](machine-broker-plan.md) runs,
+as Sheprd VM starts one, claims are made there too, so agents outside Sheprd
+and those inside cannot hold the same machine: a machine one of them holds is
+busy (exit 6) and names who has it. When a person takes the machine over, the
+claim stands but guest commands are refused until they hand it back; run
+`machine claim NAME --wait 60` to wait for that. Claims do not hold back SSH or
+other VM tools. After expiry or restart, reserve again. `machine list --json`
 includes an optional `reservation` string identifying the owner. When both
 VMs are busy, tell the user you are waiting, try `machine claim NAME --wait 60`,
 and report when acquired. This does not boot the machine or promise guest

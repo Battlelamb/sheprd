@@ -1,5 +1,5 @@
 [package]
-description = "macOS menu bar app for managing up to 2 VMs and authenticated MCP access through sheprd-machine-broker"
+description = "Sheprd VM: a macOS app and menu bar item for virtual machines and the agents that use them"
 edition.workspace = true
 license.workspace = true
 name = "sheprd-vm-menubar"
@@ -16,6 +16,8 @@ path = "src/main.rs"
 
 [dependencies]
 base64.workspace = true
+chrono.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sheprd-machine-broker.workspace = true
 sheprd-machine-broker-client.workspace = true
@@ -23,6 +25,16 @@ tracing.workspace = true
 tracing-subscriber = { features = ["fmt"], workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+async-channel.workspace = true
+gpui.workspace = true
+# The platform crate enables nothing by default: without these the window
+# draws no text, and the build needs Xcode's Metal compiler.
+gpui_platform = { features = ["font-kit", "runtime_shaders"], workspace = true }
+global-hotkey.workspace = true
+gpui-kit = { features = ["assets", "component", "gpui-pre"], workspace = true }
+image.workspace = true
+raw-window-handle.workspace = true
+sheprd-machine-host.workspace = true
 objc2.workspace = true
 objc2-app-kit = { features = [
     "NSAppearance",
@@ -36,8 +48,6 @@ objc2-app-kit = { features = [
     "NSResponder",
     "NSImage",
     "NSLayoutConstraint",
-    "NSMenu",
-    "NSMenuItem",
     "NSPasteboard",
     "NSRunningApplication",
     "NSScreen",
@@ -54,10 +64,15 @@ objc2-foundation = { features = [
     "NSArray",
     "NSAttributedString",
     "NSData",
+    "NSDateFormatter",
+    "NSFormatter",
     "NSGeometry",
+    "NSDictionary",
+    "NSLocale",
     "NSNotification",
     "NSObject",
     "NSRange",
+    "NSValue",
     "NSRunLoop",
     "NSString",
     "NSTimer",
@@ -68,4 +83,6 @@ sheprd-machine-host.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui = { features = ["test-support"], workspace = true }
+gpui_platform = { features = ["test-support"], workspace = true }
 dispatch2.workspace = true

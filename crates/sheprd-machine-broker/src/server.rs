@@ -227,6 +227,7 @@ fn serve_connection<B: Backend>(
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     // Persistent connection: read framed requests until clean EOF or protocol error.
     let _ = stream.set_read_timeout(None);
+    let mut knows_paused = false;
     while !shutdown.load(Ordering::SeqCst) {
         let request: Request = match read_frame(&stream, MAX_REQUEST_BYTES) {
             Ok(request) => request,
@@ -251,10 +252,17 @@ fn serve_connection<B: Backend>(
             }
         };
 
+        if let Request::Hello {
+            knows_paused: known,
+            ..
+        } = &request
+        {
+            knows_paused = *known;
+        }
         let response = match engine.handle(request) {
             Ok(reply) => WireResponse::ok(reply),
             Err(error) => {
-                let (code, message) = error.to_wire();
+                let (code, message) = error.to_wire_for(knows_paused);
                 WireResponse::error(code, message)
             }
         };

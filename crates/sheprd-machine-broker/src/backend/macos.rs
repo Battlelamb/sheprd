@@ -5,6 +5,8 @@
 //! thread while worker threads submit XPC requests through `dispatch_async`
 //! onto the main queue and wait on a one-shot channel.
 
+mod install;
+
 use crate::{Error, Result};
 use dispatch2::DispatchQueue;
 use sheprd_machine_broker_client::protocol::{MAX_EXEC_TIMEOUT_MS, MachineState};
@@ -38,6 +40,7 @@ thread_local! {
     static XPC_CLIENT: RefCell<Option<VmClient>> = const { RefCell::new(None) };
 }
 
+#[derive(Clone)]
 pub(super) struct MacosRuntime {
     states: Arc<Mutex<HashMap<String, MachineState>>>,
 }
@@ -241,6 +244,11 @@ fn ensure_service_installed() -> Result<()> {
     if service.is_installed() {
         return Ok(());
     }
+    install_service(&service)
+}
+
+/// Has launchd know the service as the program that came with this broker.
+fn install_service(service: &Service) -> Result<()> {
     let candidate = std::env::current_exe()
         .ok()
         .and_then(|exe| find_vm_program(&exe))

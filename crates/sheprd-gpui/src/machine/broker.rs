@@ -136,6 +136,22 @@ struct TrackedLease {
 
 static INTERACT_THROTTLE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 
+/// Machines a Sheprd agent holds at the broker. The person at Sheprd and their
+/// agents share those as they always have, so nothing here takes them over;
+/// the agent's lease already keeps everyone else out.
+static OWN: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Mutex::default);
+
+pub(crate) fn set_own(machines: Vec<String>) {
+    *OWN.lock().unwrap_or_else(PoisonError::into_inner) = machines;
+}
+
+fn is_own(name: &Name) -> bool {
+    OWN.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|machine| machine == name.as_str())
+}
+
 static NOTIFY_TX: LazyLock<Option<SyncSender<Notice>>> = LazyLock::new(|| {
     let (tx, rx) = mpsc::sync_channel::<Notice>(NOTIFY_QUEUE_CAPACITY);
     let spawn = thread::Builder::new()
@@ -164,6 +180,7 @@ static NOTIFY_TX: LazyLock<Option<SyncSender<Notice>>> = LazyLock::new(|| {
                                     &socket,
                                     &machine,
                                     INTERACTION_TTL_SECONDS,
+                                    true,
                                 );
                             }
                         }
@@ -174,6 +191,7 @@ static NOTIFY_TX: LazyLock<Option<SyncSender<Notice>>> = LazyLock::new(|| {
                                     &socket,
                                     &machine,
                                     LIFECYCLE_TTL_SECONDS,
+                                    false,
                                 );
                             }
                         }
@@ -216,6 +234,9 @@ static NOTIFY_TX: LazyLock<Option<SyncSender<Notice>>> = LazyLock::new(|| {
 /// `name` in `Sheprd.app`. Throttled per machine so rapid input never floods
 /// the broker socket; silent no-op if no broker is running.
 pub(crate) fn notify_human_interaction(name: &Name) {
+    if is_own(name) {
+        return;
+    }
     let now = Instant::now();
     let should_send = should_send_interaction(
         &mut INTERACT_THROTTLE
@@ -235,6 +256,9 @@ pub(crate) fn notify_human_interaction(name: &Name) {
 /// Best-effort, non-blocking notification that `Sheprd.app` is suspending or
 /// shutting down VM `name`, dropping any external MCP agent driver lease.
 pub(crate) fn notify_lifecycle(name: &Name) {
+    if is_own(name) {
+        return;
+    }
     if let Some(tx) = NOTIFY_TX.as_ref() {
         let _ = tx.try_send(Notice::Lifecycle(name.as_str().to_owned()));
     }
@@ -248,6 +272,9 @@ pub(crate) fn notify_lifecycle(name: &Name) {
 /// from reclaiming or starting the VM mid-delete. Must be called off the UI
 /// thread; silent no-op if the broker is not running.
 pub(crate) fn preempt_for_delete(name: &Name) -> Option<DeleteLeaseHold> {
+    if is_own(name) {
+        return None;
+    }
     if let Some(tx) = NOTIFY_TX.as_ref() {
         let _ = tx.try_send(Notice::DropTracked(name.as_str().to_owned()));
     }
@@ -256,7 +283,7 @@ pub(crate) fn preempt_for_delete(name: &Name) -> Option<DeleteLeaseHold> {
 }
 
 fn preempt_for_delete_on_socket(socket: &Path, machine: &str) -> Option<DeleteLeaseHold> {
-    let lease = preempt_on_socket(socket, machine, DELETE_TTL_SECONDS)?;
+    let lease = preempt_on_socket(socket, machine, DELETE_TTL_SECONDS, false)?;
     Some(DeleteLeaseHold {
         socket: socket.to_path_buf(),
         machine: machine.to_owned(),
@@ -314,11 +341,12 @@ fn should_send_interaction(
     true
 }
 
-fn sheprd_human_owner() -> Owner {
+pub(crate) fn sheprd_human_owner() -> Owner {
     Owner::new("sheprd-ui", "Sheprd.app", OwnerKind::Human).unwrap_or(Owner {
         id: "sheprd-ui".into(),
         label: "Sheprd.app".into(),
         kind: OwnerKind::Human,
+        context: None,
     })
 }
 
@@ -327,8 +355,9 @@ fn record_preempted_lease(
     socket: &Path,
     machine: &str,
     ttl_seconds: u64,
+    agent_waits: bool,
 ) {
-    let Some(lease) = preempt_on_socket(socket, machine, ttl_seconds) else {
+    let Some(lease) = preempt_on_socket(socket, machine, ttl_seconds, agent_waits) else {
         return;
     };
     // Newer brokers honour `keep_machine: true` and clear `disposable` immediately.
@@ -382,13 +411,25 @@ fn renew_tracked_leases(tracked: &mut HashMap<String, TrackedLease>, socket: &Pa
 /// Connects to `socket` with tight timeouts and issues a preserving human
 /// `TakeOver` (`keep_machine = true`) for `machine` so any external MCP client
 /// holding a driver lease is preempted without scheduling disposable cleanup.
+/// With `agent_waits`, it gets the machine back when this lease lapses.
 /// Silent no-op when the socket is absent or unreachable.
-fn preempt_on_socket(socket: &Path, machine: &str, ttl_seconds: u64) -> Option<LeaseInfo> {
+fn preempt_on_socket(
+    socket: &Path,
+    machine: &str,
+    ttl_seconds: u64,
+    agent_waits: bool,
+) -> Option<LeaseInfo> {
     let Ok(mut client) = Client::connect(socket) else {
         return None;
     };
     let _ = client.set_timeouts(CONNECT_WRITE_TIMEOUT, CONNECT_READ_TIMEOUT);
-    match client.take_over_preserving(machine, sheprd_human_owner(), Some(ttl_seconds)) {
+    match client.take_over_with_options(
+        machine,
+        sheprd_human_owner(),
+        Some(ttl_seconds),
+        true,
+        agent_waits,
+    ) {
         Ok(lease) => Some(lease),
         Err(error) => {
             tracing::debug!(machine, %error, "Advisory broker human takeover skipped");

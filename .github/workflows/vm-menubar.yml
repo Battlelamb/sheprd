@@ -1,6 +1,6 @@
 name: VM Menu Bar
 
-# Standalone macOS menu bar app (SheprdVMMenuBar.app) and MCP broker for driving
+# Standalone Mac app (SheprdVMMenuBar.app) and MCP broker for driving
 # up to 2 isolated Apple Virtualization macOS VMs without installing Sheprd.app.
 # Pull requests build, smoke-test, package, and upload an ad-hoc-signed archive;
 # merges to main (and manual dispatches on main) sign, notarize, attest, and
@@ -12,9 +12,11 @@ on:
       - 'crates/sheprd-vm-menubar/**'
       - 'crates/sheprd-machine-broker/**'
       - 'crates/sheprd-machine-broker-client/**'
+      - 'crates/sheprd-machine-host/**'
       - 'crates/sheprd-mcp/**'
       - 'crates/sheprd-vm/**'
       - 'crates/sheprd-vm-protocol/**'
+      - 'assets/icons/Sheprd.icns'
       - 'assets/macos/SheprdVMMenuBar-Info.plist'
       - 'assets/macos/SheprdVM-Info.plist'
       - 'assets/macos/SheprdVM.entitlements'
@@ -32,9 +34,11 @@ on:
       - 'crates/sheprd-vm-menubar/**'
       - 'crates/sheprd-machine-broker/**'
       - 'crates/sheprd-machine-broker-client/**'
+      - 'crates/sheprd-machine-host/**'
       - 'crates/sheprd-mcp/**'
       - 'crates/sheprd-vm/**'
       - 'crates/sheprd-vm-protocol/**'
+      - 'assets/icons/Sheprd.icns'
       - 'assets/macos/SheprdVMMenuBar-Info.plist'
       - 'assets/macos/SheprdVM-Info.plist'
       - 'assets/macos/SheprdVM.entitlements'

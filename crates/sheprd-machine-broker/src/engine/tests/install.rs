@@ -197,3 +197,56 @@ fn outcomes_are_audited_without_status_polling() {
         [started, "failed: no network".into()]
     );
 }
+
+#[test]
+fn a_mac_shares_the_one_install_and_only_a_person_makes_it() {
+    let backend = FakeBackend::default().with_machine("mac", MachineState::Stopped);
+    let engine = BrokerEngine::new(backend.clone());
+    let make = |owner: Owner| engine.handle(Request::CreateMacos { owner, name: None });
+    let agent = Owner::new("a", "Agent", OwnerKind::Agent).expect("owner");
+    assert!(matches!(make(agent), Err(Error::Unauthorized(_))));
+    let Reply::Install {
+        install: Some(started),
+    } = make(human()).expect("create")
+    else {
+        panic!("expected install reply");
+    };
+    assert_eq!(started.machine, "mac-2");
+    assert!(started.is_macos());
+    assert!(matches!(create(&engine, None), Err(Error::Busy(_))));
+
+    let install = backend.installs().pop().expect("install begun");
+    install.set_percent(61);
+    assert_eq!(
+        status_install(&engine).and_then(|info| info.percent),
+        Some(61)
+    );
+    install.finish(Ok(()));
+    assert_eq!(status_install(&engine), None);
+    let Reply::Audit { entries } = engine
+        .handle(Request::Audit {
+            since: None,
+            limit: None,
+        })
+        .expect("audit")
+    else {
+        panic!("expected audit");
+    };
+    let macs = entries
+        .iter()
+        .filter(|entry| entry.action == "create_macos");
+    assert_eq!(macs.count(), 2);
+}
+
+#[test]
+fn macos_is_no_linux_image() {
+    let engine = BrokerEngine::new(FakeBackend::default());
+    assert!(matches!(
+        engine.handle(Request::CreateLinux {
+            owner: human(),
+            name: None,
+            image: Some("macos".into()),
+        }),
+        Err(Error::InvalidRequest(_))
+    ));
+}

@@ -1,5 +1,5 @@
-//! `sheprd-vm-menubar`: macOS menu bar icon for managing up to 2 VMs and
-//! authenticated MCP access via `sheprd-machine-broker`.
+//! `sheprd-vm-menubar`: the Sheprd VM app, a window and a menu bar item for
+//! this Mac's virtual machines and the agents that use them.
 
 use sheprd_machine_broker_client::{Client, paths};
 use sheprd_vm_menubar::{
@@ -7,6 +7,9 @@ use sheprd_vm_menubar::{
     model::{BrokerSnapshot, format_cli_summary},
 };
 use std::{net::SocketAddr, path::PathBuf, process::ExitCode};
+
+#[cfg(target_os = "macos")]
+mod app;
 
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
@@ -27,7 +30,8 @@ fn main() -> ExitCode {
 fn print_usage() {
     eprintln!(
         "Usage:\n\
-  sheprd-vm-menubar [--socket PATH] [--tokens PATH] [--mcp-http ADDR] [--no-mcp-http] [--no-embedded-broker] [--broker-bin PATH] [--status-once]"
+  sheprd-vm-menubar [--socket PATH] [--tokens PATH] [--mcp-http ADDR] [--no-mcp-http] [--no-embedded-broker] [--broker-bin PATH] [--background] [--status-once]\n\n\
+  --background  Start with only the menu bar item, as at login"
     );
 }
 
@@ -38,6 +42,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut mcp_http: Option<SocketAddr> = Some(ControllerConfig::default_http_bind());
     let mut embed_broker = true;
     let mut status_once = false;
+    let mut background = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -83,6 +88,7 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             "--no-mcp-http" => mcp_http = None,
             "--no-embedded-broker" => embed_broker = false,
+            "--background" => background = true,
             "--status-once" => status_once = true,
             other => {
                 print_usage();
@@ -112,19 +118,23 @@ fn run(args: &[String]) -> Result<(), String> {
         broker_bin_path,
         embed_broker_if_offline: embed_broker,
         mcp_http_bind: mcp_http,
-        sheprd_app: std::env::current_exe()
+        login: std::env::current_exe()
             .ok()
-            .and_then(|exe| sheprd_vm_menubar::sheprd_app::SheprdApp::find(&exe)),
+            .zip(std::env::var_os("HOME"))
+            .map(|(exe, home)| {
+                sheprd_vm_menubar::prefs::LoginItem::new(std::path::Path::new(&home), &exe)
+            }),
     };
 
     #[cfg(target_os = "macos")]
     {
-        sheprd_vm_menubar::macos::run(config)
+        app::run(config, !background);
+        Ok(())
     }
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = config;
+        let _ = (config, background);
         Err("sheprd-vm-menubar UI is only available on macOS (use --status-once or `sheprd-machine-broker` on other platforms)".into())
     }
 }

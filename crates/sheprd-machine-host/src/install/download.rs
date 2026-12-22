@@ -9,7 +9,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read as _, Write as _},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -29,14 +29,7 @@ pub const INSTALL_ROOM: u64 = 30_000_000_000;
 /// conversion, EFI variable store, and NoCloud seed ISO.
 pub const LINUX_INSTALL_ROOM: u64 = 4_000_000_000;
 
-/// What a download reports while it runs, read by the UI thread.
-#[derive(Debug, Default)]
-pub struct Counter {
-    pub done: AtomicU64,
-    /// Zero until the server says.
-    pub total: AtomicU64,
-    pub cancel: AtomicBool,
-}
+pub use crate::progress::Counter;
 
 /// The agent Apple's server is reached with: HTTPS only, and no deadline on
 /// the whole body, which takes as long as the line needs, only on each read.

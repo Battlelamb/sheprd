@@ -112,6 +112,9 @@ fn run(args: &[String]) -> Result<(), String> {
         broker_bin_path,
         embed_broker_if_offline: embed_broker,
         mcp_http_bind: mcp_http,
+        sheprd_app: std::env::current_exe()
+            .ok()
+            .and_then(|exe| sheprd_vm_menubar::sheprd_app::SheprdApp::find(&exe)),
     };
 
     #[cfg(target_os = "macos")]

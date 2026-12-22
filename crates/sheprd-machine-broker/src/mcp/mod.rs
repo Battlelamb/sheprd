@@ -274,6 +274,7 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
             machines,
             images,
             capacity,
+            ..
         } = self.call_broker(Request::Status)?
         else {
             return Err("unexpected broker reply".into());

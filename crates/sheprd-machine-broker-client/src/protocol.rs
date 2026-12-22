@@ -4,6 +4,10 @@
 //! Request frames are capped at [`MAX_REQUEST_BYTES`] and response frames at
 //! [`MAX_RESPONSE_BYTES`] before any payload buffer is allocated.
 
+mod install;
+
+pub use install::{DEFAULT_LINUX_IMAGE, InstallInfo, InstallPhase};
+
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -487,6 +491,20 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// Start making a Linux desktop machine from a pinned catalog image
+    /// (human callers only). One install runs at a time; progress shows in
+    /// [`Reply::Status`] and [`Reply::Install`].
+    CreateLinux {
+        owner: Owner,
+        /// Machine name; the broker picks a free `ubuntu`, `ubuntu-2`, … when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Catalog image id; [`DEFAULT_LINUX_IMAGE`] when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image: Option<String>,
+    },
+    /// Stop the running install, or clear a failed one (human callers only).
+    CancelInstall { owner: Owner },
     /// Read recent audit log entries.
     Audit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -513,6 +531,9 @@ pub enum Reply {
         machines: Vec<MachineInfo>,
         images: Vec<ImageInfo>,
         capacity: CapacityInfo,
+        /// The machine install under way or the last one that failed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        install: Option<InstallInfo>,
     },
     Machines {
         machines: Vec<MachineInfo>,
@@ -554,6 +575,11 @@ pub enum Reply {
     },
     Audit {
         entries: Vec<AuditEntry>,
+    },
+    /// The install after a `create_linux` or `cancel_install` request.
+    Install {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        install: Option<InstallInfo>,
     },
 }
 

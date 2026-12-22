@@ -183,3 +183,106 @@ fn mcp_config_snippets_are_valid_json() {
         "Bearer shvm_secret"
     );
 }
+
+fn new_machine_entries(snapshot: &BrokerSnapshot) -> Vec<MenuEntry> {
+    let menu = build_menu(snapshot);
+    let golden = menu
+        .iter()
+        .position(
+            |entry| matches!(entry, MenuEntry::Submenu { title, .. } if title.starts_with("MCP")),
+        )
+        .unwrap();
+    let start = menu
+        .iter()
+        .position(|entry| match entry {
+            MenuEntry::Submenu { title, .. } => title == "New Machine",
+            MenuEntry::Header(text) => {
+                text.starts_with("Making ") || text.starts_with("Could not make ")
+            }
+            _ => false,
+        })
+        .expect("new machine entries");
+    menu[start..golden]
+        .iter()
+        .take_while(|entry| !matches!(entry, MenuEntry::Separator))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn new_machine_submenu_offers_ubuntu_and_macos_only_when_sheprd_is_found() {
+    use sheprd_machine_broker_client::protocol::{InstallInfo, InstallPhase};
+    let mut snapshot = BrokerSnapshot {
+        connected: true,
+        can_make_macos: true,
+        ..BrokerSnapshot::default()
+    };
+    let entries = new_machine_entries(&snapshot);
+    let [MenuEntry::Submenu { items, .. }] = entries.as_slice() else {
+        panic!("expected one New Machine submenu");
+    };
+    let actions: Vec<_> = items
+        .iter()
+        .filter_map(|item| match item {
+            MenuEntry::Action { title, action, .. } => Some((title.as_str(), action.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        vec![
+            ("Ubuntu (Wayland)…", MenuAction::CreateLinuxVm(None)),
+            ("macOS…", MenuAction::NewMacosVm),
+        ]
+    );
+    snapshot.can_make_macos = false;
+    let entries = new_machine_entries(&snapshot);
+    let [MenuEntry::Submenu { items, .. }] = entries.as_slice() else {
+        panic!("expected one New Machine submenu");
+    };
+    assert_eq!(items.len(), 1);
+
+    // While one is made, its progress and Stop replace the submenu.
+    snapshot.install = Some(InstallInfo {
+        machine: "ubuntu-2".into(),
+        image: "ubuntu-wayland".into(),
+        phase: InstallPhase::Downloading {
+            done_bytes: 312_000_000,
+            total_bytes: 612_000_000,
+        },
+    });
+    let entries = new_machine_entries(&snapshot);
+    assert_eq!(
+        entries[0],
+        MenuEntry::Header("Making ubuntu-2 — downloading 312 of 612 MB".into())
+    );
+    assert!(matches!(
+        &entries[1],
+        MenuEntry::Action { title, action: MenuAction::CancelInstall, enabled: true }
+            if title == "Stop Making ubuntu-2"
+    ));
+
+    // A failure says why and offers to try the same name again or dismiss.
+    snapshot.install = snapshot.install.take().map(|install| InstallInfo {
+        phase: InstallPhase::Failed {
+            message: "Stopped".into(),
+        },
+        ..install
+    });
+    let entries = new_machine_entries(&snapshot);
+    assert_eq!(
+        entries[0],
+        MenuEntry::Header("Could not make ubuntu-2: Stopped".into())
+    );
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
+        MenuEntry::Action { action: MenuAction::CreateLinuxVm(Some(name)), .. } if name == "ubuntu-2"
+    )));
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
+        MenuEntry::Action {
+            action: MenuAction::CancelInstall,
+            ..
+        }
+    )));
+}

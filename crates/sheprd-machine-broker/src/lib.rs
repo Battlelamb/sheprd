@@ -13,6 +13,7 @@ pub mod auth;
 pub mod backend;
 pub mod engine;
 mod error;
+pub mod install;
 pub mod mcp;
 pub mod server;
 pub mod service;

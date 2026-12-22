@@ -97,4 +97,69 @@ mod suite {
         let cap = CapacityInfo::new(1, 0, 2);
         assert_eq!(cap.available, 1);
     }
+
+    #[test]
+    fn install_requests_and_progress_round_trip_and_stay_backwards_compatible() {
+        let owner = Owner::new("menubar", "Menu bar", OwnerKind::Human).expect("owner");
+        let create = Request::CreateLinux {
+            owner: owner.clone(),
+            name: None,
+            image: None,
+        };
+        let json = serde_json::to_value(&create).expect("encode");
+        assert_eq!(json["op"], "create_linux");
+        assert!(json.get("name").is_none());
+        assert_eq!(
+            serde_json::from_value::<Request>(json).expect("decode"),
+            create
+        );
+        let cancel: Request = serde_json::from_value(serde_json::json!({
+            "op": "cancel_install",
+            "owner": owner,
+        }))
+        .expect("decode cancel");
+        assert!(matches!(cancel, Request::CancelInstall { .. }));
+
+        let install = InstallInfo {
+            machine: "ubuntu".into(),
+            image: DEFAULT_LINUX_IMAGE.into(),
+            phase: InstallPhase::Downloading {
+                done_bytes: 5,
+                total_bytes: 10,
+            },
+        };
+        assert!(install.running());
+        let reply = WireResponse::ok(Reply::Install {
+            install: Some(install.clone()),
+        });
+        let text = serde_json::to_string(&reply).expect("encode reply");
+        assert!(text.contains(r#""kind":"downloading""#));
+        assert_eq!(
+            serde_json::from_str::<WireResponse>(&text).expect("decode reply"),
+            reply
+        );
+        let failed = InstallInfo {
+            phase: InstallPhase::Failed {
+                message: "offline".into(),
+            },
+            ..install
+        };
+        assert!(!failed.running());
+
+        // A status from an older broker, without `install`, still decodes.
+        let old = serde_json::json!({
+            "status": "ok",
+            "reply": "status",
+            "machines": [],
+            "images": [],
+            "capacity": { "in_use": 0, "other_vms": 0, "limit": 2, "available": 2 },
+        });
+        let WireResponse::Ok {
+            reply: Reply::Status { install, .. },
+        } = serde_json::from_value(old).expect("old status")
+        else {
+            panic!("expected status");
+        };
+        assert!(install.is_none());
+    }
 }

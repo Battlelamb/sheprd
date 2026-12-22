@@ -19,6 +19,7 @@ pub mod image;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod install;
 pub mod metadata;
+pub mod progress;
 pub mod remote;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod settings;

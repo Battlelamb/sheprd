@@ -4,9 +4,11 @@
 //! entries into a status bar title, a structured menu tree, and copyable MCP
 //! client configuration snippets.
 
+mod install;
+
 use serde_json::json;
 use sheprd_machine_broker_client::protocol::{
-    AuditEntry, CapacityInfo, ImageInfo, MachineInfo, MachineState, OwnerKind,
+    AuditEntry, CapacityInfo, ImageInfo, InstallInfo, MachineInfo, MachineState, OwnerKind,
 };
 use std::collections::BTreeSet;
 
@@ -20,6 +22,10 @@ pub struct BrokerSnapshot {
     pub machines: Vec<MachineInfo>,
     pub images: Vec<ImageInfo>,
     pub capacity: Option<CapacityInfo>,
+    /// The machine the broker is making, or the last one that failed.
+    pub install: Option<InstallInfo>,
+    /// Whether Sheprd.app is found, which makes macOS machines itself.
+    pub can_make_macos: bool,
     pub audit: Vec<AuditEntry>,
     pub mcp_http_url: Option<String>,
     pub mcp_http_sessions: usize,
@@ -46,6 +52,12 @@ pub enum MenuAction {
     TakeOverVm(String),
     ReleaseHumanLease(String),
     LaunchDisposableClone(String),
+    /// Make an Ubuntu (Wayland) machine, named or with a free name.
+    CreateLinuxVm(Option<String>),
+    /// Stop the install under way, or dismiss a failed one.
+    CancelInstall,
+    /// Ask Sheprd.app to make a macOS machine, which only it can install.
+    NewMacosVm,
     ToggleHttpMcp,
     CreateAndCopyBearerToken,
     CopyStdioMcpConfig,
@@ -173,6 +185,13 @@ pub fn build_menu(snapshot: &BrokerSnapshot) -> Vec<MenuEntry> {
         for machine in &snapshot.machines {
             entries.push(build_vm_submenu(machine, &snapshot.human_leases));
         }
+    }
+
+    if snapshot.connected {
+        entries.extend(install::entries(
+            snapshot.install.as_ref(),
+            snapshot.can_make_macos,
+        ));
     }
 
     // 4. Golden images (launch disposable CoW clones).

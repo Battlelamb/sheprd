@@ -400,6 +400,8 @@ fn header_symbol(title: &str) -> Option<&'static str> {
 fn submenu_symbol(title: &str) -> &'static str {
     if title.starts_with("Golden Images") {
         "opticaldisc"
+    } else if title == "New Machine" {
+        "plus.rectangle.on.rectangle"
     } else if title.starts_with("MCP Server") {
         "network"
     } else if title.starts_with("Audit Log") {
@@ -419,6 +421,9 @@ fn action_symbol(action: &MenuAction) -> &'static str {
         MenuAction::TakeOverVm(_) => "hand.raised.fill",
         MenuAction::ReleaseHumanLease(_) => "arrow.uturn.backward",
         MenuAction::LaunchDisposableClone(_) => "plus.square.on.square",
+        MenuAction::CreateLinuxVm(_) => "terminal",
+        MenuAction::NewMacosVm => "apple.logo",
+        MenuAction::CancelInstall => "xmark.circle",
         MenuAction::ToggleHttpMcp => "antenna.radiowaves.left.and.right",
         MenuAction::CreateAndCopyBearerToken => "key.fill",
         MenuAction::CopyStdioMcpConfig | MenuAction::CopyHttpMcpConfig => "doc.on.clipboard",

@@ -64,3 +64,20 @@ fn machine_setup_opens_the_tab_and_starts_the_guide(cx: &mut gpui::TestAppContex
         crate::machine::guide::forget(&name);
     });
 }
+
+/// A Mac makes Ubuntu from `machine new --os linux`, sends macOS to Settings,
+/// refuses guests only Linux KVM runs, and lets `--from IMAGE` win over
+/// `--os` as Linux does.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_routes_each_guest_os() {
+    use super::super::machines::{MacRoute, mac_route};
+    use sheprd_control_protocol::protocol::tabs::GuestOs;
+    assert_eq!(mac_route(GuestOs::Linux, false), MacRoute::Linux);
+    assert_eq!(mac_route(GuestOs::Macos, false), MacRoute::Shared);
+    assert_eq!(mac_route(GuestOs::Windows, false), MacRoute::Unsupported);
+    assert_eq!(mac_route(GuestOs::Custom, false), MacRoute::Unsupported);
+    for os in [GuestOs::Linux, GuestOs::Windows, GuestOs::Custom] {
+        assert_eq!(mac_route(os, true), MacRoute::Shared);
+    }
+}

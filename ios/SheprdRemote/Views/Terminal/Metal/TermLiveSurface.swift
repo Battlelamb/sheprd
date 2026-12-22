@@ -15,11 +15,13 @@ struct TermLiveSurface: UIViewRepresentable {
     var onWheel: (Int) -> Void
 
     func makeUIView(context: Context) -> TermLiveView {
-        TermLiveView(emulator: session.emulator, scale: context.environment.displayScale)
+        TermLiveView(emulator: session.emulator, name: TermRecorder.name(session.key), scale: context.environment.displayScale)
     }
 
     func updateUIView(_ view: TermLiveView, context: Context) {
         view.grid = session.grid
+        // Under the waiting view its rows are the past: not read out.
+        view.accessibilityElementsHidden = session.phase != .live
         view.onTap = onTap
         view.onPaste = onPaste
         view.onWheel = onWheel
@@ -31,6 +33,8 @@ struct TermLiveSurface: UIViewRepresentable {
 @MainActor
 final class TermLiveView: UIView {
     private let emulator: TermEmulator
+    /// Tells this terminal from others while recording measurements.
+    private let name: String
     private let scale: CGFloat
     private var host: TermScrollHost?
     private var fontSize: CGFloat = 0
@@ -41,8 +45,9 @@ final class TermLiveView: UIView {
     var onPaste: (String) -> Void = { _ in }
     var onWheel: (Int) -> Void = { _ in }
 
-    init(emulator: TermEmulator, scale: CGFloat) {
+    init(emulator: TermEmulator, name: String, scale: CGFloat) {
         self.emulator = emulator
+        self.name = name
         self.scale = scale
         super.init(frame: .zero)
         backgroundColor = .black
@@ -60,6 +65,7 @@ final class TermLiveView: UIView {
         if host == nil || abs(size - fontSize) > 0.01 {
             host?.removeFromSuperview()
             let made = TermScrollHost(emulator: emulator, fontSize: size, scale: scale)
+            made.terminal.measured = (.bytes, name)
             made.onTap = { [weak self] in self?.onTap() }
             made.onPaste = { [weak self] in self?.onPaste($0) }
             made.onWheel = { [weak self] in self?.onWheel($0) }

@@ -192,12 +192,16 @@ private struct TermHandleGrip: UIViewRepresentable {
     func updateUIView(_ view: TermHandleGripView, context: Context) {
         view.handles = handles
         view.changed = changed
+        view.moveLoupe()
     }
 }
 
 private final class TermHandleGripView: UIView {
     var handles: TermHandles?
     var changed: (UIGestureRecognizer.State, CGPoint) -> Void = { _, _ in }
+    private let loupe = TermLoupe()
+    /// The handle the finger holds and where it is, while the loupe shows.
+    private var held: (drag: TermHandleDrag, at: CGPoint)?
 
     /// Only on a handle's target; elsewhere the touch reaches the rows.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -205,7 +209,47 @@ private final class TermHandleGripView: UIView {
     }
 
     @objc func pressed(_ recognizer: UILongPressGestureRecognizer) {
-        changed(recognizer.state, recognizer.location(in: self))
+        let at = recognizer.location(in: self)
+        switch recognizer.state {
+        case .began: held = handles.flatMap { TermHandleDrag($0, at: at) }.map { ($0, at) }
+        case .changed: held?.at = at
+        default: held = nil
+        }
+        changed(recognizer.state, at)
+        // The selection's new end moves it again (`updateUIView`).
+        moveLoupe()
+    }
+
+    func moveLoupe() {
+        guard let held, let handles else { return loupe.end() }
+        let caret = handles.bar(held.drag.end(in: handles.selection)).insetBy(dx: -1, dy: 0)
+        loupe.show(at: held.at, caret: caret, in: self)
+    }
+
+    /// The selection ended under the finger, as when output changed it.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window == nil else { return }
+        held = nil
+        loupe.end()
+    }
+}
+
+/// The system's text loupe over a selection handle's bar, as in text views.
+@MainActor
+final class TermLoupe {
+    private var session: UITextLoupeSession?
+
+    /// Shows it, or moves it, for a finger at `point` holding `caret`, both
+    /// in `view`.
+    func show(at point: CGPoint, caret: CGRect, in view: UIView) {
+        if session == nil { session = UITextLoupeSession.begin(at: point, fromSelectionWidgetView: nil, in: view) }
+        session?.move(to: point, withCaretRect: caret, trackingCaret: true)
+    }
+
+    func end() {
+        session?.invalidate()
+        session = nil
     }
 }
 

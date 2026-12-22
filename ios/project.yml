@@ -130,6 +130,9 @@ targets:
         UIBackgroundModes: [bluetooth-central, remote-notification]
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
+        # Without it iOS holds an iPhone app's display links, and so the Labs
+        # terminal renderer, to 60 Hz on a 120 Hz display.
+        CADisableMinimumFrameDurationOnPhone: true
         UILaunchScreen: {}
         # A chat or terminal can open in a window of its own on iPad.
         UIApplicationSceneManifest:

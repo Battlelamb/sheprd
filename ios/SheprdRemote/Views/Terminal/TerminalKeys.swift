@@ -60,6 +60,7 @@ final class TermTyping {
     /// `done` is called once, after the last of `sends` is delivered or
     /// dropped.
     private func enqueue(_ sends: [TermInput.Send], done: ((Bool) -> Void)? = nil) {
+        TermRecorder.shared.pressed(in: key)
         let tag: Int?
         if let done {
             nextTag += 1

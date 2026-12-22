@@ -19,6 +19,15 @@ struct LabsSettingsSection: View {
                     Label { Text("Renderer Demo") } icon: { SettingsIcon(symbol: "play.rectangle.fill", color: .purple) }
                 }
             }
+            // Also with the renderer off while recording, which times the
+            // current view to compare with.
+            if renderer || TermRecorder.shared.isRecording {
+                NavigationLink {
+                    TermMeasurementsView().makesRoomForConnectionToast()
+                } label: {
+                    Label { Text("Measurements") } icon: { SettingsIcon(symbol: "gauge.with.needle.fill", color: .purple) }
+                }
+            }
         } header: {
             Text("Labs")
         } footer: {
@@ -57,6 +66,9 @@ struct TermRendererDemo: View {
         ? 1 : UserDefaults.standard.double(forKey: "rendererDemoSpeed")
     @State private var stats: TermFrameStats.Summary?
     @State private var problem: String?
+    #if DEBUG
+    @State private var measuring = false
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
@@ -107,6 +119,21 @@ struct TermRendererDemo: View {
                 .accessibilityLabel("Play again")
             }
         }
+        #if DEBUG
+        // The simulator loop's `-rendererDemoMeasure N` records from the
+        // start and opens the measurements after N seconds.
+        .navigationDestination(isPresented: $measuring) { TermMeasurementsView() }
+        .task {
+            let seconds = UserDefaults.standard.double(forKey: "rendererDemoMeasure")
+            guard seconds > 0 else { return }
+            TermRecorder.shared.record(true)
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            await TermMemoryTest.run()
+            TermRecorder.shared.logSummary()
+            measuring = true
+        }
+        #endif
         .onChange(of: recording) { problem = nil }
         .onChange(of: speed) { run += 1 }
     }
@@ -156,6 +183,8 @@ private struct TermDemoSurface: UIViewRepresentable {
 
     final class Coordinator {
         var feeding: Task<Void, Never>?
+        /// Whether the recorder counts it as open.
+        var counted = false
         deinit { feeding?.cancel() }
     }
 
@@ -186,6 +215,10 @@ private struct TermDemoSurface: UIViewRepresentable {
                                                                     rows: loaded.rows, height: size.height - 2),
                                   scale: scale)
         let name = recording.rawValue
+        // Frames count for the demo, apart from terminals'.
+        host.terminal.measured = (.demo, nil)
+        TermRecorder.shared.opened(.demo)
+        context.coordinator.counted = true
         host.terminal.onStats = { summary in
             stats = summary
             // For the spike's measurements: `log stream --predicate 'category == "term-renderer"'`.
@@ -211,6 +244,7 @@ private struct TermDemoSurface: UIViewRepresentable {
 
     static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
         coordinator.feeding?.cancel()
+        if coordinator.counted { TermRecorder.shared.closed(.demo) }
     }
 
     private static func load(_ recording: TermRendererDemo.Recording, fitting size: CGSize,

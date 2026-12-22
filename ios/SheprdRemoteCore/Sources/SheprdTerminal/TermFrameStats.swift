@@ -32,13 +32,18 @@ public struct TermFrameStats: Equatable, Sendable {
     /// refresh and a half after the last missed every refresh in between,
     /// as when the main thread was busy. Frames follow the output, so gaps
     /// between drawn frames alone say nothing.
-    public mutating func tick(at time: Double, interval: Double) {
+    /// Returns how many it missed.
+    @discardableResult
+    public mutating func tick(at time: Double, interval: Double) -> Int {
         if started == nil { started = time }
+        var missed = 0
         if let last, interval > 0, time - last > interval * 1.5 {
-            late += max(1, Int(((time - last) / interval).rounded()) - 1)
+            missed = max(1, Int(((time - last) / interval).rounded()) - 1)
         }
+        late += missed
         last = time
         refresh = interval * 1000
+        return missed
     }
 
     /// Records a drawn frame and the CPU milliseconds it took.

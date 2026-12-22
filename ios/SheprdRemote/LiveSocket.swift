@@ -62,18 +62,25 @@ enum LiveSocket {
                     var home = LiveHome()
                     while !Task.isCancelled {
                         let data: Data
+                        let received: Int
                         switch try await task.receive() {
-                        case let .string(text): data = Data(text.utf8)
+                        case let .string(text):
+                            data = Data(text.utf8)
+                            received = data.count
                         // One that cannot be read breaks the stream: the
                         // socket ends, and the link connects again.
-                        case let .data(frame): data = try inflater.inflate(frame)
+                        case let .data(frame):
+                            data = try inflater.inflate(frame)
+                            received = frame.count
                         @unknown default: continue
                         }
                         log.debug("received \(String(decoding: data.prefix(60), as: UTF8.self), privacy: .public)")
                         // A message a newer daemon adds is skipped, not fatal;
                         // a home change that cannot be applied ends the socket.
                         do {
-                            continuation.yield(try home.event(from: data))
+                            let event = try home.event(from: data)
+                            TermRecorder.shared.received(event, bytes: received)
+                            continuation.yield(event)
                         } catch let lost as LiveHomeLost {
                             throw lost
                         } catch {

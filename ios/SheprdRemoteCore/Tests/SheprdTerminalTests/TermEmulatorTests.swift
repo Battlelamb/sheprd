@@ -54,6 +54,24 @@ struct TermRecordingTests {
 #if canImport(GhosttyVt)
 /// The phone's emulator on upstream libghostty-vt, fed recorded output.
 struct TermEmulatorTests {
+    /// vim's bar for insert mode, or a cursor hidden or set blinking, comes
+    /// with no other output.
+    @Test func aCursorChangeAloneIsAFrame() throws {
+        let emulator = try TermEmulator(columns: 20, rows: 4)
+        emulator.write(Data("hi\u{1B}[1 q".utf8))
+        let first = try #require(emulator.frame())
+        #expect(first.cursor.blinking)
+        #expect(emulator.frame() == nil)
+        emulator.write(Data("\u{1B}[6 q".utf8))
+        let bar = try #require(emulator.frame())
+        #expect(bar.cursor.shape == .bar)
+        #expect(!bar.cursor.blinking)
+        #expect(!bar.full)
+        emulator.write(Data("\u{1B}[?25l".utf8))
+        #expect(emulator.frame()?.cursor.visible == false)
+        #expect(emulator.frame() == nil)
+    }
+
     private func screen(_ emulator: TermEmulator) throws -> [TermGridRow] {
         let frame = try #require(emulator.frame(force: true))
         return (0..<frame.rows).map { frame.changed[$0] ?? TermGridRow(cells: []) }

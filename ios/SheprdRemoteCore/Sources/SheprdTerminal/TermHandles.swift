@@ -105,6 +105,12 @@ public struct TermHandleDrag: Equatable, Sendable {
                         height: point.y - (CGFloat(moving.row) + 0.5) * handles.cell.height)
     }
 
+    /// The end the finger holds in `selection`, which changes when the two
+    /// cross: the loupe follows its bar.
+    public func end(in selection: TermSelection) -> TermSelection.End {
+        selection.start == fixed ? .end : .start
+    }
+
     /// The selection with the grabbed end where the finger is now.
     public func selection(at point: CGPoint, cell: CGSize, in screen: TermScreen) -> TermSelection {
         let moved = TermSelection.Position(at: CGPoint(x: point.x - offset.width, y: point.y - offset.height), cell: cell)

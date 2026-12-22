@@ -5,7 +5,7 @@ import UIKit
 
 /// The cell grid in pixels, from the font: whole pixels, so cells, block
 /// elements, and box lines meet without seams.
-struct TermCellMetrics: Equatable {
+struct TermCellMetrics: Equatable, Sendable {
     /// Points per pixel's inverse: the screen's scale.
     var scale: CGFloat
     var fontSize: CGFloat
@@ -47,11 +47,14 @@ struct TermCellMetrics: Equatable {
     var cellSize: CGSize { CGSize(width: CGFloat(cellWidth) / scale, height: CGFloat(lineHeight) / scale) }
 }
 
-/// Glyphs rasterized once with Core Text into one texture the renderer
-/// samples: text white, so the shader tints it; emoji in their own colors.
-/// Box drawing, block elements, and curly, dotted, and dashed underlines
-/// are drawn as shapes filling the whole cell, as `TerminalScreen` paints
-/// blocks, so they join across rows the font's glyphs would leave gaps in.
+/// Glyphs rasterized once (`TermGlyphRasterizer`) into one texture the
+/// renderer samples.
+///
+/// ASCII and drawn shapes are rasterized at once, on first use. Anything
+/// else may need another font, and the first CJK character or emoji takes
+/// Core Text tens of milliseconds, so those are drawn on a background queue:
+/// a frame leaves their cells blank, and `onArrival` asks for another when
+/// they are ready, a frame or two later.
 @MainActor
 final class TermGlyphAtlas {
     struct Slot {
@@ -61,25 +64,33 @@ final class TermGlyphAtlas {
         var color: Bool
     }
 
-    enum Key: Hashable {
-        case text(scalar: UInt32, extra: [UInt32], bold: Bool, italic: Bool, cells: UInt8)
-        case shape(scalar: UInt32, cells: UInt8)
-        case underline(TermUnderline)
-    }
-
     static let size = 2048
+    /// The most glyphs waiting to be drawn. Output picks them, so it must
+    /// not be able to queue more than a screen or two; ones past it are
+    /// asked for again by the next frame.
+    static let mostPending = 1024
+    /// Glyphs handed back at a time, so the first show without the rest.
+    private nonisolated static let batch = 24
+
     let texture: MTLTexture
-    let metrics: TermCellMetrics
-    /// Room around each cell for glyphs that overhang it, italics mostly.
-    let pad: Int
+    var metrics: TermCellMetrics { rasterizer.metrics }
+    var pad: Int { rasterizer.pad }
+    /// New glyphs are in the texture: build and draw the frame again.
+    var onArrival: (() -> Void)?
     /// Bumped each time the atlas fills and starts over, so a frame built
     /// with older slots is built again.
     private(set) var generation = 0
-    private var slots: [Key: Slot?] = [:]
+    private let rasterizer: TermGlyphRasterizer
+    private let queue = DispatchQueue(label: "so.pen.herdr.remote.term-glyphs", qos: .userInitiated)
+    private var slots: [TermGlyphKey: Slot?] = [:]
     /// ASCII by style (bold, italic), the common case, without hashing.
     private var ascii = [Slot??](repeating: nil, count: 128 * 4)
     private var cursor = (x: 0, y: 0)
-    private let regular, bold, italic, boldItalic: CTFont
+    /// Being drawn, and those of them not handed to the queue yet.
+    private var pending: Set<TermGlyphKey> = []
+    private var wanted: [TermGlyphKey] = []
+    /// Whether the texture already started over for what shows now.
+    private var startedOver = false
 
     init?(device: MTLDevice, metrics: TermCellMetrics) {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
@@ -89,17 +100,13 @@ final class TermGlyphAtlas {
         descriptor.storageMode = .shared
         guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
         self.texture = texture
-        self.metrics = metrics
-        pad = max(2, metrics.lineHeight / 4)
-        let size = metrics.fontSize * metrics.scale
-        regular = UIFont.monospacedSystemFont(ofSize: size, weight: .regular) as CTFont
-        bold = UIFont.monospacedSystemFont(ofSize: size, weight: .bold) as CTFont
-        italic = CTFontCreateCopyWithSymbolicTraits(regular, 0, nil, .traitItalic, .traitItalic) ?? regular
-        boldItalic = CTFontCreateCopyWithSymbolicTraits(bold, 0, nil, .traitItalic, .traitItalic) ?? bold
+        let rasterizer = TermGlyphRasterizer(metrics: metrics)
+        self.rasterizer = rasterizer
+        queue.async { rasterizer.warm() }
     }
 
-    /// The slot for a cell's character, rasterized on first use; nil for a
-    /// blank. Slots are `pad` larger than the cells on every side.
+    /// The slot for a cell's character; nil for a blank, or one still being
+    /// drawn. Slots are `pad` larger than the cells on every side.
     func slot(for cell: TermGridCell) -> Slot? {
         guard cell.scalar > 32 else { return nil }
         let bold = cell.style.contains(.bold)
@@ -108,106 +115,90 @@ final class TermGlyphAtlas {
         if cell.scalar < 128, cell.extra.isEmpty {
             let index = Int(cell.scalar) * 4 + styleIndex
             if let cached = ascii[index] { return cached }
-            let slot = rasterize(.text(scalar: cell.scalar, extra: [], bold: bold, italic: italic, cells: 1))
+            let slot = add(rasterizer.draw(.text(scalar: cell.scalar, extra: [], bold: bold, italic: italic, cells: 1)))
             ascii[index] = .some(slot)
             return slot
         }
         let cells: UInt8 = cell.width == .wide ? 2 : 1
-        let key: Key = cell.extra.isEmpty && TermSprites.draws(cell.scalar)
-            ? .shape(scalar: cell.scalar, cells: cells)
-            : .text(scalar: cell.scalar, extra: cell.extra, bold: bold, italic: italic, cells: cells)
+        guard cell.extra.isEmpty, TermSprites.draws(cell.scalar) else {
+            return later(.text(scalar: cell.scalar, extra: cell.extra, bold: bold, italic: italic, cells: cells))
+        }
+        return now(.shape(scalar: cell.scalar, cells: cells))
+    }
+
+    func slot(for underline: TermUnderline) -> Slot? { now(.underline(underline)) }
+
+    /// What shows changed, so a full texture may start over for it.
+    func contentChanged() { startedOver = false }
+
+    private func now(_ key: TermGlyphKey) -> Slot? {
         if let cached = slots[key] { return cached }
-        let slot = rasterize(key)
+        let slot = add(rasterizer.draw(key))
         slots[key] = .some(slot)
         return slot
     }
 
-    func slot(for underline: TermUnderline) -> Slot? {
-        let key = Key.underline(underline)
+    private func later(_ key: TermGlyphKey) -> Slot? {
         if let cached = slots[key] { return cached }
-        let slot = rasterize(key)
-        slots[key] = .some(slot)
-        return slot
+        if pending.count < Self.mostPending, pending.insert(key).inserted { wanted.append(key) }
+        return nil
     }
 
-    // MARK: Rasterizing
-
-    private func rasterize(_ key: Key) -> Slot? {
-        let cells: Int = switch key {
-        case let .text(_, _, _, _, cells), let .shape(_, cells): Int(cells)
-        case .underline: 1
-        }
-        let width = cells * metrics.cellWidth + 2 * pad
-        let height = metrics.lineHeight + 2 * pad
-        guard let origin = place(width: width, height: height),
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        context.setFillColor(UIColor.white.cgColor)
-        context.setStrokeColor(UIColor.white.cgColor)
-        // The cell, in the context's bottom-left coordinates.
-        let cell = CGRect(x: pad, y: pad, width: cells * metrics.cellWidth, height: metrics.lineHeight)
-        var color = false
-        var drew = true
-        switch key {
-        case let .text(scalar, extra, bold, italic, _):
-            (drew, color) = drawText([scalar] + extra, bold: bold, italic: italic, in: context, cell: cell)
-        case let .shape(scalar, _):
-            drew = TermSprites.draw(scalar, in: context, cell: cell)
-        case let .underline(style):
-            TermSprites.underline(style, in: context, cell: cell, at: metrics.underline, stroke: metrics.stroke)
-        }
-        guard drew, let data = context.data else { return nil }
-        texture.replace(region: MTLRegionMake2D(origin.x, origin.y, width, height), mipmapLevel: 0,
-                        withBytes: data, bytesPerRow: width * 4)
-        return Slot(origin: SIMD2(Float(origin.x), Float(origin.y)), size: SIMD2(Float(width), Float(height)), color: color)
-    }
-
-    /// Draws a character's scalars as Core Text sets them, falling back to
-    /// other fonts for CJK, symbols, and emoji. ASCII sits where the
-    /// monospaced font puts it; anything else is centered in its cells and
-    /// shrunk if wider, so it never spills into the next.
-    private func drawText(_ scalars: [UInt32], bold: Bool, italic: Bool, in context: CGContext, cell: CGRect) -> (Bool, Bool) {
-        var text = String.UnicodeScalarView()
-        for value in scalars { if let scalar = Unicode.Scalar(value) { text.append(scalar) } }
-        let font = bold ? (italic ? boldItalic : self.bold) : (italic ? self.italic : regular)
-        let attributed = NSAttributedString(string: String(text), attributes: [
-            NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): UIColor.white.cgColor,
-        ])
-        let line = CTLineCreateWithAttributedString(attributed)
-        let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        guard width > 0 else { return (false, false) }
-        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
-        let color = runs.contains { run in
-            let attributes = CTRunGetAttributes(run) as NSDictionary
-            guard let used = attributes[kCTFontAttributeName], CFGetTypeID(used as CFTypeRef) == CTFontGetTypeID() else {
-                return false
+    /// Starts drawing the glyphs the frame just built is missing.
+    func fetch() {
+        guard !wanted.isEmpty else { return }
+        let keys = wanted
+        wanted = []
+        let rasterizer = rasterizer
+        queue.async { [weak self] in
+            for start in stride(from: 0, to: keys.count, by: Self.batch) {
+                // The terminal closed, or took another font size.
+                guard self != nil else { return }
+                let drawn = keys[start..<min(start + Self.batch, keys.count)].map { ($0, rasterizer.draw($0)) }
+                DispatchQueue.main.async { self?.arrived(drawn) }
             }
-            return CTFontGetSymbolicTraits(unsafeBitCast(used as CFTypeRef, to: CTFont.self)).contains(.traitColorGlyphs)
         }
-        let baseline = cell.maxY - CGFloat(metrics.baseline)
-        let ascii = scalars.count == 1 && scalars[0] < 128
-        let scale = ascii ? 1 : min(1, cell.width / width)
-        let x = ascii ? cell.minX : cell.minX + (cell.width - width * scale) / 2
-        context.saveGState()
-        context.translateBy(x: x, y: baseline)
-        context.scaleBy(x: scale, y: scale)
-        context.textPosition = .zero
-        CTLineDraw(line, context)
-        context.restoreGState()
-        return (true, color)
+    }
+
+    private func arrived(_ drawn: [(TermGlyphKey, TermGlyphBitmap?)]) {
+        var added = false
+        for (key, bitmap) in drawn {
+            pending.remove(key)
+            guard let bitmap else {
+                // Draws nothing: never asked for again.
+                slots[key] = .some(nil)
+                continue
+            }
+            guard let slot = add(bitmap) else { continue }
+            slots[key] = slot
+            added = true
+        }
+        if added { onArrival?() }
+    }
+
+    private func add(_ bitmap: TermGlyphBitmap?) -> Slot? {
+        guard let bitmap, let origin = place(width: bitmap.width, height: bitmap.height) else { return nil }
+        bitmap.pixels.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return }
+            texture.replace(region: MTLRegionMake2D(origin.x, origin.y, bitmap.width, bitmap.height), mipmapLevel: 0,
+                            withBytes: base, bytesPerRow: bitmap.width * 4)
+        }
+        return Slot(origin: SIMD2(Float(origin.x), Float(origin.y)),
+                    size: SIMD2(Float(bitmap.width), Float(bitmap.height)), color: bitmap.color)
     }
 
     /// A shelf for a slot of this size; when the texture is full it starts
     /// over, and `generation` tells the renderer to build its frame again.
+    /// Only once for the same content: a screen with more characters than
+    /// the texture holds would otherwise start over for ever.
     private func place(width: Int, height: Int) -> (x: Int, y: Int)? {
         guard width <= Self.size, height <= Self.size else { return nil }
         if cursor.x + width > Self.size {
             cursor = (0, cursor.y + height)
         }
         if cursor.y + height > Self.size {
+            guard !startedOver else { return nil }
+            startedOver = true
             slots.removeAll(keepingCapacity: true)
             ascii = [Slot??](repeating: nil, count: 128 * 4)
             cursor = (0, 0)

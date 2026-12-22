@@ -217,7 +217,6 @@ fn attach(
     let (scrolls, scrolled) = mpsc::channel(SCROLL_QUEUE);
     let (acks, acked) = watch::channel(0);
     let watching = Watching::new(state, &pane);
-    let sizing = term_size::Sizing::default();
     let (state, name, outbound) = (state.clone(), pane.clone(), outbound.clone());
     let task = async move {
         let _watching = watching;
@@ -226,16 +225,12 @@ fn attach(
                 let panes = HubPane {
                     state,
                     pane: name.clone(),
-                    sizing,
+                    sizing: term_size::Sizing::default(),
                 };
                 follow(panes, name, size_rx, acked, scrolled, outbound).await;
             }
             _ => {
-                let screens = screens::HubScreens {
-                    state,
-                    pane: name.clone(),
-                    sizing,
-                };
+                let screens = screens::HubScreens::new(state, name.clone());
                 let panes = screens::Painted::new(screens);
                 follow(panes, name, size_rx, acked, scrolled, outbound).await;
             }

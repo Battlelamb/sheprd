@@ -384,3 +384,34 @@ fn an_unheld_screen_paints_at_its_own_extent_until_it_outgrows_it() {
         "a held one clips instead"
     );
 }
+
+#[test]
+fn an_unheld_screen_measures_display_columns() {
+    // Twenty-two CJK characters take forty-four columns.
+    let wide = "漢".repeat(22);
+    let mut frame = Frame::new(None, &wide);
+    assert_eq!(frame.size.cols, 44);
+    let mut emulator = phone(frame.size);
+    emulator.feed(&vt_paint::paint(None, &frame.screen, 44));
+    assert_eq!(shown(&emulator)[0], wide, "nothing clipped");
+    assert_eq!(
+        frame.next(&"漢".repeat(23)),
+        None,
+        "two more columns outgrow it"
+    );
+}
+
+#[test]
+fn an_unheld_screen_past_the_bounds_stays_attached_and_clips() {
+    let huge = |fill: &str| format!("{}\n", fill.repeat(500)).repeat(300);
+    let mut frame = Frame::new(None, &huge("a"));
+    assert_eq!(
+        frame.size,
+        TermSize {
+            cols: 400,
+            rows: 200
+        }
+    );
+    let bytes = frame.next(&huge("b")).expect("still attached");
+    assert!(!bytes.windows(4).any(|bytes| bytes == b"\x1b[2J"), "a diff");
+}

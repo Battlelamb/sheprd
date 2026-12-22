@@ -14,7 +14,9 @@ use crate::{
     ansi, vt_paint,
     web::{Pace, Shared, read_scrolled},
 };
-use tokio::sync::mpsc;
+use std::sync::Arc;
+use tokio::sync::{Mutex, mpsc};
+use unicode_width::UnicodeWidthChar as _;
 
 /// Where a Herdr 1 view's screens come from: a trait, so attaches, diffs
 /// and resizes are tested without Herdr.
@@ -105,10 +107,7 @@ impl Frame {
     /// The screen `text` at the held size, or else at its own extent.
     fn new(held: Option<TermSize>, text: &str) -> Self {
         let mut screen = ansi::parse(text);
-        let size = held.unwrap_or_else(|| TermSize {
-            cols: clamp(screen.columns, TermSize::COLS),
-            rows: clamp(screen.lines.len(), TermSize::ROWS),
-        });
+        let size = held.unwrap_or_else(|| extent(&screen));
         fit(&mut screen, size);
         Self {
             screen,
@@ -121,8 +120,10 @@ impl Frame {
     /// `None` when an unheld screen outgrew the size it was painted for.
     fn next(&mut self, text: &str) -> Option<Vec<u8>> {
         let mut next = ansi::parse(text);
-        let outgrown = next.columns > usize::from(self.size.cols)
-            || next.lines.len() > usize::from(self.size.rows);
+        // Compared within the bounds, so a screen past them stays attached
+        // and is clipped like a held one.
+        let extent = extent(&next);
+        let outgrown = extent.cols > self.size.cols || extent.rows > self.size.rows;
         if outgrown && !self.held {
             return None;
         }
@@ -139,6 +140,26 @@ impl Frame {
 fn fit(screen: &mut ansi::Screen, size: TermSize) {
     screen.lines.resize_with(usize::from(size.rows), Vec::new);
     screen.columns = usize::from(size.cols);
+}
+
+/// The cells `screen` takes, display width rather than characters (a CJK
+/// character takes two columns), within the sizes a phone may be held at.
+fn extent(screen: &ansi::Screen) -> TermSize {
+    let width = screen
+        .lines
+        .iter()
+        .map(|line| {
+            line.iter()
+                .flat_map(|(_, text)| text.chars())
+                .map(|c| c.width().unwrap_or(0))
+                .sum::<usize>()
+        })
+        .max()
+        .unwrap_or(0);
+    TermSize {
+        cols: clamp(width, TermSize::COLS),
+        rows: clamp(screen.lines.len(), TermSize::ROWS),
+    }
 }
 
 fn clamp(value: usize, range: std::ops::RangeInclusive<u16>) -> u16 {
@@ -218,7 +239,19 @@ pub(super) struct HubScreens {
     pub(super) state: Shared,
     pub(super) pane: String,
     /// Dropped with the view, which lets Herdr size the terminal back.
-    pub(super) sizing: term_size::Sizing,
+    /// Shared with the readers, which make the hold again when another
+    /// client took the terminal, as a `term_screen` view does each read.
+    sizing: Arc<Mutex<term_size::Sizing>>,
+}
+
+impl HubScreens {
+    pub(super) fn new(state: Shared, pane: String) -> Self {
+        Self {
+            state,
+            pane,
+            sizing: Arc::default(),
+        }
+    }
 }
 
 impl Screens for HubScreens {
@@ -229,13 +262,20 @@ impl Screens for HubScreens {
     }
 
     async fn hold(&mut self, size: Option<TermSize>) {
-        self.sizing.apply(&self.state, &self.pane, size).await;
+        let mut sizing = self.sizing.lock().await;
+        sizing.apply(&self.state, &self.pane, size).await;
     }
 
     async fn scroll(&mut self, lines: i32) {
         // Herdr 1 scrolls the terminal itself, through the attach holding
         // it; the scrolled screen is read at once, as after typing.
-        if self.sizing.scroll(&self.state, &self.pane, lines).await {
+        let scrolled = self
+            .sizing
+            .lock()
+            .await
+            .scroll(&self.state, &self.pane, lines)
+            .await;
+        if scrolled {
             self.state.typed.typed(&self.pane);
         } else {
             tracing::debug!(
@@ -250,6 +290,7 @@ impl Screens for HubScreens {
             state: self.state.clone(),
             pane: self.pane.clone(),
             pace: self.state.typed.pace(&self.pane),
+            sizing: self.sizing.clone(),
         }
     }
 }
@@ -258,6 +299,7 @@ pub(super) struct HubReader {
     state: Shared,
     pane: String,
     pace: Pace,
+    sizing: Arc<Mutex<term_size::Sizing>>,
 }
 
 impl Reader for HubReader {
@@ -266,6 +308,8 @@ impl Reader for HubReader {
     }
 
     async fn read(&mut self) -> Result<String, String> {
+        // At the size the view holds now, which only the follower changes.
+        self.sizing.lock().await.keep(&self.state, &self.pane).await;
         read_scrolled(&self.state, &self.pane, 0, None)
             .await
             .map(|read| read.text)

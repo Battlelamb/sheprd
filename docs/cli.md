@@ -660,6 +660,164 @@ The existing display commands work separately.
 - `screenshot` captures one scaled JPEG frame and writes it to `PATH` on this
   computer.
 
+### Standalone VM broker over MCP
+
+For a client that only needs virtual machines, run the broker service and
+launch `sheprd-machine-broker mcp` as its stdio server. On macOS the binary
+ships in `/Applications/Sheprd.app/Contents/MacOS/`. The separate
+`sheprd mcp` command exposes the desktop app's tools. To use HTTP, enable
+the broker's authenticated loopback endpoint and connect to
+`http://127.0.0.1:7475/mcp` with a bearer token.
+
+Keep one MCP session per authorized driver. Use `vm_list`, then
+`vm_claim {"name":"dev"}`, `vm_start` if stopped and `vm_agent` to check
+guest permissions. Pass the same `name` on each call. Use
+`vm_pause_for_human` before manual sign-in. The paused driver cannot submit
+new guest operations or change settings. Wait for the person to finish
+and acquire a fresh lease before continuing. Use `vm_release` when done.
+
+| Tool | Arguments in addition to `name` |
+| --- | --- |
+| `vm_settings` | Read the CPU count, RAM and display for the next cold boot. |
+| `vm_configure` | Supply at least one of `cpus`, `memory_gib` and `display` (`fit` or e.g. `1920x1080`). The broker validates the complete change against guest and host limits. Resuming saved state preserves its original settings. |
+| `vm_frame` | Optionally pass `since` with the previous frame hash. An unchanged frame returns `changed: false` without a JPEG. Use the last returned frame or screenshot pixels for pointer tools. |
+| `vm_file_read` | Absolute guest `path` and optional byte `offset`. Read standard base64 from `structuredContent.data`. Repeat with `next_offset` until `eof`. |
+| `vm_file_write` | Absolute guest `path`, standard base64 `data` (up to 48 KiB decoded) and optional byte `offset`. Zero creates a new file exclusively. Subsequent chunks append only if the current length matches the supplied offset. Check the destination after interrupted writes. |
+| `vm_clipboard_read` | Read `structuredContent.text` from the guest's clipboard. |
+| `vm_clipboard_write` | Replace guest clipboard contents with `text`. Both clipboard tools accept up to 24 KiB of UTF-8. |
+
+File and clipboard calls run a fixed helper through guest exec as the
+logged-in guest user. They require `/usr/bin/perl` with `MIME::Base64`
+and use `pbcopy` and `pbpaste` on macOS or `wl-clipboard` on Wayland.
+New Sheprd Ubuntu desktop installs include the packages. No host
+directory or clipboard is shared. Treat guest data as untrusted.
+
+For a live viewer, send `GET /mcp/watch` to the same loopback HTTP server.
+Include the session's `Authorization: Bearer …`, `Mcp-Session-Id` and
+`X-Sheprd-Machine: dev` headers. The response is a multipart MJPEG stream
+with one viewer per MCP session. Reconnect after 60 seconds while still
+authorized. Retry HTTP 409 after a busy call or another viewer closes.
+Revocation, lease loss, pause or session closure ends the preview.
+Viewing leaves agent pointer coordinates unchanged. Stdio clients can
+request individual frames with `vm_frame`.
+
+### Share this Mac over MCP
+
+Host sharing is off by default. The optional **Sheprd Host Sharing** app
+owns a separate loopback HTTPS endpoint, permission prompts and agent keys.
+Starting the VM broker never enables it. VM tokens have no host access.
+
+Build on Apple silicon with macOS 14 or later and choose a new output path.
+The development build is ad hoc signed. macOS may require fresh permissions
+after a rebuild.
+
+```sh
+cargo build --locked -p sheprd-machine-broker
+bash scripts/build-host-sharing.sh "$HOME/Applications/Sheprd Host Sharing.app"
+open "$HOME/Applications/Sheprd Host Sharing.app"
+```
+
+1. Choose **Copy certificate** in the Mac helper. Configure the MCP client
+   to trust this public PEM certificate specifically for the host connection.
+   Use Streamable HTTP at `https://127.0.0.1:7476/mcp`. Keep certificate and
+   IP address verification enabled. Never fetch the certificate from the port
+   or accept an unverified connection. A different local process could own
+   that port while sharing is off. If the client cannot verify this certificate,
+   do not give it a key. When upgrading from a plain HTTP preview, remove the
+   old URL and revoke its keys before creating replacements.
+2. Name each agent locally and create a separate key for it (up to eight).
+   **Ask every session** and **View main display** are the defaults.
+   **Trust for one hour** allows reconnections without approval for an hour
+   after starting sharing. Both modes use temporary keys.
+   **Until revoked** saves that agent’s access across launches. For example,
+   choose it for Moltis to reconnect without a prompt or an hourly cutoff.
+   **View and control** adds keyboard and pointer input in any mode.
+   Treat control as access to your logged-in account. An agent can operate
+   Terminal and other apps even without direct shell, file or clipboard tools.
+3. Copy the key into the client's private bearer-token setting and choose
+   **Done**. This clears the clipboard if the copied key is still there.
+   Anyone with that key can present as that agent. Give each agent its own
+   MCP connection and keep keys out of chat, URLs and logs.
+4. Confirm **Start sharing** locally. Grant Screen Recording and Accessibility,
+   then reopen the helper if prompted. Accessibility is required even for
+   viewing so local typing can stop sharing. Use `Authorization: Bearer <key>`
+   over HTTPS. For a remote client use a private encrypted
+   tunnel, for example a local SSH forward over Tailscale from the client
+   machine to the Mac. Keep both ends on loopback and keep the tunnel
+   credentials separate from the agent. Keep HTTPS inside the tunnel.
+5. Call `host_request`. If the result is `pending`, approve on the Mac
+   or the [selected phone](#approve-and-watch-from-iphone) within a minute
+   and repeat the request with the same `Mcp-Session-Id`.
+   Denying revokes the key. Once `active`, call `host_screenshot` for a
+   JPEG of the main display. Use image coordinates directly in
+   `host_click`, `host_move`, `host_drag` and `host_scroll`. For keyboard
+   input use `host_key` or `host_type` (up to 128 UTF-16 units per call).
+   Call `host_release` when finished.
+
+One session can use the Mac at a time. After five idle minutes, call
+`host_request` again and take a new screenshot. Saved keys keep their
+original view or control permission. Temporary keys expire together after
+one hour, even if a saved key keeps sharing open.
+
+**Stop sharing** disconnects everyone and discards all temporary keys.
+Use the red menu bar control or the selected iPhone. Detected local input
+during an active session, locking the Mac, sleep or closing the window
+also stops sharing. The VM broker is independent. Relaunching the helper
+leaves sharing off until you confirm **Start sharing** on the Mac. That
+enables all listed keys again, including saved agents.
+
+**Revoke** on the Mac removes the selected key permanently. Revoke a lost
+key and issue a new one. The helper keeps only hashes and metadata for
+saved keys in private `view.json` and `control.json` files under
+`~/Library/Application Support/so.pen.sheprd.host-sharing/`. The original
+bearer key cannot be retrieved from those files. The private server identity
+in the same directory (`host-identity.pem`) stays on this Mac. Never share
+that file. **Copy certificate** exports only its public certificate. The
+bundled broker's `host-certificate DIR` command returns the same public PEM
+for that directory, creating the identity if absent. If the identity changes,
+verify the change locally and update the client's trusted certificate before
+reconnecting.
+
+#### Approve and watch from iPhone
+
+Use matching builds of the helper, Sheprd Remote Control daemon and iOS
+app. Pair your iPhone with the Mac in Sheprd first. Before starting the
+helper's sharing window, click **Find phones** and choose one paired device
+under **Approve and watch**. Check the device name and ID. **This Mac only**
+is the default each time. No agent token goes on the phone.
+
+While Sheprd is open on that iPhone, tap **Review** on a Mac access
+request. Check the computer, agent and requested access, then choose
+**Allow this session** and confirm, or **Deny and revoke key**. This is
+an in-app notice. There is no background push. Agents with **Trust for one
+hour** or **Until revoked** connect without a prompt and can still be watched
+and stopped from the selected phone.
+
+To watch an active session, open **Workspaces → computer ⋯ →
+Host Sharing**. Tap the picture to expand it, then pinch to zoom. The
+viewer fetches conditional JPEG frames of the main display over the
+existing paired connection. Viewing sends no input and does not extend
+the agent's idle timeout. Leaving the screen or backgrounding the app
+ends viewing. **Stop sharing** ends access for all agents on that Mac.
+The helper also stops sharing if it loses its local Remote Control
+connection or the selected device is unpaired. The iPhone going offline
+alone does not end a session.
+
+To test with a simulated desktop and temporary credentials, leave port
+7476 free and run these commands after building the broker.
+
+```sh
+python3 macos/sheprd-host-sharing/tests/bridge.py target/debug/sheprd-machine-broker
+testdir=$(mktemp -d)
+xcrun swiftc macos/sheprd-host-sharing/{Policy,tests/main}.swift -o "$testdir/policy"
+"$testdir/policy"
+xcrun swiftc -swift-version 6 macos/sheprd-machine-agent/Input.swift macos/sheprd-host-sharing/{Takeover,tests/InputStop}.swift -o "$testdir/input-stop"
+"$testdir/input-stop"
+xcrun swiftc macos/sheprd-host-sharing/{Phone,tests/PhonePipeTest}.swift -o "$testdir/pipe"
+"$testdir/pipe"
+cargo test --locked -p sheprd-remote-control --lib host_sharing
+```
+
 ### Virtual Macs on other computers
 
 When both slots here are busy, `machine --host HOST` borrows a virtual Mac

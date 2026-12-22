@@ -119,6 +119,7 @@ pub(super) fn serve(
 pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request) -> Response {
     let now = now_ms();
     let result = match request {
+        Request::HostSharing(poll) => return crate::native::host_sharing::poll(state, *poll),
         Request::VerifyAutomationSpace { space } => {
             return if !state.demo
                 && crate::native::automations::still_current(&state.hub.layout(), &space)

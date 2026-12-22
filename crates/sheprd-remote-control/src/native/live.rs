@@ -391,6 +391,7 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
     let mut browser_tabs = state.browser_tabs.subscribe();
     let mut machines = state.machines.subscribe();
     let mut displays = state.displays.subscribe();
+    let mut sharing = state.host_sharing.watch();
     let mut secrets = state.vault.commands.watch();
     let mut load = state.load.clone();
     let mut tags = state.tags.subscribe();
@@ -424,6 +425,7 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
                 changed = pull_requests.changed() => if changed.is_err() { return } else { break },
                 changed = browser_tabs.changed() => if changed.is_err() { return } else { break },
                 changed = machines.changed() => if changed.is_err() { return } else { break },
+                changed = sharing.changed() => if changed.is_err() { return } else { break },
                 changed = displays.changed() => if changed.is_err() { return } else { break },
                 changed = secrets.changed() => if changed.is_err() { return } else { break },
                 changed = tags.changed() => if changed.is_err() { return } else { break },

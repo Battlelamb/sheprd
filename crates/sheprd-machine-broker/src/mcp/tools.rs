@@ -69,7 +69,7 @@ pub(super) fn catalog() -> Vec<Tool> {
         tool(
             "vm_click",
             "Click inside a VM",
-            "Clicks at (x, y) in the coordinates of this session's last vm_screenshot (auto-scaled to guest pixels). Requires an active driver lease from vm_claim.",
+            "Clicks at (x, y) in the coordinates of this session's last vm_screenshot or vm_frame (auto-scaled to guest pixels). Requires an active driver lease from vm_claim.",
             Effect::Write,
             json!({
                 "name": name_prop("Claimed VM name."),
@@ -81,9 +81,41 @@ pub(super) fn catalog() -> Vec<Tool> {
             &["name", "x", "y"],
         ),
         tool(
+            "vm_clipboard_read",
+            "Read guest clipboard",
+            "Return up to 24 KiB of UTF-8 text from the claimed guest clipboard. Requires guest exec, Perl and pbpaste or wl-paste.",
+            Effect::Read,
+            json!({ "name": name_prop("Claimed VM.") }),
+            &["name"],
+        ),
+        tool(
+            "vm_clipboard_write",
+            "Set guest clipboard",
+            "Replace guest clipboard text (up to 24 KiB). Requires guest exec, Perl and pbcopy or wl-copy.",
+            Effect::Destructive,
+            json!({
+                "name": name_prop("Claimed VM."),
+                "text": str_prop("UTF-8 text.", super::transfer::TEXT),
+            }),
+            &["name", "text"],
+        ),
+        tool(
+            "vm_configure",
+            "Configure a VM",
+            "Patch CPU count, memory or display for the next cold boot. A saved session keeps its original configuration. Requires a driver lease.",
+            Effect::Write,
+            json!({
+                "name": name_prop("Claimed VM."),
+                "cpus": int_prop("CPU count.", 2, u16::MAX.into()),
+                "memory_gib": int_prop("RAM in GiB.", 2, u16::MAX.into()),
+                "display": str_prop("fit or WIDTHxHEIGHT in pixels.", 32),
+            }),
+            &["name"],
+        ),
+        tool(
             "vm_drag",
             "Drag inside a VM",
-            "Presses and drags from (from_x, from_y) to (to_x, to_y) in last vm_screenshot coordinates. Requires an active driver lease.",
+            "Presses and drags from (from_x, from_y) to (to_x, to_y) in last vm_screenshot or vm_frame coordinates. Requires an active driver lease.",
             Effect::Write,
             json!({
                 "name": name_prop("Claimed VM name."),
@@ -115,6 +147,31 @@ pub(super) fn catalog() -> Vec<Tool> {
             &["name", "command"],
         ),
         tool(
+            "vm_file_read",
+            "Read a guest file",
+            "Read up to 48 KiB at a byte offset as base64. Repeat with next_offset until eof. Requires guest exec and Perl.",
+            Effect::Read,
+            json!({
+                "name": name_prop("Claimed VM."),
+                "path": str_prop("Absolute guest file path.", MAX_ARG_LEN),
+                "offset": int_prop("Byte offset, default 0.", 0, super::transfer::MAX_OFFSET),
+            }),
+            &["name", "path"],
+        ),
+        tool(
+            "vm_file_write",
+            "Create or extend a guest file",
+            "Write up to 48 KiB of base64-decoded bytes. Offset zero creates a new file. Positive offsets append only at the exact current length. Requires guest exec and Perl.",
+            Effect::Destructive,
+            json!({
+                "name": name_prop("Claimed VM."),
+                "path": str_prop("Absolute guest file path.", MAX_ARG_LEN),
+                "offset": int_prop("Expected length in bytes, default 0.", 0, super::transfer::MAX_OFFSET),
+                "data": str_prop("Standard base64.", super::transfer::ENCODED_CHUNK),
+            }),
+            &["name", "path", "data"],
+        ),
+        tool(
             "vm_fork",
             "Fork a stopped VM",
             "Forks a stopped claimed VM into a new named VM copy and acquires a driver lease on the fork.",
@@ -125,6 +182,17 @@ pub(super) fn catalog() -> Vec<Tool> {
                 "ttl_seconds": int_prop("Lease lifetime for the forked VM.", MIN_LEASE_TTL_SECONDS, MAX_LEASE_TTL_SECONDS),
             }),
             &["name", "new_name"],
+        ),
+        tool(
+            "vm_frame",
+            "Watch a VM",
+            "Get a bounded JPEG from the claimed guest. Pass the previous hash as since to skip identical frames. Coordinates use this frame. HTTP viewers can stream GET /mcp/watch with the same bearer, Mcp-Session-Id and X-Sheprd-Machine headers.",
+            Effect::Read,
+            json!({
+                "name": name_prop("Claimed VM."),
+                "since": str_prop("Previous frame hash.", 128),
+            }),
+            &["name"],
         ),
         tool(
             "vm_images",
@@ -156,7 +224,7 @@ pub(super) fn catalog() -> Vec<Tool> {
         tool(
             "vm_move",
             "Move pointer inside a VM",
-            "Moves the guest mouse pointer to (x, y) in last vm_screenshot coordinates without clicking. Requires an active driver lease.",
+            "Moves the guest mouse pointer to (x, y) in last vm_screenshot or vm_frame coordinates without clicking. Requires an active driver lease.",
             Effect::Write,
             json!({
                 "name": name_prop("Claimed VM name."),
@@ -195,7 +263,7 @@ pub(super) fn catalog() -> Vec<Tool> {
         tool(
             "vm_scroll",
             "Scroll inside a VM",
-            "Scrolls the wheel at (x, y) in last vm_screenshot coordinates. Positive delta_y scrolls down; negative scrolls up. Requires an active driver lease.",
+            "Scrolls the wheel at (x, y) in last vm_screenshot or vm_frame coordinates. Positive delta_y scrolls down; negative scrolls up. Requires an active driver lease.",
             Effect::Write,
             json!({
                 "name": name_prop("Claimed VM name."),
@@ -205,6 +273,14 @@ pub(super) fn catalog() -> Vec<Tool> {
                 "delta_y": signed_prop("Vertical scroll delta (positive down, negative up).", -MAX_SCROLL_DELTA, MAX_SCROLL_DELTA),
             }),
             &["name", "x", "y", "delta_y"],
+        ),
+        tool(
+            "vm_settings",
+            "Read VM settings",
+            "Read CPU count, RAM and display for the claimed VM's next cold boot.",
+            Effect::Read,
+            json!({ "name": name_prop("Claimed VM.") }),
+            &["name"],
         ),
         tool(
             "vm_snapshot",

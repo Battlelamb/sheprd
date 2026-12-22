@@ -11,7 +11,7 @@ const MAX_EDGE: u32 = 1280;
 const MIN_EDGE: u32 = 480;
 const QUALITIES: [u8; 3] = [80, 65, 50];
 /// Most JPEG bytes one MCP answer carries after base64 overhead and envelope.
-const MAX_JPEG: usize = (sheprd_mcp::MAX_MESSAGE - 16 * 1024) / 4 * 3;
+pub(super) const MAX_JPEG: usize = (sheprd_mcp::MAX_MESSAGE - 16 * 1024) / 4 * 3;
 /// Largest guest display side accepted before allocating pixel buffers.
 const MAX_SCREEN_SIDE: u32 = 8192;
 /// Most RGBA bytes a guest screenshot may expand to (8K 16:9 cap).

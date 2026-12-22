@@ -36,7 +36,7 @@ internal class TermInputView(context: Context) : View(context) {
     var onPage: (up: Boolean) -> Unit = {}
 
     private val composition = TermComposition()
-    private val cursor = TermCursor()
+    private var cursor = TermCursor()
 
     /** Edits the input method has open; it hears of the cursor once they end. */
     private var batches = 0
@@ -46,12 +46,13 @@ internal class TermInputView(context: Context) : View(context) {
         isFocusableInTouchMode = true
     }
 
-    /** Types into [next] from now on; what the keyboard was composing for another terminal is dropped, while it stays up. */
+    /** Types into [next] from now on; what the keyboard was composing and had typed for another terminal is forgotten, while it stays up. */
     fun attach(next: TermTyping) {
         val before = typing
         if (before === next) return
         if (before != null) dropComposition()
         typing = next
+        cursor = TermCursor()
         if (before != null) imm().restartInput(this)
     }
 

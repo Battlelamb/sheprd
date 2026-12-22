@@ -137,6 +137,28 @@ class TermGesturesTests {
         assertEquals(0f, pager.offset)
     }
 
+    @Test fun inputThatStartsWaitingDuringTheSlideKeepsThePane() {
+        show()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("grid").performTouchInput {
+            down(Offset(500f, 600f))
+            repeat(10) { moveBy(Offset(-30f, 0f), delayMillis = 40) }
+            repeat(5) { moveBy(Offset.Zero, delayMillis = 60) }
+            up()
+        }
+        compose.mainClock.advanceTimeByFrame()
+        assertTrue(went.isEmpty())
+        waiting = true
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertTrue(went.isEmpty())
+        assertEquals(0f, pager.offset)
+        // And the terminal can still be swiped once the input went.
+        waiting = false
+        drag(Offset(500f, 600f), Offset(-300f, 0f))
+        assertEquals(listOf("b"), went)
+    }
+
     @Test fun aDragThatStartsUpOrDownStillScrolls() {
         show()
         drag(Offset(400f, 400f), Offset(-250f, 300f))

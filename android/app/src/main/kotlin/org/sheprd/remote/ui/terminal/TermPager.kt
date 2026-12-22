@@ -143,7 +143,13 @@ internal class TermPager(private val scope: CoroutineScope) {
         // It stays there until the other terminal takes the screen.
         sliding = scope.launch {
             slide(-step * width)
-            go(stop)
+            if (holdsInput()) {
+                // The link dropped during the slide: what was typed now waits here.
+                leaving = false
+                settle()
+            } else {
+                go(stop)
+            }
         }
     }
 

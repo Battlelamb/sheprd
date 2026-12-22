@@ -20,6 +20,25 @@ fn worktree_dialog_commands_keep_global_targeting_and_reject_extra_arguments() {
         assert_eq!(invocation.window, Some(7));
         assert!(LaunchOptions::parse(["worktree", verb, "extra"]).is_err());
     }
+    for (args, expected) in [
+        (
+            &["worktree", "group", "This", "week"][..],
+            Some("This week"),
+        ),
+        (&["worktree", "group", "--clear"][..], None),
+    ] {
+        let LaunchMode::Control(invocation) = LaunchOptions::parse(args).unwrap().mode else {
+            panic!("control command")
+        };
+        assert_eq!(
+            invocation.command,
+            control::ControlCommand::Worktree(control::WorktreeCommand::Group(
+                expected.map(str::to_owned)
+            ))
+        );
+    }
+    assert!(LaunchOptions::parse(["worktree", "group"]).is_err());
+    assert!(LaunchOptions::parse(["worktree", "group", "x", "--clear"]).is_err());
     let options = LaunchOptions::parse(["worktree", "create", "feature/remote"]).unwrap();
     let LaunchMode::Control(invocation) = options.mode else {
         panic!("control command")
@@ -27,6 +46,7 @@ fn worktree_dialog_commands_keep_global_targeting_and_reject_extra_arguments() {
     assert_eq!(
         invocation.command,
         control::ControlCommand::Worktree(control::WorktreeCommand::Create {
+            host: None,
             agent: None,
             prompt: None,
             backend: None,
@@ -57,6 +77,7 @@ fn create_accepts_the_four_worktree_backends() {
         assert_eq!(
             invocation.command,
             control::ControlCommand::Worktree(control::WorktreeCommand::Create {
+                host: None,
                 agent: None,
                 prompt: None,
                 branch: Some("feature/test".into()),
@@ -80,6 +101,7 @@ fn create_takes_the_base_to_preselect() {
     assert_eq!(
         invocation.command,
         control::ControlCommand::Worktree(control::WorktreeCommand::Create {
+            host: None,
             agent: None,
             prompt: None,
             backend: None,
@@ -112,6 +134,7 @@ fn create_with_yes_skips_the_dialog_with_or_without_a_branch() {
             "feature/test"
         ]),
         control::ControlCommand::Worktree(control::WorktreeCommand::Create {
+            host: None,
             agent: None,
             prompt: None,
             backend: None,
@@ -125,6 +148,7 @@ fn create_with_yes_skips_the_dialog_with_or_without_a_branch() {
     assert_eq!(
         create(&["worktree", "create", "--yes"]),
         control::ControlCommand::Worktree(control::WorktreeCommand::Create {
+            host: None,
             agent: None,
             prompt: None,
             backend: None,
@@ -162,6 +186,7 @@ fn create_takes_another_repository_folder_made_absolute() {
             "fix"
         ]),
         control::ControlCommand::Worktree(control::WorktreeCommand::Create {
+            host: None,
             agent: None,
             prompt: None,
             backend: None,
@@ -204,4 +229,20 @@ fn worktree_chat_accepts_a_named_agent_and_an_optional_first_prompt() {
     ] {
         assert!(LaunchOptions::parse(["worktree", "create"].into_iter().chain(args)).is_err());
     }
+}
+
+#[test]
+fn worktree_create_names_another_host_only_without_the_dialog() {
+    let options =
+        LaunchOptions::parse(["worktree", "create", "lane", "--host", "studio", "--yes"]).unwrap();
+    let LaunchMode::Control(invocation) = options.mode else {
+        panic!("control command")
+    };
+    assert!(matches!(
+        invocation.command,
+        control::ControlCommand::Worktree(control::WorktreeCommand::Create {
+            host: Some(host), yes: true, ..
+        }) if host == "studio"
+    ));
+    assert!(LaunchOptions::parse(["worktree", "create", "--host", "studio"]).is_err());
 }

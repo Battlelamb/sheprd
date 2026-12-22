@@ -62,6 +62,10 @@ impl Localize for Error {
                 "error-chat-protocol-rail-panel-limit",
                 count = sheprd_chat_protocol::MAX_RAIL_PANELS
             ),
+            Self::RailTab => fl!(
+                "error-chat-protocol-rail-tab",
+                count = sheprd_chat_protocol::rail_tab::MAX_OPEN
+            ),
             // Records are read and written only off the UI thread and never
             // shown; one message covers their failures.
             Self::Restore(_) => fl!("error-chat-protocol-restore"),

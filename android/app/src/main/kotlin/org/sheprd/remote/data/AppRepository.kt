@@ -45,6 +45,8 @@ import org.sheprd.model.SheprdJson
 import org.sheprd.model.TextShortcuts
 import org.sheprd.relay.SavedRelay
 import org.sheprd.terminal.TermKeysLayout
+import org.sheprd.terminal.TermPinch
+import org.sheprd.terminal.TermThemes
 import org.sheprd.voice.SpeechAccount
 
 private val Context.dataStore by preferencesDataStore(name = "sheprd_prefs")
@@ -73,6 +75,11 @@ data class UserSettings(
     val requireBiometricLock: Boolean = false,
     val speechAccount: SpeechAccount = SpeechAccount(),
     val termKeys: TermKeysLayout = TermKeysLayout(),
+    /** The terminal's text size, in points, on every terminal (`TermPinch`). */
+    val termPoints: Int = TermPinch.DEFAULT,
+    /** The terminal's colors, by `TermTheme.id`. */
+    val termTheme: String = TermThemes.named(null).id,
+    val termFont: AppFont = AppFont.MONO,
     val shortcuts: TextShortcuts = TextShortcuts.DEFAULTS,
     val relays: List<SavedRelay> = defaultRelays,
     val githubToken: String = "",
@@ -171,7 +178,10 @@ class AppRepository(private val context: Context) {
             voicePhoneLanguage = p[KEY_VOICE_LANG] ?: false,
             requireBiometricLock = p[KEY_BIOMETRIC_LOCK] ?: false,
             speechAccount = p[KEY_SPEECH]?.let { runCatching { SheprdJson.decodeFromString<SpeechAccount>(it) }.getOrNull() } ?: SpeechAccount(),
-            termKeys = p[KEY_TERM_KEYS]?.let { runCatching { SheprdJson.decodeFromString<TermKeysLayout>(it) }.getOrNull() } ?: TermKeysLayout(),
+            termKeys = p[KEY_TERM_KEYS]?.let { runCatching { SheprdJson.decodeFromString<TermKeysLayout>(it).normalized() }.getOrNull() } ?: TermKeysLayout(),
+            termPoints = TermPinch.valid(p[KEY_TERM_POINTS]),
+            termTheme = TermThemes.named(p[KEY_TERM_THEME]).id,
+            termFont = termFont(p[KEY_TERM_FONT]),
             shortcuts = p[KEY_SHORTCUTS]?.let { runCatching { SheprdJson.decodeFromString<TextShortcuts>(it) }.getOrNull() } ?: TextShortcuts.DEFAULTS,
             relays = p[KEY_RELAYS]?.let { runCatching { SheprdJson.decodeFromString(ListSerializer(SavedRelay.serializer()), it) }.getOrNull() }
                 ?: UserSettings.defaultRelays,
@@ -210,7 +220,10 @@ class AppRepository(private val context: Context) {
                 voicePhoneLanguage = p[KEY_VOICE_LANG] ?: false,
                 requireBiometricLock = p[KEY_BIOMETRIC_LOCK] ?: false,
                 speechAccount = p[KEY_SPEECH]?.let { runCatching { SheprdJson.decodeFromString<SpeechAccount>(it) }.getOrNull() } ?: SpeechAccount(),
-                termKeys = p[KEY_TERM_KEYS]?.let { runCatching { SheprdJson.decodeFromString<TermKeysLayout>(it) }.getOrNull() } ?: TermKeysLayout(),
+                termKeys = p[KEY_TERM_KEYS]?.let { runCatching { SheprdJson.decodeFromString<TermKeysLayout>(it).normalized() }.getOrNull() } ?: TermKeysLayout(),
+                termPoints = TermPinch.valid(p[KEY_TERM_POINTS]),
+                termTheme = TermThemes.named(p[KEY_TERM_THEME]).id,
+                termFont = termFont(p[KEY_TERM_FONT]),
                 shortcuts = p[KEY_SHORTCUTS]?.let { runCatching { SheprdJson.decodeFromString<TextShortcuts>(it) }.getOrNull() } ?: TextShortcuts.DEFAULTS,
                 relays = p[KEY_RELAYS]?.let { runCatching { SheprdJson.decodeFromString(ListSerializer(SavedRelay.serializer()), it) }.getOrNull() }
                     ?: UserSettings.defaultRelays,
@@ -245,6 +258,9 @@ class AppRepository(private val context: Context) {
             p[KEY_VOICE_LANG] = next.voicePhoneLanguage
             p[KEY_BIOMETRIC_LOCK] = next.requireBiometricLock
             p[KEY_SPEECH] = SheprdJson.encodeToString(SpeechAccount.serializer(), next.speechAccount)
+            p[KEY_TERM_POINTS] = next.termPoints
+            p[KEY_TERM_THEME] = next.termTheme
+            p[KEY_TERM_FONT] = next.termFont.name
             p[KEY_TERM_KEYS] = SheprdJson.encodeToString(TermKeysLayout.serializer(), next.termKeys)
             p[KEY_SHORTCUTS] = SheprdJson.encodeToString(TextShortcuts.serializer(), next.shortcuts)
             p[KEY_RELAYS] = SheprdJson.encodeToString(ListSerializer(SavedRelay.serializer()), next.relays)
@@ -409,6 +425,12 @@ class AppRepository(private val context: Context) {
         private val KEY_BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock")
         private val KEY_SPEECH = stringPreferencesKey("speech_account")
         private val KEY_TERM_KEYS = stringPreferencesKey("term_keys")
+        private val KEY_TERM_POINTS = intPreferencesKey("term_points")
+        private val KEY_TERM_THEME = stringPreferencesKey("term_theme")
+        private val KEY_TERM_FONT = stringPreferencesKey("term_font")
+
+        /** A saved terminal font, or the default for one this build does not have. */
+        internal fun termFont(saved: String?): AppFont = AppFont.entries.firstOrNull { it.name == saved && it.isMonospace } ?: AppFont.MONO
         private val KEY_SHORTCUTS = stringPreferencesKey("text_shortcuts")
         private val KEY_RELAYS = stringPreferencesKey("saved_relays")
         private val KEY_GH_TOKEN = stringPreferencesKey("github_token")

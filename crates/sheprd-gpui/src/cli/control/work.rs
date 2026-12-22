@@ -5,6 +5,8 @@ use crate::control::protocol::work::{Progress, ProgressState};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorktreeCommand {
     Groups,
+    /// Move the caller's workspace into a group; `None` takes it out.
+    Group(Option<String>),
     List,
     Create {
         agent: Option<String>,
@@ -17,6 +19,8 @@ pub enum WorktreeCommand {
         /// An absolute folder of the repository to branch, instead of the
         /// caller's workspace's.
         cwd: Option<String>,
+        /// The host to make it on, by ID or label; absent, the caller's.
+        host: Option<String>,
         /// Create at once, without the dialog.
         yes: bool,
     },
@@ -98,6 +102,21 @@ pub(super) fn worktree(args: &mut Args) -> Result<WorktreeCommand, CliError> {
     Ok(match verb.to_str() {
         Some("list") => WorktreeCommand::List,
         Some("groups") => WorktreeCommand::Groups,
+        Some("group") => {
+            let clear = args.flag("--clear");
+            let name = args.words()?;
+            match (name, clear) {
+                (Some(name), false) => WorktreeCommand::Group(Some(bounded(name)?)),
+                (None, true) => WorktreeCommand::Group(None),
+                (Some(_), true) => return Err(CliError::InvalidValue("NAME or --clear, not both")),
+                (None, false) => {
+                    return Err(CliError::MissingArgument {
+                        command: "worktree group",
+                        what: "NAME or --clear",
+                    });
+                }
+            }
+        }
         Some("create") => {
             let agent = args.text_option("--agent")?;
             if agent
@@ -113,9 +132,18 @@ pub(super) fn worktree(args: &mut Args) -> Result<WorktreeCommand, CliError> {
             {
                 return Err(CliError::InvalidValue("--prompt needs text and --agent"));
             }
+            let host = args.text_option("--host")?.map(bounded).transpose()?;
+            let yes = args.flag("--yes");
+            if host.is_some() && !yes {
+                return Err(CliError::MissingArgument {
+                    command: "worktree create --host",
+                    what: "--yes",
+                });
+            }
             WorktreeCommand::Create {
                 agent,
                 prompt,
+                host,
                 backend: args
                     .text_option("--backend")?
                     .map(|name| {
@@ -129,7 +157,7 @@ pub(super) fn worktree(args: &mut Args) -> Result<WorktreeCommand, CliError> {
                     .option("--cwd")?
                     .map(|path| super::spaces::absolute(path, "--cwd"))
                     .transpose()?,
-                yes: args.flag("--yes"),
+                yes,
                 branch: args.optional_text()?.map(bounded).transpose()?,
             }
         }

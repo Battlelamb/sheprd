@@ -147,6 +147,7 @@ impl SheprdWindow {
             ..WorkspaceTarget::kept(workspace)
         });
         self.mark_menu_protection(cx);
+        self.menu.space_groupable = self.groupable_menu_workspace(cx).is_some();
         self.menu.anchor = anchor;
         self.menu.page = Some(Page::Workspace);
         self.refresh_workspace_pr();
@@ -224,19 +225,16 @@ impl SheprdWindow {
                     cx.notify();
                     return;
                 }
-                if self
+                if !self
                     .menu
-                    .input
+                    .close_check
                     .as_ref()
-                    .is_some_and(|input| input.marked.is_some())
-                    || !self.menu.close_check.as_ref().is_some_and(|check| {
-                        check.allows(&text, self.config.confirm_close_workspace)
-                    })
+                    .is_some_and(|check| check.ready())
                 {
                     return;
                 }
-                // A branch switched since the check makes its report, and
-                // any consent typed for it, stale: look again, start over.
+                // A branch switched since the check makes its report stale:
+                // look again, start over.
                 if let Some(seen) = &seen {
                     let fresh = match self.menu.target.as_ref().map(|target| &target.source) {
                         Some(Source::Directory(dir)) => seen.is_current(dir),

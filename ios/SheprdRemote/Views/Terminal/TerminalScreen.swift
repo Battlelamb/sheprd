@@ -12,9 +12,12 @@ struct TerminalScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
+    @Environment(\.displayScale) private var displayScale
     let key: PaneKey
     let title: String
-    @State private var store: TermStore?
+    /// The pane's screens, or its raw output with the Labs renderer on.
+    @State private var source: TermPaneSource?
+    private var store: TermStore? { source?.store }
     @State private var typing: TermTyping?
     @State private var keyboard = false
     @State private var dictation = Dictation()
@@ -51,7 +54,16 @@ struct TerminalScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
-            if let screen = store?.screen {
+            if let live = source?.live {
+                ZStack {
+                    TermLiveSurface(session: live, onTap: { keyboard.toggle() }, onPaste: { typing?.paste($0) }) {
+                        model.fleet.scrollTerm(key, lines: $0 * TermWheelSwipe.notchLines)
+                    }
+                    if live.phase != .live {
+                        TermWaitingView(store: live.store, retry: live.retry).background(Self.background)
+                    }
+                }
+            } else if let screen = store?.screen {
                 // In cells: the computer counts a wide character as one.
                 let columns = screen.fitColumns(held: store?.size)
                 let fitted = fit(columns: columns, width: geometry.size.width - 16)
@@ -141,9 +153,14 @@ struct TerminalScreen: View {
                         Text(reason).font(.footnote).foregroundStyle(.orange).padding(6)
                             .frame(maxWidth: .infinity).background(.bar)
                     }
+                    if case let .held(hold) = typing.phase {
+                        TermHeldBanner(typing: typing, hold: hold, online: online)
+                    }
                     let echo = typing.echo.text
                     if dictation.active {
                         TermEchoStrip(text: dictation.text)
+                    } else if typing.waits {
+                        TermEchoStrip(text: typing.echo.waitingText, waiting: true)
                     } else if !echo.isEmpty {
                         TermEchoStrip(text: echo)
                     }
@@ -151,7 +168,7 @@ struct TerminalScreen: View {
             }
         }
         .background(Self.background)
-        .background { if let typing { TermKeyboard(typing: typing, shown: $keyboard).frame(width: 1, height: 1).opacity(0) } }
+        .background { if let typing { TermKeyboard(typing: typing, cell: dragCell, shown: $keyboard).frame(width: 1, height: 1).opacity(0) } }
         .safeAreaInset(edge: .top, spacing: 0) { paneChips }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let typing {
@@ -274,20 +291,25 @@ struct TerminalScreen: View {
         .onDisappear { shown = false }
         .onAppear {
             shown = true
-            store = model.fleet.openTerm(key)
+            if source == nil { source = TermPaneSource(key: key, fleet: model.fleet) }
+            source?.open(scale: displayScale)
             model.recentDevice = key.device
             if typing == nil { typing = TermTyping(key: key, fleet: model.fleet) }
+            typing?.enter()
             #if DEBUG
             // The simulator loop's `-type TEXT` types into the terminal.
             if let text = UserDefaults.standard.string(forKey: "type") { typing?.type(text) }
             #endif
         }
         .task(id: space) {
-            // Settles first, so a keyboard sliding in resizes once.
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, let store, let size = Self.termSize(fitting: space) else { return }
-            model.fleet.sizeTerm(store, to: size)
+            // Settles first, so a keyboard sliding in resizes once; a
+            // terminal followed as bytes attaches at its first size at once.
+            if source?.wantsSizeNow != true { try? await Task.sleep(for: .milliseconds(250)) }
+            guard !Task.isCancelled else { return }
+            source?.size(to: space)
         }
+        .modifier(TermPaneSourceFollowing(source: source))
+        .modifier(TermTypingFollowing(typing: typing, ended: source?.live?.phase == .ended))
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
             clipboardHasText = UIPasteboard.general.hasStrings
         }
@@ -296,6 +318,7 @@ struct TerminalScreen: View {
         }
         .onDisappear {
             keyboard = false
+            typing?.leave()
             dictationPaste?.cancel()
             let dictation = dictation
             // A pending paste already owns stopping and resetting. Do not
@@ -306,7 +329,7 @@ struct TerminalScreen: View {
                     dictation.reset()
                 }
             }
-            if let store { model.fleet.closeTerm(store) }
+            source?.close()
         }
         .readsPane(key)
     }
@@ -365,6 +388,15 @@ struct TerminalScreen: View {
             }
             .background(Self.background)
         }
+    }
+
+    private var online: Bool { model.fleet.status(of: key.device).map(Fleet.isOnline) ?? false }
+
+    /// What a cursor drag steps by: a cell at the readable size, or larger
+    /// when zoomed in. A desktop-wide screen's tiny cells would race.
+    private var dragCell: CGSize {
+        let size = Self.readable * max(1, zoom)
+        return CGSize(width: Self.cellRatio * size, height: Self.lineHeight(size))
     }
 
     // MARK: Actions

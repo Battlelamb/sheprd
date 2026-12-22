@@ -162,7 +162,10 @@ fn cli_worktree_backend_prefers_newer_space_backend_while_preserving_t3(
         Remembered::record_backend(Backend::HERDR, cx);
         Remembered::record_space_backend(TerminalBackend::Core, cx);
         view.update(cx, |view, cx| {
-            assert_eq!(view.cli_worktree_backend(Keeper::Herdr1, cx), Backend::CORE);
+            assert_eq!(
+                view.cli_worktree_backend(view.selected_endpoint, Keeper::Herdr1, cx),
+                Backend::CORE
+            );
         });
         // Worktree on T3 followed by space on Herdr 2 -> T3 is preserved for worktrees
         // when ACP chats are enabled, while falling back to Herdr 2 when disabled.
@@ -170,9 +173,15 @@ fn cli_worktree_backend_prefers_newer_space_backend_while_preserving_t3(
         Remembered::record_space_backend(TerminalBackend::Core, cx);
         view.update(cx, |view, cx| {
             view.config.features.acp_chats = true;
-            assert_eq!(view.cli_worktree_backend(Keeper::Herdr1, cx), Backend::T3);
+            assert_eq!(
+                view.cli_worktree_backend(view.selected_endpoint, Keeper::Herdr1, cx),
+                Backend::T3
+            );
             view.config.features.acp_chats = false;
-            assert_eq!(view.cli_worktree_backend(Keeper::Herdr1, cx), Backend::CORE);
+            assert_eq!(
+                view.cli_worktree_backend(view.selected_endpoint, Keeper::Herdr1, cx),
+                Backend::CORE
+            );
         });
         // Remembered tmux on an unprobed host asks for a tmux probe instead of
         // silently skipping tmux forever; once confirmed available, tmux wins;
@@ -181,22 +190,40 @@ fn cli_worktree_backend_prefers_newer_space_backend_while_preserving_t3(
         Remembered::record_space_backend(TerminalBackend::Tmux, cx);
         view.update(cx, |view, cx| {
             assert_eq!(
-                view.cli_worktree_needs_tmux_probe(Keeper::Herdr1, cx),
+                view.cli_worktree_needs_tmux_probe(view.selected_endpoint, Keeper::Herdr1, cx),
                 cfg!(feature = "tmux")
             );
             view.core_terminals
                 .record_tmux_state(&crate::core_terminals::Host::Local, false);
-            assert!(!view.cli_worktree_needs_tmux_probe(Keeper::Herdr1, cx));
-            assert_ne!(view.cli_worktree_backend(Keeper::Herdr1, cx), Backend::TMUX);
+            assert!(!view.cli_worktree_needs_tmux_probe(
+                view.selected_endpoint,
+                Keeper::Herdr1,
+                cx
+            ));
+            assert_ne!(
+                view.cli_worktree_backend(view.selected_endpoint, Keeper::Herdr1, cx),
+                Backend::TMUX
+            );
             #[cfg(feature = "tmux")]
             {
                 view.core_terminals
                     .expire_tmux_failure_for_test(&crate::core_terminals::Host::Local);
-                assert!(view.cli_worktree_needs_tmux_probe(Keeper::Herdr1, cx));
+                assert!(view.cli_worktree_needs_tmux_probe(
+                    view.selected_endpoint,
+                    Keeper::Herdr1,
+                    cx
+                ));
                 view.core_terminals
                     .record_tmux_state(&crate::core_terminals::Host::Local, true);
-                assert!(!view.cli_worktree_needs_tmux_probe(Keeper::Herdr1, cx));
-                assert_eq!(view.cli_worktree_backend(Keeper::Herdr1, cx), Backend::TMUX);
+                assert!(!view.cli_worktree_needs_tmux_probe(
+                    view.selected_endpoint,
+                    Keeper::Herdr1,
+                    cx
+                ));
+                assert_eq!(
+                    view.cli_worktree_backend(view.selected_endpoint, Keeper::Herdr1, cx),
+                    Backend::TMUX
+                );
             }
         });
     });
@@ -381,14 +408,20 @@ fn sheprd_backend_serves_supported_remote_hosts_and_probe_parses_sheprd(
             view.config.terminal_backend = TerminalBackend::Sheprd;
             view.selected_endpoint = 1;
             view.live.missing_installation = true;
-            assert_eq!(view.cli_worktree_backend(Keeper::App, cx), Backend::CORE);
+            assert_eq!(
+                view.cli_worktree_backend(view.selected_endpoint, Keeper::App, cx),
+                Backend::CORE
+            );
 
             view.core_terminals.show_on_host_for_test(
                 crate::browser::TabId::test(88),
                 crate::core_terminals::Host::Remote(crate::browser::Scope::endpoint("ssh:devbox")),
                 TerminalId::new("sheprd-devbox-1").unwrap(),
             );
-            assert_eq!(view.cli_worktree_backend(Keeper::App, cx), Backend::SHEPRD);
+            assert_eq!(
+                view.cli_worktree_backend(view.selected_endpoint, Keeper::App, cx),
+                Backend::SHEPRD
+            );
         });
     });
 }

@@ -74,6 +74,12 @@ impl Sizing {
         true
     }
 
+    /// Makes the hold again at the size it holds when it was lost, as
+    /// when another client took the terminal.
+    pub(super) async fn keep(&mut self, state: &Shared, pane: &str) {
+        self.apply(state, pane, self.size).await;
+    }
+
     /// The screen as this view shows it: a Herdr 2 or tmux pane scrolled
     /// where the view scrolled it.
     pub(super) async fn read(&mut self, state: &Shared, pane: &str) -> Result<String, ApiError> {

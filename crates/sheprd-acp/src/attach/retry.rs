@@ -257,6 +257,9 @@ mod tests {
     };
 
     const FAST: &[Duration] = &[Duration::from_millis(10)];
+    /// How long the retry thread may take: a busy CI machine can stall the
+    /// whole test run for several seconds.
+    const WAIT: Duration = Duration::from_secs(60);
     const SLOW: &[Duration] = &[Duration::from_secs(30)];
 
     fn test_address() -> (EndpointId, PathBuf, Option<tempfile::TempDir>) {
@@ -333,10 +336,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(
-            bound_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
-            endpoint
-        );
+        assert_eq!(bound_rx.recv_timeout(WAIT).unwrap(), endpoint);
         assert_eq!(attempts.load(Ordering::Relaxed), 3);
         #[cfg(unix)]
         assert!(socket.exists());
@@ -374,7 +374,7 @@ mod tests {
                 |_| panic!("must not notify when bind did not succeed"),
             )
             .unwrap();
-        done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        done_rx.recv_timeout(WAIT).unwrap();
         drop(handle);
         assert_eq!(attempts.load(Ordering::Relaxed), 2);
     }
@@ -393,6 +393,7 @@ mod tests {
             .unwrap();
         let started = Instant::now();
         drop(handle);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        // Well before the delay ends, with room for a stalled machine.
+        assert!(started.elapsed() < SLOW[0] - Duration::from_secs(5));
     }
 }

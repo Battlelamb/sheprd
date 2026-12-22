@@ -2,6 +2,7 @@
 //! preemption, read-only watchers, disposable image clones, and audit log.
 
 mod claim;
+mod install;
 mod ops;
 mod state;
 
@@ -64,6 +65,7 @@ pub struct BrokerEngine<B: Backend> {
     capacity_lock: Mutex<()>,
     state: Mutex<LeaseState>,
     notify: Condvar,
+    install: Mutex<install::Slot>,
 }
 
 impl<B: Backend> BrokerEngine<B> {
@@ -81,6 +83,7 @@ impl<B: Backend> BrokerEngine<B> {
             capacity_lock: Mutex::new(()),
             state: Mutex::new(LeaseState::default()),
             notify: Condvar::new(),
+            install: Mutex::default(),
         }
     }
 
@@ -125,6 +128,7 @@ impl<B: Backend> BrokerEngine<B> {
                     machines,
                     images,
                     capacity,
+                    install: self.install_info(),
                 })
             }
             Request::ListMachines => Ok(Reply::Machines {
@@ -165,6 +169,24 @@ impl<B: Backend> BrokerEngine<B> {
                 owner,
                 ttl_seconds,
             } => self.watch(&machine, owner, ttl_seconds, clock.now()),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Request::Configure {
+                lease_id,
+                cpus,
+                memory_gib,
+                display,
+            } => {
+                let patch = sheprd_machine_host::Patch {
+                    cpus,
+                    memory_gib,
+                    display: display.map(|s| s.parse()).transpose()?,
+                };
+                self.configure(&lease_id, patch, clock)
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            Request::Configure { .. } => Err(Error::Unsupported(
+                "VM configuration requires macOS or Linux".into(),
+            )),
             Request::Start { lease_id } => self.start_machine(&lease_id, clock),
             Request::Suspend { lease_id } => self.suspend_machine(&lease_id, clock),
             Request::Stop { lease_id, force } => self.stop_machine(&lease_id, force, clock),
@@ -179,7 +201,10 @@ impl<B: Backend> BrokerEngine<B> {
             Request::EmergencyDisconnect { owner, reason } => {
                 self.emergency_disconnect(owner, reason)
             }
+            Request::CreateLinux { owner, name, image } => self.create_linux(owner, name, image),
+            Request::CancelInstall { owner } => self.cancel_install(owner),
             Request::Audit { since, limit } => {
+                self.settle_install();
                 let entries = self.lock_state().audit.list(since, limit);
                 Ok(Reply::Audit { entries })
             }

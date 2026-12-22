@@ -36,6 +36,7 @@ mod sessions;
 mod settings;
 mod shortcut_editor;
 mod space_automations;
+mod space_group;
 #[cfg(all(feature = "integration-test", target_os = "linux"))]
 pub(crate) use shortcut_editor::verify_native as verify_shortcut_editor;
 mod state;

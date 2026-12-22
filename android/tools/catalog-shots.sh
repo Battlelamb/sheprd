@@ -47,7 +47,7 @@ fi
 package="org.sheprd.remote.debug"
 activity="org.sheprd.remote.MainActivity"
 apk="app/build/outputs/apk/direct/debug/app-direct-debug.apk"
-pages="${CATALOG_PAGES:-foundations status lists controls surfaces agent-views specimen-home specimen-settings specimen-chat specimen-create}"
+pages="${CATALOG_PAGES:-foundations status lists controls surfaces terminal agent-views specimen-home specimen-settings specimen-chat specimen-create}"
 appearances="${CATALOG_APPEARANCES:-dark light}"
 out="build/catalog-shots"
 

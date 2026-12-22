@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
@@ -332,6 +333,14 @@ internal fun LazyListScope.settingsSections(model: SettingsHubModel, actions: Se
                 onClick = { actions.onNavigate(SettingsPage.VOICE) },
             )
             SettingsNavRow(
+                icon = Icons.Rounded.Terminal,
+                tint = SettingsAccents.TerminalKeys,
+                title = "Terminal",
+                subtitle = SettingsFormatting.terminalSummary(settings),
+                position = SettingsItemPosition.MIDDLE,
+                onClick = { actions.onNavigate(SettingsPage.TERMINAL) },
+            )
+            SettingsNavRow(
                 icon = Icons.Rounded.Keyboard,
                 tint = SettingsAccents.TerminalKeys,
                 title = "Terminal Keys",
@@ -375,7 +384,7 @@ internal fun LazyListScope.settingsSections(model: SettingsHubModel, actions: Se
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = "Terminals always stay dark",
+                                text = "Terminals have their own theme",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

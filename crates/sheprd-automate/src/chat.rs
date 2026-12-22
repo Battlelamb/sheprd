@@ -326,6 +326,7 @@ pub(crate) fn handshake_stream(
             | ServerMessage::DeltaSnapshot(_)
             | ServerMessage::History { .. }
             | ServerMessage::Media { .. }
+            | ServerMessage::RailTabSource { .. }
             | ServerMessage::Outline { .. }
             | ServerMessage::Ack { .. } => {}
         }

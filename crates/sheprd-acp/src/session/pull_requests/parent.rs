@@ -13,7 +13,7 @@ use std::{
 
 use sheprd_chat_protocol::{
     ClientKind, ClientMessage, Command, CommandId, EndpointId, PullRequest, PullRequestAction,
-    REVISION, ServerMessage, VERSION, endpoint_address, read_frame, write_frame,
+    REVISION, Rejection, ServerMessage, VERSION, endpoint_address, read_frame, write_frame,
 };
 use sheprd_client::private_endpoint::Connection;
 
@@ -78,9 +78,25 @@ impl Parent {
     }
 }
 
-/// Greets the chat at `address` as a command-line client and adds `url` to
-/// its pull requests, waiting for its answer. Blocking.
+/// Asks the chat at `address` to add `url` to its pull requests, waiting for
+/// its answer. Blocking.
 fn add(address: &Path, url: &str) -> std::io::Result<()> {
+    let command = Command::AddPullRequest {
+        url: url.to_owned(),
+    };
+    match ask(address, CommandId::random(), command)? {
+        Some(rejection) => Err(std::io::Error::other(format!("{rejection:?}"))),
+        None => Ok(()),
+    }
+}
+
+/// Greets the chat at `address` as a command-line client, sends it `command`,
+/// and returns why it refused, if it did. Blocking.
+pub(in crate::session) fn ask(
+    address: &Path,
+    id: CommandId,
+    command: Command,
+) -> std::io::Result<Option<Rejection>> {
     let connection = Connection::connect(address, WAIT)?;
     let (mut reader, writer, _closer) = connection.split()?;
     reader.set_timeout(Some(WAIT))?;
@@ -97,13 +113,7 @@ fn add(address: &Path, url: &str) -> std::io::Result<()> {
         auth: false,
         viewed: false,
     };
-    let id = CommandId::random();
-    let command = ClientMessage::Command {
-        command: Command::AddPullRequest {
-            url: url.to_owned(),
-        },
-        id,
-    };
+    let command = ClientMessage::Command { command, id };
     write_frame(&mut writer, &hello).map_err(std::io::Error::other)?;
     write_frame(&mut writer, &command).map_err(std::io::Error::other)?;
     writer.flush()?;
@@ -116,12 +126,7 @@ fn add(address: &Path, url: &str) -> std::io::Result<()> {
             Some(ServerMessage::Ack {
                 id: acked,
                 rejected,
-            }) if acked == id => {
-                return match rejected {
-                    Some(rejection) => Err(std::io::Error::other(format!("{rejection:?}"))),
-                    None => Ok(()),
-                };
-            }
+            }) if acked == id => return Ok(rejected),
             Some(ServerMessage::Bye { .. }) | None => break,
             Some(_) => {}
         }

@@ -141,6 +141,9 @@ pub(super) fn describe_mute(mute: &MuteInfo) -> String {
 pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
         WorktreeCommand::Groups => WorkOp::ProjectGroups {},
+        WorktreeCommand::Group(group) => {
+            return context.act(Request::Work, WorkOp::ProjectGroupSet { group });
+        }
         WorktreeCommand::List => WorkOp::KeptList {},
         WorktreeCommand::Create {
             agent,
@@ -149,6 +152,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             backend,
             base,
             cwd,
+            host,
             yes: false,
         } => {
             return context.act(
@@ -160,6 +164,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
                     backend,
                     base,
                     cwd,
+                    host,
                     yes: false,
                 },
             );
@@ -171,6 +176,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             backend,
             base,
             cwd,
+            host,
             yes: true,
         } => WorkOp::KeptCreate {
             agent,
@@ -179,6 +185,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             backend,
             base,
             cwd,
+            host,
             yes: true,
         },
         WorktreeCommand::Open => return context.act(Request::Work, WorkOp::KeptOpen {}),

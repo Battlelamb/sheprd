@@ -49,6 +49,8 @@ mod vault;
 #[cfg(feature = "server")]
 mod vault_sync;
 #[cfg(feature = "server")]
+mod vt_paint;
+#[cfg(feature = "server")]
 mod web;
 #[cfg(feature = "server")]
 mod web_share;

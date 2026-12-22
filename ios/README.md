@@ -20,6 +20,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   to browse saved views, discuss an issue and create a linked worktree.
 - [Virtual devices](../docs/mobile-devices.md) let you watch an attached simulator or emulator and request control of isolated targets.
 - [Live workspace tabs](../docs/mobile-browser.md) let you watch a paired Mac’s page and request control. Phone previews remain separate.
+- [Host Sharing](../docs/cli.md#approve-and-watch-from-iphone) lets the device chosen on a Mac approve or deny agent access, watch the main display and stop sharing. Tap **Review** in the app or open **Workspaces → computer ⋯ → Host Sharing**.
 - **What it shows:** the chats and terminal tabs running in Sheprd on every
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
 - **Labels.** Tap a label to filter Home to agents with that exact label, ignoring case. This includes labels shared across a worktree. Tap the same label again or the filter’s × to clear it. To edit, long-press an agent and choose **Manage labels**. Add searches labels on the same computer and lets you create a new one. Tap a name to rename it, × to remove it, then Done to save both sections. Each accepts up to eight labels of 24 characters each.
@@ -71,7 +72,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 | `SheprdRemoteCore/Sources/SheprdGitHub/` | The phone's GitHub client, its own target over `SheprdRemoteCore` (never the reverse) and linked by the app alone: hosts, leased and signed-in tokens, the GraphQL and REST reads, pull requests, checks, and their logs |
 | `SheprdRemoteCore/Sources/SheprdNearby/` | Nearby pairing over Bluetooth: the offer exchange, framing, the short code, and the sightings the scan keeps; the radio is in `SheprdRemote/Nearby/`. Over `SheprdRemoteCore`, linked by the app alone |
 | `SheprdRemoteCore/Sources/SheprdRelay/` | Reaching a computer through Sheprd relays: dial proofs, sessions, the local proxy, racing, nearness, and the saved list. Over `SheprdRemoteCore` and `SheprdTunnel`, linked by the app alone; the saved `RelayRecord` itself stays in Core |
-| `SheprdRemoteCore/Sources/SheprdTerminal/` | A terminal tab's input and selection: keys, echo, composition, dictation, handles, cells, and waiting. Over `SheprdRemoteCore`, linked by the app alone |
+| `SheprdRemoteCore/Sources/SheprdTerminal/` | A terminal tab's input and selection: keys, echo, composition, dictation, handles, cells, waiting, the spacebar cursor drag, and what may be sent after a lost link. Over `SheprdRemoteCore`, linked by the app alone |
 | `SheprdRemoteCore/Sources/SheprdTunnel/` | The end-to-end tunnel inside a relay stream, checked against the Rust `sheprd-tunnel` vectors. It depends on nothing, and Core uses it to check the identity a relay record pins |
 | `SheprdRemoteCore/Sources/SheprdVoice/` | Voice commands: the parser, names, the on-device model's schema, drafts, plans, and follow-ups. Over `SheprdRemoteCore`, linked by the app alone |
 | `SheprdRemote/` | The app: `Fleet` (one link per computer), `Cache`, the pinned HTTPS and WebSocket client, pairing, Keychain, and `Views/` |
@@ -142,6 +143,13 @@ python3 ios/tools/test_app_store.py # the App Store listing's limits
   cannot drift apart.
 - **Generated files:** the `.xcodeproj`, Info.plists, and entitlements are
   not committed. Edit `project.yml` and run `xcodegen` again.
+- **libghostty-vt (Labs terminal renderer):** `just ios-ghostty-vt` builds
+  `GhosttyVT.xcframework` from the pinned Ghostty commit with Zig 0.16
+  (`mise install zig@0.16`). It's optional for local builds: without it the
+  app builds and the renderer says it isn't built. `just ios-ota` builds it
+  when Zig 0.16 is installed and warns otherwise. `just ios-testflight` and
+  CI always build it: the check job caches it by commit, and the TestFlight
+  job builds it from source (`.github/actions/ghostty-vt`).
 
 ## Pairing with Sheprd's demo
 
@@ -234,6 +242,19 @@ and nothing goes through your phone.
    - `-signingDemo checked|files|doubtful|merge|tag` shows a commit waiting for a
      signature, which cannot be signed there. `-tab settings -openSigning YES`
      opens Settings > Commit Signing, and `-signingDemo key` gives it a key.
+   - `-tab settings -openRendererDemo agent|top|flood` opens the Labs terminal
+     renderer's demo on that recording, `-rendererDemoSpeed 10` plays it
+     faster (0 all at once), and its bar shows the frame timing, which
+     `log stream --predicate 'category == "term-renderer"'` also prints.
+     `-rendererDemoScroll 12.5` scrolls to history row 12.5,
+     `-rendererDemoSweep YES` scrolls up steadily to time scrolling, and
+     `-rendererDemoSelect ROW,COLUMN` selects the word there.
+     `-rendererDemoDrag ROW,COLUMN,Y` selects it and holds its end handle Y
+     points down the view, which shows the loupe and scrolls at an edge
+     (Y below zero holds the start handle above the top).
+     `-rendererDemoMeasure N` records measurements for N seconds, then
+     opens their summary (Settings > Labs > Measurements; see
+     [measuring on a device](../docs/ios-terminal-ghostty-spike.md#measuring-on-a-device)).
    - `-computerTags work,lab` tags the first computer, `-computerTagFilter work`
      filters Workspaces by a tag, and `-openComputer YES` opens the first
      computer's page from that tab.
@@ -356,15 +377,22 @@ Use Share to keep a copy in Files. Closing the viewer releases its temporary
 copy. Only the link is stored in the chat. Desktop agents create these links
 with [`sheprd phone share FILE`](../docs/cli.md#phone).
 
-A shared iOS app (`.ipa`) is installed rather than previewed: the viewer
-asks the computer to open its install link (`GET /api/v2/files/{key}/install`)
-and Install hands the `itms-services` link to iOS.
+A shared iOS app (`.ipa`) is installed rather than previewed, in debug and
+`just ios-ota` builds only: the viewer asks the computer to open its install
+link (`GET /api/v2/files/{key}/install`) and Install hands the
+`itms-services` link to iOS. App Review rejected 1.1 for this (guideline
+2.5.2), so TestFlight and App Store builds compile it out (`APP_INSTALL` in
+`project.yml`) and treat an `.ipa` as any other file.
+`tools/check_no_app_install.sh` checks the archive before each upload, and
+the Release build in CI. With a store build, install from the relay's page
+in Safari.
 
 ## Over-the-air builds
 
 `just ios-ota` builds the app signed for the team's registered devices
 (Development signing) and runs `sheprd phone share` on the `.ipa`.
-Tap the link in the chat, then Install: iOS fetches the app through a relay
+Tap the link in the chat of a copy built this way, then Install (from a
+TestFlight or App Store copy, open the printed page in Safari): iOS fetches the app through a relay
 this computer listens on and installs it over the current copy, from any
 network. The relay must serve install links (`--install-links on`); the
 command prints why when none does, and the link's page, which also installs

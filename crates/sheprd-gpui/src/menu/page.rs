@@ -141,6 +141,10 @@ pub(crate) enum Page {
     /// The automations that run once per space, for the spaces picked in
     /// the sidebar.
     SpaceAutomations,
+    /// A sidebar group heading's menu: rename, mark, color, reorder, ungroup.
+    SpaceGroupMenu,
+    /// Moving a workspace into one of the sidebar's groups.
+    SpaceGroups,
     Tab,
     /// Moving a linked worktree to another host.
     Teleport,
@@ -213,6 +217,8 @@ pub(crate) enum WorkspaceMenuAction {
     /// Build the repository's sandbox images ahead of a dispatch.
     #[cfg(feature = "cloud")]
     SandboxImages,
+    /// Put the workspace in one of the sidebar's groups, or take it out.
+    MoveToGroup,
     /// Silence the workspace's notifications, or let them through again.
     /// Drawn as the toggle in the popover's header rather than as a row, and
     /// applied at once: the mute belongs to this client, never the daemon.
@@ -256,6 +262,8 @@ impl Page {
                 | Self::CoreMove
                 | Self::RenameCore
                 | Self::SpaceAutomations
+                | Self::SpaceGroupMenu
+                | Self::SpaceGroups
         )
     }
 
@@ -282,6 +290,8 @@ impl Page {
                 | Self::CoreMove
                 | Self::RenameCore
                 | Self::SpaceAutomations
+                | Self::SpaceGroupMenu
+                | Self::SpaceGroups
         )
     }
 
@@ -346,6 +356,7 @@ impl WorkspaceMenuAction {
             Self::RevealFolder => "icons/external.svg",
             Self::Checkpoints => "icons/refresh.svg",
             Self::FanOut => "icons/fan-out.svg",
+            Self::MoveToGroup => "icons/star.svg",
             Self::Orchestrator => "icons/github.svg",
             #[cfg(feature = "cloud")]
             Self::SandboxImages => "icons/cloud/container.svg",

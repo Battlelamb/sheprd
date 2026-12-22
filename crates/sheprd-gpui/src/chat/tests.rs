@@ -96,6 +96,7 @@ mod rail_live_buttons;
 mod rail_pull_requests;
 mod rail_resize;
 mod rail_shared;
+mod rail_tabs;
 mod recall;
 mod relocale;
 mod restore;

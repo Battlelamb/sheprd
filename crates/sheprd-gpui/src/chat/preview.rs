@@ -40,6 +40,7 @@ mod progress;
 mod pull_requests;
 mod questions;
 mod rail_panels;
+mod rail_tabs;
 mod resume;
 mod running;
 mod samples;
@@ -184,6 +185,9 @@ impl Options {
                 | "rail-panels-empty"
                 | "rail-panels-worktree"
                 | "rail-panels-worktree-customize"
+                | "rail-tabs"
+                | "rail-tabs-asked"
+                | "rail-tabs-closed"
                 | "resume"
                 | "running"
                 | "running-open"
@@ -206,7 +210,7 @@ impl Options {
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, credit, credit-before, credit-model, credit-thinking, attachments, files, guests, sign-in, sign-in-before, sign-in-progress, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, pull-requests-ready, pull-requests-auto, resume, running, running-open, steps, steps-open, state-completed, state-next, state-next-shortcut, state-failed, state-handoff, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, credit, credit-before, credit-model, credit-thinking, attachments, files, guests, sign-in, sign-in-before, sign-in-progress, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, pull-requests-ready, pull-requests-auto, rail-tabs, rail-tabs-asked, rail-tabs-closed, resume, running, running-open, steps, steps-open, state-completed, state-next, state-next-shortcut, state-failed, state-handoff, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -311,8 +315,11 @@ async fn run(
             }
             view.prepare_chat_visuals(window, cx);
             view.poll_chat_rail(window, cx);
+            view.poll_chat_components(window, cx);
             cx.notify();
-            Ok(visuals_ready(view)? && running::rail_ready(view, PANE))
+            Ok(visuals_ready(view)?
+                && running::rail_ready(view, PANE)
+                && rail_tabs::ready(view, PANE))
         })??;
         // Capture only after finished worker results have had real frames.
         settled = if ready { settled + 1 } else { 0 };
@@ -597,6 +604,9 @@ fn install(
     if options.case.starts_with("rail-panels") {
         rail_panels::apply(&mut transcript, &options.case);
     }
+    if options.case.starts_with("rail-tabs") {
+        rail_tabs::apply(&mut transcript);
+    }
     if options.case == "resume" {
         resume::transcript(&mut transcript);
     }
@@ -739,11 +749,15 @@ fn install(
     // The rail, which a fixture leaves off, listing what runs.
     if (options.case == "running-rail"
         || options.case.starts_with("pull-requests")
-        || options.case.starts_with("rail-panels"))
+        || options.case.starts_with("rail-panels")
+        || options.case.starts_with("rail-tabs"))
         && let Some(pane) = view.chats.pane_mut(PANE)
     {
         pane.rail = true;
-        if options.case.starts_with("rail-panels") {
+        if options.case.starts_with("rail-tabs") {
+            rail_tabs::seed(pane, &options.case);
+        }
+        if options.case.starts_with("rail-panels") || options.case.starts_with("rail-tabs") {
             pane.rail_state.pinned_open = true;
             pane.rail_state.customize_open = options.case.ends_with("-customize");
             view.chat_rail_width.restore(Some(340.));

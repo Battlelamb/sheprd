@@ -20,6 +20,7 @@ pub(super) mod pull_requests;
 #[cfg(feature = "reviews")]
 mod reviews;
 mod shared;
+mod tabs;
 
 use self::{
     activity::{Group, running_height},
@@ -125,6 +126,7 @@ impl SheprdWindow {
                 .iter()
                 .any(|p| self.rail_panel_enabled(&p.id))
             || !transcript.worktree_rail_panels.is_empty()
+            || !transcript.rail_tabs.open.is_empty()
             || self.chat_rail_has_automations(chat)
             || self.chat_main_ci(chat).is_some()
             || self.chat_library(chat).is_some()
@@ -672,10 +674,14 @@ impl SheprdWindow {
 
         let moving = chat.rail_folds.moving(motion::now());
         let topbar = self.render_chat_rail_topbar(chat, visible_count, cx);
-        let customize = chat
-            .rail_state
-            .customize_open
+        let tab_body = self.render_chat_rail_tab_body(chat, cx);
+        let customize = (chat.rail_state.customize_open && tab_body.is_none())
             .then(|| self.render_chat_rail_customize(chat, cx));
+        let tab_notes = self.render_chat_rail_tab_notes(chat, cx);
+        let body_children = match tab_body {
+            Some(body) => vec![body],
+            None => body_children,
+        };
 
         let rail = div()
             .id("chat-rail")
@@ -687,6 +693,7 @@ impl SheprdWindow {
             .border_color(rgb(theme.active))
             .bg(self.fill().panel(theme.sidebar_background()))
             .child(topbar)
+            .children(tab_notes)
             .children(customize)
             .child(
                 div()

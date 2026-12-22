@@ -1,4 +1,5 @@
 import SheprdRemoteCore
+import SheprdTerminal
 import UIKit
 
 /// An offset into the marked text, in UTF-16 as UIKit counts.
@@ -106,6 +107,20 @@ extension TermInputView: UITextInput {
     }
 
     func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
+
+    // MARK: Floating cursor
+
+    func beginFloatingCursor(at point: CGPoint) { drag.begin(at: point) }
+
+    func updateFloatingCursor(at point: CGPoint) {
+        // While composing, the caret belongs to the input method: nothing
+        // reaches the pane, and the drag starts over once it commits.
+        guard composition.marked.isEmpty else { return drag.begin(at: point) }
+        let keys = drag.move(to: point, cell: cell)
+        if !keys.isEmpty, typing?.drag(keys) == true { Feedback.shared.touch(.select) }
+    }
+
+    func endFloatingCursor() { drag.end() }
 
     // MARK: Geometry
 

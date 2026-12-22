@@ -62,6 +62,8 @@ pub struct TranscriptMeta {
     pub rail_panels: Vec<crate::RailPanel>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worktree_rail_panels: Vec<crate::WorktreeRailPanel>,
+    #[serde(default, skip_serializing_if = "crate::RailTabs::is_empty")]
+    pub rail_tabs: crate::RailTabs,
     #[serde(default)]
     pub queued: Vec<Queued>,
     #[serde(default)]
@@ -128,6 +130,7 @@ impl Transcript {
             pull_requests,
             rail_panels,
             worktree_rail_panels,
+            rail_tabs,
             queued,
             read_only,
             session,
@@ -159,6 +162,7 @@ impl Transcript {
             pull_requests: pull_requests.clone(),
             rail_panels: rail_panels.clone(),
             worktree_rail_panels: worktree_rail_panels.clone(),
+            rail_tabs: rail_tabs.clone(),
             queued: queued.clone(),
             read_only: *read_only,
             session: session.clone(),
@@ -194,6 +198,7 @@ impl Transcript {
             pull_requests,
             rail_panels,
             worktree_rail_panels,
+            rail_tabs,
             queued,
             read_only,
             session,
@@ -224,6 +229,7 @@ impl Transcript {
         self.pull_requests = pull_requests;
         self.rail_panels = rail_panels;
         self.worktree_rail_panels = worktree_rail_panels;
+        self.rail_tabs = rail_tabs;
         self.queued = queued;
         self.read_only = read_only;
         self.session = session;
@@ -268,6 +274,9 @@ impl Transcript {
         }
         for panel in &delta.meta.worktree_rail_panels {
             panel.validate()?;
+        }
+        if !delta.meta.rail_tabs.fits() {
+            return Err(Error::RailTab);
         }
 
         let was_truncated = self.truncated;

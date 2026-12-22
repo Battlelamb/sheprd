@@ -6,9 +6,8 @@
 mod actions;
 mod agent_summary;
 mod devices;
-#[cfg(feature = "moonframe")]
-mod group_actions;
-#[cfg(feature = "moonframe")]
+pub(super) mod group_actions;
+pub(crate) use group_actions::for_endpoint as groups_for;
 pub(crate) mod project_groups;
 
 pub use actions::{Action, Drag, Menu, NewWorktreeEdit};

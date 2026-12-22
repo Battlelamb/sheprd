@@ -674,6 +674,32 @@ A custom command (`-- COMMAND`) keeps agent switching off, and passing
     and checklist entries. A later ACP plan takes precedence.
   - Anything still running when the agent exits is marked as stopped.
 
+### Workers wake the chat that started them
+
+A chat that another chat's agent starts with a brief, by `sheprd chat new` or
+`sheprd worktree create --agent`, reports to that chat, so the agent does not
+poll it (`session/briefs/workers.rs`). A worker's own worker reports to the
+worker, not to the chat that began it all. Each report is a turn of the parent.
+
+A new worktree's chat gets its task as its first prompt instead of a brief, so
+the app names the task in `SHEPRD_CHAT_TASK`, which has it report the same way.
+
+- Once, when its brief is done: its turn ended and no other started. Background
+  commands hold the report back for at most two minutes, then it says how many
+  still run.
+- When a question has waited 15 seconds for the person (at most 8 times), and
+  when a turn or the agent fails. Stopping the worker is reported too.
+
+The report quotes up to 3,000 characters of the worker's last reply and reaches
+the parent as a prompt marked as another agent's. It says that the person did
+not write it and that it approves nothing. Reports that arrive while the parent
+works gather in one queued prompt. If the person stopped the parent, they wait
+held in its queue until **Send Now**. A parent that closed, exited, or was
+settled is not woken.
+
+Reports go over the parent's local socket, so a worker on another host does not
+send any, and neither does one whose pane is closed while it works.
+
 ## Limits
 
 - Sheprd attaches through `sheprd_client::private_endpoint`: on Unix a

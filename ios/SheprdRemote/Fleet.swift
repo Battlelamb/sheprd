@@ -27,7 +27,7 @@ final class Fleet {
     private var drafts = DraftMarks<PaneKey>()
     var pendingFavorites = PendingFavorites<PaneKey>()
     @ObservationIgnored var favoriteWaiters: [PaneKey: [(UInt64, CheckedContinuation<Void, Error>)]] = [:]
-    private var links: [String: ComputerLink] = [:]
+    private(set) var links: [String: ComputerLink] = [:]
     private var readers: [String: Task<Void, Never>] = [:]
     var chats: [PaneKey: ChatStore] = [:]
     @ObservationIgnored private var seededQuestions: [PaneKey: Permission] = [:]
@@ -134,8 +134,12 @@ final class Fleet {
                         await link.networkChanged()
                     }
                 }
-                // New relay keys, or none: the proxy follows.
-                if known.computer.relay != computer.relay, links[computer.device] != nil {
+                // Every reconnect refreshes relay timings. Stopping the proxy
+                // for those updates would immediately force another reconnect.
+                if known.computer.relay != computer.relay, links[computer.device] != nil,
+                   proxies[computer.device]?.refresh(
+                       from: known.computer.relay, to: computer.relay, dialing: savedRelays
+                   ) != true {
                     stopRelay(computer.device)
                     startRelay(computer)
                 }

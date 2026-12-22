@@ -424,6 +424,7 @@ pub(crate) fn tail_snapshot(
         turn: transcript.turn,
         usage: transcript.usage.clone(),
         worktree_rail_panels: transcript.worktree_rail_panels.clone(),
+        rail_tabs: transcript.rail_tabs.clone(),
     };
     let floor = slim.entries.first().map(|entry| entry.id);
     slim.truncated = true;

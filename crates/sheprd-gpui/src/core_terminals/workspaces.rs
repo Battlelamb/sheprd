@@ -684,23 +684,39 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pending_workspace_backend(scope, id).is_some() {
-            return;
-        }
-        let empty = cx.try_global::<Store>().is_some_and(|store| {
-            store.kept_workspace(scope, id).is_some()
-                && store.in_workspace(scope, id).next().is_none()
-        });
-        if !empty {
-            return;
-        }
         if *scope == scope_of(self) {
-            self.close_kept_workspace(id, window, cx);
+            if self.kept_workspace_is_empty(scope, id, cx) {
+                self.close_kept_workspace(id, window, cx);
+            }
+            return;
+        }
+        self.forget_empty_unshown_kept_workspace(scope, id, cx);
+    }
+
+    /// As `forget_empty_kept_workspace`, without a window: a workspace of the
+    /// host the window shows stays, for the person to close.
+    pub(crate) fn forget_empty_unshown_kept_workspace(
+        &mut self,
+        scope: &Scope,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if *scope == scope_of(self) || !self.kept_workspace_is_empty(scope, id, cx) {
             return;
         }
         Store::update(cx, |store| store.forget_kept(scope, id));
         self.refresh_core_session(cx);
         cx.notify();
+    }
+
+    /// Whether the kept workspace `id` of `scope` has no tab and no terminal
+    /// start pending in it.
+    fn kept_workspace_is_empty(&self, scope: &Scope, id: &str, cx: &App) -> bool {
+        self.pending_workspace_backend(scope, id).is_none()
+            && cx.try_global::<Store>().is_some_and(|store| {
+                store.kept_workspace(scope, id).is_some()
+                    && store.in_workspace(scope, id).next().is_none()
+            })
     }
 
     /// Moves a kept workspace beside another of the selected host's.

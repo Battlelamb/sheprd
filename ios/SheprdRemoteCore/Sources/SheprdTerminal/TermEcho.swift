@@ -34,7 +34,12 @@ public struct TermEcho: Sendable {
     /// What the strip shows: the typed characters, with backspaces taking
     /// back the ones before them. Backspaces reaching past what is on the
     /// line show nothing, rather than cluttering the strip with `⌫`.
-    public var text: String {
+    public var text: String { Self.shown(entries) }
+
+    /// The part of `text` that has not left the phone.
+    public var waitingText: String { Self.shown(entries.filter { $0.state == .queued }) }
+
+    private static func shown(_ entries: [Entry]) -> String {
         var shown: [Character] = []
         for entry in entries {
             guard let glyph = entry.glyph else {
@@ -77,6 +82,19 @@ public struct TermEcho: Sendable {
         }
     }
 
+    /// The request out never left the phone: its input waits again.
+    public mutating func unsent() {
+        for index in entries.indices where entries[index].state == .sent {
+            entries[index].state = .queued
+        }
+    }
+
+    /// The request out may or may not have arrived: its input is no longer
+    /// this line's to show.
+    public mutating func lost() {
+        entries.removeAll { $0.state == .sent }
+    }
+
     /// Clears the line when the computer took all of it and nothing was
     /// typed for `quiet` before `now`.
     public mutating func settle(at now: Instant) {
@@ -95,7 +113,7 @@ public struct TermEcho: Sendable {
         return true
     }
 
-    /// A request failed: what followed it is dropped too.
+    /// What is on the line was dropped: refused, or discarded.
     public mutating func clear() {
         entries.removeAll()
     }

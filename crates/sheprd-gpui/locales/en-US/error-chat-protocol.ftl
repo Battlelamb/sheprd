@@ -23,6 +23,7 @@ error-chat-protocol-pull-request = not a GitHub pull request, or an action is li
 error-chat-protocol-pull-request-limit = { $count } pull requests are already kept
 error-chat-protocol-rail = the right-sidebar panel is invalid
 error-chat-protocol-rail-panel-limit = { $count } right-sidebar panels are already kept
+error-chat-protocol-rail-tab = A right-pane tab is invalid, or { $count } are already open
 error-chat-protocol-question-answers-limit = question answers in entry { $id } exceed their count or text limit
 error-chat-protocol-restore = a chat's restore record could not be used
 error-chat-protocol-settings-limit = chat settings of { $bytes } bytes exceed the limit

@@ -12,10 +12,14 @@ final class CodeReviewUITests: XCTestCase {
             element.tap()
         }
         tap(app.buttons["review-changes"].firstMatch)
-        tap(app.switches["Hide test files"].firstMatch)
+        // A tap on the row's middle, its label, does not flip a switch.
+        let hideTests = app.switches["Hide test files"].firstMatch
+        XCTAssertTrue(hideTests.waitForExistence(timeout: 10))
+        hideTests.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         let tests = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ForecastWidgetTests.swift")).firstMatch
         XCTAssertFalse(tests.exists)
-        tap(app.buttons["Show all"].firstMatch)
+        // Read with its row's count, "1 hidden · 0 pending, Show all".
+        tap(app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Show all")).firstMatch)
         XCTAssertTrue(tests.waitForExistence(timeout: 5))
         tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "RefreshTask.swift")).firstMatch)
         tap(app.buttons["review-line-1"].firstMatch)

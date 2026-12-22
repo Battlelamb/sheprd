@@ -283,3 +283,21 @@ fn an_older_local_program_refuses_local_briefs_but_not_remote_chats(cx: &mut gpu
         })
     });
 }
+
+/// A new worktree's chat gets its task as its first prompt, not as a brief:
+/// it is told the task's name, to report to the chat that set it.
+#[gpui::test]
+fn a_chat_given_its_task_as_a_prompt_is_told_its_name(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.chats.home.task = Some("Fix the relay".into());
+            assert!(!view.chat_env(None).contains_key(EndpointId::TASK_ENV));
+            view.chats.creator = Some("1234567890abcdef1234567890abcdef".parse().unwrap());
+            assert_eq!(
+                view.chat_env(None).get(EndpointId::TASK_ENV).unwrap(),
+                "Fix the relay"
+            );
+        })
+    });
+}

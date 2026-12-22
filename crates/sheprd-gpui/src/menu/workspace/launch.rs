@@ -10,6 +10,10 @@ use std::{path::PathBuf, time::SystemTime};
 
 impl SheprdWindow {
     pub(super) fn add_workspace_launchers(&self, items: &mut Vec<(WorkspaceMenuAction, Label)>) {
+        // Grouping is no launcher, but closes both menus' lists the same way.
+        if self.menu.space_groupable {
+            items.push((WorkspaceMenuAction::MoveToGroup, Label::MOVE_TO_GROUP));
+        }
         if self
             .menu
             .target
@@ -105,6 +109,17 @@ impl SheprdWindow {
                 cx,
             ),
             _ => self.show_flash(Flash::warning(fl!("pr-menu-workspace-changed")), cx),
+        }
+    }
+}
+
+impl SheprdWindow {
+    /// Opens the orchestrator over the workspace menu's checkout.
+    pub(super) fn open_menu_orchestrator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(target) = &self.menu.target {
+            let workspace = target.id.clone();
+            let folder = self.workspace_folder(&workspace);
+            self.open_orchestrator_in(workspace, folder, window, cx);
         }
     }
 }

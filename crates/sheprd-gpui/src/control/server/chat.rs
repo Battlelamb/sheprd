@@ -186,6 +186,39 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 },
             }
         }),
+        ChatOp::Auto { switch, pane } => in_window(&caller, cx, |view, window, cx| {
+            let Some(pane_id) = target_pane(&caller, pane, view, window, cx) else {
+                return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
+            };
+            let Some(chat) = view.chats.pane(&pane_id).filter(|chat| chat.available()) else {
+                return not_found(format!("Pane {pane_id} has no available chat"));
+            };
+            let was = chat.autopilot.enabled();
+            let on = switch.apply(was);
+            // A chat's own agent may turn Auto off but never on: turning it
+            // off and on again would reset its step limit and stops.
+            if on && callers_pane(&caller).as_deref() == Some(pane_id.as_str()) {
+                return Response::error(
+                    ErrorCode::Unsupported,
+                    "A chat's own agent cannot turn its Auto on; the person does that",
+                );
+            }
+            // Asking again for the state it is in changes nothing, so the
+            // step count and any stop stay.
+            // A script never clears the step limit or a stop, whoever it
+            // claims to be.
+            view.choose_chat_autopilot(&pane_id, on, was, cx);
+            let status = view.chats.pane(&pane_id).and_then(|chat| {
+                crate::chat::autopilot_status(&chat.autopilot.phase(), chat.autopilot.steps())
+            });
+            Response::Chat {
+                reply: Reply::Auto {
+                    pane_id,
+                    on,
+                    status,
+                },
+            }
+        }),
         ChatOp::Unread { switch, pane } => in_window(&caller, cx, |view, window, cx| {
             let pane = pane
                 .or_else(|| callers_pane(&caller))
@@ -291,7 +324,8 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
 #[derive(Clone)]
 enum Destination {
     Tab(Option<String>),
-    Space(String),
+    /// A new space with this label, on the named host or else the caller's.
+    Space(String, Option<String>),
 }
 
 struct Opening {
@@ -415,8 +449,8 @@ fn start_new(
             .map(|pane| pane.target.endpoint.clone());
         let beside = match destination {
             Destination::Tab(pane) => pane.or(own),
-            Destination::Space(label) => {
-                let space = match spaces::ChatSpace::plan(view, caller, label, cx) {
+            Destination::Space(label, host) => {
+                let space = match spaces::ChatSpace::plan(view, caller, label, host, cx) {
                     Ok(space) => space,
                     Err(response) => return Started::Answered(response),
                 };
@@ -547,7 +581,8 @@ pub(super) fn serve_parked(
             label,
             prompt,
             no_push,
-        } => (agent, Destination::Space(label), prompt, no_push),
+            host,
+        } => (agent, Destination::Space(label, host), prompt, no_push),
         op => {
             incoming.respond(serve(Call { caller, op }, cx));
             return;

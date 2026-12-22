@@ -97,3 +97,42 @@ fn a_commit_resolved_base_makes_a_branch_without_an_upstream() {
         .unwrap();
     assert!(!upstream.status.success(), "no upstream is set");
 }
+
+#[test]
+fn a_linked_worktree_gives_its_own_head_commit() {
+    let (fixture, main, _) = with_refs();
+    let linked = fixture.repo.with_file_name("linked");
+    git(
+        &fixture.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "lane",
+            &linked.display().to_string(),
+        ],
+    );
+    git(&linked, &["commit", "-q", "--allow-empty", "-m", "lane"]);
+    let lane = git(&linked, &["rev-parse", "HEAD"]);
+    let head = |path: &Path| {
+        head_commit(
+            &fixture.host(),
+            &path.display().to_string(),
+            &AtomicBool::new(false),
+        )
+        .unwrap()
+    };
+    assert_eq!(head(&linked), Base::Found(lane));
+    assert_eq!(head(&fixture.repo), Base::Found(main));
+    // A folder Git cannot read keeps its own error.
+    let gone = fixture.repo.with_file_name("gone");
+    assert!(
+        head_commit(
+            &fixture.host(),
+            &gone.display().to_string(),
+            &AtomicBool::new(false)
+        )
+        .is_err()
+    );
+}

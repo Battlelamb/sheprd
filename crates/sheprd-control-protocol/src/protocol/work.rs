@@ -17,6 +17,13 @@ pub enum WorkOp {
     /// List the app-kept worktrees on the caller's host.
     KeptList {},
     ProjectGroups {},
+    /// Move the caller's workspace into the group named `group`, made if no
+    /// group has that name, whatever its case; `None` takes it out of its own
+    /// group. Groups hold the local desktop's checkouts only.
+    ProjectGroupSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
+    },
     /// Open the new-worktree dialog, where the user confirms creation; with
     /// `yes`, create the worktree at once instead, without the dialog.
     KeptCreate {
@@ -35,6 +42,11 @@ pub enum WorkOp {
         /// host; absent, the caller's own workspace's repository.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cwd: Option<String>,
+        /// The host to make the worktree on, by ID or label, branching the
+        /// same repository there (matched by remote URL, else by name, and
+        /// cloned when missing); absent, the caller's own host. Needs `yes`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
         /// Create without the dialog, answering once the worktree's
         /// workspace is kept. Absent from older clients, which open it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -70,6 +82,9 @@ pub enum WorkOp {
         /// Switch the window to the new space; default false (background).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         focus: bool,
+        /// The host to create on, by ID or label; absent, the caller's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
     },
     /// Every space (workspace) the app keeps on the caller's host, Git or
     /// not: the IDs `SpaceClose` takes.
@@ -361,6 +376,12 @@ impl WorkOp {
             Self::KeptCreate {
                 yes: true,
                 agent: Some(_),
+                ..
+            } => CHAT_CREATE_WAIT_SECONDS,
+            // Another host may clone the repository first.
+            Self::KeptCreate {
+                yes: true,
+                host: Some(_),
                 ..
             } => CHAT_CREATE_WAIT_SECONDS,
             Self::KeptCreate { yes: true, .. } => CREATE_WAIT_SECONDS,

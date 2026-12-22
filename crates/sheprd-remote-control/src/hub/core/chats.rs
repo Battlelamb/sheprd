@@ -45,18 +45,16 @@ fn chat(pane: &TerminalPane, tab: &str, boot: &str, records: &[Terminal]) -> Opt
     let info = sheprd_core_client::terminal_info(record).ok()?;
     let endpoint = sheprd_core_client::convert::chat_endpoint(&info)?;
     let status = record.status.as_ref();
+    let title = pane.label.as_deref().and_then(sheprd_client::text::caption);
     Some(Chat {
         agent: status
             .map(|status| status.app.clone())
             .filter(|name| !name.is_empty()),
         endpoint,
-        named: pane
-            .label
-            .as_deref()
-            .is_some_and(|label| !label.trim().is_empty()),
+        named: title.is_some(),
         pane: pane.pane.clone(),
         status: projection::status(record),
         tab: tab.to_owned(),
-        title: pane.label.clone().unwrap_or_default(),
+        title: title.unwrap_or_default().to_owned(),
     })
 }

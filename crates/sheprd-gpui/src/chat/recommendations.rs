@@ -95,6 +95,35 @@ impl SheprdWindow {
         checkout.suggest(&rail)
     }
 
+    /// Asks again for the pull request of `chat`'s checkout, ahead of the
+    /// routine poll: a turn may have pushed. Only the selected device's
+    /// checkouts are asked here; the others report on their own.
+    pub(crate) fn refresh_chat_pr(&mut self, pane_id: &str) {
+        let Some((index, id)) = self
+            .chats
+            .pane(pane_id)
+            .and_then(|chat| self.chat_workspace_id(chat))
+        else {
+            return;
+        };
+        if index != self.selected_endpoint || !self.main_signed_in() {
+            return;
+        }
+        let Some(view) = self.endpoint_pr_view(index) else {
+            return;
+        };
+        let sessions = self.sessions(index);
+        let Some(input) = sessions
+            .each()
+            .find_map(|session| session.workspace(&id))
+            .and_then(|workspace| pull_request::session_workspace_input(workspace, &view.origin))
+        else {
+            return;
+        };
+        self.sync_pr_scope();
+        self.menu.pr_cache.refresh(input, std::time::Instant::now());
+    }
+
     pub(crate) fn local_rail_facts(&self, cx: &App) -> BTreeMap<String, RailFacts> {
         self.chats
             .all_panes()

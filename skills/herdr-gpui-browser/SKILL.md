@@ -548,7 +548,10 @@ they ask for another. Choose the command by where the chat should run.
   launch. For a running worker, get its pane from `sheprd chat --json` and
   use `sheprd chat push off --pane ID` or MCP `chat_push` with `pane` and
   `enabled: false`. Changes to running chats require desktop confirmation.
-  Monitor the worker for questions and errors too. Restore with
+  A chat you start on your computer with a prompt, by `chat new` or
+  `worktree create --agent`, wakes your chat when it finishes, fails, is
+  stopped, or waits for the person. Do not poll it. Monitor workers on
+  other hosts yourself. Restore with
   `on` or `enabled: true`. Keep the coordinating chat's alerts on.
 - **You run in a terminal**: start the same CLI you run as, with the same
   options, such as the model and permission flags you were started with
@@ -722,7 +725,7 @@ what Sheprd shows or keeps.
 | Check whether iPhone pushes go out (off, or through the push relay) and whether the last ones worked, here and on each linked host; read-only, the user turns the push relay off or on in Settings | `sheprd remote push-status --json` |
 | Check that iPhone notifications arrive: send each paired phone a test alert through the push relay | `sheprd remote test-push --json` |
 | See the user's fleet of computers and phones and which hosts each reaches, ask to remove one, invite the computers this Sheprd reaches, join another computer's fleet, or update Sheprd across the fleet (the user confirms in Sheprd) | `sheprd fleet status --json`, `sheprd fleet remove MEMBER`, `sheprd fleet invite --all`, `sheprd fleet join [MACHINE]`, `sheprd fleet update` |
-| Link a screencast, document, or over-the-air iOS app (`.ipa`) in a conversation for iPhone or iPad | Run `sheprd phone share FILE` on the computer serving the chat. Offer the returned URL as an action button on its own line (e.g., `::button[Watch the screencast](RETURNED_URL)` or `::button[Install with OTA](RETURNED_URL)`). Opening it downloads the file, or for an `.ipa` opens an Install screen over the air through a relay that serves install links (also include the printed HTTPS install page URL as a Safari fallback when one is printed). |
+| Link a screencast, document, or over-the-air iOS app (`.ipa`) in a conversation for iPhone or iPad | Run `sheprd phone share FILE` on the computer serving the chat. Offer the returned URL as an action button on its own line (e.g., `::button[Watch the screencast](RETURNED_URL)` or `::button[Install with OTA](RETURNED_URL)`). Opening it downloads the file. For an `.ipa`, also offer the printed HTTPS install page URL, to open in Safari: the App Store and TestFlight app cannot install apps, only a development build of Sheprd can. |
 | Bring the user to a screen in the Sheprd phone app (your chat, a terminal, a workspace or its changes, a tab), read which screen it shows, or put a note in front of them there; only while the app is open and they allowed agents on this computer | `sheprd phone open`, `sheprd phone open changes`, `sheprd phone state --json`, `sheprd phone show TEXT` |
 | Request relay approval in Settings > Relays on the phone, with a private relay's listen token (this computer's own, or piped in); the phone shares both with its computers | `sheprd phone relay add URL --device ID`, `... \| sheprd phone relay add URL --token-stdin --device ID` |
 | Put text on the phone's clipboard for the person to paste there (a command, a URL, a token); it stays on that phone alone for 10 minutes | `sheprd phone paste TEXT --device ID`, or pipe a secret: `... \| sheprd phone paste --device ID` |

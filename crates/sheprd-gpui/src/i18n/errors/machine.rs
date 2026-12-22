@@ -198,6 +198,7 @@ impl Localize for crate::machine::install::Error {
                 needed = format!("{:.0}", *needed as f64 / 1e9), // i18n: data
                 free = format!("{:.0}", *free as f64 / 1e9)      // i18n: data
             ),
+            Error::AnotherInstall => fl!("error-machine-install-another"),
             Error::NotSupported => fl!("error-machine-install-not-supported"),
             Error::Status(status) => fl!("error-machine-install-status", status = *status),
             Error::UnknownImage(image) => {

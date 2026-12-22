@@ -45,8 +45,9 @@ fn briefs_are_kept_per_session_privately_and_bounded() {
     }
     let kept = load(&dir, "s-1").briefs;
     assert_eq!(kept.len(), MAX_BRIEFS);
-    // The oldest went first.
-    assert_eq!(kept[0], Known::of("brief 2", None));
+    // The oldest went, but for the one the chat started with.
+    assert_eq!(kept[0], Known::of("brief 0", None));
+    assert_eq!(kept[1], Known::of("brief 3", None));
     assert!(load(&dir, "s-2").briefs.is_empty());
     #[cfg(unix)]
     {

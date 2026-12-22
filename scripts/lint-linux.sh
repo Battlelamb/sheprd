@@ -26,7 +26,7 @@ name=${platform:-native}
 temp=${TMPDIR:-/tmp}
 cache=${HERDR_LINT_CACHE:-${temp%/}/herdr-lint-linux}/${name//\//-}
 mkdir -p "$cache/tree"
-rsync -a --delete --exclude target --exclude .git "$root/" "$cache/tree/"
+rsync -a --delete --exclude /target --exclude /.git "$root/" "$cache/tree/"
 
 cat > "$cache/run.sh" <<'INNER'
 set -euo pipefail

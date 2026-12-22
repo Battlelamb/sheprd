@@ -109,6 +109,7 @@ fn new_space_takes_a_name_and_brief_instead_of_a_pane() {
         ])
         .unwrap(),
         ChatCommand::NewSpace {
+            host: None,
             no_push: false,
             agent: None,
             label: "Mobile review".into(),
@@ -150,4 +151,13 @@ fn chat_push_can_be_muted_at_launch_with_a_brief() {
         .unwrap(),
         ChatCommand::NewSpace { no_push: true, .. }
     ));
+}
+
+#[test]
+fn a_new_space_can_go_to_another_host() {
+    assert!(matches!(
+        new(&["chat", "new", "--new-space", "lane", "--host", "studio"]),
+        Ok(ChatCommand::NewSpace { host: Some(host), .. }) if host == "studio"
+    ));
+    assert!(new(&["chat", "new", "--host", "studio"]).is_err());
 }

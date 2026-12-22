@@ -413,6 +413,12 @@ impl SheprdWindow {
                 sheprd_chat_protocol::EndpointId::CREATOR_ENV.into(),
                 creator.to_string(),
             );
+            if let Some(task) = &self.chats.home.task {
+                env.insert(
+                    sheprd_chat_protocol::EndpointId::TASK_ENV.into(),
+                    task.clone(),
+                );
+            }
         }
         if let Some(brief) = brief {
             if let Some(parent) = &brief.parent

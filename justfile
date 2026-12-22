@@ -362,6 +362,15 @@ check-mobile-tokens:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_mobile_tokens.py
     python3 scripts/mobile-tokens.py --check
 
+# Check that the phones' terminal themes match assets/themes.
+check-terminal-themes:
+    python3 scripts/test_terminal_themes.py
+    python3 scripts/terminal-themes.py --check
+
+# Regenerate the phones' terminal themes from assets/themes.
+terminal-themes:
+    python3 scripts/terminal-themes.py
+
 # Regenerate the iOS and Android design tokens from design/mobile-tokens.json.
 mobile-tokens:
     python3 scripts/mobile-tokens.py
@@ -385,6 +394,11 @@ ios-generate:
 ios-fleet-ffi:
     sh ios/tools/build-fleet-ffi.sh
 
+# libghostty-vt for the Labs terminal renderer (ios/tools/build-ghostty-vt.sh).
+# Optional: without it the app builds and the renderer says it is not built.
+ios-ghostty-vt:
+    sh ios/tools/build-ghostty-vt.sh
+
 # Swift package tests, against the fixtures the daemon's Rust tests write.
 ios-test: ios-fleet-ffi
     PYTHONDONTWRITEBYTECODE=1 python3 ios/tools/test_next_build.py
@@ -398,7 +412,7 @@ ios-build: ios-fleet-ffi ios-generate
     cd ios && xcodebuild -project SheprdRemote.xcodeproj -scheme SheprdRemote -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet build
 
 # Archive and upload to TestFlight, taking the key from `pass` when unset.
-ios-testflight: ios-fleet-ffi
+ios-testflight: ios-fleet-ffi ios-ghostty-vt
     #!/usr/bin/env bash
     set -euo pipefail
     # CI sets these from the `testflight` environment's secrets; here what
@@ -478,6 +492,9 @@ ios-ota-key *flags:
 # Build Sheprd for the team's devices and share it with paired phones, to
 # install over the air through a relay that serves install links.
 ios-ota: ios-fleet-ffi
+    # The Labs terminal renderer when Zig 0.16 is here; otherwise the build
+    # still installs and that renderer says it is not built.
+    sh ios/tools/build-ghostty-vt.sh || echo "warning: libghostty-vt not built; the Labs terminal renderer stays off" >&2
     sh ios/tools/ota.sh
 
 # Render the native screen mockups in a headless simulator.
@@ -685,7 +702,7 @@ test-announcements:
 test-share-viewer-js:
     node --test scripts/test-share-viewer-markdown.mjs scripts/test-share-viewer-luau.mjs
 
-ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays test-announcements test-share-viewer-js
+ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-terminal-themes check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays test-announcements test-share-viewer-js
 
 # Tools are listed in scripts/setup-ci.sh; Docker for lint-linux is only checked.
 # Install the tools local CI-equivalent runs need, on macOS or Ubuntu.

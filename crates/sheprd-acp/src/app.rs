@@ -754,6 +754,8 @@ pub(crate) fn run_owned(
             session.link_creator();
             if let Some(brief) = &brief {
                 session.link_delegation(&brief.text, options.muted_brief);
+            } else {
+                session.link_task();
             }
             if let Some(dir) = crate::briefs::dir() {
                 session.keep_briefs(dir);
@@ -766,6 +768,9 @@ pub(crate) fn run_owned(
             }
             if let Some(dir) = sheprd_chat_protocol::worktree_rail::worktree_rail_dir() {
                 session.keep_worktree_rail(dir);
+            }
+            if let Some(dir) = chat.as_ref().and_then(sheprd_chat_protocol::rail_tab::dir) {
+                session.keep_rail_tabs(dir);
             }
             if let Some(chat) = chat.as_ref() {
                 session.prepare_pod(chat);

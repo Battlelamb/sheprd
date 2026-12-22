@@ -28,6 +28,8 @@ mod picks;
 mod pictures;
 mod pod;
 mod pull_requests;
+mod rail_panels;
+mod rail_tabs;
 mod repositories;
 mod reset;
 mod sign_in;
@@ -348,6 +350,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     pictures: pictures::Pictures,
     pod: Option<crate::pod::Pod>,
     pod_chat: Option<sheprd_chat_protocol::EndpointId>,
+    /// Where tab files live (`rail_tab::dir`); `None` keeps no tabs.
+    rail_tabs_dir: Option<PathBuf>,
     pod_opted_out: bool,
     projector: Projector,
     /// Where each queued prompt was typed, by its command; the transcript's
@@ -545,6 +549,7 @@ impl<R: FnMut(Update)> Session<R> {
             pictures: pictures::Pictures::default(),
             pod: None,
             pod_chat: None,
+            rail_tabs_dir: None,
             pod_opted_out: false,
             projector,
             queued_origins: HashMap::new(),
@@ -700,6 +705,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.worktree_rail.next_tick())
             .chain(self.inbox.next)
             .chain(self.temporary.deadline())
+            .chain(self.briefs.worker_deadline())
             .min()
     }
 
@@ -711,6 +717,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.poll_pod(now, false);
         self.poll_inbox(now);
         self.poll_auth_runner();
+        self.report_to_creator(now);
         self.explain_sign_in(now);
         if let Some(panels) = self.worktree_rail.poll(now)
             && panels != self.transcript.worktree_rail_panels
@@ -829,6 +836,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.keep_after(&change);
         self.find_brief(&change);
         self.observe_inbox(&change);
+        self.observe_worker(&change);
     }
 
     fn emit_all(&mut self, changes: impl IntoIterator<Item = Change>) {

@@ -109,6 +109,9 @@ pub struct Transcript {
     /// Worktree-scoped panels shared across every chat in this worktree (revision 11).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worktree_rail_panels: Vec<crate::WorktreeRailPanel>,
+    /// Tabs the agent opened in the chat right sidebar (revision 19).
+    #[serde(default, skip_serializing_if = "crate::RailTabs::is_empty")]
+    pub rail_tabs: crate::RailTabs,
     /// Prompts waiting for the current turn to end, oldest first.
     #[serde(default)]
     pub queued: Vec<Queued>,

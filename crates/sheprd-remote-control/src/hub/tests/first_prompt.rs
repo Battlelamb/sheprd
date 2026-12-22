@@ -44,3 +44,14 @@ fn a_long_first_prompt_is_cut_to_one_short_line() {
     assert_eq!(prompt.chars().count(), 80);
     assert!(prompt.ends_with('…'));
 }
+
+#[test]
+fn forwarded_first_prompt_is_unwrapped_before_the_excerpt() {
+    let mut transcript = Transcript::new("Codex");
+    let body = "x".repeat(80);
+    transcript.entries = vec![
+        user(1, "<hc from=\"t1\"></hc>"),
+        user(2, &format!("<hc from=\"t1\">{body}</hc>")),
+    ];
+    assert_eq!(chat::first_prompt(&transcript), Some(body));
+}

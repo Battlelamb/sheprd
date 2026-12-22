@@ -34,7 +34,12 @@ pub const VERSION: u32 = 1;
 /// A program sends a client of an earlier revision
 /// only what that client can decode; it names a guest's words in their text.
 /// Revision 18 adds the optional inbox and conditional inbox edits.
-pub const REVISION: u32 = 18;
+/// Revision 19 adds rail tabs: `Transcript::rail_tabs`, `Change::RailTabWrite`,
+/// `Change::RailTabClose`, `Change::RailTabReopen`, `Change::RailTabsOn`,
+/// `Command::WriteRailTab`, `Command::LoadRailTab`, `Command::CloseRailTab`,
+/// `Command::ReopenRailTab`, `Command::SetRailTabs`, and
+/// `ServerMessage::RailTabSource`.
+pub const REVISION: u32 = 19;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -261,6 +266,12 @@ pub enum Command {
     AddPullRequest {
         url: String,
     },
+    /// A chat this one delegated work to finished, asks, or failed. Sent
+    /// only over the local attach socket; programs before it refuse it as
+    /// [`Rejection::Unsupported`].
+    ReportWorker {
+        report: Box<crate::WorkerReport>,
+    },
     /// Keeps what a composer holds and has not sent as the chat's draft,
     /// for every client to show; empty text clears it. Refused with
     /// [`Rejection::PromptTooLong`] beyond [`MAX_PROMPT_SIZE`].
@@ -321,6 +332,30 @@ pub enum Command {
         id: String,
         source: String,
     },
+    /// Publishes tab `id` from the file the agent wrote
+    /// ([`crate::rail_tab::file`]) under `title`: a new version when its
+    /// source changed (revision 19).
+    WriteRailTab {
+        id: String,
+        title: String,
+    },
+    /// Asks for tab `id`'s current source, answered with
+    /// [`ServerMessage::RailTabSource`] to this client only (revision 19).
+    LoadRailTab {
+        id: String,
+    },
+    /// Closes a tab, keeping it to reopen (revision 19).
+    CloseRailTab {
+        id: String,
+    },
+    /// Opens a closed tab again (revision 19).
+    ReopenRailTab {
+        id: String,
+    },
+    /// Turns the tabs on (the **+** button) or off (revision 19).
+    SetRailTabs {
+        on: bool,
+    },
     /// Starts an agent that failed or exited again, continuing its session.
     /// Send it only to a chat whose [`Status`](crate::Status) says it
     /// `restarts` (revision 14).
@@ -361,6 +396,19 @@ pub enum ServerMessage {
         /// thread file itself.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         trimmed: bool,
+    },
+    /// A tab's source answering [`Command::LoadRailTab`], sent only to the
+    /// client that asked (revision 19).
+    RailTabSource {
+        /// The command that asked.
+        id: CommandId,
+        /// The tab.
+        tab: String,
+        /// The SHA-256 of `source`, as the transcript names it.
+        hash: String,
+        /// The Luau, or `None` when the program no longer has it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
     },
     /// Full image payload answering [`Command::LoadMedia`], sent only to the
     /// client that requested it (`Hello::lazy_media`).

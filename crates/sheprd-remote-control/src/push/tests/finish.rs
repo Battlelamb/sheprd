@@ -30,17 +30,13 @@ const RECAP: &str =
 
 #[test]
 fn recap_replaces_the_task_and_keeps_the_workspace() {
-    let told = recapped(
-        finish("herdr-gpui", "server", Privacy::Excerpt),
-        "herdr-gpui",
-        RECAP,
-    );
+    let told = recapped(finish("herdr-gpui", "server", Privacy::Excerpt), RECAP);
     assert_eq!(
-        told.title,
+        told.body,
         "Fixed it by waiting for the socket to accept before reading; all 214 tests pass."
     );
     assert!(told.subtitle.is_empty());
-    assert_eq!(told.body, "herdr-gpui · Done");
+    assert_eq!(told.title, "herdr-gpui");
     assert_eq!(told.kind, Kind::TerminalDone);
 }
 
@@ -48,12 +44,12 @@ fn recap_replaces_the_task_and_keeps_the_workspace() {
 fn an_empty_recap_keeps_the_task_and_skips_generated_names() {
     let workspace = "worktree-green-forest-0c5b";
     let finished = finish(workspace, "fix-tabs", Privacy::Excerpt);
-    assert_eq!(finished.title, "Fix the flaky socket test");
-    assert_eq!(finished.body, "Done");
-    assert_eq!(recapped(finished.clone(), workspace, " "), finished);
-    let told = recapped(finished, workspace, "Fixed flaky tests. Details follow.");
-    assert_eq!(told.title, "Fixed flaky tests.");
-    assert_eq!(told.body, "Done");
+    assert_eq!(finished.title, "Antigravity finished");
+    assert_eq!(finished.body, "Task: Fix the flaky socket test");
+    assert_eq!(recapped(finished.clone(), " "), finished);
+    let told = recapped(finished, "Fixed flaky tests. Details follow.");
+    assert_eq!(told.body, "Fixed flaky tests.");
+    assert_eq!(told.title, "Antigravity finished");
 }
 
 #[test]
@@ -73,7 +69,7 @@ fn generic_privacy_says_only_where_and_done() {
 fn a_recap_never_rewrites_a_question() {
     let mut asking = finish("herdr-gpui", "server", Privacy::Excerpt);
     asking.kind = Kind::TerminalAsking;
-    assert_eq!(recapped(asking.clone(), "herdr-gpui", RECAP), asking);
+    assert_eq!(recapped(asking.clone(), RECAP), asking);
 }
 
 #[test]

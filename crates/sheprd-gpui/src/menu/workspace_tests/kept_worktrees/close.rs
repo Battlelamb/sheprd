@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn a_kept_workspace_close_checks_without_herdr_1_and_waits_for_consent(cx: &mut TestAppContext) {
+fn a_kept_workspace_close_checks_without_herdr_1_and_waits_for_the_check(cx: &mut TestAppContext) {
     let (view, cx, id) = window(cx, PLAIN, None);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -39,15 +39,7 @@ fn a_kept_workspace_close_checks_without_herdr_1_and_waits_for_consent(cx: &mut 
         });
         window.draw(cx).clear(cx);
     });
-    let submit = cx.debug_bounds("dialog-submit").unwrap();
-    cx.simulate_click(submit.center(), gpui::Modifiers::none());
-    view.read_with(cx, |view, _| assert!(view.is_kept_workspace(&id)));
-    cx.update(|window, cx| {
-        view.update(cx, |view, _| {
-            view.menu.input = Some(DialogInput::new("close".into()));
-        });
-        window.draw(cx).clear(cx);
-    });
+    // Unverifiable status warns but asks for no typing: one click closes.
     let submit = cx.debug_bounds("dialog-submit").unwrap();
     cx.simulate_click(submit.center(), gpui::Modifiers::none());
     view.read_with(cx, |view, _| {

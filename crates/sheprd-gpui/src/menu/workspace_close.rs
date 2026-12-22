@@ -1,5 +1,6 @@
-//! A fresh, cancellable preflight owned by one close dialog. Unknown status
-//! requires the same explicit consent as work that has not been published.
+//! A fresh, cancellable preflight owned by one close dialog. It warns about
+//! work that has not been published; pressing Close, as for deleting a
+//! worktree, is the consent.
 // i18n: migrated
 use std::path::Path;
 use std::sync::{
@@ -24,9 +25,6 @@ struct Checkout {
 
 #[cfg(test)]
 mod tests;
-
-/// What the user types to close anyway, the same word in every language.
-const CONSENT: &str = "close"; // i18n: data
 
 /// The Git line while the check runs.
 pub(super) fn checking() -> String {
@@ -103,7 +101,7 @@ fn folder_status(
 }
 
 impl Report {
-    pub fn needs_consent(&self) -> bool {
+    pub fn warns(&self) -> bool {
         self.dirty || self.unpushed || self.unknown
     }
 }
@@ -275,14 +273,8 @@ impl CloseCheck {
                 .is_some_and(|report| !report.dirty && !report.unpushed)
     }
 
-    /// Whether the close may be sent, with `text` typed as consent.
-    pub fn allows(&self, text: &str, confirm: bool) -> bool {
-        self.ready(text) || self.skippable(confirm)
-    }
-
-    /// The dialog's Git line. It asks for typed consent only while the
-    /// close needs it, since the input shows only then.
-    pub fn status(&self, confirm: bool) -> String {
+    /// The dialog's Git line: what the check found, with no typing asked.
+    pub fn status(&self) -> String {
         let Some(report) = &self.report else {
             return checking();
         };
@@ -296,17 +288,15 @@ impl CloseCheck {
         if report.unknown {
             warnings.push(fl!("workspace-close-unknown"));
         }
-        if !report.needs_consent() {
+        if !report.warns() {
             warnings.push(fl!("workspace-close-clean"));
-        } else if !self.skippable(confirm) {
-            warnings.push(fl!("workspace-close-consent", word = CONSENT));
         }
         warnings.join(" ")
     }
 
-    pub fn ready(&self, text: &str) -> bool {
-        self.report
-            .as_ref()
-            .is_some_and(|report| !report.needs_consent() || text == CONSENT)
+    /// Whether Close may be pressed: once the check finished, whatever it
+    /// found, since the dialog already shows any warning.
+    pub fn ready(&self) -> bool {
+        self.report.is_some()
     }
 }

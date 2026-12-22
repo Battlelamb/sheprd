@@ -42,6 +42,8 @@ grep -qF "Luau/pull-requests" "$text" || { echo "✘ no trace of the Luau tab: t
 others=$(find "$app/Luau" -type f ! -name '*.luau')
 [ -z "$others" ] || { echo "✘ the bundled Luau folder holds other files: $others" >&2; found=$((found + 1)); }
 
+sh tools/check_no_app_install.sh "$app" || found=$((found + 1))
+
 rm -f "$text"
 [ "$found" -eq 0 ] || exit 1
 echo "✔ the Release app links MoonKit and MoonUI, no MoonLive or agents' live Luau, and bundles $(find "$app/Luau" -name '*.luau' | wc -l | tr -d ' ') Luau files"

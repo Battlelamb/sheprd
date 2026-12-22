@@ -113,6 +113,8 @@ impl Page {
             Self::ShareSession => fl!("menu-page-share-session"),
             Self::ContinueShare => fl!("menu-page-continue-share"),
             Self::SpaceAutomations => fl!("menu-page-space-automations"),
+            Self::SpaceGroupMenu => fl!("menu-page-space-group"),
+            Self::SpaceGroups => fl!("menu-page-space-groups"),
             Self::Tab => fl!("menu-page-tab"),
             Self::Teleport => fl!("menu-page-teleport"),
             Self::Themes => fl!("menu-page-themes"),

@@ -53,3 +53,15 @@ fn a_verdict_after_a_list_without_periods_still_leads() {
         "Details first Green then more"
     );
 }
+
+#[test]
+fn a_generic_verdict_gives_way_to_the_actual_result() {
+    for reply in [
+        ":big[Done.] Fixed scrolling. Tests passed.",
+        "Fixed scrolling. :huge[Done!]",
+        "# Summary\n\nAll done! Fixed scrolling.",
+    ] {
+        assert_eq!(verdict(reply), "Fixed scrolling.", "{reply}");
+    }
+    assert_eq!(verdict("**All done!**"), "");
+}

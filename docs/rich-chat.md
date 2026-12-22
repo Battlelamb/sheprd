@@ -1291,7 +1291,7 @@ These suggestions use the existing live feeds. The computer computes them
 without an agent call. The phones receive them with chat rows from an
 updated computer. Review-service findings and clean-worktree confirmation
 come from the desktop. A click sends a prompt through the usual composer
-path. Nothing runs on a status change alone.
+path. Nothing runs on a status change alone unless [Auto](#auto) is on.
 
 A matching **Fix CI**, **Merge main** or **Commit** shortcut supplies its
 usual prompt. Up to three suggestions appear, with agent suggestions filling
@@ -1346,6 +1346,46 @@ plan](ios-app-plan.md#notifications-exactly)). `more` is dropped before
 `next` when the push does not fit. Android shows at most three buttons on a
 notification, so the other suggestions take whatever buttons the main
 suggestion, Reply, and Open PR leave.
+
+#### Auto
+
+**Auto** follows these live suggestions so you don't have to click each one.
+The desktop chat shows an **Auto** switch at the start of the Next row.
+Auto is off in every chat until you turn it on in that chat, even in a
+worktree with a pull request.
+After a turn ends, Auto sends the first suggestion the agent can act on as
+the next prompt, through the same path a click takes. That can be resolving
+conflicts, fixing CI or failing tests, addressing review issues, merging main,
+or committing and opening a PR. Auto then repeats after each turn:
+
+- While the pull request's checks run, it waits and sends nothing.
+- It acts only after a turn it saw end, or right after you turn it on, so an
+  idle chat stays idle after an update or restart.
+- It waits while the agent asks a question or a permission, and while the
+  composer holds text or files.
+- When the PR is ready to merge, it shows a notification once and rests
+  until your next turn ends, even if a later review asks for changes.
+  **Merge** and **Clean up worktree** remain your clicks.
+- After each turn it asks GitHub again for the PR, rather than waiting for
+  the routine poll, and keeps asking every 30 seconds while a suggestion
+  stays the same.
+- It stops on its own after 10 prompts since you last wrote, and when a turn
+  leaves the same suggestion for three minutes. Stopping a turn pauses it.
+  **Resume**, or a message you send from any device, including by voice or
+  a phone, restarts it.
+
+While Auto works or waits, a band over the composer replaces the Next chips.
+It shows the step sent, the step count, or what Auto waits for, with **Turn
+off**. Once Auto rests, ready or stopped, the chips come back under the band.
+`sheprd chat auto [on|off|toggle]` does the same from a script
+([command line](cli.md)). The decision is
+`sheprd_remote_control::control::autopilot`, without GPUI. The desktop window
+drives it twice a second. When two windows show one chat, a step is sent
+once, and every window knows Auto's prompts from yours for ten minutes.
+Your choice, including an explicit off, lasts while the window keeps the
+chat. A script that turns Auto on keeps its step count and any stop; only
+your Resume or your own prompt starts it over. A guest's prompt never does. Phones show the
+prompts Auto sent but have no switch yet.
 
 #### Suggesting a text shortcut
 

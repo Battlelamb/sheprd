@@ -24,13 +24,21 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     SWIFT_VERSION: "6.0"
     TARGETED_DEVICE_FAMILY: "1,2"
+  configs:
+    # Installing a shared .ipa over the air. App Review rejects it (guideline
+    # 2.5.2), so Release, which is what the store gets, compiles none of it;
+    # tools/ota.sh turns it on for its own builds.
+    Debug:
+      SHEPRD_APP_INSTALL: APP_INSTALL
+    Release:
+      SHEPRD_APP_INSTALL: ""
 
 packages:
   # MoonKit draws screens written in Luau (SheprdRemote/Luau, Luau/). The
   # app links MoonKit and MoonUI only, never MoonLive: tools/luau_store_audit.sh.
   MoonKit:
     url: https://github.com/moonframehq/moonframe
-    revision: 8977dba15bd58753c8c38de5b33b2e4dad861027
+    revision: 401ee4c44e9454a68ac80cc4104f952cd215a35e
   SheprdRemoteCore:
     path: SheprdRemoteCore
 
@@ -55,6 +63,10 @@ targets:
       # What runs a chat's Luau components, shared with Android.
       - path: ../design/components/kit.luau
         buildPhase: resources
+      # Recorded output the Labs terminal renderer's demo plays
+      # (ios/tools/term_fixtures.py), shared with its emulator tests.
+      - path: SheprdRemoteCore/Tests/SheprdTerminalTests/Fixtures/term
+        type: folder
     dependencies:
       - package: MoonKit
         product: MoonKit
@@ -118,6 +130,9 @@ targets:
         UIBackgroundModes: [bluetooth-central, remote-notification]
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
+        # Without it iOS holds an iPhone app's display links, and so the Labs
+        # terminal renderer, to 60 Hz on a 120 Hz display.
+        CADisableMinimumFrameDurationOnPhone: true
         UILaunchScreen: {}
         # A chat or terminal can open in a window of its own on iPad.
         UIApplicationSceneManifest:
@@ -158,6 +173,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: so.pen.herdr.remote
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(SHEPRD_APP_INSTALL)
 
   SheprdRemoteWatch:
     type: application
@@ -278,6 +294,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(SHEPRD_APP_INSTALL)
 
   SheprdRemoteUITests:
     type: bundle.ui-testing

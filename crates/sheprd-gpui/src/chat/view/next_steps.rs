@@ -20,6 +20,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Command, EntryId};
+use sheprd_remote_control::control::autopilot::Phase;
 
 #[derive(IntoElement)]
 struct NextButton {
@@ -78,6 +79,10 @@ impl SheprdWindow {
         if !empty || !chat.attachments.is_empty() || chat.uploading > 0 {
             return None;
         }
+        let auto = chat.autopilot.phase();
+        if super::autopilot::hides_chips(&auto) {
+            return None;
+        }
         let live = self.chat_recommendations(chat, cx);
         let (offer, chips) = current(
             chat.session.transcript(),
@@ -96,6 +101,7 @@ impl SheprdWindow {
         let dismissed_in = pane_id.clone();
         let entry = offer.entry;
         let continues = offer.continues;
+        let switch = (auto == Phase::Off).then(|| self.render_chat_autopilot_switch(chat, cx));
         let chips = chips.into_iter().enumerate().map(|(index, chip)| {
             let main = index == 0;
             let (fill, hovered, ink) = if main {
@@ -190,20 +196,21 @@ impl SheprdWindow {
             return Some(row.justify_end().children(chips));
         }
         Some(
-            row.child(
-                div()
-                    .text_size(small)
-                    .text_color(rgb(theme.subtext()))
-                    .child(fl!("chat-next-label")),
-            )
-            .children(chips)
-            .child(dismiss)
-            .child(
-                div()
-                    .text_size(small)
-                    .text_color(rgb(theme.muted))
-                    .child(fl!("chat-next-hint")),
-            ),
+            row.children(switch)
+                .child(
+                    div()
+                        .text_size(small)
+                        .text_color(rgb(theme.subtext()))
+                        .child(fl!("chat-next-label")),
+                )
+                .children(chips)
+                .child(dismiss)
+                .child(
+                    div()
+                        .text_size(small)
+                        .text_color(rgb(theme.muted))
+                        .child(fl!("chat-next-hint")),
+                ),
         )
     }
 
@@ -262,6 +269,8 @@ impl SheprdWindow {
             text: text.to_owned(),
         }) {
             Ok(_) => {
+                pane.autopilot.person_sent();
+                crate::chat::autopilot::forget(&pane.chat_target);
                 pane.next_dismissed = Some(entry);
                 pane.hidden_hints = live.hints.into_iter().map(|hint| hint.key).collect();
                 if let Some(id) = &chip.shortcut {

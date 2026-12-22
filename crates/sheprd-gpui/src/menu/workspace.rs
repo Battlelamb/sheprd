@@ -460,6 +460,7 @@ impl SheprdWindow {
             ..WorkspaceTarget::new(snapshot, workspace)
         });
         self.mark_menu_protection(cx);
+        self.menu.space_groupable = self.groupable_menu_workspace(cx).is_some();
         self.menu.anchor = anchor;
         self.menu.page = Some(Page::Workspace);
         self.refresh_workspace_pr();
@@ -988,13 +989,8 @@ impl SheprdWindow {
             WorkspaceMenuAction::Script(kind) => self.run_workspace_script(kind, window, cx),
             #[cfg(feature = "cloud")]
             WorkspaceMenuAction::SandboxImages => self.build_workspace_sandbox_images(window, cx),
-            WorkspaceMenuAction::Orchestrator => {
-                if let Some(target) = &self.menu.target {
-                    let workspace = target.id.clone();
-                    let folder = self.workspace_folder(&workspace);
-                    self.open_orchestrator_in(workspace, folder, window, cx);
-                }
-            }
+            WorkspaceMenuAction::Orchestrator => self.open_menu_orchestrator(window, cx),
+            WorkspaceMenuAction::MoveToGroup => self.open_space_group_picker(window, cx),
         }
     }
 }

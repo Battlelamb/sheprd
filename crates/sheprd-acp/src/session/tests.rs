@@ -51,6 +51,7 @@ mod pod;
 mod prompt_titles;
 mod pull_requests;
 mod questions;
+mod rail_tabs;
 mod resets;
 mod restart;
 mod resume;
@@ -63,6 +64,7 @@ mod switch;
 mod thread_read;
 mod threads;
 mod watchdog;
+mod workers;
 mod worktree_rail;
 
 type Reports = Rc<RefCell<Vec<Standing>>>;

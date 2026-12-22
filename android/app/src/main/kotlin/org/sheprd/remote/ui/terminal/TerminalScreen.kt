@@ -100,6 +100,7 @@ fun TerminalScreen(
         DisposableEffect(key) {
             onDispose { fleet.closeTerm(key) }
         }
+        TermTypingLink(fleet, key, termFlow, typing, locks = settings.requireBiometricLock)
         SideEffect { viewport.termSize = termState.size }
 
         // The room the screen has sets the terminal's size; it settles first,
@@ -255,9 +256,10 @@ fun TerminalScreen(
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                     uploading?.let { TermNotice("Uploading $it…", warning = false) }
                     (problem ?: typing.problem)?.let { TermNotice(it, warning = true) }
+                    TermHeldInput(typing)
                     when {
                         dictation.active -> TypedLine(heard, label = "Dictating")
-                        typing.echo.isNotEmpty() -> TypedLine(typing.echo, label = "Typed, not on the screen yet")
+                        typing.echo.isNotEmpty() -> TypedLine(typing.echo, label = if (typing.waiting) "Typed, waiting to be sent" else "Typed, not on the screen yet")
                     }
                 }
                 // The view that owns the keyboard and hardware keys.

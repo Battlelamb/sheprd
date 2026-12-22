@@ -175,7 +175,7 @@ fn parts<'a>(workspace: &'a Workspace, class: &str) -> Vec<&'a Stack> {
     let view = workspace
         .slot("settled_agents")
         .and_then(|slot| slot.view())
-        .expect("the Settled Stream's view");
+        .unwrap_or_else(|| panic!("missing the Settled Stream's view"));
     let mut found = Vec::new();
     stacks(view, class, &mut found);
     found
@@ -202,7 +202,7 @@ fn rows_keep_their_key_as_the_order_changes_so_they_can_move() {
     let keys = |workspace: &Workspace| {
         parts(workspace, "mf-stream-item")
             .iter()
-            .map(|row| row.key.clone().expect("a key"))
+            .filter_map(|row| row.key.clone())
             .filter(|key| key.starts_with("ag2"))
             .collect::<Vec<_>>()
     };

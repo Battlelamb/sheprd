@@ -12,7 +12,7 @@ pub(super) fn current(origins: &mut [String]) -> BTreeMap<String, AddressDetails
     with_interfaces(origins, &pairs)
 }
 
-pub(super) fn system_interfaces() -> Vec<(String, IpAddr)> {
+pub(crate) fn system_interfaces() -> Vec<(String, IpAddr)> {
     if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()

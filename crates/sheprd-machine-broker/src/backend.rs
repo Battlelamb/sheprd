@@ -8,12 +8,13 @@ mod macos;
 
 pub use host::HostBackend;
 
-use crate::Result;
+use crate::{Result, install::Install};
 use sheprd_machine_broker_client::protocol::{
     CapacityInfo, GuestOs, ImageInfo, MachineState, NetworkPolicy,
 };
 use sheprd_machine_host::Name;
 use sheprd_machine_protocol::Request as AgentRequest;
+use std::sync::Arc;
 
 /// Machine metadata and live state reported by a [`Backend`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,8 +47,25 @@ pub trait Backend: Send + Sync {
     fn fork_machine(&self, source: &Name, name: &Name) -> Result<()>;
     fn delete_machine(&self, name: &Name) -> Result<()>;
     fn save_image(&self, machine: &Name, image: &Name) -> Result<ImageInfo>;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    /// An empty patch reads the persisted settings without writing them.
+    fn configure(
+        &self,
+        _name: &Name,
+        _patch: sheprd_machine_host::Patch,
+    ) -> Result<sheprd_machine_host::Settings> {
+        Err(crate::Error::Unsupported("VM settings unavailable".into()))
+    }
     fn start(&self, name: &Name) -> Result<MachineState>;
     fn suspend(&self, name: &Name) -> Result<MachineState>;
     fn stop(&self, name: &Name, force: bool) -> Result<MachineState>;
     fn agent_request(&self, name: &Name, request: &AgentRequest) -> Result<serde_json::Value>;
+    /// Starts making Linux machine `install` on a worker of its own and
+    /// returns at once; the worker reports through `install` as it goes.
+    fn begin_linux_install(&self, install: Arc<Install>) -> Result<()> {
+        let _ = install;
+        Err(crate::Error::Unsupported(
+            "this backend cannot make Linux machines".into(),
+        ))
+    }
 }

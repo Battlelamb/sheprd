@@ -17,6 +17,7 @@ fn kept(node: &Node, route: &str) -> Record {
         fleet: true,
         host: None,
         opening: false,
+        direct: Vec::new(),
     };
     Record::load(node.dir.path(), &probe.id().unwrap()).unwrap()
 }
@@ -75,6 +76,7 @@ fn keys_saved_for_a_host_that_still_names_the_route_stay() {
         fleet: true,
         host: Some(host.into()),
         opening: false,
+        direct: Vec::new(),
     };
     let keys = vec!["ssh-ed25519 AAAA".to_owned()];
     let id = record("a", "identity-a").id().unwrap();

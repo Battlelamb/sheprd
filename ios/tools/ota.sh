@@ -135,6 +135,7 @@ echo "Archiving Sheprd, build $build (several minutes; xcodebuild prints only er
 run_xcodebuild archive -project SheprdRemote.xcodeproj -scheme SheprdRemote \
     -destination 'generic/platform=iOS' -archivePath "$work/SheprdRemote.xcarchive" \
     DEVELOPMENT_TEAM="$team" CURRENT_PROJECT_VERSION="$build" \
+    SHEPRD_APP_INSTALL=APP_INSTALL \
     -quiet
 echo "Archived. Exporting for the team's devices…"
 # The export copies with /usr/bin/rsync, which starts the first `rsync` on

@@ -162,6 +162,10 @@ fn quoted(path: &Path) -> String {
     }
 }
 
+/// What the note says once the person turns the right pane's tabs off.
+pub(crate) const RAIL_TABS_OFF: &str = "The person turned the right pane's tabs off: answer in \
+     the chat, and write a tab only when they ask for one.";
+
 /// What the agent has been told in this conversation.
 #[derive(Debug, Default)]
 pub(crate) struct Context {
@@ -197,6 +201,8 @@ pub(crate) struct Context {
     starts: Option<Starts>,
     /// The chat's settings now, which the agent is told it runs with.
     running: Running,
+    /// What the agent should know of the rail's tabs now, if anything.
+    rail_tabs: Option<String>,
     /// Whether a paired device signs the agent's commits.
     signing: bool,
 }
@@ -233,6 +239,7 @@ impl Context {
             recall: None,
             starts: None,
             running: Running::default(),
+            rail_tabs: None,
             signing: false,
         }
     }
@@ -297,6 +304,12 @@ impl Context {
     /// The chat's settings now, which the next note names when they changed.
     pub(crate) fn running(&mut self, running: Running) {
         self.running = running;
+    }
+
+    /// What the next note says of the rail's tabs, when it changed since the
+    /// agent last heard.
+    pub(crate) fn rail_tabs(&mut self, text: Option<String>) {
+        self.rail_tabs = text;
     }
 
     /// Takes in a note the agent replayed from its saved conversation.
@@ -443,6 +456,16 @@ impl Context {
             .and_then(|recall| recall.recall(prompt))
             .map(|lines| note::escape(&lines));
         let find = self.find.take();
+        // Tabs turned off with none written leave nothing to list, yet an
+        // agent told they were on must hear they are off; a fresh chat hears
+        // nothing.
+        let rail_tabs = match self.rail_tabs.as_deref() {
+            Some(text) => Some(text),
+            None => self.told.rail_tabs.as_ref().map(|_| RAIL_TABS_OFF),
+        }
+        .filter(|_| guest.is_none())
+        .map(note::escape)
+        .filter(|text| self.told.rail_tabs.as_ref() != Some(text));
         let moved = origin
             .as_ref()
             .filter(|origin| self.told.place != Some(Place::from((*origin).clone())));
@@ -452,6 +475,7 @@ impl Context {
             && memory.is_none()
             && recalled.is_none()
             && find.is_none()
+            && rail_tabs.is_none()
             && origin.is_none()
             && guest.is_none()
         {
@@ -493,6 +517,12 @@ impl Context {
         if let Some(find) = find {
             body.push('\n');
             body.push_str(&note::find(&find));
+        }
+        if let Some(rail_tabs) = rail_tabs {
+            body.push('\n');
+            body.push_str(&rail_tabs);
+            body.push('\n');
+            self.told.rail_tabs = Some(rail_tabs);
         }
         let place = origin.clone().map(Place::from);
         if let Some(origin) = moved {

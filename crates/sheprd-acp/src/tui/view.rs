@@ -227,6 +227,7 @@ impl View {
             }
             ServerMessage::History { .. }
             | ServerMessage::Media { .. }
+            | ServerMessage::RailTabSource { .. }
             | ServerMessage::Outline { .. } => {}
             ServerMessage::Ack { rejected, .. } => {
                 self.flash = rejected.map(|rejected: Rejection| rejected.to_string());

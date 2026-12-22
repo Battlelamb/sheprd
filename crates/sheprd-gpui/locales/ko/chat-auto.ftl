@@ -1,0 +1,16 @@
+chat-auto-switch = 자동
+chat-auto-watching = 자동 · 이 턴이 끝나면 제안을 따릅니다
+chat-auto-working = 자동 · “{ $step }” 보냄 · { $limit }단계 중 { $count }단계
+chat-auto-checks = 자동 · 검사가 끝나기를 기다리는 중
+chat-auto-settling = 자동 · 새 결과를 기다리는 중
+chat-auto-ready = 자동 · PR #{ $number } 병합 준비 완료
+chat-auto-ready-plain = 자동 · 병합 준비 완료
+chat-auto-idle = 자동 · 더 할 일이 없습니다
+chat-auto-stopped-limit = 자동이 { $limit }단계 후 멈췄습니다. 메시지를 보내거나 다시 시작하세요.
+chat-auto-stopped-stuck = 자동이 멈췄습니다: 마지막 턴 후에도 같은 문제가 남았습니다.
+chat-auto-stopped-cancelled = 턴이 중지되어 자동이 일시 중지되었습니다. 메시지를 보내거나 다시 시작하세요.
+chat-auto-off = 끄기
+chat-auto-resume = 다시 시작
+chat-auto-ready-title = PR #{ $number } 병합 준비 완료
+chat-auto-ready-title-plain = 병합 준비 완료
+chat-auto-ready-body = 자동이 제안을 모두 처리했습니다. 준비되면 병합하세요.

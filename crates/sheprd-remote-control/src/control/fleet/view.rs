@@ -103,6 +103,12 @@ pub struct HostView {
     /// when the fleet lets it in there; through `relay-connect`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// The same machine on this device's local network,
+    /// `USER@d-ID.sheprd.invalid`, when the fleet lets it in there and its
+    /// signed record lists local addresses; also through `relay-connect`,
+    /// straight to them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_target: Option<String>,
     /// The host's trusted SSH host keys (`TYPE BASE64`), from its signed
     /// record: used to match a fleet host against saved SSH profiles so one
     /// machine is not duplicated in the sidebar.
@@ -153,6 +159,14 @@ impl View {
                         .allowed(id, me)
                         .then(|| target(&host.intro.user, &host.record.route))
                         .flatten(),
+                    direct_target: state
+                        .allowed(id, me)
+                        .then(|| target(&host.intro.user, &host.record.route))
+                        .flatten()
+                        .filter(|_| !host.record.direct.is_empty())
+                        .and_then(|target| {
+                            sheprd_client::relay_host::direct_target_for_relay(&target)
+                        }),
                     ssh_host_keys: host.record.ssh_host_keys.clone(),
                     rev: host.record.rev,
                     held: host.held,

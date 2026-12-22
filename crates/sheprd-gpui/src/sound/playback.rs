@@ -2,7 +2,10 @@ use crate::{
     Error, Result,
     config::{SoundConfig, SoundTheme},
 };
-use rodio::{Decoder, DeviceSinkBuilder, Player, Source};
+use rodio::{
+    Decoder, DeviceSinkBuilder, DeviceTrait, MixerDeviceSink, Player, Source,
+    cpal::{DeviceId, traits::HostTrait},
+};
 use sheprd_client::protocol::SemanticNotificationSound as Sound;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -25,49 +28,128 @@ pub(super) fn muted() -> bool {
     std::env::var_os("HERDR_DISABLE_SOUND").is_some() || std::env::var_os("NEXTEST").is_some()
 }
 
-/// Rodio implementation of `Service::start`'s worker-only, serial backend contract.
-/// Blocks until completion or error, checking endpoint `cancel` and service `stop`.
-/// Player/device resources remain local and are released before every return;
-/// typed errors retain their sources, and the service continues without replay.
-pub(super) fn play(
-    sound: Sound,
-    custom: Option<&Path>,
-    config: SoundConfig,
-    cancel: &[&AtomicBool],
-    stop: &AtomicBool,
-) -> Result<()> {
-    if muted() || config.volume == 0 {
-        return Ok(());
-    }
-    let deadline = Instant::now() + MAX_DURATION;
-    check(deadline, cancel, stop, Instant::now())?;
-    let source = decode(sound, custom, config.theme)?;
-    check(deadline, cancel, stop, Instant::now())?;
+/// How long the audio output stays open after its last sound. Opening the
+/// device takes about half a second, so a preview clicked right after another,
+/// or after [`Speaker::warm`], starts at once.
+const IDLE: Duration = Duration::from_secs(60);
 
-    // Worker-owned and scoped to this job: the next notification reselects the
-    // default device, including after unplug/sleep. Failed jobs are never replayed.
-    let (errors, receiver) = mpsc::sync_channel(1);
-    let mut output = DeviceSinkBuilder::from_default_device()?
-        .with_error_callback(move |error| {
-            let _ = errors.try_send(error);
-        })
-        .open_sink_or_fallback()?;
-    output.log_on_drop(false);
-    check(deadline, cancel, stop, Instant::now())?;
-    let player = Player::connect_new(output.mixer());
-    player.set_volume(gain(config.volume));
-    player.append(source.take_duration(MAX_DURATION));
-    wait(
-        &player,
-        &receiver,
-        deadline,
-        cancel,
-        stop,
-        Instant::now,
-        || {
-            std::thread::sleep(Duration::from_millis(25));
-        },
-    )
+/// Rodio implementation of `Service::start`'s worker-only, serial backend
+/// contract. `play` blocks until completion or error, checking endpoint
+/// `cancel` and service `stop`. The output stays open between sounds for
+/// [`IDLE`], and is reopened when the default device changes or fails.
+/// Typed errors retain their sources, and the service continues without replay.
+#[derive(Default)]
+pub(super) struct Speaker {
+    output: Option<Output>,
+}
+
+struct Output {
+    sink: MixerDeviceSink,
+    errors: mpsc::Receiver<rodio::cpal::StreamError>,
+    device: Option<DeviceId>,
+    used: Instant,
+}
+
+impl Speaker {
+    /// Opens the default output ahead of a sound, so it starts without delay.
+    pub(super) fn warm(&mut self) {
+        if muted() {
+            return;
+        }
+        if let Err(error) = self.output() {
+            tracing::debug!(%error, "Could not open audio output ahead of a sound");
+        }
+    }
+
+    /// Closes the output once no sound used it for [`IDLE`].
+    pub(super) fn idle(&mut self, now: Instant) {
+        if self
+            .output
+            .as_ref()
+            .is_some_and(|output| now.saturating_duration_since(output.used) >= IDLE)
+        {
+            self.output = None;
+        }
+    }
+
+    pub(super) fn play(
+        &mut self,
+        sound: Sound,
+        custom: Option<&Path>,
+        config: SoundConfig,
+        cancel: &[&AtomicBool],
+        stop: &AtomicBool,
+    ) -> Result<()> {
+        if muted() || config.volume == 0 {
+            return Ok(());
+        }
+        let deadline = Instant::now() + MAX_DURATION;
+        check(deadline, cancel, stop, Instant::now())?;
+        let source = decode(sound, custom, config.theme)?;
+        check(deadline, cancel, stop, Instant::now())?;
+        let output = self.output()?;
+        let player = Player::connect_new(output.sink.mixer());
+        player.set_volume(gain(config.volume));
+        player.append(source.take_duration(MAX_DURATION));
+        let result = wait(
+            &player,
+            &output.errors,
+            deadline,
+            cancel,
+            stop,
+            Instant::now,
+            || {
+                std::thread::sleep(Duration::from_millis(25));
+            },
+        );
+        output.used = Instant::now();
+        if matches!(result, Err(Error::Sound(crate::sound::Error::Stream(_)))) {
+            self.output = None;
+        }
+        result
+    }
+
+    /// The open output for the current default device, opened again when the
+    /// default changed (unplug, sleep, a new headset) or the stream failed.
+    fn output(&mut self) -> Result<&mut Output> {
+        let device = rodio::cpal::default_host()
+            .default_output_device()
+            .ok_or(rodio::DeviceSinkError::NoDevice)?;
+        let id = device.id().ok();
+        if self.output.as_ref().is_some_and(|output| {
+            output.device.is_none()
+                || output.device != id
+                || matches!(
+                    output.errors.try_recv(),
+                    Ok(_) | Err(mpsc::TryRecvError::Disconnected)
+                )
+        }) {
+            self.output = None;
+        }
+        let output = match self.output.take() {
+            Some(output) => output,
+            None => {
+                let (errors, receiver) = mpsc::sync_channel(1);
+                let mut sink = DeviceSinkBuilder::from_device(device)?
+                    .with_error_callback(move |error| {
+                        let _ = errors.try_send(error);
+                    })
+                    .open_sink_or_fallback()?;
+                sink.log_on_drop(false);
+                Output {
+                    sink,
+                    errors: receiver,
+                    device: id,
+                    used: Instant::now(),
+                }
+            }
+        };
+        let output = self.output.insert(output);
+        // A warm-up or a sound restarts the idle time, so the output never
+        // closes between the pointer arriving and the click.
+        output.used = Instant::now();
+        Ok(output)
+    }
 }
 
 /// The amplitude factor for a volume percent. Loudness follows amplitude
@@ -168,7 +250,7 @@ fn wait(
         }
         sleep();
     };
-    // Stop also on errors; dropping the enclosing output discards buffered audio.
+    // Stop also on errors, so the next sound does not mix with this one.
     player.stop();
     result
 }

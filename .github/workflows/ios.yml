@@ -29,6 +29,8 @@ on:
       - 'design/components/**'
       - 'Cargo.lock'
       - '.github/workflows/ios.yml'
+      # The libghostty-vt build both jobs use.
+      - '.github/actions/ghostty-vt/**'
   pull_request:
     # ready_for_review starts the run a draft skipped.
     types: [opened, synchronize, reopened, ready_for_review]
@@ -54,6 +56,8 @@ on:
       - 'design/components/**'
       - 'Cargo.lock'
       - '.github/workflows/ios.yml'
+      # The libghostty-vt build both jobs use.
+      - '.github/actions/ghostty-vt/**'
   workflow_dispatch:
 
 permissions: {}
@@ -111,6 +115,15 @@ jobs:
         run: |
           command -v rustup >/dev/null || { curl --retry 3 --retry-delay 5 --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
           sh ios/tools/build-fleet-ffi.sh
+      - name: Terminal package without libghostty-vt
+        # Checkouts without Zig build the stub TermEmulator; keep it compiling
+        # before the real library arrives below. Its own build folder, as
+        # SwiftPM keeps objects built for the other setup.
+        run: cd ios/SheprdRemoteCore && swift build --target SheprdTerminal --scratch-path "$RUNNER_TEMP/no-ghostty"
+      - name: libghostty-vt
+        # The Labs terminal renderer's emulator. With it the package tests run
+        # TermEmulator on the real library and the app links it.
+        uses: ./.github/actions/ghostty-vt # zizmor: ignore[self-repository]
       - name: Relay client tests (vectors shared with the relay's Rust tests)
         run: cd crates/sheprd-relay/swift && swift test
       - name: Swift package tests (fixtures shared with the daemon's Rust tests)
@@ -176,6 +189,12 @@ jobs:
         run: |
           command -v rustup >/dev/null || { curl --retry 3 --retry-delay 5 --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
           sh ios/tools/build-fleet-ffi.sh
+      - name: libghostty-vt
+        # Built from source here, never restored from a cache another job
+        # (or one of our runners) wrote: this archive is signed and shipped.
+        uses: ./.github/actions/ghostty-vt # zizmor: ignore[self-repository]
+        with:
+          cache: 'false'
       - name: Archive and upload
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}

@@ -47,6 +47,12 @@ extension RemoteClient {
         )
     }
 
+    func sharedMacFrame(id: UUID, since: String?, bearer: String) async throws -> MachineFrameResult {
+        var params = ["id": id.uuidString]
+        if let since { params["since"] = since }
+        return try await fetchFrame(path: "/api/v2/host-sharing/frame", params: params, since: since, bearer: bearer)
+    }
+
     private func fetchFrame(
         path: String,
         params: [String: String],

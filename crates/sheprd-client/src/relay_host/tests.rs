@@ -35,6 +35,55 @@ fn targets_with_users_schemes_and_ports_are_recognised() {
     assert!(!is_relay_target("me@example.org"));
 }
 
+#[test]
+fn direct_names_stand_for_the_same_machine_and_are_no_relay_targets() {
+    let host = direct_host_name(ID);
+    assert_eq!(host, "d-0123456789abcdef.sheprd.invalid");
+    assert_eq!(direct_id(&host), Some(ID));
+    assert_eq!(host_id(&host), None);
+    assert_eq!(direct_id(&host_name(ID)), None);
+    let direct = format!("me@{host}");
+    assert!(is_direct_target(&direct));
+    assert!(!is_relay_target(&direct));
+    assert!(is_tunneled_target(&direct));
+    assert!(is_tunneled_target(&format!("me@{}", host_name(ID))));
+    assert!(!is_tunneled_target("me@example.org"));
+    assert_eq!(
+        relay_target_for_direct(&direct).as_deref(),
+        Some("me@r-0123456789abcdef.sheprd.invalid")
+    );
+    assert_eq!(
+        direct_target_for_relay(&format!("me@{}", host_name(ID))),
+        Some(direct)
+    );
+    assert_eq!(direct_target_for_relay("me@example.org"), None);
+    assert_eq!(
+        crate::classify_ssh_target(&format!("me@{host}")),
+        crate::RouteKind::Lan
+    );
+}
+
+// A machine reached directly checks the host keys kept for its relay name:
+// the same file, under the same name, strictly.
+#[cfg(unix)]
+#[test]
+fn a_direct_machine_is_checked_against_its_relay_names_host_keys() {
+    let options = proxy_options(&proxy("/Users/me/state"), Some(ID)).unwrap();
+    let values: Vec<&str> = options
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(values[0], "HostKeyAlias=r-0123456789abcdef.sheprd.invalid");
+    assert!(values.contains(
+        &"UserKnownHostsFile=\"/Users/me/state/desktop/known_hosts.d/r-0123456789abcdef.sheprd.invalid\""
+    ));
+    assert!(values.contains(&"StrictHostKeyChecking=yes"));
+    assert!(values.iter().any(|value| value.starts_with("ProxyCommand=")
+        && value.ends_with(" relay-connect --state-dir \"/Users/me/state\" %h")));
+}
+
 fn proxy(state_dir: &str) -> RelayProxy {
     RelayProxy {
         program: PathBuf::from("/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control"),
@@ -47,8 +96,11 @@ fn proxy(state_dir: &str) -> RelayProxy {
 #[cfg(unix)]
 #[test]
 fn a_relay_machine_gets_the_proxy_identity_and_its_own_known_hosts() {
-    let options =
-        proxy_options(&proxy("/Users/me/Library/Application Support/100%h/remote")).unwrap();
+    let options = proxy_options(
+        &proxy("/Users/me/Library/Application Support/100%h/remote"),
+        None,
+    )
+    .unwrap();
     let values: Vec<&str> = options
         .iter()
         .skip(1)
@@ -83,7 +135,7 @@ fn a_relay_machine_gets_the_proxy_identity_and_its_own_known_hosts() {
 #[test]
 fn paths_the_shell_would_expand_are_refused() {
     for state_dir in ["/a/$HOME", "/a/`x`", "/a/\"b", "relative", "/a\\b"] {
-        assert_eq!(proxy_options(&proxy(state_dir)), None, "{state_dir}");
+        assert_eq!(proxy_options(&proxy(state_dir), None), None, "{state_dir}");
     }
 }
 
@@ -122,10 +174,13 @@ fn a_ban_line_survives_a_persistent_control_path_in_the_user_config() {
         ),
     )
     .unwrap();
-    let options = proxy_options(&RelayProxy {
-        program,
-        state_dir: state,
-    })
+    let options = proxy_options(
+        &RelayProxy {
+            program,
+            state_dir: state,
+        },
+        None,
+    )
     .unwrap();
     let output = crate::environment::command("ssh")
         .args(&options)

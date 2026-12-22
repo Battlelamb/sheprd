@@ -63,6 +63,9 @@ pub fn classify_ssh_target(target: &str) -> RouteKind {
     if relay_host::is_relay_target(target) {
         return RouteKind::Relay;
     }
+    if relay_host::is_direct_target(target) {
+        return RouteKind::Lan;
+    }
     classify_host(&target_host_name(target))
 }
 
@@ -72,6 +75,9 @@ pub fn classify_host(host: &str) -> RouteKind {
     let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
     if relay_host::host_id(&host).is_some() {
         return RouteKind::Relay;
+    }
+    if relay_host::direct_id(&host).is_some() {
+        return RouteKind::Lan;
     }
     if host.ends_with(".ts.net") || host.parse::<IpAddr>().is_ok_and(is_tailscale_ip) {
         return RouteKind::Tailscale;
@@ -213,7 +219,7 @@ pub fn probe_ssh_route_rtt(target: &str, timeout: Duration) -> RouteProbeOutcome
     if crate::catalog::validate_target(target).is_err() {
         return RouteProbeOutcome::Unreachable;
     }
-    if relay_host::is_relay_target(target) {
+    if relay_host::is_tunneled_target(target) {
         return match probe_relay_rtt(target, timeout) {
             Some(rtt) => RouteProbeOutcome::Reachable(rtt),
             None => RouteProbeOutcome::Unreachable,
@@ -327,11 +333,12 @@ fn resolve_socket_addrs(host: &str, port: u16, timeout: Duration) -> Option<Vec<
     rx.recv_timeout(timeout).ok().flatten()
 }
 
-/// Probes a `USER@r-ID.sheprd.invalid` host by running `relay-connect` and
+/// Probes a `USER@r-ID.sheprd.invalid` host, or the same machine reached
+/// directly as `USER@d-ID.sheprd.invalid`, by running `relay-connect` and
 /// timing until the remote SSH server's `"SSH-"` banner arrives.
 fn probe_relay_rtt(target: &str, timeout: Duration) -> Option<Duration> {
     let host = target_host_name(target);
-    let _id = relay_host::host_id(&host)?;
+    relay_host::host_id(&host).or_else(|| relay_host::direct_id(&host))?;
     let proxy = relay_host::current_proxy()?;
     let start = Instant::now();
     let mut command = crate::new_command(&proxy.program);

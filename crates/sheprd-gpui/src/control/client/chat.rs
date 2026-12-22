@@ -113,6 +113,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::Shortcuts => ChatOp::Shortcuts,
         ChatCommand::Suggestions { pane } => ChatOp::Suggestions { pane },
         ChatCommand::Favorite { switch, pane } => ChatOp::Favorite { switch, pane },
+        ChatCommand::Auto { switch, pane } => ChatOp::Auto { switch, pane },
         ChatCommand::Unread { switch, pane } => ChatOp::Unread { switch, pane },
         ChatCommand::Voice { switch, pane } => ChatOp::Voice { switch, pane },
         // Answered by the caller's own chat, not the app.
@@ -234,6 +235,21 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
                 format!("{pane_id} shows its terminal")
             },
             &serde_json::json!({ "pane_id": pane_id, "shown": shown }),
+        ),
+        Response::Chat {
+            reply:
+                Reply::Auto {
+                    pane_id,
+                    on,
+                    status,
+                },
+        } => Output::data(
+            match (&status, on) {
+                (Some(status), _) => format!("{pane_id}: {status}"),
+                (None, true) => format!("Auto is on in {pane_id}"),
+                (None, false) => format!("Auto is off in {pane_id}"),
+            },
+            &serde_json::json!({ "pane_id": pane_id, "on": on, "status": status }),
         ),
         Response::Chat {
             reply: Reply::Favorite { pane_id, favorite },

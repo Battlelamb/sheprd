@@ -2,6 +2,9 @@
   "type": "home_changes",
   "home": {
     "api": 1,
+    "capabilities": [
+      "term_bytes"
+    ],
     "computer": "MacBook Pro",
     "fingerprint": "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB",
     "connected": true,

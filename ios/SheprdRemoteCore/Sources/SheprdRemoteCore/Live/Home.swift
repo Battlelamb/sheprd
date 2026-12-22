@@ -9,6 +9,9 @@ public struct Home: Codable, Hashable, Sendable {
 
     /// What the computer's daemon offers phones; older computers leave it out.
     public var api: Int?
+    /// What its live socket offers besides `api` (`Capability`); older
+    /// computers leave it out.
+    public var capabilities: [String]?
     public var computer: String
     public var fingerprint: String
     /// Standalone GitHub reads explicitly enabled on this computer.
@@ -38,6 +41,7 @@ public struct Home: Codable, Hashable, Sendable {
     /// The commits there waiting for this phone's signature, by id; older
     /// computers leave them out.
     public var signatures: [String]?
+    public var hostRequest: UUID?
     /// What the last workspace a phone made here was made with; nil until
     /// one is, and from older computers.
     public var recentWorkspace: RecentWorkspace?
@@ -97,11 +101,12 @@ public struct Home: Codable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case api, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines, displays, secrets, signatures
+        case api, capabilities, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines, displays, secrets, signatures
         case shortcutsMs = "shortcuts_ms"
         case recapSeen = "recap_seen"
         case recentWorkspace = "recent_workspace"
         case githubHosts = "github_hosts"
+        case hostRequest = "host_request"
     }
 
     public init(api: Int? = nil, computer: String, fingerprint: String, connected: Bool, waiting: Int, load: Load? = nil, working: Int? = nil, version: String? = nil, workspaces: [Workspace], tags: Tags? = nil, shortcutsMs: UInt64? = nil, githubHosts: [GitHubAccount]? = nil, machines: [Machine]? = nil, displays: [Display]? = nil) {

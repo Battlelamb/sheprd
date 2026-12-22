@@ -29,6 +29,7 @@ fn member_view(relays: &[&str]) -> View {
         admitted_by: None,
     });
     view.hosts.push(HostView {
+        direct_target: None,
         id: "me-host".into(),
         name: "m4max".into(),
         kind: HostKind::Member,
@@ -239,6 +240,7 @@ fn auto_share_plain_checks_removed_relays_membership_and_relay_targets() {
 
     // Already live in the fleet: do not auto-re-share.
     view.hosts.push(HostView {
+        direct_target: None,
         id: key_id,
         name: "build-01".into(),
         kind: HostKind::Agent,

@@ -56,6 +56,7 @@ async fn dial(dir: &Path, to: &Node) -> sheprd_tunnel::stream::Tunnel {
         fleet: false,
         host: None,
         opening: false,
+        direct: Vec::new(),
     };
     let keys = Keys::load_or_create(dir).unwrap();
     for _ in 0..100 {

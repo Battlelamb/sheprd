@@ -1,3 +1,6 @@
+// Installing apps over the air is left out of store builds (App Review
+// guideline 2.5.2): see APP_INSTALL in project.yml.
+#if APP_INSTALL
 import Foundation
 import XCTest
 @testable import SheprdRemote
@@ -150,3 +153,4 @@ final class InstallVerificationTests: XCTestCase {
         XCTAssertThrowsError(try decode(manifest: "file:///tmp/test"))
     }
 }
+#endif

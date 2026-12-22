@@ -380,6 +380,7 @@ fn a_removed_host_shared_again_or_another_fleet_is_synced_again() {
             grants: Vec::new(),
             relays: Vec::new(),
             target: None,
+            direct_target: None,
             ssh_host_keys: Vec::new(),
             rev: 1,
             held: false,

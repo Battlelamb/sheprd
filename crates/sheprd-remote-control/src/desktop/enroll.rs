@@ -87,6 +87,7 @@ pub(crate) fn save(dir: &Path, enrolled: &DesktopEnrolled) -> Result<DesktopSave
         fleet: false,
         host: None,
         opening: false,
+        direct: Vec::new(),
     };
     let _ = record.tunnel_identity()?;
     let id = record.save(dir, &enrolled.host_keys)?;

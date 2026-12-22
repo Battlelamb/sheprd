@@ -17,6 +17,7 @@ fn view() -> View {
             member("c3", "laptop"),
         ],
         hosts: vec![HostView {
+            direct_target: None,
             id: "h1".into(),
             name: "build-01".into(),
             kind: HostKind::Agent,

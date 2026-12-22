@@ -15,6 +15,7 @@ name = "sheprd-vm-menubar"
 path = "src/main.rs"
 
 [dependencies]
+base64.workspace = true
 serde_json.workspace = true
 sheprd-machine-broker.workspace = true
 sheprd-machine-broker-client.workspace = true
@@ -30,7 +31,11 @@ objc2-app-kit = { features = [
     "NSCell",
     "NSColor",
     "NSControl",
+    "NSEvent",
+    "NSGraphics",
+    "NSResponder",
     "NSImage",
+    "NSLayoutConstraint",
     "NSMenu",
     "NSMenuItem",
     "NSPasteboard",
@@ -39,19 +44,27 @@ objc2-app-kit = { features = [
     "NSStatusBar",
     "NSStatusBarButton",
     "NSStatusItem",
+    "NSTextInputClient",
+    "NSTitlebarAccessoryViewController",
     "NSView",
+    "NSViewController",
     "NSWindow",
 ], workspace = true }
 objc2-foundation = { features = [
     "NSArray",
+    "NSAttributedString",
+    "NSData",
+    "NSGeometry",
     "NSNotification",
     "NSObject",
+    "NSRange",
     "NSRunLoop",
     "NSString",
     "NSTimer",
 ], workspace = true }
 
 [dev-dependencies]
+sheprd-machine-host.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

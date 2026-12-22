@@ -9,6 +9,7 @@
 use crate::{
     controller::{ControllerConfig, MenuController},
     model::{MenuAction, MenuEntry, build_menu, format_status_title},
+    viewer_window::Viewers,
 };
 use objc2::{
     DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
@@ -40,6 +41,7 @@ struct DelegateState {
     last_title: String,
     last_attention: bool,
     quit_started_at: Option<Instant>,
+    viewers: Viewers,
 }
 
 define_class!(
@@ -85,6 +87,10 @@ define_class!(
             let Some(action) = action else {
                 return;
             };
+            if let MenuAction::ViewVm(machine) = &action {
+                self.show_viewer(machine);
+                return;
+            }
             let should_quit = matches!(action, MenuAction::Quit);
             {
                 let mut state = self.ivars().borrow_mut();
@@ -119,6 +125,7 @@ impl StatusBarDelegate {
             last_title: String::new(),
             last_attention: false,
             quit_started_at: None,
+            viewers: Viewers::default(),
         }));
         unsafe { msg_send![super(this), init] }
     }
@@ -163,8 +170,26 @@ impl StatusBarDelegate {
         self.sync_status_bar();
     }
 
+    fn show_viewer(&self, machine: &str) {
+        let mtm = MainThreadMarker::from(self);
+        let mut state = self.ivars().borrow_mut();
+        let Some((socket_path, leases, requests)) = state.controller.as_ref().map(|controller| {
+            (
+                controller.socket_path().to_owned(),
+                controller.human_leases(),
+                controller.lease_requests(),
+            )
+        }) else {
+            return;
+        };
+        state
+            .viewers
+            .show(mtm, socket_path, machine, leases, requests);
+    }
+
     fn teardown(&self) {
         let mut state = self.ivars().borrow_mut();
+        state.viewers.close_all();
         if let Some(timer) = state.timer.take() {
             timer.invalidate();
         }
@@ -378,6 +403,8 @@ fn header_symbol(title: &str) -> Option<&'static str> {
 fn submenu_symbol(title: &str) -> &'static str {
     if title.starts_with("Golden Images") {
         "opticaldisc"
+    } else if title == "New Machine" {
+        "plus.rectangle.on.rectangle"
     } else if title.starts_with("MCP Server") {
         "network"
     } else if title.starts_with("Audit Log") {
@@ -390,12 +417,16 @@ fn submenu_symbol(title: &str) -> &'static str {
 fn action_symbol(action: &MenuAction) -> &'static str {
     match action {
         MenuAction::StartVm(_) => "play.fill",
+        MenuAction::ViewVm(_) => "macwindow",
         MenuAction::SuspendVm(_) => "pause.fill",
         MenuAction::StopVm { force: false, .. } => "stop.fill",
         MenuAction::StopVm { force: true, .. } => "bolt.slash.fill",
         MenuAction::TakeOverVm(_) => "hand.raised.fill",
         MenuAction::ReleaseHumanLease(_) => "arrow.uturn.backward",
         MenuAction::LaunchDisposableClone(_) => "plus.square.on.square",
+        MenuAction::CreateLinuxVm(_) => "terminal",
+        MenuAction::NewMacosVm => "apple.logo",
+        MenuAction::CancelInstall => "xmark.circle",
         MenuAction::ToggleHttpMcp => "antenna.radiowaves.left.and.right",
         MenuAction::CreateAndCopyBearerToken => "key.fill",
         MenuAction::CopyStdioMcpConfig | MenuAction::CopyHttpMcpConfig => "doc.on.clipboard",

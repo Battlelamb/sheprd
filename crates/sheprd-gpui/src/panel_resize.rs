@@ -158,6 +158,22 @@ pub(crate) fn handle(
     Grip::new(Axis::Horizontal, handle).line(across)
 }
 
+/// The edge to drag, laid just outside the panel's border, over the padding
+/// of what it sits beside, for a panel that keeps its own scrollbar flush
+/// with that border. Only for a panel that never clips its overflow.
+pub(crate) fn outer_handle(
+    id: &'static str,
+    side: Side,
+    drag: PanelDrag,
+    reset: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Grip {
+    let (handle, across) = match side {
+        Side::Right => (grip(id, drag, HANDLE, reset).left(px(-HANDLE)), Across::End),
+        Side::Left => (grip(id, drag, 0., reset).right(px(-HANDLE)), Across::Start),
+    };
+    Grip::new(Axis::Horizontal, handle).line(across)
+}
+
 /// A line to drag at `x` within its `relative()` container, such as the one
 /// between a side-by-side diff's halves.
 pub(crate) fn divider(

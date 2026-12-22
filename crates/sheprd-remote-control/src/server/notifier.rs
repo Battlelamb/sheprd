@@ -127,7 +127,7 @@ pub(super) async fn run(state: Arc<State>) {
                 Err(RecvError::Closed) => return,
             },
             Some(finished) = finishes.recv() => {
-                // Opened on a phone while Git was read: seen already.
+                // Opened on a phone while the screen was read: seen already.
                 if state.attention().contains(&finished.pane) {
                     offer(&state, &mut throttles, &mut holds, &mut outbox, finished);
                 }
@@ -135,10 +135,11 @@ pub(super) async fn run(state: Arc<State>) {
             _ = ticker.tick() => {
                 live.tick(&state);
                 let now = now_ms();
-                for (notification, workspace) in terminal_changes(&state, &mut terminals, &mut live, now) {
-                    match workspace {
-                        Some(workspace) => recap::tell(&state, notification, workspace, told.clone()),
-                        None => offer(&state, &mut throttles, &mut holds, &mut outbox, notification),
+                for notification in terminal_changes(&state, &mut terminals, &mut live, now) {
+                    if notification.kind == Kind::TerminalDone && state.privacy == Privacy::Excerpt {
+                        recap::tell(&state, notification, told.clone());
+                    } else {
+                        offer(&state, &mut throttles, &mut holds, &mut outbox, notification);
                     }
                 }
                 let due: Vec<(DeviceId, Notification)> = throttles
@@ -208,14 +209,13 @@ fn notification(
 }
 
 /// Steps every terminal agent's status, starting, updating, or ending its
-/// Live Activity, and returns the alerts the settled changes call for,
-/// with the workspace when the finished screen should supply the headline.
+/// Live Activity, and returns the alerts the settled changes call for.
 fn terminal_changes(
     state: &Arc<State>,
     agents: &mut TerminalAgents,
     live: &mut super::live::LiveActivities,
     now: u64,
-) -> Vec<(Notification, Option<String>)> {
+) -> Vec<Notification> {
     let layout = state.hub.layout();
     let names = agent_names(&layout);
     let seen = terminal_agents(&layout, &names);
@@ -236,8 +236,7 @@ fn terminal_changes(
         if let Some(agent) = agent
             && let Some(alert) = decide_terminal(agent, &moved, state.privacy)
         {
-            let recap = alert.kind == Kind::TerminalDone && state.privacy == Privacy::Excerpt;
-            alerts.push((alert, recap.then(|| agent.chat.workspace.to_owned())));
+            alerts.push(alert);
         }
     }
     alerts

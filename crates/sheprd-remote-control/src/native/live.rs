@@ -48,6 +48,7 @@ const ACCESS_CHECK: Duration = Duration::from_secs(30);
 
 type Outbound = mpsc::Sender<ServerMessage>;
 
+mod term_bytes;
 mod term_size;
 #[cfg(test)]
 mod tests;
@@ -68,6 +69,9 @@ pub(crate) struct Views {
 struct TermControl {
     size: watch::Sender<Option<TermSize>>,
     scrolls: mpsc::Sender<i32>,
+    /// For a terminal followed as bytes (`term_attach`), the latest `seq`
+    /// the phone acknowledged; `None` for a `term_screen` view.
+    acks: Option<watch::Sender<u64>>,
 }
 
 impl Views {
@@ -130,10 +134,12 @@ impl Views {
             .filter(|term| running && !term.size.is_closed())
     }
 
-    /// Hands a running terminal view of `pane` its new size, which also
-    /// sends its screen again. False when none runs to take it.
+    /// Hands a running `term_screen` view of `pane` its new size, which
+    /// also sends its screen again. False when none runs to take it; a view
+    /// followed as bytes gives way to a new one.
     fn resize(&mut self, pane: &str, size: Option<TermSize>) -> bool {
         self.term(pane)
+            .filter(|term| term.acks.is_none())
             .map(|term| term.size.send_replace(size))
             .is_some()
     }
@@ -176,6 +182,17 @@ pub(crate) async fn run(
                         }
                         ClientMessage::Driven { id, outcome } => {
                             state.drivers.answer(seat.id, id, outcome);
+                            continue;
+                        }
+                        message @ (ClientMessage::TermAttach { .. }
+                        | ClientMessage::TermDetach { .. }
+                        | ClientMessage::TermAck { .. }) => {
+                            let reply = term_bytes::handle(&state, &mut views, message, &outbound);
+                            if let Some(reply) = reply
+                                && outbound.send(reply).await.is_err()
+                            {
+                                return;
+                            }
                             continue;
                         }
                         message => message,
@@ -233,7 +250,11 @@ fn handle(
             (view, since, size, background, drafts, auth, changes)
         }
         // `run` takes them before they get here.
-        ClientMessage::AgentControl { .. } | ClientMessage::Driven { .. } => return None,
+        ClientMessage::AgentControl { .. }
+        | ClientMessage::Driven { .. }
+        | ClientMessage::TermAttach { .. }
+        | ClientMessage::TermDetach { .. }
+        | ClientMessage::TermAck { .. } => return None,
         ClientMessage::TermScroll { pane, lines } => {
             let refused = |message| Some((message, Some(View::Term { pane: pane.clone() })));
             if lines == 0 {
@@ -321,7 +342,14 @@ fn handle(
                     let _watching = watching;
                     term.await;
                 });
-                views.terms.insert(pane, TermControl { size, scrolls });
+                views.terms.insert(
+                    pane,
+                    TermControl {
+                        size,
+                        scrolls,
+                        acks: None,
+                    },
+                );
             }
             return refused.map(|message| (message, Some(view)));
         }
@@ -363,6 +391,7 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
     let mut browser_tabs = state.browser_tabs.subscribe();
     let mut machines = state.machines.subscribe();
     let mut displays = state.displays.subscribe();
+    let mut sharing = state.host_sharing.watch();
     let mut secrets = state.vault.commands.watch();
     let mut load = state.load.clone();
     let mut tags = state.tags.subscribe();
@@ -396,6 +425,7 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
                 changed = pull_requests.changed() => if changed.is_err() { return } else { break },
                 changed = browser_tabs.changed() => if changed.is_err() { return } else { break },
                 changed = machines.changed() => if changed.is_err() { return } else { break },
+                changed = sharing.changed() => if changed.is_err() { return } else { break },
                 changed = displays.changed() => if changed.is_err() { return } else { break },
                 changed = secrets.changed() => if changed.is_err() { return } else { break },
                 changed = tags.changed() => if changed.is_err() { return } else { break },

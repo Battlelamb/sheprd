@@ -49,12 +49,16 @@ pub(crate) fn intro(state: &State, now_ms: u64) -> Result<HostIntro> {
 /// Blocking.
 pub(crate) fn record(state: &State, now_ms: u64) -> Result<(SelfRecord, [u8; 64])> {
     let authority = state.authority.as_ref().ok_or(Error::NoAuthority)?;
-    let info = state
-        .relay
-        .as_ref()
-        .and_then(|relay| relay.offer())
+    let relay = state.relay.as_ref().ok_or(Error::NoRelays)?;
+    let info = relay
+        .offer()
         .filter(|info| !info.relays.is_empty())
         .ok_or(Error::NoRelays)?;
+    // Members on the same network tunnel straight to these, without a
+    // relay (`crate::desktop::direct`).
+    let direct = relay.direct_port().map_or_else(Vec::new, |port| {
+        crate::desktop::direct::published(&crate::server::addresses::system_interfaces(), port)
+    });
     let login = crate::ssh_access::Login::here(&state.auth().ssh_access()?.host_key_dir)?;
     let record = SelfRecord {
         host: HostId(Sha256::digest(authority.ca_der()).into()),
@@ -62,7 +66,7 @@ pub(crate) fn record(state: &State, now_ms: u64) -> Result<(SelfRecord, [u8; 64]
         route: info.route,
         relays: info.relays.into_iter().take(16).collect(),
         identity: info.identity,
-        direct: Vec::new(),
+        direct,
         ssh_host_keys: login.host_keys.into_iter().take(4).collect(),
         signed_ms: now_ms,
     };
@@ -82,7 +86,8 @@ fn same_set(left: &[String], right: &[String]) -> bool {
 }
 
 /// The record this computer would publish now differs from what the fleet
-/// holds for it: relays, route, tunnel identity, or SSH host keys moved.
+/// holds for it: relays, route, tunnel identity, SSH host keys, or local
+/// addresses moved.
 /// Relay and host-key ordering are ignored so RTT jitter between equally near
 /// relays does not flood the fleet log with `HostSeen` operations.
 pub(crate) fn moved(held: &SelfRecord, now: &SelfRecord) -> bool {
@@ -90,6 +95,7 @@ pub(crate) fn moved(held: &SelfRecord, now: &SelfRecord) -> bool {
         || !same_set(&held.relays, &now.relays)
         || held.identity != now.identity
         || !same_set(&held.ssh_host_keys, &now.ssh_host_keys)
+        || !same_set(&held.direct, &now.direct)
 }
 
 fn point(key: &p256::ecdsa::VerifyingKey) -> Result<[u8; 33]> {

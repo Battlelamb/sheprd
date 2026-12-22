@@ -312,6 +312,10 @@ pub fn dispatch(
         | Command::AddPullRequest { .. }
         | Command::SetVirtualPods { .. }
         | Command::ShowComponent { .. }
+        | Command::WriteRailTab { .. }
+        | Command::CloseRailTab { .. }
+        | Command::ReopenRailTab { .. }
+        | Command::SetRailTabs { .. }
         | Command::UpsertRailPanel { .. }
         | Command::RemoveRailPanel { .. }
         | Command::UpsertWorktreeRailPanel { .. }
@@ -321,6 +325,7 @@ pub fn dispatch(
         Command::SyncHandoff { .. }
         | Command::LoadHistory { .. }
         | Command::LoadMedia { .. }
+        | Command::LoadRailTab { .. }
         | Command::LoadOutline { .. } => {
             return Err(Rejection::Unsupported);
         }

@@ -78,6 +78,24 @@ impl Hub {
             .map_err(|_| super::core::Error::Disconnected)?
     }
 
+    /// Watches a Herdr 2 `pane` as raw output, its first paint holding
+    /// `history` lines ([`core::Source::observe`](super::core::Source)).
+    /// Herdr 1, tmux, and Sheprd terminals have no raw output to give.
+    pub(crate) async fn observe_terminal(
+        &self,
+        pane: &str,
+        history: u32,
+    ) -> Result<sheprd_core_client::Attachment> {
+        if !Self::is_core_pane(pane) {
+            return Err(Error::Response);
+        }
+        let core = self.core.clone().ok_or(super::core::Error::Disconnected)?;
+        let pane = pane.to_owned();
+        tokio::task::spawn_blocking(move || core.observe(&pane, history))
+            .await
+            .map_err(|_| super::core::Error::Disconnected)?
+    }
+
     /// Holds `pane`'s terminal at `cols` by `rows` until the hold is
     /// dropped. Never takes a Herdr 1 terminal from another direct client;
     /// a Herdr 2 terminal goes back to its previous driver's size.

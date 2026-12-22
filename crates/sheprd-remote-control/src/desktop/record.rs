@@ -42,6 +42,12 @@ pub(crate) struct Record {
     /// to SSH.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) opening: bool,
+    /// For a fleet record, the `HOST:PORT` addresses on its local network
+    /// the machine's signed record lists, where `relay-connect` reaches
+    /// it as `d-ID.sheprd.invalid` without a relay. Only hints: the tunnel
+    /// there pins the same identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) direct: Vec<String>,
 }
 
 impl Record {
@@ -94,15 +100,25 @@ impl Record {
         Ok(id)
     }
 
-    /// Replaces the relays kept for this machine with `relays`, leaving its
-    /// pinned identity and SSH host keys as they are. Returns whether they
-    /// changed. Blocking.
-    pub(crate) fn save_relays(mut self, state_dir: &Path, relays: &[String]) -> Result<bool> {
-        if relays.is_empty() || self.relays == relays {
+    /// Replaces where this machine is reached, the relays and the local
+    /// addresses kept for it, with `relays` and `direct`, leaving its
+    /// pinned identity and SSH host keys as they are. Empty `relays` keep
+    /// those kept. Returns whether anything changed. Blocking.
+    pub(crate) fn save_reach(
+        mut self,
+        state_dir: &Path,
+        relays: &[String],
+        direct: &[String],
+    ) -> Result<bool> {
+        let relays_moved = !relays.is_empty() && self.relays != relays;
+        if !relays_moved && self.direct == direct {
             return Ok(false);
         }
         let id = self.id()?;
-        self.relays = relays.to_vec();
+        if relays_moved {
+            self.relays = relays.to_vec();
+        }
+        self.direct = direct.to_vec();
         let json = serde_json::to_vec_pretty(&self).map_err(|_| Error::RecordFormat)?;
         files::write_private(&path(state_dir, &id), &json)?;
         Ok(true)

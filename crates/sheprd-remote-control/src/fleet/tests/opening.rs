@@ -15,6 +15,7 @@ fn kept(node: &Node, route: &str) -> Record {
         fleet: true,
         host: None,
         opening: false,
+        direct: Vec::new(),
     };
     Record::load(node.dir.path(), &probe.id().unwrap()).unwrap()
 }
@@ -55,6 +56,7 @@ async fn a_shared_record_without_the_opening_starts_with_ssh() {
         fleet: true,
         host: Some("11".repeat(32)),
         opening: false,
+        direct: Vec::new(),
     };
     let id = record.save(b.dir.path(), &[]).unwrap();
     let host = sheprd_client::relay_host::host_name(&id);

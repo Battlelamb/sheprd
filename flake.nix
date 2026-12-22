@@ -185,6 +185,7 @@
               pkgs.libsoup_3
               pkgs.libxkbcommon
               pkgs.libxcb
+              pkgs.sqlite
               pkgs.webkitgtk_4_1
             ]
             ++ runtimeLibraries

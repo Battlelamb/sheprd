@@ -38,6 +38,7 @@ fn mcp_fleet_update_announces_when_dialog_opens(cx: &mut gpui::TestAppContext) {
     let mut fleet_view = view();
     let host_id = "bb".repeat(32);
     fleet_view.hosts.push(HostView {
+        direct_target: None,
         id: host_id.clone(),
         name: "Studio".into(),
         kind: HostKind::Member,

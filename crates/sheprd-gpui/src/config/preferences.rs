@@ -165,6 +165,12 @@ pub(crate) enum Preference {
     /// `[sidebar] ports_count`: whether the bar counts the servers this
     /// computer's user runs on the Ports icon.
     SidebarPortsCount(bool),
+    /// `[sidebar] pull_requests_count`: whether the bar counts the open pull
+    /// requests on the Pull requests icon.
+    SidebarPullRequestsCount(bool),
+    /// `[sidebar] issues_count`: whether the bar counts the open issues on
+    /// the Issues icon.
+    SidebarIssuesCount(bool),
     /// `[sidebar] auto_workspace_groups`: whether open folders group the Git
     /// projects open beneath them without being listed.
     SidebarAutoWorkspaceGroups(bool),
@@ -521,6 +527,12 @@ impl Config {
                 }
                 Preference::SidebarPortsCount(value) => {
                     (Some("sidebar"), "ports_count", Some(value.into()))
+                }
+                Preference::SidebarPullRequestsCount(value) => {
+                    (Some("sidebar"), "pull_requests_count", Some(value.into()))
+                }
+                Preference::SidebarIssuesCount(value) => {
+                    (Some("sidebar"), "issues_count", Some(value.into()))
                 }
                 Preference::SidebarAutoWorkspaceGroups(value) => {
                     (Some("sidebar"), "auto_workspace_groups", Some(value.into()))

@@ -18,18 +18,42 @@ pub(super) fn verdict(markdown: &str) -> String {
     let sized = Sized::new(markdown);
     let span = sized.larger.clone().unwrap_or(0..0);
     let line = sized.text[sized.sentence(span)].trim();
-    if line
-        .trim_end_matches(['.', '!'])
-        .eq_ignore_ascii_case("done")
-    {
-        return sized
-            .text
-            .strip_prefix(line)
-            .map(str::trim)
-            .unwrap_or_default()
-            .to_owned();
+    if !generic(line) {
+        return line.to_owned();
     }
-    line.to_owned()
+    // A stand-alone "Done" may be emphasized after the actual result.
+    // When it leads, look past it for the first substantive sentence.
+    let mut rest = sized.text.trim_start();
+    // Only inspect the opening few sentences, even for a long list.
+    for _ in 0..4 {
+        let start = sized.text.len() - rest.len();
+        let range = sized.sentence(start..start);
+        if range.end <= start {
+            break;
+        }
+        let candidate = sized.text[start..range.end].trim();
+        if !generic(candidate) {
+            return candidate.to_owned();
+        }
+        rest = sized.text[range.end..].trim_start();
+    }
+    String::new()
+}
+
+fn generic(line: &str) -> bool {
+    let text = line.trim_end_matches(['.', '!', ':']);
+    text.is_empty()
+        || [
+            "done",
+            "all done",
+            "finished",
+            "completed",
+            "fixed",
+            "result",
+            "summary",
+        ]
+        .iter()
+        .any(|word| text.eq_ignore_ascii_case(word))
 }
 
 /// The plain line of a reply, with where its first larger span and its

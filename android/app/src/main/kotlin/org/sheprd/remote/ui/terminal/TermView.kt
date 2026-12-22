@@ -1,10 +1,12 @@
 package org.sheprd.remote.ui.terminal
 
+import android.os.SystemClock
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
@@ -18,8 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerId
@@ -27,7 +27,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.TextToolbar
@@ -42,14 +41,19 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.TermScreen
 import org.sheprd.terminal.TermCells
 import org.sheprd.terminal.TermHandleDrag
+import org.sheprd.terminal.TermPinch
 import org.sheprd.terminal.TermScroll
 
 /** What the grid's gestures do outside it. */
 internal class TermViewActions(
     /** Scrolls the terminal's history by lines, above zero going back. */
     val scroll: (Int) -> Unit,
-    /** A tap with nothing selected: the keyboard comes up, or goes down. */
-    val tap: () -> Unit,
+    /** A tap with nothing selected: the keyboard comes up, or goes down. Returns what puts it back, for a tap that turns out to be the first of two. */
+    val tap: () -> (() -> Unit),
+    /** A pinch passed a whole point on its way to this text size. */
+    val sizing: (points: Int) -> Unit,
+    /** A pinch or a double tap ended on this text size. */
+    val sized: (points: Int) -> Unit,
     val copy: (String) -> Unit,
     val paste: () -> Unit,
 )
@@ -57,14 +61,17 @@ internal class TermViewActions(
 /**
  * The pane's screen drawn as a cell grid, full bleed (iOS Terminal A): a
  * swipe scrolls the terminal's history a notch per line and coasts when let
- * go, or scrolls this view when the screen is larger than the room; pinch
- * zooms and a double tap while zoomed resets; a long press selects by cell,
- * with handles and the system's copy menu, while the keyboard stays up.
+ * go, or scrolls this view when the screen is larger than the room; a swipe
+ * sideways goes to the next pane ([TermPager]); a pinch resizes a terminal
+ * held at the phone's size and zooms any other, and a double tap resets
+ * either; a long press selects by cell, with handles and the system's copy
+ * menu, while the keyboard stays up.
  */
 @Composable
 internal fun TermView(
     screen: TermScreen,
     viewport: TermViewport,
+    pager: TermPager,
     actions: TermViewActions,
     accent: Color,
     modifier: Modifier = Modifier,
@@ -73,7 +80,7 @@ internal fun TermView(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(actions)
-    val gestures = remember(viewport) { TermGestures(viewport, scope) }
+    val gestures = remember(viewport, pager) { TermGestures(viewport, pager, scope) }
     gestures.toolbar = toolbar
     gestures.actions = latest
     gestures.longPressed = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
@@ -87,38 +94,21 @@ internal fun TermView(
 
     Box(
         modifier
-            .onSizeChanged {
-                viewport.width = it.width.toFloat()
-                viewport.height = it.height.toFloat()
-            }
             .onGloballyPositioned { gestures.coordinates = it }
             // What screen readers read: hidden text (SGR 8, such as a password prompt's) is blank, as drawn.
             .semantics { contentDescription = screen.rows.joinToString("\n") { row -> TermCells.laidOut(row).joinToString("") { it.character } } }
-            .pointerInput(viewport) {
+            .pointerInput(gestures) {
                 val slop = viewConfiguration.touchSlop
                 val longPress = viewConfiguration.longPressTimeoutMillis
                 awaitEachGesture { with(gestures) { handle(slop, longPress) } }
             }
-            .drawBehind {
-                val frame = viewport.frame() ?: return@drawBehind
-                val selection = viewport.selection
-                val selecting = viewport.selecting()
-                drawIntoCanvas { canvas ->
-                    canvas.nativeCanvas.drawTermGrid(
-                        frame = frame,
-                        font = viewport.font,
-                        selection = selection,
-                        highlighted = { row -> selection?.let { selecting?.highlighted(it, row) } },
-                        handles = viewport.handles(),
-                        accent = accent,
-                    )
-                }
-            },
+            .slidesWith(pager)
+            .drawBehind { drawTerminal(viewport, accent) },
     )
 }
 
 /** The grid's touch handling, one gesture at a time (iOS `TermSelecting` and `TerminalScreen.swipe`). */
-private class TermGestures(private val viewport: TermViewport, private val scope: CoroutineScope) {
+private class TermGestures(private val viewport: TermViewport, private val pager: TermPager, private val scope: CoroutineScope) {
     lateinit var toolbar: TextToolbar
     lateinit var actions: TermViewActions
     var longPressed: () -> Unit = {}
@@ -127,7 +117,10 @@ private class TermGestures(private val viewport: TermViewport, private val scope
     private var pendingTap: Job? = null
     private var lastTapAt = 0L
 
-    private enum class Kind { TAP, DRAG, PINCH, LONG_PRESS }
+    /** Takes back what the last tap did, should another follow. */
+    private var undoTap: (() -> Unit)? = null
+
+    private enum class Kind { TAP, DRAG, SWIPE, PINCH, LONG_PRESS }
 
     suspend fun AwaitPointerEventScope.handle(slop: Float, longPress: Long) {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -139,6 +132,7 @@ private class TermGestures(private val viewport: TermViewport, private val scope
             Kind.TAP -> tap(down.position)
             // A second finger landing mid-drag turns it into a pinch.
             Kind.DRAG -> if (drag(down.id, down.position)) pinch()
+            Kind.SWIPE -> if (with(pager) { follow(down.id, down.position) }) pinch()
             Kind.PINCH -> pinch()
             Kind.LONG_PRESS -> select(down.id, down.position)
         }
@@ -151,9 +145,14 @@ private class TermGestures(private val viewport: TermViewport, private val scope
             if (event.changes.count { it.pressed } > 1) return Kind.PINCH
             val change = event.changes.firstOrNull { it.id == id } ?: return Kind.TAP
             if (!change.pressed) return Kind.TAP
-            if ((change.position - start).getDistance() > slop) return Kind.DRAG
+            val moved = change.position - start
+            if (moved.getDistance() > slop) return if (swipes(start, moved)) Kind.SWIPE else Kind.DRAG
         }
     }
+
+    /** Whether a drag goes to another pane: not one that scrolls a screen wider than the room, nor while selecting. */
+    private fun swipes(start: Offset, moved: Offset): Boolean =
+        viewport.selection == null && !viewport.scrollsSideways && pager.takes(start, moved)
 
     /** A handle follows the finger cell by cell, the menu hidden until it lets go. */
     private suspend fun AwaitPointerEventScope.grabHandle(id: PointerId, start: Offset, slop: Float): Boolean {
@@ -245,22 +244,48 @@ private class TermGestures(private val viewport: TermViewport, private val scope
 
     private suspend fun AwaitPointerEventScope.pinch() {
         toolbar.hide()
+        if (viewport.phoneSized) resize() else zoom()
+    }
+
+    /** Scales the text live and, let go, leaves it on a whole point, which the terminal is then sized for. */
+    private suspend fun AwaitPointerEventScope.resize() {
+        var points = viewport.pinchedPoints
+        var pinched = false
+        while (true) {
+            val event = awaitPointerEvent()
+            if (event.changes.none { it.pressed }) break
+            val by = event.calculateZoom()
+            if (by != 1f) {
+                viewport.sizeBy(by, event.calculateCentroid(useCurrent = false), event.calculateCentroid())
+                val now = viewport.pinchedPoints
+                if (now != points || !pinched) actions.sizing(now)
+                points = now
+                pinched = true
+            }
+            event.changes.forEach { it.consume() }
+        }
+        if (pinched) actions.sized(points)
+    }
+
+    /** Zooms the view of a terminal that keeps its own size. */
+    private suspend fun AwaitPointerEventScope.zoom() {
         while (true) {
             val event = awaitPointerEvent()
             if (event.changes.none { it.pressed }) break
             val zoom = event.calculateZoom()
-            if (zoom != 1f) viewport.pinch = (viewport.pinch * zoom).coerceIn(0.5f / viewport.zoom, 3f / viewport.zoom)
+            if (zoom != 1f) viewport.zoomBy(zoom)
             val pan = event.calculatePan()
             if (pan != Offset.Zero) viewport.scrollBy(pan.x, pan.y)
             event.changes.forEach { it.consume() }
         }
-        viewport.endPinch()
+        viewport.endZoom()
     }
 
     /**
      * A tap types: it brings the keyboard up, and takes it down; with a
      * selection, a tap inside shows the menu again and one outside clears it.
-     * While zoomed, a double tap goes back to the fitted size.
+     * A double tap goes back to the default text size, taking back what its
+     * first tap did, or to the fitted size while zoomed.
      */
     private fun tap(at: Offset) {
         val selection = viewport.selection
@@ -274,11 +299,24 @@ private class TermGestures(private val viewport: TermViewport, private val scope
             }
             return
         }
+        val now = SystemClock.uptimeMillis()
+        if (viewport.phoneSized) {
+            val undo = undoTap
+            if (undo != null && now - lastTapAt < DOUBLE_TAP_MS) {
+                undoTap = null
+                undo()
+                if (viewport.points != TermPinch.DEFAULT) actions.sized(TermPinch.DEFAULT)
+            } else {
+                // Acts at once: waiting to see whether another tap comes would make every tap slow.
+                undoTap = actions.tap()
+                lastTapAt = now
+            }
+            return
+        }
         if (viewport.zoom == 1f) {
             actions.tap()
             return
         }
-        val now = System.currentTimeMillis()
         if (pendingTap?.isActive == true && now - lastTapAt < DOUBLE_TAP_MS) {
             pendingTap?.cancel()
             viewport.resetZoom()

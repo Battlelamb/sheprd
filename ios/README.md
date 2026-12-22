@@ -249,6 +249,12 @@ and nothing goes through your phone.
      `-rendererDemoScroll 12.5` scrolls to history row 12.5,
      `-rendererDemoSweep YES` scrolls up steadily to time scrolling, and
      `-rendererDemoSelect ROW,COLUMN` selects the word there.
+     `-rendererDemoDrag ROW,COLUMN,Y` selects it and holds its end handle Y
+     points down the view, which shows the loupe and scrolls at an edge
+     (Y below zero holds the start handle above the top).
+     `-rendererDemoMeasure N` records measurements for N seconds, then
+     opens their summary (Settings > Labs > Measurements; see
+     [measuring on a device](../docs/ios-terminal-ghostty-spike.md#measuring-on-a-device)).
    - `-computerTags work,lab` tags the first computer, `-computerTagFilter work`
      filters Workspaces by a tag, and `-openComputer YES` opens the first
      computer's page from that tab.

@@ -31,8 +31,7 @@ final class TermPaneSource {
 
     var mode: TermLiveMode {
         TermLiveMode(labs: TermRendererLab.enabled, capable: fleet.streamsTermBytes(key.device),
-                     available: TermEmulator.isAvailable, unsupported: unsupported,
-                     voiceOver: UIAccessibility.isVoiceOverRunning)
+                     available: TermEmulator.isAvailable, unsupported: unsupported)
     }
 
     /// Opens the pane the way `mode` says; nothing when already open.
@@ -105,6 +104,7 @@ final class TermPaneSource {
         case .screen:
             let store = fleet.openTerm(key)
             self.store = store
+            TermRecorder.shared.opened(.screen, key)
             if let size = TerminalScreen.termSize(fitting: space) { fleet.sizeTerm(store, to: size) }
         case .bytes:
             if let size = Self.liveSize(fitting: space, scale: scale) {
@@ -122,6 +122,7 @@ final class TermPaneSource {
             return
         }
         live = session
+        TermRecorder.shared.opened(.bytes, key)
     }
 
     private func stop() {
@@ -129,10 +130,12 @@ final class TermPaneSource {
         if let live {
             live.detach()
             self.live = nil
+            TermRecorder.shared.closed(.bytes, key)
         }
         if let store {
             fleet.closeTerm(store)
             self.store = nil
+            TermRecorder.shared.closed(.screen, key)
         }
     }
 
@@ -179,8 +182,9 @@ struct TermPaneSourceFollowing: ViewModifier {
             .onChange(of: source.flatMap { model.fleet.links[$0.key.device].map(ObjectIdentifier.init) }) { _, link in
                 if link != nil { source?.linkReplaced() }
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
-                source?.refresh()
+            // The current view, while measurements compare it.
+            .onChange(of: TermRecorder.shared.isRecording ? source?.store?.screen : nil) {
+                if let source { TermScreenWatch.shared.changed(source.key) }
             }
             .onChange(of: source?.live?.phase) { _, phase in
                 if let phase { source?.liveEnded(phase) }

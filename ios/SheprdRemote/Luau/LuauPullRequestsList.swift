@@ -14,6 +14,7 @@ struct LuauPullRequestsList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.stackPush) private var stackPush
+    @Environment(\.valuePush) private var valuePush
     var section: Binding<GitHubTabSection>? = nil
     /// Made on the first draw, not in a task, so the first frame has the list.
     @State private var store = LuauScreenStore()
@@ -29,7 +30,7 @@ struct LuauPullRequestsList: View {
     var body: some View {
         let screen = store.screen(model: model)
         MoonListHost(workspace: screen.workspace, provider: screen.provider) { route in
-            openedRoute = LuauRoute(value: route)
+            if let valuePush { valuePush.push(route) } else { openedRoute = LuauRoute(value: route) }
         }
             .onAppear {
                 // Bindings and the action, not the view: the view holds the

@@ -158,6 +158,15 @@ class RootNavigation private constructor(saved: Saved) {
         entries = listOf(DetailEntry(nextId++, route))
     }
 
+    /**
+     * Shows [route] in place of the front screen [id], which stays the same entry:
+     * Back goes where it went before. Does nothing once another screen is in front.
+     */
+    fun swap(id: Long, route: DetailRoute) {
+        val front = entries.lastOrNull()?.takeIf { it.id == id } ?: return
+        entries = entries.dropLast(1) + DetailEntry(front.id, route)
+    }
+
     fun pop(): Boolean {
         if (entries.isEmpty()) return false
         entries = entries.dropLast(1)

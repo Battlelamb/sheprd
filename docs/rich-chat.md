@@ -1351,7 +1351,8 @@ suggestion, Reply, and Open PR leave.
 
 **Auto** follows these live suggestions so you don't have to click each one.
 The desktop chat shows an **Auto** switch at the start of the Next row.
-Auto is on by default in a worktree that has a pull request.
+Auto is off in every chat until you turn it on in that chat, even in a
+worktree with a pull request.
 After a turn ends, Auto sends the first suggestion the agent can act on as
 the next prompt, through the same path a click takes. That can be resolving
 conflicts, fixing CI or failing tests, addressing review issues, merging main,

@@ -35,6 +35,9 @@ final class TermLiveSession {
     @ObservationIgnored private var feeding: Task<Void, Never>?
     /// Which attach `feeding` runs, so an older one ending changes nothing.
     @ObservationIgnored private var attempt = 0
+    /// This window's part in the pane's attach, which every window showing
+    /// the pane shares (`TermByteStream`); a new one for each attach.
+    @ObservationIgnored private var reader = UUID()
 
     /// Starts following at `size`; nil when the emulator cannot start.
     init?(key: PaneKey, link: ComputerLink, size: TermSize) {
@@ -59,8 +62,10 @@ final class TermLiveSession {
         let size = asked
         attempt += 1
         let attempt = attempt
+        let reader = UUID()
+        self.reader = reader
         feeding = Task.detached(priority: .userInitiated) { [weak self] in
-            let events = await link.attachBytes(pane: pane, size: size)
+            let events = await link.attachBytes(pane: pane, size: size, reader: reader)
             let feed = TermLiveFeed(apply: { event, size in
                 // A paint for another size renders at that size until the
                 // phone's own lands.
@@ -72,7 +77,7 @@ final class TermLiveSession {
                     Task { @MainActor in self?.painted(size, attempt: attempt) }
                 }
             }, ack: { seq in
-                await link.ackBytes(pane: pane, seq: seq)
+                await link.ackBytes(pane: pane, seq: seq, reader: reader)
             })
             let outcome = await feed.run(events)
             await self?.finished(outcome, attempt: attempt)
@@ -102,13 +107,15 @@ final class TermLiveSession {
         }
     }
 
-    /// Holds the terminal at `size`; the computer paints it afresh.
+    /// Holds the terminal at `size`, or at what fits every window showing
+    /// it; the computer paints it afresh.
     func resize(to size: TermSize) {
         guard size != asked else { return }
         asked = size
         let link = link
         let pane = key.pane
-        Task { await link.resizeBytes(pane: pane, size: size) }
+        let reader = reader
+        Task { await link.resizeBytes(pane: pane, size: size, reader: reader) }
     }
 
     /// The link dropped: the waiting view shows until the computer paints
@@ -139,13 +146,15 @@ final class TermLiveSession {
         attach()
     }
 
-    /// Stops following; the computer lets the terminal go back to its size.
+    /// Stops following; with the last window, the computer lets the terminal
+    /// go back to its size.
     func detach() {
         attempt += 1
         feeding?.cancel()
         feeding = nil
         let link = link
         let pane = key.pane
-        Task { await link.detachBytes(pane: pane) }
+        let reader = reader
+        Task { await link.detachBytes(pane: pane, reader: reader) }
     }
 }

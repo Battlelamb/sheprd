@@ -20,6 +20,25 @@ fn worktree_dialog_commands_keep_global_targeting_and_reject_extra_arguments() {
         assert_eq!(invocation.window, Some(7));
         assert!(LaunchOptions::parse(["worktree", verb, "extra"]).is_err());
     }
+    for (args, expected) in [
+        (
+            &["worktree", "group", "This", "week"][..],
+            Some("This week"),
+        ),
+        (&["worktree", "group", "--clear"][..], None),
+    ] {
+        let LaunchMode::Control(invocation) = LaunchOptions::parse(args).unwrap().mode else {
+            panic!("control command")
+        };
+        assert_eq!(
+            invocation.command,
+            control::ControlCommand::Worktree(control::WorktreeCommand::Group(
+                expected.map(str::to_owned)
+            ))
+        );
+    }
+    assert!(LaunchOptions::parse(["worktree", "group"]).is_err());
+    assert!(LaunchOptions::parse(["worktree", "group", "x", "--clear"]).is_err());
     let options = LaunchOptions::parse(["worktree", "create", "feature/remote"]).unwrap();
     let LaunchMode::Control(invocation) = options.mode else {
         panic!("control command")

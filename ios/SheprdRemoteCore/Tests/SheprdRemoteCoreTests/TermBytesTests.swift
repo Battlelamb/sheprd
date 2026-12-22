@@ -6,6 +6,9 @@ import Testing
 /// computer's, and the link hands a pane's bytes to its own stream, attaches
 /// again after a reconnect, and ends the stream when the computer stops it.
 struct TermBytesTests {
+    /// The window that follows, where one does.
+    private let window = UUID()
+
     private func decode(_ json: String) throws -> LiveEvent {
         try JSONDecoder().decode(LiveEvent.self, from: Data(json.utf8))
     }
@@ -62,7 +65,7 @@ struct TermBytesTests {
         await computer.setPing("https://lan", mac)
         let link = ComputerLink(fingerprint: mac, origins: ["https://lan"], io: await computer.io())
         let size = TermSize(cols: 46, rows: 30)
-        let events = await link.attachBytes(pane: "core:t1", size: size)
+        let events = await link.attachBytes(pane: "core:t1", size: size, reader: window)
         await link.start()
         await until { await computer.sent.count == 1 }
         #expect(await computer.sent == [.termAttach(pane: "core:t1", size: size)])
@@ -73,7 +76,7 @@ struct TermBytesTests {
         await computer.emit(.termBytes(TermBytes(pane: "core:t2", seq: 1, reset: true, data: Data("x".utf8))))
         var iterator = events.makeAsyncIterator()
         #expect(await iterator.next() == .bytes(paint))
-        await link.ackBytes(pane: "core:t1", seq: 5)
+        await link.ackBytes(pane: "core:t1", seq: 5, reader: window)
         await until { await computer.sent.count == 2 }
         #expect(await computer.sent.last == .termAck(pane: "core:t1", seq: 5))
 
@@ -83,17 +86,17 @@ struct TermBytesTests {
         #expect(await computer.sent.last == .termAttach(pane: "core:t1", size: size))
 
         let wider = TermSize(cols: 60, rows: 30)
-        await link.resizeBytes(pane: "core:t1", size: wider)
-        await link.resizeBytes(pane: "core:t1", size: wider)
+        await link.resizeBytes(pane: "core:t1", size: wider, reader: window)
+        await link.resizeBytes(pane: "core:t1", size: wider, reader: window)
         await until { await computer.sent.count == 4 }
         #expect(await computer.sent.last == .termAttach(pane: "core:t1", size: wider))
 
-        await link.detachBytes(pane: "core:t1")
+        await link.detachBytes(pane: "core:t1", reader: window)
         await until { await computer.sent.count == 5 }
         #expect(await computer.sent.last == .termDetach(pane: "core:t1"))
         #expect(await iterator.next() == nil)
         // Detached, an ack goes nowhere.
-        await link.ackBytes(pane: "core:t1", seq: 9)
+        await link.ackBytes(pane: "core:t1", seq: 9, reader: window)
         #expect(await computer.sent.count == 5)
         await link.stop()
     }
@@ -106,13 +109,13 @@ struct TermBytesTests {
         await until { await computer.connects.count == 1 }
         let size = TermSize(cols: 46, rows: 30)
 
-        let herdr1 = await link.attachBytes(pane: "p2", size: size)
+        let herdr1 = await link.attachBytes(pane: "p2", size: size, reader: window)
         await computer.emit(.termUnsupported(pane: "p2"))
         var events: [TermPaneEvent] = []
         for await event in herdr1 { events.append(event) }
         #expect(events == [.unsupported])
 
-        let gone = await link.attachBytes(pane: "core:t1", size: size)
+        let gone = await link.attachBytes(pane: "core:t1", size: size, reader: window)
         await computer.emit(.refused(.term(pane: "core:t1"), message: "no such terminal"))
         events = []
         for await event in gone { events.append(event) }
@@ -133,7 +136,7 @@ struct TermBytesTests {
 
         // Screen, then bytes: a reconnect attaches only.
         await link.watch(screen, size: size)
-        let bytes = await link.attachBytes(pane: "core:t1", size: size)
+        let bytes = await link.attachBytes(pane: "core:t1", size: size, reader: window)
         await until { await computer.sent.count == 2 }
         await computer.drop()
         await link.networkChanged()
@@ -163,7 +166,7 @@ struct TermBytesTests {
         await link.start()
         await until { await computer.connects.count == 1 }
         // Held until the end: a stream let go detaches.
-        let events = await link.attachBytes(pane: "core:t1", size: TermSize(cols: 46, rows: 30))
+        let events = await link.attachBytes(pane: "core:t1", size: TermSize(cols: 46, rows: 30), reader: window)
         await link.scroll(pane: "core:t1", lines: -3)
         await until { await computer.sent.count == 2 }
         #expect(await computer.sent.last == .termScroll(pane: "core:t1", lines: -3))
@@ -171,22 +174,18 @@ struct TermBytesTests {
         withExtendedLifetime(events) {}
     }
 
-    @Test func aReplacedStreamEndsAndLettingGoDetaches() async {
+    @Test func lettingGoOfTheStreamDetaches() async {
         let computer = FakeComputer()
         await computer.setPing("https://lan", mac)
         let link = ComputerLink(fingerprint: mac, origins: ["https://lan"], io: await computer.io())
         await link.start()
         await until { await computer.connects.count == 1 }
         let size = TermSize(cols: 46, rows: 30)
-        let first = await link.attachBytes(pane: "core:t1", size: size)
-        var second: AsyncStream<TermPaneEvent>? = await link.attachBytes(pane: "core:t1", size: size)
-        for await _ in first {}
-        #expect(await computer.sent == [.termAttach(pane: "core:t1", size: size), .termAttach(pane: "core:t1", size: size)])
-        // The reader lets go: the computer stops sending.
-        second = nil
-        _ = second
-        await until { await computer.sent.count == 3 }
-        #expect(await computer.sent.last == .termDetach(pane: "core:t1"))
+        var events: AsyncStream<TermPaneEvent>? = await link.attachBytes(pane: "core:t1", size: size, reader: window)
+        #expect(events != nil)
+        events = nil
+        await until { await computer.sent.count == 2 }
+        #expect(await computer.sent == [.termAttach(pane: "core:t1", size: size), .termDetach(pane: "core:t1")])
         await link.stop()
     }
 }

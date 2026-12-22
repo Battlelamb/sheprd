@@ -124,6 +124,7 @@ impl SheprdWindow {
         let worktree_notes = Self::observe_worktree_notes(window, cx);
         let notification_mutes = Self::observe_notification_mutes(cx);
         let space_progress = Self::observe_space_progress(cx);
+        let project_groups = Self::observe_project_groups(cx);
         let prefix_interceptor = Self::intercept_prefix(window, cx);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             this.active = window.is_window_active();
@@ -172,6 +173,7 @@ impl SheprdWindow {
             _notification_mutes: notification_mutes,
             _poll: poll,
             _prefix_interceptor: prefix_interceptor,
+            _project_groups: project_groups,
             _sidebar_invalidation: sidebar_invalidation,
             _space_progress: space_progress,
             _terminal_focus: terminal_focus,

@@ -14,7 +14,9 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.PaneKey
 import org.sheprd.terminal.TermEcho
 import org.sheprd.terminal.TermInput
+import org.sheprd.terminal.TermJoystick
 import org.sheprd.terminal.TermLink
+import org.sheprd.terminal.TermModifierTaps
 import org.sheprd.terminal.TermProgramWatch
 import org.sheprd.terminal.TermSendQueue
 import org.sheprd.terminal.TermSent
@@ -41,8 +43,9 @@ internal class TermTyping(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     private val now: () -> Long = SystemClock::elapsedRealtime,
 ) {
-    /** Held by the key row: ctrl and alt for the next key, shift until tapped off. */
+    /** Held by the key row: ctrl and alt for the next key, or locked for every key, and shift until tapped off. */
     var modifiers by mutableStateOf(TermInput.Modifiers.NONE)
+        private set
 
     /** Why the last request failed, until one succeeds. */
     var problem by mutableStateOf<String?>(null)
@@ -68,6 +71,7 @@ internal class TermTyping(
         private set
 
     private val queue = TermSendQueue()
+    private val taps = TermModifierTaps()
 
     /** Follows what runs in the terminal. Kept with what waits, so a rotation forgets neither. */
     val program = TermProgramWatch()
@@ -84,6 +88,11 @@ internal class TermTyping(
     /** Whether a screen shows the terminal; without one nobody could send or discard what waits. */
     private var open = true
 
+    /** A tap on ctrl, alt, or shift on the key row. */
+    fun tap(key: TermModifierTaps.Key) {
+        modifiers = taps.tap(key, modifiers, now())
+    }
+
     /** Typed text, with the held modifiers, which are then released. The keyboard has applied its own shift. */
     fun type(text: String) {
         if (tooLong(text)) return
@@ -97,9 +106,14 @@ internal class TermTyping(
         modifiers = modifiers.afterKey
     }
 
+    /** An arrow from the joystick, dropped while a slow link is this far behind. */
+    fun steer(direction: TermJoystick.Direction) {
+        if (queue.pendingKeys <= TermInput.MAX_KEYS) press(direction.key)
+    }
+
     /**
      * Moves the cursor [steps] cells, negative for left, with a latched shift;
-     * a held ctrl or alt stays for the next key. A swipe outruns a slow link,
+     * a held ctrl or alt stays for the next key, and applies when locked. A swipe outruns a slow link,
      * so what does not fit in one request is dropped.
      */
     fun move(steps: Int) {
@@ -131,9 +145,10 @@ internal class TermTyping(
         open = true
     }
 
-    /** The terminal was left or the app locked: what waits is discarded, while what is being sent still arrives. */
+    /** The terminal was left or the app locked: what waits is discarded, while what is being sent still arrives, and no modifier stays held. */
     fun leave() {
         open = false
+        modifiers = TermInput.Modifiers.NONE
         if (queue.waiting) discard()
     }
 

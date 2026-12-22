@@ -131,6 +131,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) _notification_mutes: Subscription,
     pub(crate) _poll: Task<()>,
     pub(crate) _prefix_interceptor: Subscription,
+    /// A script or another window may move a worktree between groups.
+    pub(crate) _project_groups: Subscription,
     pub(crate) _sidebar_invalidation: Subscription,
     /// Agents report progress on spaces from any window's panes.
     pub(crate) _space_progress: Subscription,
@@ -649,6 +651,12 @@ impl SheprdWindow {
     /// the sidebar rows that show it.
     pub(crate) fn observe_space_progress(cx: &mut Context<Self>) -> Subscription {
         cx.observe_global::<crate::space_progress::SpaceProgress>(|_, cx| cx.notify())
+    }
+
+    /// A worktree moved between groups, from a script or another window:
+    /// redraw the sidebar's headings and the rows under them.
+    pub(crate) fn observe_project_groups(cx: &mut Context<Self>) -> Subscription {
+        cx.observe_global::<sidebar::hosted::project_groups::Groups>(|_, cx| cx.notify())
     }
 
     /// Theme and appearance changes all notify this view, so each one reaches

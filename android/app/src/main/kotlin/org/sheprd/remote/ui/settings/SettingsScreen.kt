@@ -54,6 +54,7 @@ enum class SettingsPage(val title: String) {
     CHATS("Chats & Shortcuts"),
     PROMPTS("Prompts"),
     VOICE("Voice"),
+    TERMINAL("Terminal"),
     TERMINAL_KEYS("Terminal Keys"),
     SOUNDS("Sounds & Haptics"),
     FONT("Font & Text Size"),
@@ -66,7 +67,7 @@ enum class SettingsPage(val title: String) {
     val agentPage: AgentSettingsPage?
         get() = when (this) {
             // The vault is not an agent-visible page: agents must not browse it.
-            HUB, FONT, VAULT, MCP, CHANGELOG -> null
+            HUB, FONT, TERMINAL, VAULT, MCP, CHANGELOG -> null
             COMPUTERS -> AgentSettingsPage.COMPUTERS
             FLEET -> AgentSettingsPage.FLEET
             RELAYS -> AgentSettingsPage.RELAYS
@@ -279,6 +280,11 @@ fun SettingsScreen(
                 )
 
                 SettingsPage.VOICE -> VoiceSettingsPage(
+                    settings = settings,
+                    onUpdate = ::update,
+                )
+
+                SettingsPage.TERMINAL -> TerminalSettingsPage(
                     settings = settings,
                     onUpdate = ::update,
                 )

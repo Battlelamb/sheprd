@@ -5,6 +5,10 @@ fn kept_dialog_requests_cannot_smuggle_force_or_a_different_host() {
     for op in [
         WorkOp::KeptList {},
         WorkOp::ProjectGroups {},
+        WorkOp::ProjectGroupSet {
+            group: Some("This week".into()),
+        },
+        WorkOp::ProjectGroupSet { group: None },
         WorkOp::KeptOpen {},
         WorkOp::KeptDelete {},
         WorkOp::KeptCreate {

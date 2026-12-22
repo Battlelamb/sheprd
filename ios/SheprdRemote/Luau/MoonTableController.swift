@@ -77,6 +77,7 @@ struct MoonListHost: View {
 
     @State private var chrome = MoonListChrome()
     @State private var query = ""
+    @State private var echoes = SearchEchoes()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -102,11 +103,12 @@ struct MoonListHost: View {
             prompt: chrome.search?.prompt ?? "Search"
         )
         .onChange(of: query) { _, next in
-            guard let change = chrome.search?.change, next != chrome.search?.value else { return }
+            guard let search = chrome.search, echoes.edited(to: next, published: search.value) else { return }
+            let change = search.change
             workspace.send(.fields(["msg": .string(change), "value": .string(next)]), to: Workspace.shell)
         }
         .onChange(of: chrome.search?.value) { _, external in
-            if let external, external != query { query = external }
+            if let external, !echoes.returned(external), external != query { query = external }
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             let next = switch phase {
@@ -170,6 +172,34 @@ struct MoonListHost: View {
                 }
             }
         }
+    }
+}
+
+/// The search texts sent to Luau that it has not answered yet. Its answer to
+/// an earlier one arrives while the person types on, and must not replace
+/// the letters typed since.
+struct SearchEchoes {
+    private var pending: [String] = []
+
+    /// The field now holds `text`: whether to send it. Compared with the
+    /// last text sent rather than with what Luau still shows, so a letter
+    /// typed and deleted before the answer sends the deletion too.
+    mutating func edited(to text: String, published: String) -> Bool {
+        guard text != pending.last ?? published else { return false }
+        pending.append(text)
+        return true
+    }
+
+    /// Whether `text` answers a text sent, rather than being Luau's own.
+    /// Answers come in order, so those sent before it are answered too.
+    /// Luau's own text replaces the field, so nothing is left to protect.
+    mutating func returned(_ text: String) -> Bool {
+        guard let index = pending.firstIndex(of: text) else {
+            pending = []
+            return false
+        }
+        pending.removeSubrange(...index)
+        return true
     }
 }
 
@@ -467,6 +497,22 @@ final class MoonTableController: UIViewController, UITableViewDelegate {
                 snapshot.appendSections([sec.key])
                 snapshot.appendItems(sec.rowIDs, toSection: sec.key)
             }
+            // A row's identifier is its place in its section, so one that
+            // stays may now stand for another item.
+            let shown = Set(dataSource.snapshot().itemIdentifiers)
+            let visible = Set((table.indexPathsForVisibleRows ?? []).compactMap(dataSource.itemIdentifier))
+            var reloadIDs: [String] = []
+            var reconfigureIDs: [String] = []
+            for id in snapshot.itemIdentifiers where shown.contains(id) {
+                if visible.contains(id), lastNativeByID[id] != (rowNode(for: id).map(MoonNodeLayout.canRenderNatively) ?? true) {
+                    reloadIDs.append(id)
+                } else {
+                    reconfigureIDs.append(id)
+                }
+            }
+            snapshot.reloadItems(reloadIDs)
+            snapshot.reconfigureItems(reconfigureIDs)
+            heightCache.removeAll(keepingCapacity: true)
             dataSource.apply(snapshot, animatingDifferences: false)
         } else {
             // Only visible rows need redraw on generation bump; off-screen rows

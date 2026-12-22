@@ -75,6 +75,10 @@ final class FontSettingsTests: XCTestCase {
         standard.tap()
         XCTAssertTrue(navTitle.waitForExistence(timeout: 2), "Tapping Standard must not pop back to Home")
         XCTAssertTrue(standard.isSelected)
+        // A swipe across the page can pick a typeface, which every later
+        // test would then be laid out in.
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "System")).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Sheprd · System"].waitForExistence(timeout: 2))
     }
 
     /// Scrolls the open account sheet up to Font & Text Size and opens it;

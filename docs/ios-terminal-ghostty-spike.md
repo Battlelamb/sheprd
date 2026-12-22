@@ -107,6 +107,19 @@ Herdr 1 pane ──screens → VT──────┘        term_attach / term
   fresh paint instead of the backlog.
 - Keys, paste and resize keep their current messages, so input
   doesn't change in this spike.
+- **Several windows on one pane** (iPad) share one attach. The phone has
+  one live socket per computer, and the computer keeps one view per pane
+  on it: a second `term_attach` resizes and repaints that view, it doesn't
+  add one. So `ComputerLink` hands the bytes to every window
+  (`TermByteStream`), and each keeps its own emulator, scroll position and
+  selection. The rules:
+  - The terminal takes the fewest columns and the fewest rows any window
+    asked for, so every window shows all of it. It grows back when the
+    smaller window closes.
+  - A window that joins attaches again for a paint. The paint resets the
+    other windows too, so their scrollback starts over from the history
+    the paint carries (200 lines on herdr-core).
+  - The computer gets credit back for what the slowest window applied.
 
 **Frames.** Today every binary frame on the live socket is part of one
 DEFLATE stream that the phone inflates and reads as JSON (`LiveInflater`;
@@ -196,6 +209,64 @@ today's terminal as the baseline and rootshell as the reference.
 | Correctness | vttest subset, our ANSI fixtures, CJK and emoji, a Herdr 1 painter round trip | Matches the Mac's screen |
 | Battery | 10 minutes of scrolling and agent output | No worse than today |
 
+### Measuring on a device
+
+The app records all of this but battery, app size and correctness. It
+keeps counts and times only, never a terminal's contents or what was
+typed, and names no terminal or computer.
+
+1. **Install** a build with the renderer on the iPhone: `just
+   ios-ghostty-vt`, then a Release build. `just ios-ota` or TestFlight both
+   work. The summary says when it comes from a debug build; don't use
+   those numbers. Turn Low Power Mode off, charge above 50 %, and leave the
+   phone to cool between runs.
+2. **Connect** to one computer over the LAN. Repeat everything through the
+   relay with Wi-Fi off. Settings shows which address is in use.
+3. **Renderer alone:** Settings > Labs, turn on **New terminal renderer**.
+   Open **Measurements** and turn on **Record Terminals**. Open **Renderer
+   Demo**, choose **Flood**, then **Monitor**, then **Agent**, letting each
+   finish. Back in **Measurements**, run **Test Memory** and tap **Copy
+   Summary**. Turn recording off.
+4. **Flood, new renderer:** turn recording on, open a herdr-core terminal,
+   and run each of these for 60 seconds: `yes`, `cat` of a file over
+   100 MB, `htop`, and a Claude Code session that is working. Record each
+   apart: copy the summary, then turn recording off and on. "Frame to
+   frame" and "Missed refreshes" answer the frame time row. "Display" must
+   say 120 Hz, or the run measured a display held to a lower rate.
+5. **Key to glyph, new renderer:** with recording just turned on, open a
+   terminal at an idle shell prompt with nothing else printing. Type 50
+   letters one at a time, about one a second, waiting for each to show. A
+   key is timed until the first change on screen after it, so other output
+   would make it look faster.
+6. **Bandwidth, new renderer:** with recording just turned on, follow a
+   working agent for 10 minutes and note "Received". It counts each message
+   as it crosses the socket: `term_bytes` with its JSON and base64,
+   `term_screen` compressed. Neither includes TLS or relay framing.
+7. **Baseline:** turn **New terminal renderer** off *while recording is
+   on*, which keeps **Measurements** in Settings, and repeat steps 4 to 6
+   with the same programs. SwiftUI doesn't report when a frame shows, so for
+   this view "Missed refreshes" counts what the main thread missed, there is
+   no "Frame to frame", and "Key to glyph" ends with the refresh after the
+   new screen arrived: an estimate, in this view's favor.
+8. **Memory with real panes:** "App" is the whole app's footprint, sampled
+   every second. Note it before opening a terminal, after `seq 1 10000`
+   fills its scrollback, and with 5 windows open on an iPad.
+9. **rootshell:** it has no such counters. Film both phones at 240 frames a
+   second for key to glyph (4.2 ms a frame) and compare scrolling by eye.
+10. **Battery:** from the same charge, 10 minutes of scrolling and agent
+    output in each view, screen brightness fixed. Compare Settings >
+    Battery, or an Instruments Power Profiler trace.
+11. **App size:** compare the thinned size in App Store Connect, or of two
+    exported `.ipa` files, with and without
+    `SheprdRemoteCore/Frameworks/GhosttyVT.xcframework`.
+
+Paste the copied summaries under Results, with the iPhone model and how it
+was connected.
+
+In the simulator, `-openRendererDemo flood -rendererDemoMeasure 8` records
+the demo for 8 seconds, then runs the memory test and opens the summary.
+Those numbers only show that the counters work.
+
 ## Steps
 
 1. **Build:** a script produces `GhosttyVT.xcframework` from a pinned
@@ -248,4 +319,4 @@ In order of impact:
 
 ## Results
 
-Not run yet.
+Not run on a device yet.

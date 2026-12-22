@@ -67,8 +67,9 @@ async fn a_herdr_1_pane_streams_its_screen_as_bytes_at_the_phones_size() {
 }
 
 #[tokio::test]
-async fn tmux_and_sheprd_terminals_are_unsupported() {
-    for pane in ["tmux:%1", "sheprd:t1"] {
+async fn a_pane_whose_screen_cannot_be_read_is_unsupported() {
+    // No terminal of Sheprd's tmux server, and a chat, which has no screen.
+    for pane in ["tmux:%1", "sheprd:chat:t1"] {
         let dir = tempfile::tempdir().unwrap();
         let mut layout = layout(EndpointId::random());
         layout.workspaces[0].terminals[0].panes[0].pane = pane.into();

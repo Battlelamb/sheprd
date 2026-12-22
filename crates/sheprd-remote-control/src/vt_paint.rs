@@ -1,5 +1,5 @@
-//! A Herdr 1 pane's screen as VT bytes, so a phone running a real terminal
-//! emulator can show panes that only give cell screens (`pane.read`).
+//! A pane's screen as VT bytes, so a phone running a real terminal emulator
+//! can show panes that are read as cell screens (`pane.read`).
 //!
 //! [`paint`] turns a screen, or the change from the previous one, into the
 //! escape codes that draw it: a full paint resets attributes, turns autowrap

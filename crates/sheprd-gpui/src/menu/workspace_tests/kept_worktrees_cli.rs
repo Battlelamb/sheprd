@@ -99,6 +99,7 @@ fn a_creation_starts_without_opening_the_dialog(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             let refused = view.create_kept_worktree_now(
+                0,
                 &id,
                 Some("a..b".into()),
                 None,
@@ -108,6 +109,7 @@ fn a_creation_starts_without_opening_the_dialog(cx: &mut TestAppContext) {
             );
             assert!(matches!(refused, Err(crate::Error::InvalidBranchName)));
             view.create_kept_worktree_now(
+                0,
                 &id,
                 Some("lane".into()),
                 Some("main"),

@@ -64,6 +64,8 @@ The icon column at the window's left edge picks what the window shows:
 - **Pull requests** and **Issues** list every repository your workspaces hold. See [Orchestrator](orchestrator.md).
 - **Usage** shows each host's plan limits. See [Usage](usage.md).
 
+A new install shows **Workspaces** alone; each other icon appears once its section has something to show, such as Overview with your first agent.
+
 **Settings** sits at the foot of the bar. To hide the bar, turn off **Settings > Sidebar > Show activity bar**.
 
 ## The command palette

@@ -6,7 +6,13 @@ use gpui::AssetSource as _;
 #[gpui::test]
 fn every_panel_s_icon_is_the_one_sheprd_s_bar_draws(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
-    let state = view.update(cx, |view, cx| view.hosted_state(cx));
+    // Every section opened once, so each keeps its icon (`activity::reveal`).
+    let state = view.update(cx, |view, cx| {
+        for &panel in ActivityPanel::ALL {
+            view.activity.pick(panel);
+        }
+        view.hosted_state(cx)
+    });
     let panels = state.main["panels"].as_array().unwrap();
     assert!(!panels.is_empty());
     for panel in panels {

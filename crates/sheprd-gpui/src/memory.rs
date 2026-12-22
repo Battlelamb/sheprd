@@ -39,6 +39,9 @@ use writes::WriteOp;
 
 /// How often the section refreshes open stores while visible on screen.
 const REFRESH_EVERY: Duration = Duration::from_secs(15);
+/// How often a hidden section looks for its first entry, so the activity
+/// bar can offer it (`sidebar::activity::reveal`).
+const FIRST_ENTRY_EVERY: Duration = Duration::from_secs(120);
 
 /// Lazily initialized UI state while the Memory section is open.
 pub(crate) struct Page {
@@ -131,6 +134,7 @@ impl SheprdWindow {
                 self.memory.shown = false;
                 self.commit_pending_memory_delete(cx);
             }
+            self.look_for_first_memory(cx);
             return;
         }
         let just_opened = !self.memory.shown;
@@ -147,6 +151,35 @@ impl SheprdWindow {
         if due && self.memory.load_task.is_none() {
             self.refresh_memory(cx);
         }
+    }
+
+    /// Whether a listed repository holds an entry, as last read.
+    pub(crate) fn memory_has_entries(&self) -> bool {
+        self.memory
+            .repos
+            .iter()
+            .any(|repo| !repo.entries.is_empty())
+    }
+
+    /// While the section is hidden and no entry is known, reads the stores
+    /// now and then on a worker, so the bar offers Memory once an agent
+    /// writes its first entry. Stops once one is found.
+    fn look_for_first_memory(&mut self, cx: &mut Context<Self>) {
+        if !self.activity_bar_shown()
+            || self.memory_has_entries()
+            || self.memory.load_task.is_some()
+            || self
+                .memory
+                .last_refresh
+                .is_some_and(|at| at.elapsed() < FIRST_ENTRY_EVERY)
+        {
+            return;
+        }
+        let candidates = self.memory_candidates();
+        if candidates.is_empty() {
+            return;
+        }
+        self.refresh_memory_for(candidates, cx);
     }
 
     /// Local checkout paths discovered from this window's open workspaces,

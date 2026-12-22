@@ -60,9 +60,7 @@ impl SheprdWindow {
         let split = self.sidebar_split.unwrap_or(0.5).clamp(0.1, 0.9);
         let font = &self.config.sidebar;
         let theme = &self.theme;
-        let agents_panel = self.config.show_agents
-            && self.config.agents_placement == AgentsPlacement::Panel
-            && self.config.layout.mode.lists_workspaces();
+        let agents_panel = self.agents_panel_shown() && self.config.layout.mode.lists_workspaces();
         let (mut spaces, drag) = self.sidebar_worktrees(indicators, width, window, cx);
         spaces.style().flex_grow = Some(if agents_panel { split } else { 1. });
         div()

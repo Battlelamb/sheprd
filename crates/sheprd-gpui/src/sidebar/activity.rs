@@ -5,11 +5,12 @@
 //! (`crate::overview`), Orchestrator, Pull requests, and Issues the focused
 //! workspace's orchestrator on that list (see `orchestrator::section`),
 //! Security the Dependabot alerts of every repository (`crate::security`),
-//! listed only once GitHub reports them on for one, Automations the
+//! Automations the
 //! `herdr-automate` scripts and runs of every host (`crate::automations`),
 //! Ports every TCP port this computer's user listens on
 //! (`crate::local_ports`), and Usage the plan limits of every host
-//! (`crate::usage::section`).
+//! (`crate::usage::section`). A section's icon joins the bar once it has
+//! something to show or was opened (`reveal`).
 //! `[sidebar] activity_bar = false` turns the bar off, and `[sidebar]
 //! automations = false` leaves Automations off it. With the bar on, the
 //! sidebar toggle sits at the end of the Workspaces title, and collapsing the
@@ -29,6 +30,7 @@ pub use sheprd_control_protocol::ActivityPanel;
 use std::{collections::HashMap, sync::Arc};
 
 mod counts;
+mod reveal;
 
 #[cfg(test)]
 mod tests;
@@ -110,6 +112,9 @@ pub(crate) struct Activity {
     pub(crate) return_to: Option<ActivityPanel>,
     /// Whether a listed project has Beads, so the bar offers Tasks.
     pub(crate) tasks_listed: bool,
+    /// Whether a listed project's remote is on a forge, so the bar draws
+    /// Pull requests and Issues (`reveal`).
+    pub(crate) forge_listed: bool,
     /// What holds the keyboard while Overview or Usage is shown, so typing
     /// never reaches a terminal the section hides.
     pub(crate) section_focus: Option<FocusHandle>,
@@ -496,8 +501,9 @@ impl SheprdWindow {
             .min_h_0()
             .overflow_y_scroll();
         let shown = self.activity_panel();
+        let reveal = self.activity_reveal();
         for &panel in ActivityPanel::ALL {
-            if !self.activity_panel_listed(panel) {
+            if !self.activity_panel_in_bar(panel, &reveal, cx) {
                 continue;
             }
             let state = if panel == shown && self.mod_app().is_none() {

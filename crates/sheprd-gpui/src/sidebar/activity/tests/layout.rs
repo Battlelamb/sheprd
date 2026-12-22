@@ -8,6 +8,8 @@ fn fixture(cx: &mut gpui::TestAppContext) -> (Entity<SheprdWindow>, &mut VisualT
         let view = cx.new(|cx| {
             let mut view = fixture_window(window, cx);
             view.config.sidebar_style.activity_bar = true;
+            // A forge-backed project, so the bar draws Pull requests and Issues.
+            view.activity.forge_listed = true;
             view
         });
         cx.observe(&view, |_, _, cx| cx.notify()).detach();

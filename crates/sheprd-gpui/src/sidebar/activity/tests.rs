@@ -12,6 +12,7 @@ mod counts;
 mod layout;
 mod mod_apps;
 mod pulse;
+mod reveal;
 mod sections;
 mod startup_counts;
 mod tasks_section;

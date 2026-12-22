@@ -146,7 +146,13 @@ an attacker chooses leaks it through frame sizes (CRIME, BREACH). So:
 - **herdr-core:** forward the `Attachment` bytes. Keep the size logic
   in `term_size.rs` as it is.
 - **Herdr 1:** keep the existing reader. Diff each screen against the
-  last one sent and emit VT bytes only for the rows that changed.
+  last one sent and emit VT bytes only for the rows that changed. Done:
+  `term_attach` on a Herdr 1 pane reads it at the `term_screen` pace and
+  sends `vt_paint::paint` output through the same follower as herdr-core
+  (seq, 256 KiB window, fresh paint after catching up or a resize). Each
+  paint is fitted to the phone's size: rows past it are dropped and rows
+  wider are clipped, which only shows when Herdr refused the size hold.
+  tmux and Sheprd panes still answer `term_unsupported`.
 - Put the painter in its own module of `sheprd-remote-control`, with no
   GPUI dependency, and test it: rendering the bytes it emits through
   `sheprd-terminal` must give back the same screen.

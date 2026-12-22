@@ -82,6 +82,8 @@ import Testing
         #expect(bottom.first?.keys == ["ctrl+c"])
         #expect(bottom.dropFirst().first?.special == .dictation)
         #expect(bottom.last?.special == .keyboard)
+        #expect(bottom.dropLast().last?.special == .joystick)
+        #expect(TermKey(special: .joystick).spoken == "Arrow Joystick" && !TermKey(special: .joystick).repeats)
         #expect(TermKey(keys: ["ctrl+c"]).label() == "^C")
         #expect(TermKey(special: .keyboard).spoken == "Keyboard")
         #expect(TermKey(special: .dictation).spoken == "Dictation")
@@ -132,6 +134,19 @@ import Testing
         let loaded = TermKeyLayout.load(try TermKeyLayout.save(saved))
         #expect(loaded.top == saved.top && loaded.bottom == saved.bottom)
         #expect(loaded.spare.contains { $0.keys == ["tab"] } && loaded.spare.contains { $0.special == .dictation })
+    }
+
+    @Test func theJoystickTakesTheArrowsPlaceOnlyInNewRows() throws {
+        let arrows = ["up", "down", "left", "right"]
+        let defaults = TermKeyLayout.defaults
+        #expect(!(defaults.top + defaults.bottom).contains { arrows.contains($0.keys[0]) })
+        #expect(arrows.allSatisfy { arrow in defaults.spare.contains { $0.keys == [arrow] } })
+        // Rows saved with the old defaults keep their arrows; the joystick waits in More Keys.
+        let saved = TermKeyLayout(top: [TermKey(keys: ["esc"]), TermKey(keys: ["up"])],
+                                  bottom: ["left", "down", "right", TermKey.Special.keyboard.rawValue].map { TermKey(keys: [$0]) })
+        let loaded = TermKeyLayout.load(try TermKeyLayout.save(saved))
+        #expect(loaded.top == saved.top && loaded.bottom == saved.bottom)
+        #expect(loaded.spare.contains { $0.special == .joystick })
     }
 
     @Test func theDefaultsAreTheDefaultsInAnyLaunch() {

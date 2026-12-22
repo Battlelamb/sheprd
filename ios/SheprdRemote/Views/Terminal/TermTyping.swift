@@ -12,15 +12,16 @@ import Synchronization
 @Observable
 final class TermTyping {
     let key: PaneKey
-    /// Held by the key row: ctrl and alt for the next key, shift until
-    /// tapped off.
-    var modifiers: TermInput.Modifiers = []
+    /// Held or locked by the key row.
+    var latch = TermModifierLatch()
     private(set) var problem: String?
     /// What was typed but is not on the screen yet.
     var echo: TermEcho { queue.echo }
     var phase: TermSendQueue.Phase { queue.phase }
     /// Whether something typed cannot leave now.
     var waits: Bool { queue.phase != .ready && !queue.isEmpty }
+    /// Keys that have not left the phone.
+    var pendingKeys: Int { queue.pendingKeys }
     /// What an input method is composing, typed once a candidate is picked.
     var composing = ""
     private var queue = TermSendQueue()
@@ -40,27 +41,27 @@ final class TermTyping {
         self.fleet = fleet
     }
 
-    /// Typed text, with the held modifiers, which are then released. The
-    /// keyboard has already applied its own shift.
+    /// Typed text, with the held modifiers, which are then released unless
+    /// locked. The keyboard has already applied its own shift.
     func type(_ text: String) {
-        enqueue(TermInput.sends(for: text, modifiers: modifiers.subtracting(.shift)))
-        modifiers = modifiers.afterKey
+        enqueue(latch.sends(for: text))
+        latch.keyPressed()
     }
 
     /// A named key (`esc`, `up`) or a combination (`ctrl+c`), with the held
     /// modifiers added.
     func press(_ name: String) {
-        enqueue([.keys([TermInput.pressed(name, held: modifiers)])])
-        modifiers = modifiers.afterKey
+        enqueue([.keys([TermInput.pressed(name, held: latch.active)])])
+        latch.keyPressed()
     }
 
-    /// Arrow keys from a cursor drag, with a latched shift. A drag outruns
+    /// Arrow keys from a cursor drag, with a latched shift or a lock. A drag outruns
     /// a slow link, so what does not fit in one request is dropped; answers
     /// whether any was taken.
     func drag(_ names: [String]) -> Bool {
         let room = TermInput.maxKeys - queue.pendingKeys
         guard room > 0, !names.isEmpty else { return false }
-        return enqueue([.keys(names.prefix(room).map { TermInput.pressed($0, held: modifiers.afterKey) })])
+        return enqueue([.keys(names.prefix(room).map { TermInput.pressed($0, held: latch.afterKey) })])
     }
 
     /// Pastes `text` whole, over as many requests as it takes; text past
@@ -111,11 +112,12 @@ final class TermTyping {
     /// The screen shows again.
     func enter() { left = false }
 
-    /// The screen went away: what waits is dropped. Keys typed just before
-    /// still follow a request that is out, but only over this connection.
+    /// The screen went away: what waits is dropped, and a lock ends. Keys typed
+    /// just before still follow a request that is out, but only over this connection.
     func leave() {
         left = true
         leftOn = machine?.connectionID
+        latch.leave()
         if queue.phase != .ready { discard() }
     }
 

@@ -171,6 +171,8 @@ struct IPadRoot: View {
             ChatWithTerminal(key: key, title: title).id(key)
         case let .term(key, title)?:
             NavigationStack { TerminalScreen(key: key, title: title) }.id(key)
+                // The sidebar follows a swipe to another terminal.
+                .environment(\.terminalSwiped) { selection = .term($0, title: $1) }
         case let .workspace(key)?:
             // Unfolding a phone that was showing one.
             NavigationStack { WorkspaceScreen(key: key).withRoutes() }.id(key)
@@ -312,7 +314,7 @@ private struct AttentionList: View {
         IPadSidebarTable(
             model: model,
             sort: sort,
-            selection: selection,
+            selection: listed,
             actions: IPadSidebarController.Actions(
                 select: { selection = $0 },
                 openWindow: { openWindow(value: $0) },
@@ -321,6 +323,14 @@ private struct AttentionList: View {
         )
         .equatable()
         .ignoresSafeArea()
+    }
+
+    /// What the list has a row for: a tab's row stands for all its panes.
+    private var listed: Route? {
+        guard case let .term(key, _)? = selection else { return selection }
+        return model.fleet.terminalItems.first { item in
+            item.computer.device == key.device && item.terminal.panes.contains { $0.pane == key.pane }
+        }?.route ?? selection
     }
 }
 
@@ -446,7 +456,7 @@ private struct ChatWithTerminal: View {
                     MiniTerminal(key: PaneKey(device: key.device, pane: pane.pane)).id(pane.pane)
                 }
             }
-            .background(TerminalScreen.background)
+            .background(TerminalPane.background)
             .environment(\.colorScheme, .dark)
             .inspectorColumnWidth(min: 300, ideal: 420)
         }
@@ -465,12 +475,12 @@ private struct MiniTerminal: View {
     var body: some View {
         GeometryReader { geometry in
             if let screen = store?.screen {
-                let size = TerminalScreen.fit(columns: screen.columns, width: geometry.size.width - 16)
+                let look = model.termLook.look
+                let size = look.font.fit(columns: screen.columns, width: geometry.size.width - TermLook.inset)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(screen.rows.enumerated()), id: \.offset) { _, row in
-                            Text(row.reduce(into: AttributedString()) { line, run in line += TerminalScreen.styled(run) })
-                                .font(.system(size: size, design: .monospaced))
+                            Text(row.reduce(into: AttributedString()) { line, run in line += look.styled(run, size: size) })
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
@@ -479,6 +489,7 @@ private struct MiniTerminal: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .defaultScrollAnchor(.bottom)
+                .background(look.paper(screen))
             } else {
                 TermWaitingView(store: store)
             }

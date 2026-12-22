@@ -5,26 +5,33 @@ import SwiftUI
 import UIKit
 
 /// Terminal A: the pane's screen full bleed, fit to the width and pinched
-/// larger or smaller, with the two key rows docked above the keyboard,
+/// to another text size, with the two key rows docked above the keyboard,
 /// paste, long text, pictures, and files in the header, the tab's other panes as chips, and
-/// the Sheprd action sheet.
-struct TerminalScreen: View {
+/// the Sheprd action sheet. `TerminalScreen` holds it and swipes to the next.
+struct TerminalPane: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
     @Environment(\.displayScale) private var displayScale
     let key: PaneKey
+    /// The terminal the screen was opened for, which a swipe may have left.
+    let route: PaneKey
     let title: String
+    let neighbors: TermPaneNeighbors
+    @Binding var keyboard: Bool
+    let go: (TermPaneSwipe.Step) -> Void
     /// The pane's screens, or its raw output with the Labs renderer on.
     @State private var source: TermPaneSource?
     private var store: TermStore? { source?.store }
     @State private var typing: TermTyping?
-    @State private var keyboard = false
     @State private var dictation = Dictation()
     @State private var dictationPaste: TermDictationPaste?
-    /// Pinch zoom over the size that fits the width.
+    /// Pinch zoom over the size that fits the width, for a terminal that is
+    /// not held at the phone's size; others are resized (`TermSizing`).
     @State private var zoom: CGFloat = 1
-    @GestureState private var pinch: CGFloat = 1
+    @GestureState private var pinch: CGFloat?
+    @State private var sizing = TermSizing()
+    @State private var swipeState = TermSwipeState()
     @State private var picks: [PhotosPickerItem] = []
     @State private var choosingPhotos = false
     @State private var choosingFiles = false
@@ -52,27 +59,37 @@ struct TerminalScreen: View {
     /// select (`TermSelecting`).
     @State private var selection: TermSelection?
 
+    private var look: TermLook { model.termLook.look }
+
     var body: some View {
         GeometryReader { geometry in
             if let live = source?.live {
                 ZStack {
-                    TermLiveSurface(session: live, onTap: { keyboard.toggle() }, onPaste: { typing?.paste($0) }) {
+                    TermLiveSurface(session: live, look: look, scale: sizing.scale(for: live.grid.cols), zoom: zoom,
+                                    resizes: resizes, resets: resets, onTap: { keyboard.toggle() }, onReset: resetSize,
+                                    onPaste: { typing?.paste($0) }, onPinch: pinched) {
                         model.fleet.scrollTerm(key, lines: $0 * TermWheelSwipe.notchLines)
                     }
                     if live.phase != .live {
-                        TermWaitingView(store: live.store, retry: live.retry).background(Self.background)
+                        waiting(TermWaitingView(store: live.store, retry: live.retry))
                     }
                 }
             } else if let screen = store?.screen {
+                let look = look
                 // In cells: the computer counts a wide character as one.
-                let columns = screen.fitColumns(held: store?.size)
-                let fitted = fit(columns: columns, width: geometry.size.width - 16)
-                let size = min(28, max(4, fitted * zoom * pinch))
-                let paper = Self.paper(screen)
+                // A pinch draws the screen it began on at the size under the
+                // fingers, until the terminal has its new size.
+                let scale = sizing.scale(for: screen.columns)
+                let columns = screen.fitColumns(held: scale == nil ? store?.size : nil)
+                let fitted = look.font.fit(columns: columns, width: geometry.size.width - TermLook.inset,
+                                           most: resizes ? TermLook.largest : 14)
+                let size = min(TermLook.largest, max(4, fitted * (scale ?? zoom * (sizing.pinch == nil ? pinch ?? 1 : 1))))
+                let line = look.font.lineHeight(size)
+                let paper = look.paper(screen)
                 // Held at the phone's size and all on screen: a swipe
                 // scrolls the terminal's own history instead of this view.
                 let fits = store?.size.map { columns <= $0.cols } == true
-                    && CGFloat(screen.rows.count) * Self.lineHeight(size) + 16 <= geometry.size.height + 1
+                    && CGFloat(screen.rows.count) * line + TermLook.inset <= geometry.size.height + 1
                 ScrollView(.vertical) {
                     // Sideways only once pinched wider than the screen.
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -82,26 +99,29 @@ struct TerminalScreen: View {
                                 // (`cells`), as terminals draw it; this
                                 // copy keeps the line's height and is what
                                 // VoiceOver reads.
-                                Text(verbatim: row.map(Self.shown).joined())
-                                    .font(.system(size: size, design: .monospaced))
+                                Text(verbatim: row.map(TermLook.shown).joined())
+                                    .font(Font(look.font.font(size)))
                                     .foregroundStyle(.clear)
                                     .lineLimit(1)
                                     .fixedSize(horizontal: true, vertical: false)
-                                    .frame(minWidth: CGFloat(Self.span(row)) * Self.cellRatio * size, alignment: .leading)
+                                    // The cell's own height, whatever a
+                                    // font's leading or a fallback adds.
+                                    .frame(minWidth: CGFloat(TermLook.span(row)) * look.font.ratio.width * size, alignment: .leading)
+                                    .frame(height: line)
                                     // Backgrounds are cells painted the full
                                     // line height, so blocks have no seams.
                                     .background(alignment: .leading) {
-                                        Self.cells(row, size: size, selected: selection?.columns(in: index, last: Self.span(row) - 1))
+                                        look.cells(row, size: size, selected: selection?.columns(in: index, last: TermLook.span(row) - 1))
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Self.rowBackground(row) ?? paper)
+                                    .background(look.rowBackground(row) ?? paper)
                             }
                         }
                         // A long press selects by cell and keeps the
                         // keyboard, as SwiftTerm does; SwiftUI's text
                         // selection would take the keyboard and select
                         // text laid out off the cell grid.
-                        .modifier(TermSelecting(screen: screen, cell: CGSize(width: Self.cellRatio * size, height: Self.lineHeight(size)),
+                        .modifier(TermSelecting(screen: screen, cell: CGSize(width: look.font.ratio.width * size, height: line),
                                                 selection: $selection) {
                             if let text = UIPasteboard.general.string { typing?.paste(text) }
                         })
@@ -110,29 +130,46 @@ struct TerminalScreen: View {
                         .frame(minHeight: max(0, geometry.size.height - 16), alignment: .top)
                         .padding(8)
                     }
-                    .scrollDisabled(size <= fitted)
+                    .scrollDisabled(size <= fitted || scale != nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 // A screen that fits starts at the top; a taller one opens
                 // on its last line.
                 .defaultScrollAnchor(.top, for: .alignment)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .scrollDisabled(fits)
-                .simultaneousGesture(swipe(line: Self.lineHeight(size)), including: fits ? .all : .subviews)
-                .background(paper)
+                .scrollDisabled(fits || scale != nil)
+                .simultaneousGesture(swipe(line: line), including: fits ? .all : .subviews)
+                // The bars around it keep their own dark.
+                .background(paper, ignoresSafeAreaEdges: .horizontal)
                 .gesture(
                     MagnifyGesture()
                         .updating($pinch) { value, state, _ in state = value.magnification }
-                        .onEnded { value in zoom = min(3, max(0.5, zoom * value.magnification)) }
+                        .onChanged { pinched($0.magnification, ended: false) }
+                        .onEnded { pinched($0.magnification, ended: true) }
                 )
-                .onTapGesture(count: 2) { withAnimation(.snappy) { zoom = 1 } }
+                // A pinch taken away does not end.
+                .onChange(of: pinch == nil) { _, over in if over { finishPinch() } }
+                // Only with a size to go back from: a tap otherwise need
+                // not wait to see whether a second comes.
+                .gesture(TapGesture(count: 2).onEnded(resetSize), including: resets ? .all : .subviews)
                 // A tap types: it brings the keyboard up, and takes it
                 // down; with a selection, it clears it first.
                 .onTapGesture { if selection != nil { selection = nil } else { keyboard.toggle() } }
             } else {
-                TermWaitingView(store: store)
+                waiting(TermWaitingView(store: store))
             }
         }
+        .modifier(TermPaneSwiping(neighbors: neighbors, look: look, state: swipeState, blocked: { swipeBlocked },
+                                  holds: { typing?.waits == true || typing?.composing.isEmpty == false || dictation.active }, go: go))
+        .overlay(alignment: .top) {
+            if let reading = sizing.reading {
+                TermSizePill(columns: reading.size.cols, rows: reading.size.rows, points: reading.points)
+                    .padding(.top, Tokens.Space.m)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.easeOut(duration: Tokens.Motion.leave), value: sizing.reading == nil)
         // Measured here, inside the key rows and the bars, so the rows
         // asked for fit what is left.
         .onGeometryChange(for: CGSize.self) { $0.size } action: { space = $0 }
@@ -291,7 +328,7 @@ struct TerminalScreen: View {
         .onDisappear { shown = false }
         .onAppear {
             shown = true
-            if source == nil { source = TermPaneSource(key: key, fleet: model.fleet) }
+            if source == nil { source = TermPaneSource(key: key, fleet: model.fleet, look: model.termLook) }
             source?.open(scale: displayScale)
             model.recentDevice = key.device
             if typing == nil { typing = TermTyping(key: key, fleet: model.fleet) }
@@ -301,7 +338,7 @@ struct TerminalScreen: View {
             if let text = UserDefaults.standard.string(forKey: "type") { typing?.type(text) }
             #endif
         }
-        .task(id: space) {
+        .task(id: Room(space: space, points: model.termLook.points, font: look.font)) {
             // Settles first, so a keyboard sliding in resizes once; a
             // terminal followed as bytes attaches at its first size at once.
             if source?.wantsSizeNow != true { try? await Task.sleep(for: .milliseconds(250)) }
@@ -317,7 +354,6 @@ struct TerminalScreen: View {
             clipboardHasText = UIPasteboard.general.hasStrings
         }
         .onDisappear {
-            keyboard = false
             typing?.leave()
             dictationPaste?.cancel()
             let dictation = dictation
@@ -395,8 +431,60 @@ struct TerminalScreen: View {
     /// What a cursor drag steps by: a cell at the readable size, or larger
     /// when zoomed in. A desktop-wide screen's tiny cells would race.
     private var dragCell: CGSize {
-        let size = Self.readable * max(1, zoom)
-        return CGSize(width: Self.cellRatio * size, height: Self.lineHeight(size))
+        let size = CGFloat(max(TermTextSize.standard, model.termLook.points)) * max(1, zoom)
+        return CGSize(width: look.font.ratio.width * size, height: look.font.lineHeight(size))
+    }
+
+    static let background = Color(red: 0.07, green: 0.07, blue: 0.09)
+
+    /// The waiting view on the theme's own background, readable on it.
+    private func waiting(_ view: TermWaitingView) -> some View {
+        view.background(look.paper, ignoresSafeAreaEdges: .horizontal).environment(\.colorScheme, look.scheme)
+    }
+
+    // MARK: Text size
+
+    /// What the terminal is sized for, asked again once it settles.
+    private struct Room: Equatable {
+        var space: CGSize
+        var points: Int
+        var font: TermFont
+    }
+
+    /// The columns on screen now.
+    private var columns: Int? { source?.live?.grid.cols ?? store?.screen?.columns }
+
+    /// Whether a pinch resizes the terminal: it is held at the phone's size,
+    /// or about to be.
+    private var resizes: Bool { sizing.pinch != nil || sizing.asked != nil || source?.isHeld == true }
+
+    /// Whether a double tap has a size to go back from.
+    private var resets: Bool { zoom != 1 || resizes && model.termLook.points != TermTextSize.standard }
+
+    private var swipeBlocked: Bool {
+        selection != nil || zoom > 1 || pinch != nil || sizing.pinch != nil || source?.live?.emulator.selection != nil
+    }
+
+    private func pinched(_ magnification: CGFloat, ended: Bool) {
+        if resizes, let source, let columns {
+            zoom = 1
+            sizing.follow(magnification, columns: columns, look: model.termLook, fitting: source.size)
+            if ended { finishPinch() }
+        } else if ended {
+            // Below the size that fits, the Labs view would only show less.
+            zoom = min(3, max(source?.live == nil ? 0.5 : 1, zoom * magnification))
+        }
+    }
+
+    private func finishPinch() {
+        guard let source else { return }
+        sizing.finish(look: model.termLook, fitting: source.size)
+    }
+
+    private func resetSize() {
+        withAnimation(.snappy) { zoom = 1 }
+        guard resizes, let source, let columns else { return }
+        sizing.reset(columns: columns, look: model.termLook, fitting: source.size)
     }
 
     // MARK: Actions
@@ -406,8 +494,9 @@ struct TerminalScreen: View {
     private func swipe(line: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
-                // While a selection shows, a drag extends it instead.
-                guard selection == nil else { return }
+                // While a selection shows, a drag extends it instead; two
+                // fingers pinch, and a sideways swipe leaves.
+                guard selection == nil, pinch == nil, !swipeState.swiping else { return }
                 coasting?.cancel()
                 let target = Int((value.translation.height / line).rounded(.towardZero))
                 notches(target - swiped)
@@ -416,7 +505,7 @@ struct TerminalScreen: View {
             .onEnded { value in
                 let rest = (value.predictedEndTranslation.height - value.translation.height) / line
                 swiped = 0
-                guard selection == nil else { return }
+                guard selection == nil, pinch == nil, !swipeState.swiping else { return }
                 coast(max(-Self.coastLimit, min(Self.coastLimit, Int(rest.rounded(.towardZero)))))
             }
     }
@@ -477,7 +566,7 @@ struct TerminalScreen: View {
                 if let chat {
                     problem = nil
                     guard shown else { return }
-                    model.pendingRouteReplaces = key
+                    model.pendingRouteReplaces = route
                     model.pendingRoute = .chat(PaneKey(device: key.device, pane: chat), title: name)
                 } else {
                     problem = "The chat is still starting; it shows in your list once it is up."
@@ -552,219 +641,5 @@ struct TerminalScreen: View {
         } catch {
             problem = error.localizedDescription
         }
-    }
-
-    // MARK: Drawing
-
-    static let background = Color(red: 0.07, green: 0.07, blue: 0.09)
-
-    /// The color a row's last run paints, which a full-screen program
-    /// fills the rest of the line with.
-    static func rowBackground(_ row: [TermScreen.Run]) -> Color? {
-        TermScreen.fill(row).flatMap(color)
-    }
-
-    /// The screen's own background: the one most rows end in, so a light
-    /// themed program is not framed in dark.
-    static func paper(_ screen: TermScreen) -> Color {
-        var counts: [String: Int] = [:]
-        for row in screen.rows where !row.isEmpty {
-            counts[TermScreen.fill(row) ?? "", default: 0] += 1
-        }
-        guard let (name, _) = counts.max(by: { $0.value < $1.value }), !name.isEmpty else { return background }
-        return color(name) ?? background
-    }
-
-    private func fit(columns: Int, width: CGFloat) -> CGFloat { Self.fit(columns: columns, width: width) }
-
-    /// The point size at which `columns` monospaced cells fill `width`.
-    static func fit(columns: Int, width: CGFloat) -> CGFloat {
-        guard columns > 0 else { return 11 }
-        return max(4, min(14, width / (CGFloat(columns) * Self.cellRatio)))
-    }
-
-    /// A monospaced cell's width per point of font size, measured once.
-    private static let cellRatio: CGFloat = {
-        let font = UIFont.monospacedSystemFont(ofSize: 100, weight: .regular)
-        return ("M" as NSString).size(withAttributes: [.font: font]).width / 100
-    }()
-
-    /// The font size a phone-sized terminal is drawn at.
-    static let readable: CGFloat = 12
-
-    /// The columns and rows that fit `space` at the readable size.
-    static func termSize(fitting space: CGSize) -> TermSize? {
-        let cols = Int((space.width - 16) / (cellRatio * readable))
-        // Rows at the size the screen is then drawn at: fit to the width,
-        // so a little over `readable`.
-        let drawn = fit(columns: cols, width: space.width - 16)
-        let rows = Int((space.height - 16) / UIFont.monospacedSystemFont(ofSize: drawn, weight: .regular).lineHeight)
-        guard cols >= 20, rows >= 5 else { return nil }
-        return TermSize(cols: min(cols, 400), rows: min(rows, 200))
-    }
-
-    /// The cells a row covers.
-    static func span(_ row: [TermScreen.Run]) -> Int {
-        row.reduce(0) { $0 + TermScreen.cells($1.text) }
-    }
-
-    /// A row's run backgrounds as cells the full line height, then its
-    /// text, each character in its own cells.
-    static func cells(_ row: [TermScreen.Run], size: CGFloat, selected: ClosedRange<Int>? = nil) -> some View {
-        Canvas { context, canvas in
-            let width = cellRatio * size
-            let font = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
-            let baseline = (canvas.height - font.lineHeight) / 2 + font.ascender
-            var x: CGFloat = 0
-            for run in row {
-                // A Chinese, Japanese, or Korean character covers two cells.
-                let span = CGFloat(TermScreen.cells(run.text)) * width
-                if let fill = runBackground(run) {
-                    context.fill(Path(CGRect(x: x, y: 0, width: span, height: canvas.height)), with: .color(fill))
-                }
-                // Hidden text (SGR 8) keeps its cells but paints nothing.
-                if !run.hidden, run.text.contains(where: { block($0) != nil }) {
-                    let ink = foreground(run)
-                    var column = 0
-                    for character in run.text {
-                        defer { column += TermScreen.cells(String(character)) }
-                        guard let shape = block(character) else { continue }
-                        let cell = CGRect(x: x + CGFloat(column) * width, y: 0, width: width, height: canvas.height)
-                        context.fill(Path(shape.rect(in: cell)), with: .color(ink.opacity(shape.opacity)))
-                    }
-                }
-                if !run.hidden { glyphs(run, at: x, cell: width, size: size, baseline: baseline, in: context) }
-                x += span
-            }
-            if let selected {
-                let cells = CGRect(x: CGFloat(selected.lowerBound) * width, y: 0, width: CGFloat(selected.count) * width, height: canvas.height)
-                context.fill(Path(cells), with: .color(.accentColor.opacity(0.35)))
-            }
-        }
-    }
-
-    /// A run's characters placed on the cell grid, as SwiftTerm,
-    /// Terminal.app, and Ghostty place them: ASCII as the monospaced font
-    /// sets it, and anything else (Chinese from a fallback font about 1.7
-    /// cells wide, `❯`, emoji) centered in its one or two cells and shrunk
-    /// if wider, so its width never moves what follows.
-    private static func glyphs(_ run: TermScreen.Run, at origin: CGFloat, cell: CGFloat, size: CGFloat,
-                               baseline: CGFloat, in context: GraphicsContext) {
-        func draw(_ text: String, column: Int, cells: Int, centered: Bool) {
-            var part = run
-            part.text = text
-            let resolved = context.resolve(Text(styled(part)).font(.system(size: size, design: .monospaced)))
-            let box = resolved.measure(in: CGSize(width: CGFloat.infinity, height: .infinity))
-            let slot = CGFloat(cells) * cell
-            let scale = centered ? min(1, slot / max(box.width, 1)) : 1
-            var placed = context
-            placed.translateBy(x: origin + CGFloat(column) * cell + (centered ? (slot - box.width * scale) / 2 : 0), y: baseline)
-            placed.scaleBy(x: scale, y: scale)
-            placed.draw(resolved, at: CGPoint(x: 0, y: -resolved.firstBaseline(in: box)), anchor: .topLeading)
-        }
-        var column = 0
-        var ascii = ""
-        var asciiColumn = 0
-        for character in run.text {
-            let cells = TermScreen.cells(String(character))
-            if character.isASCII {
-                if ascii.isEmpty { asciiColumn = column }
-                ascii.append(character)
-            } else {
-                if !ascii.isEmpty { draw(ascii, column: asciiColumn, cells: ascii.count, centered: false) }
-                ascii = ""
-                // Block elements are already painted as cell shapes.
-                if block(character) == nil { draw(String(character), column: column, cells: cells, centered: true) }
-            }
-            column += cells
-        }
-        if !ascii.isEmpty { draw(ascii, column: asciiColumn, cells: ascii.count, centered: false) }
-    }
-
-    static func lineHeight(_ size: CGFloat) -> CGFloat {
-        UIFont.monospacedSystemFont(ofSize: size, weight: .regular).lineHeight
-    }
-
-    /// A block element or vertical line, drawn as a shape filling its cell
-    /// so bars and scrollbars join; a glyph stops short of the line height.
-    struct Block {
-        /// The part of the cell it covers, as fractions.
-        var x = 0.0, y = 0.0, width = 1.0, height = 1.0
-        var opacity = 1.0
-
-        func rect(in cell: CGRect) -> CGRect {
-            CGRect(x: cell.minX + cell.width * x, y: cell.minY + cell.height * y,
-                   width: cell.width * width, height: cell.height * height)
-        }
-    }
-
-    static func block(_ character: Character) -> Block? {
-        guard let scalar = character.unicodeScalars.first, character.unicodeScalars.count == 1 else { return nil }
-        switch scalar.value {
-        case 0x2588: return Block()
-        case 0x2580: return Block(height: 0.5)
-        case 0x2594: return Block(height: 0.125)
-        case 0x2581...0x2587:
-            let part = Double(scalar.value - 0x2580) / 8
-            return Block(y: 1 - part, height: part)
-        case 0x2589...0x258F:
-            return Block(width: Double(0x2590 - scalar.value) / 8)
-        case 0x2590: return Block(x: 0.5, width: 0.5)
-        case 0x2595: return Block(x: 0.875, width: 0.125)
-        case 0x2591: return Block(opacity: 0.25)
-        case 0x2592: return Block(opacity: 0.5)
-        case 0x2593: return Block(opacity: 0.75)
-        // Light and heavy vertical lines, plain and dashed.
-        case 0x2502, 0x2506, 0x250A, 0x254E: return Block(x: 0.45, width: 0.1)
-        case 0x2503, 0x2507, 0x250B, 0x254F: return Block(x: 0.4, width: 0.2)
-        default: return nil
-        }
-    }
-
-    private static func foreground(_ run: TermScreen.Run) -> Color {
-        let ink = run.inverse ? (color(run.bg) ?? Self.background) : (color(run.fg) ?? Color(white: 0.86))
-        return run.dim ? ink.opacity(0.6) : ink
-    }
-
-    private static func runBackground(_ run: TermScreen.Run) -> Color? {
-        run.inverse ? (color(run.fg) ?? Color(white: 0.86)) : color(run.bg)
-    }
-
-    /// A run's text as shown: hidden text (SGR 8) and block elements, which
-    /// are painted as cells, are blank.
-    static func shown(_ run: TermScreen.Run) -> String {
-        run.hidden ? String(repeating: " ", count: run.text.count) : String(run.text.map { block($0) == nil ? $0 : " " })
-    }
-
-    static func styled(_ run: TermScreen.Run) -> AttributedString {
-        var text = AttributedString(shown(run))
-        text.foregroundColor = foreground(run)
-        if run.underline { text.underlineStyle = .single }
-        if run.strike { text.strikethroughStyle = .single }
-        var intent: InlinePresentationIntent = []
-        if run.bold { intent.insert(.stronglyEmphasized) }
-        if run.italic { intent.insert(.emphasized) }
-        if !intent.isEmpty { text.inlinePresentationIntent = intent }
-        return text
-    }
-
-    private static let palette: [String: (Double, Double, Double)] = [
-        "black": (0.1, 0.1, 0.1), "red": (0.87, 0.3, 0.3), "green": (0.45, 0.8, 0.4),
-        "yellow": (0.9, 0.78, 0.35), "blue": (0.35, 0.55, 0.95), "magenta": (0.78, 0.45, 0.85),
-        "cyan": (0.35, 0.78, 0.85), "white": (0.85, 0.85, 0.85),
-        "bright_black": (0.45, 0.45, 0.45), "bright_red": (1, 0.45, 0.42), "bright_green": (0.55, 0.92, 0.5),
-        "bright_yellow": (1, 0.9, 0.5), "bright_blue": (0.5, 0.68, 1), "bright_magenta": (0.9, 0.6, 1),
-        "bright_cyan": (0.5, 0.9, 0.95), "bright_white": (1, 1, 1),
-    ]
-
-    private static func color(_ name: String?) -> Color? {
-        guard let name else { return nil }
-        if let rgb = palette[name] { return Color(red: rgb.0, green: rgb.1, blue: rgb.2) }
-        guard name.hasPrefix("#"), name.count == 7, let value = UInt32(name.dropFirst(), radix: 16) else { return nil }
-        return Color(
-            red: Double((value >> 16) & 0xff) / 255,
-            green: Double((value >> 8) & 0xff) / 255,
-            blue: Double(value & 0xff) / 255
-        )
     }
 }

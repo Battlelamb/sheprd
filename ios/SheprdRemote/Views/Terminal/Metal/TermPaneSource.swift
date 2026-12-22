@@ -12,6 +12,7 @@ import SwiftUI
 final class TermPaneSource {
     let key: PaneKey
     @ObservationIgnored private let fleet: Fleet
+    @ObservationIgnored private let look: TermLookStore
     private(set) var store: TermStore?
     private(set) var live: TermLiveSession?
     /// Following as bytes, before the first size is known to attach at.
@@ -24,8 +25,9 @@ final class TermPaneSource {
     @ObservationIgnored private var space: CGSize = .zero
     @ObservationIgnored private var scale: CGFloat = 2
 
-    init(key: PaneKey, fleet: Fleet) {
+    init(key: PaneKey, fleet: Fleet, look: TermLookStore) {
         self.key = key
+        self.look = look
         self.fleet = fleet
     }
 
@@ -68,14 +70,30 @@ final class TermPaneSource {
     func size(to space: CGSize) {
         self.space = space
         if awaitingSize {
-            guard let size = Self.liveSize(fitting: space, scale: scale) else { return }
+            guard let size = size(look.points) else { return }
             awaitingSize = false
             attach(at: size)
         } else if let live {
-            if let size = Self.liveSize(fitting: space, scale: scale) { live.resize(to: size) }
-        } else if let store, let size = TerminalScreen.termSize(fitting: space) {
+            if let size = size(look.points) { live.resize(to: size) }
+        } else if let store, let size = size(look.points) {
             fleet.sizeTerm(store, to: size)
         }
+    }
+
+    /// The columns and rows that fit the room at `points`, as the terminal
+    /// is drawn now.
+    func size(_ points: Int) -> TermSize? {
+        live != nil || awaitingSize
+            ? Self.liveSize(fitting: space, scale: scale, points: points, font: look.look.font)
+            : look.look.size(fitting: space, points: points)
+    }
+
+    /// Whether the terminal has the width this phone asked for. One that
+    /// cannot be held, or whose program refuses, keeps its own.
+    var isHeld: Bool {
+        if let live { return live.phase == .live && live.grid.cols == live.asked.cols }
+        guard let store, let screen = store.screen, let size = store.size else { return false }
+        return screen.columns == size.cols
     }
 
     /// The link's status changed: a dropped link shows the waiting view
@@ -105,9 +123,9 @@ final class TermPaneSource {
             let store = fleet.openTerm(key)
             self.store = store
             TermRecorder.shared.opened(.screen, key)
-            if let size = TerminalScreen.termSize(fitting: space) { fleet.sizeTerm(store, to: size) }
+            if let size = size(look.points) { fleet.sizeTerm(store, to: size) }
         case .bytes:
-            if let size = Self.liveSize(fitting: space, scale: scale) {
+            if let size = Self.liveSize(fitting: space, scale: scale, points: look.points, font: look.look.font) {
                 attach(at: size)
             } else {
                 awaitingSize = true
@@ -141,18 +159,16 @@ final class TermPaneSource {
 
     /// Room around the renderer's cells.
     static let inset = CGSize(width: 4, height: 2)
-    /// The point size a phone-sized terminal is drawn at, as the current view.
-    static let readable: CGFloat = 12
 
-    /// The columns that fit `space` at the readable size, and the rows
-    /// that fit once those columns are fit to the width.
-    static func liveSize(fitting space: CGSize, scale: CGFloat) -> TermSize? {
+    /// The columns that fit `space` at `points`, and the rows that fit once
+    /// those columns are fit to the width.
+    static func liveSize(fitting space: CGSize, scale: CGFloat, points: Int = TermTextSize.standard, font: TermFont = TermFont()) -> TermSize? {
         let width = space.width - inset.width
         let height = space.height - inset.height
-        let readable = TermCellMetrics(fontSize: readable, scale: scale).cellSize
+        let readable = TermCellMetrics(fontSize: CGFloat(points), scale: scale, font: font).cellSize
         guard let columns = TermSize.fitting(width: width, height: max(height, readable.height * 5), cell: readable)?.cols
         else { return nil }
-        let fitted = TermCellMetrics(fontSize: TermCellMetrics.fontSize(fitting: columns, in: width), scale: scale).cellSize
+        let fitted = TermCellMetrics(fontSize: TermCellMetrics.fontSize(fitting: columns, in: width, font: font), scale: scale, font: font).cellSize
         guard let rows = TermSize.fitting(width: width, height: height, cell: fitted)?.rows else { return nil }
         return TermSize(cols: columns, rows: rows)
     }

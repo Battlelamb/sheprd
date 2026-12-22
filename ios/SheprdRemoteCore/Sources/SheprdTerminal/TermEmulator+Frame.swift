@@ -254,4 +254,10 @@ extension TermRGB {
         self.init(color.r, color.g, color.b)
     }
 }
+
+extension GhosttyColorRgb {
+    init(_ color: TermRGB) {
+        self.init(r: color.r, g: color.g, b: color.b)
+    }
+}
 #endif

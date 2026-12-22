@@ -11,7 +11,7 @@ set -eu
 cd "$(dirname "$0")/.."
 out="${1:-build/catalog-shots}"
 [ $# -gt 0 ] && shift
-pages="${*:-foundations identity lists controls surfaces agent-views specimen-home specimen-settings specimen-chat specimen-sheet}"
+pages="${*:-foundations identity lists controls surfaces agent-views terminal specimen-home specimen-settings specimen-chat specimen-sheet}"
 appearances="${CATALOG_APPEARANCES:-dark light}"
 device="${CATALOG_DEVICE:-iPhone 17 Pro}"
 bundle=so.pen.herdr.remote

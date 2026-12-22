@@ -33,6 +33,14 @@ final class TermMetalView: UIView {
     var blinkTimer: Timer?
     /// The viewport's rows as last read, for VoiceOver.
     var rows: [TermGridRow] { scene.rows }
+    var theme: TermTheme {
+        get { scene.theme }
+        set {
+            scene.theme = newValue
+            needsBuild = true
+            wake()
+        }
+    }
     /// How far the rows are moved up, in points.
     var scrolled: CGFloat { shown.pixel / max(1, contentScaleFactor) }
 
@@ -60,9 +68,9 @@ final class TermMetalView: UIView {
     private let presented = TermPresentedFrames()
     private var drewLastTick = false
 
-    init(emulator: TermEmulator, fontSize: CGFloat, scale: CGFloat) {
+    init(emulator: TermEmulator, fontSize: CGFloat, scale: CGFloat, font: TermFont = TermFont()) {
         self.emulator = emulator
-        let metrics = TermCellMetrics(fontSize: fontSize, scale: scale)
+        let metrics = TermCellMetrics(fontSize: fontSize, scale: scale, font: font)
         fallbackMetrics = metrics
         renderer = TermRenderer(metrics: metrics)
         super.init(frame: .zero)

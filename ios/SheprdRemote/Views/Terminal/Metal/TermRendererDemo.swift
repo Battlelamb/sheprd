@@ -59,6 +59,7 @@ struct TermRendererDemo: View {
         }
     }
 
+    @Environment(AppModel.self) private var model
     @State private var recording = Self.launchRecording ?? .agent
     @State private var run = 0
     /// The simulator loop's `-rendererDemoSpeed 0` plays everything at once.
@@ -86,8 +87,8 @@ struct TermRendererDemo: View {
                 } else if let problem {
                     ContentUnavailableView("Can't Play", systemImage: "exclamationmark.triangle", description: Text(problem))
                 } else {
-                    TermDemoSurface(recording: recording, speed: speed, size: geometry.size, stats: $stats,
-                                    problem: $problem)
+                    TermDemoSurface(recording: recording, speed: speed, size: geometry.size, look: model.termLook.look,
+                                    stats: $stats, problem: $problem)
                         // Again when the room changes, to fit it.
                         .id("\(recording.rawValue)-\(run)-\(Int(geometry.size.width))x\(Int(geometry.size.height))")
                 }
@@ -178,6 +179,7 @@ private struct TermDemoSurface: UIViewRepresentable {
     let recording: TermRendererDemo.Recording
     let speed: Double
     let size: CGSize
+    let look: TermLook
     @Binding var stats: TermFrameStats.Summary?
     @Binding var problem: String?
 
@@ -212,8 +214,8 @@ private struct TermDemoSurface: UIViewRepresentable {
         let scale = context.environment.displayScale
         let host = TermScrollHost(emulator: emulator,
                                   fontSize: TermCellMetrics.fontSize(fitting: loaded.columns, in: size.width - 4,
-                                                                    rows: loaded.rows, height: size.height - 2),
-                                  scale: scale)
+                                                                    rows: loaded.rows, height: size.height - 2, font: look.font),
+                                  scale: scale, look: look)
         let name = recording.rawValue
         // Frames count for the demo, apart from terminals'.
         host.terminal.measured = (.demo, nil)

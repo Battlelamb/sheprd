@@ -66,6 +66,8 @@ final class AgentControl {
 
     /// What the window shows, as the root view reports it.
     @ObservationIgnored var front = Front()
+    /// The terminal a swipe shows on the screen opened for another.
+    @ObservationIgnored var swiped: [PaneKey: PaneKey] = [:]
 
     /// How long an open waits for the screen to follow before saying
     /// what is in front.
@@ -381,6 +383,8 @@ final class AgentControl {
         let locked = LockState.shared.hidesNames
         // Nothing shows behind the lock, so nothing is said of it.
         guard !locked else { return AgentPhoneState(screen: nil, locked: true) }
+        var front = front
+        if case let .term(key, title)? = front.route, let shown = swiped[key] { front.route = .term(shown, title: title) }
         return AgentPhoneState(screen: Self.screen(front, creating: model.creating, voice: model.voice != nil, device: computer.device))
     }
 

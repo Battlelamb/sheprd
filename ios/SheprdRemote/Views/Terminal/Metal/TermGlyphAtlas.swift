@@ -9,6 +9,7 @@ struct TermCellMetrics: Equatable, Sendable {
     /// Points per pixel's inverse: the screen's scale.
     var scale: CGFloat
     var fontSize: CGFloat
+    var font: TermFont
     var cellWidth: Int
     var lineHeight: Int
     /// From the cell's top to the text's baseline.
@@ -17,8 +18,9 @@ struct TermCellMetrics: Equatable, Sendable {
     var underline: Int
     var stroke: Int
 
-    init(fontSize: CGFloat, scale: CGFloat) {
-        let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+    init(fontSize: CGFloat, scale: CGFloat, font choice: TermFont = TermFont()) {
+        let font = choice.font(fontSize)
+        self.font = choice
         self.scale = scale
         self.fontSize = fontSize
         let advance = ("M" as NSString).size(withAttributes: [.font: font]).width
@@ -35,12 +37,12 @@ struct TermCellMetrics: Equatable, Sendable {
 
     /// The font size whose cells put `columns` across `width` points and,
     /// given `rows`, those rows down `height` points.
-    static func fontSize(fitting columns: Int, in width: CGFloat, rows: Int = 0, height: CGFloat = .infinity) -> CGFloat {
+    static func fontSize(fitting columns: Int, in width: CGFloat, rows: Int = 0, height: CGFloat = .infinity,
+                         font: TermFont = TermFont()) -> CGFloat {
         guard columns > 0, width > 0 else { return 12 }
-        let font = UIFont.monospacedSystemFont(ofSize: 100, weight: .regular)
-        let ratio = ("M" as NSString).size(withAttributes: [.font: font]).width / 100
-        var size = width / (CGFloat(columns) * ratio)
-        if rows > 0, height.isFinite { size = min(size, height / (CGFloat(rows) * font.lineHeight / 100)) }
+        let ratio = font.ratio
+        var size = width / (CGFloat(columns) * ratio.width)
+        if rows > 0, height.isFinite { size = min(size, height / (CGFloat(rows) * ratio.height)) }
         return max(4, min(28, size))
     }
 

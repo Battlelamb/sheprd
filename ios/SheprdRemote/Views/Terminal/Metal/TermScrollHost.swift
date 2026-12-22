@@ -40,6 +40,16 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
     /// Text the menu's Paste hands back.
     var onPaste: ((String) -> Void)?
     var onTap: (() -> Void)?
+    /// Set only while there is a size to go back from: with it, a tap waits
+    /// to see whether a second comes.
+    var onDoubleTap: (() -> Void)? {
+        didSet { doubleTap.isEnabled = onDoubleTap != nil }
+    }
+    private let doubleTap = UITapGestureRecognizer()
+    /// Off while zoomed in, when a finger moves the enlarged screen.
+    var scrolls = true {
+        didSet { if scrolls != oldValue { allowScrolling() } }
+    }
     /// Wheel notches for the computer, above zero going back. Set, a swipe
     /// on the alternate screen or with mouse reports on sends them instead
     /// of scrolling the phone's history (the plan's "Scrolling" rule).
@@ -51,14 +61,14 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
     private var coasting: Task<Void, Never>?
     private(set) var route = TermScrollRoute.local
 
-    init(emulator: TermEmulator, fontSize: CGFloat, scale: CGFloat) {
-        terminal = TermMetalView(emulator: emulator, fontSize: fontSize, scale: scale)
+    init(emulator: TermEmulator, fontSize: CGFloat, scale: CGFloat, look: TermLook = TermLook()) {
+        terminal = TermMetalView(emulator: emulator, fontSize: fontSize, scale: scale, font: look.font)
         super.init(frame: .zero)
-        backgroundColor = .black
         clipsToBounds = true
         addSubview(terminal)
         scroller.backgroundColor = .clear
-        scroller.indicatorStyle = .white
+        // Two fingers pinch.
+        scroller.panGestureRecognizer.maximumNumberOfTouches = 1
         scroller.contentInsetAdjustmentBehavior = .never
         scroller.alwaysBounceVertical = true
         scroller.delegate = self
@@ -76,7 +86,13 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
         let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
         press.minimumPressDuration = 0.4
         scroller.addGestureRecognizer(press)
-        scroller.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        doubleTap.addTarget(self, action: #selector(doubleTapped))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.isEnabled = false
+        tap.require(toFail: doubleTap)
+        scroller.addGestureRecognizer(tap)
+        scroller.addGestureRecognizer(doubleTap)
         wheel.addTarget(self, action: #selector(wheeled(_:)))
         wheel.maximumNumberOfTouches = 1
         wheel.isEnabled = false
@@ -87,7 +103,18 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
             self?.followRoute()
             self?.followSpokenRows()
         }
+        setTheme(look.theme)
     }
+
+    /// The emulator's colors, and those the renderer adds.
+    func setTheme(_ theme: TermTheme) {
+        terminal.emulator.setTheme(theme)
+        terminal.theme = theme
+        backgroundColor = UIColor(Tokens.rgb(theme.background))
+        scroller.indicatorStyle = theme.light ? .black : .white
+    }
+
+    @objc private func doubleTapped() { onDoubleTap?() }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -163,14 +190,18 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
         let wanted: TermScrollRoute = onWheel == nil ? .local : emulator.scrollRoute
         guard wanted != route else { return }
         route = wanted
-        scroller.isScrollEnabled = wanted == .local
-        wheel.isEnabled = wanted == .remote
+        allowScrolling()
         if wanted == .remote {
             coasting?.cancel()
             following = true
             terminal.scroll(to: nil)
             layoutContent()
         }
+    }
+
+    private func allowScrolling() {
+        scroller.isScrollEnabled = scrolls && route == .local
+        wheel.isEnabled = scrolls && route == .remote
     }
 
     @objc private func wheeled(_ recognizer: UIPanGestureRecognizer) {

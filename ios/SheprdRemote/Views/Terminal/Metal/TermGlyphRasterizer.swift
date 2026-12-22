@@ -37,10 +37,10 @@ final class TermGlyphRasterizer: @unchecked Sendable {
         self.metrics = metrics
         pad = max(2, metrics.lineHeight / 4)
         let size = metrics.fontSize * metrics.scale
-        regular = UIFont.monospacedSystemFont(ofSize: size, weight: .regular) as CTFont
-        bold = UIFont.monospacedSystemFont(ofSize: size, weight: .bold) as CTFont
-        italic = CTFontCreateCopyWithSymbolicTraits(regular, 0, nil, .traitItalic, .traitItalic) ?? regular
-        boldItalic = CTFontCreateCopyWithSymbolicTraits(bold, 0, nil, .traitItalic, .traitItalic) ?? bold
+        regular = metrics.font.font(size) as CTFont
+        bold = metrics.font.font(size, bold: true) as CTFont
+        italic = metrics.font.font(size, italic: true) as CTFont
+        boldItalic = metrics.font.font(size, bold: true, italic: true) as CTFont
     }
 
     /// Loads the fonts Core Text falls back to for CJK, symbols, and emoji,

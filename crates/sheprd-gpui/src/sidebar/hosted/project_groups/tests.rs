@@ -30,20 +30,30 @@ fn moving_and_removing_a_group_keeps_the_checkout_and_its_workspace() -> anyhow:
     Ok(())
 }
 
+/// `path` as an absolute folder on this platform: Windows needs a drive.
+fn absolute(path: &str) -> String {
+    if cfg!(windows) {
+        format!("C:{path}")
+    } else {
+        path.into()
+    }
+}
+
 fn checkout(cwd: &str, main: Option<&str>) -> sheprd_session::Workspace {
+    let (cwd, main) = (absolute(cwd), main.map(absolute));
     sheprd_session::Workspace {
         ahead_behind: None,
         branch: Some("feat".into()),
-        cwd: cwd.into(),
+        cwd: cwd.clone(),
         custom_label: false,
-        id: cwd.into(),
+        id: cwd.clone(),
         keeper: Default::default(),
         label: "repo".into(),
         status: sheprd_client::protocol::AgentStatus::Idle,
         tabs: Vec::new(),
         tokens: Vec::new(),
         worktree: Some(sheprd_session::Worktree {
-            key: format!("{}/.git", main.unwrap_or(cwd)),
+            key: format!("{}/.git", main.as_deref().unwrap_or(&cwd)),
             label: "repo".into(),
             linked: main.is_some(),
         }),

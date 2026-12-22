@@ -12,6 +12,7 @@ mod focus;
 mod host_colors;
 mod icons;
 mod nest;
+mod placed_group;
 mod sidebar_size;
 mod status_buttons;
 mod unread;

@@ -1,10 +1,22 @@
 use super::*;
 
+/// `path` as an absolute folder on this platform: Windows needs a drive.
+fn absolute(path: &str) -> String {
+    if cfg!(windows) {
+        format!("C:{path}")
+    } else {
+        path.into()
+    }
+}
+
+/// `cwd` is also the workspace's id, kept short and the same on every
+/// platform for the assertions; the folder itself is made absolute.
 fn workspace(cwd: &str, main: Option<&str>, status: AgentStatus) -> Workspace {
+    let (folder, main) = (absolute(cwd), main.map(absolute));
     Workspace {
         ahead_behind: None,
         branch: Some("feat".into()),
-        cwd: cwd.into(),
+        cwd: folder.clone(),
         custom_label: false,
         id: cwd.into(),
         keeper: Default::default(),
@@ -13,7 +25,7 @@ fn workspace(cwd: &str, main: Option<&str>, status: AgentStatus) -> Workspace {
         tabs: Vec::new(),
         tokens: Vec::new(),
         worktree: Some(sheprd_session::Worktree {
-            key: format!("{}/.git", main.unwrap_or(cwd)),
+            key: format!("{}/.git", main.as_deref().unwrap_or(&folder)),
             label: "repo".into(),
             linked: main.is_some(),
         }),

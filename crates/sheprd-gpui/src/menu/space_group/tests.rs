@@ -4,7 +4,7 @@ use crate::{
     menu::{Page, WorkspaceMenuAction},
     sidebar::{
         hosted::project_groups::Groups,
-        layout_tests::{fixture_window, full_draw, snapshot},
+        layout_tests::{CHILD_CWD, fixture_window, full_draw, snapshot},
     },
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size};
@@ -17,7 +17,12 @@ fn window(cx: &mut TestAppContext) -> (Entity<SheprdWindow>, &mut VisualTestCont
         crate::bind_keys(cx);
         let mut view = fixture_window(window, cx);
         view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Local;
-        view.live.snapshot = Some(Arc::new(snapshot(6)));
+        let mut shell = snapshot(6);
+        // Groups hold folders on this computer: a Windows one needs a drive.
+        if cfg!(windows) {
+            shell.workspaces[4].new_workspace_cwd = format!("C:{CHILD_CWD}");
+        }
+        view.live.snapshot = Some(Arc::new(shell));
         view.live.status = crate::state::ConnectionStatus::Connected;
         view.endpoints[0].live = view.live.clone();
         view
@@ -105,4 +110,22 @@ fn a_heading_menu_colors_renames_and_ungroups(cx: &mut TestAppContext) {
     let ungroup = cx.debug_bounds("space-group-ungroup").map(|b| b.center());
     cx.simulate_click(ungroup.unwrap_or_default(), Modifiers::default());
     assert!(cx.update(|_, cx| cx.global::<Groups>().get(id).is_none()));
+}
+
+#[gpui::test]
+fn a_group_change_from_outside_redraws_the_window(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    draw(cx);
+    let redraws = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = redraws.clone();
+    let _watch = cx.update(|_, cx| cx.observe(&view, move |_, _| counted.set(counted.get() + 1)));
+    cx.update(|_, cx| {
+        let groups = cx.global_mut::<Groups>();
+        let _ = groups.create_with("Scripted", None, None);
+    });
+    cx.run_until_parked();
+    assert!(
+        redraws.get() > 0,
+        "a script's group change reaches the sidebar"
+    );
 }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::sidebar::{
     hosted::project_groups::Groups,
-    layout_tests::{CHILD_CWD, fixture_window, snapshot},
+    layout_tests::{CHILD_CWD, LONG_BRANCH_CWD, fixture_window, snapshot},
 };
 
 /// Moonframe lists a linked worktree in the group it was placed in on its
@@ -16,6 +16,7 @@ fn a_worktree_placed_on_its_own_lists_in_its_group(cx: &mut TestAppContext) {
         // Groups hold folders on this computer: a Windows one needs a drive.
         if cfg!(windows) {
             shell.workspaces[4].new_workspace_cwd = format!("C:{CHILD_CWD}");
+            shell.workspaces[5].new_workspace_cwd = format!("C:{LONG_BRANCH_CWD}");
         }
         view.live.snapshot = Some(Arc::new(shell));
         let sessions = view.sidebar_sessions(view.selected_endpoint, cx);

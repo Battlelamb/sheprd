@@ -453,7 +453,7 @@ fn build_state() -> Value {
 
 impl SheprdWindow {
     /// Whether a host's state may have changed; see [`Stamp`].
-    pub(crate) fn hosted_stamp(&self) -> Stamp {
+    pub(crate) fn hosted_stamp(&self, cx: &App) -> Stamp {
         Stamp {
             agent_activity: self.hosted_agent_activity_stamp(),
             agent_read: self.agent_read.clone(),
@@ -482,7 +482,7 @@ impl SheprdWindow {
             } else {
                 crate::config::MergeHosts::ByHost
             },
-            merged: self.merged_worktrees().len(),
+            merged: self.merged_worktrees(cx).len(),
             panel: self.activity_panel(),
             project_activity: self.project_activity.revision(),
             remote_paused: self.remote_devices_paused(),
@@ -780,7 +780,7 @@ impl SheprdWindow {
                 },
                 "chat_turns": self.hosted_chat_turns(),
                 // Merged worktrees the spaces heading's broom removes.
-                "merged": self.merged_worktrees().len(),
+                "merged": self.merged_worktrees(cx).len(),
                 "layout": layout_state(self.config.layout.mode.name(), &self.hosted_metrics()),
                 "connected": self.live.status.is_connected(),
                 "moonframe_tools": self.config.features.moonframe_tools,

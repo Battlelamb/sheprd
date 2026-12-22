@@ -25,6 +25,10 @@ worktree-popover-close = Close
 worktree-popover-close-group = Close group
 worktree-popover-checkpoints = Worktree history…
 worktree-popover-note = Note...
+# Keeps merged-worktree cleanup from removing this checkout, or suggesting
+# it, even once its pull request is merged; the second undoes it.
+worktree-popover-protect = Protect from cleanup
+worktree-popover-allow-cleanup = Allow cleanup
 worktree-popover-orchestrator = Issues and pull requests
 worktree-popover-open-worktree = Open worktree...
 worktree-popover-sandbox-images = Build sandbox images
@@ -57,6 +61,11 @@ worktree-popover-open-main-closed = Open this repository's main checkout to open
 worktree-popover-main-checkout = Only a linked worktree can be removed, not a main checkout
 
 worktree-popover-note-unavailable = Notes are kept on Git checkouts with a branch
+
+# Flashes after the menu's protection toggle. { $branch } is the checkout's branch.
+worktree-popover-protected = { $branch } is protected: merged cleanup leaves it alone
+worktree-popover-unprotected = { $branch } can be cleaned up once its pull request merges
+worktree-popover-protect-too-long = This checkout's repository or branch name is too long to protect
 
 # Building the repository's cloud sandbox images.
 worktree-popover-images-no-checkout = This repository has no checkout to build an image from

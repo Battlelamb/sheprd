@@ -33,7 +33,7 @@ impl SheprdWindow {
         let rows = next_steps::with_history(
             pane.session.transcript(),
             &crate::text_shortcuts::Store::current(cx),
-            &self.chat_recommendations(pane),
+            &self.chat_recommendations(pane, cx),
         );
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;

@@ -86,7 +86,7 @@ fn hosted_agents_surface_live_chat_title_and_activity_and_invalidate_stamp_selec
         assert_eq!(p0["status"], "working");
 
         // Starting an agent reply changes activity to "Writing…" and invalidates Stamp.
-        let before_reply = view.hosted_stamp();
+        let before_reply = view.hosted_stamp(cx);
         let chat = view.chats.pane_mut("p0").unwrap();
         chat.session
             .receive(ServerMessage::Change {
@@ -130,7 +130,7 @@ fn hosted_agents_surface_live_chat_title_and_activity_and_invalidate_stamp_selec
             })
             .unwrap();
         assert!(
-            view.hosted_stamp() != before_reply,
+            view.hosted_stamp(cx) != before_reply,
             "tool completion and reply start must invalidate hosted stamp"
         );
         let state = view.hosted_state(cx);
@@ -143,7 +143,7 @@ fn hosted_agents_surface_live_chat_title_and_activity_and_invalidate_stamp_selec
         assert_eq!(p0["activity"], "Writing…");
 
         // Streaming token chunks into the same Agent entry must NOT invalidate Stamp.
-        let before_chunk = view.hosted_stamp();
+        let before_chunk = view.hosted_stamp(cx);
         view.chats
             .pane_mut("p0")
             .unwrap()
@@ -160,7 +160,7 @@ fn hosted_agents_surface_live_chat_title_and_activity_and_invalidate_stamp_selec
             })
             .unwrap();
         assert!(
-            view.hosted_stamp() == before_chunk,
+            view.hosted_stamp(cx) == before_chunk,
             "streaming reply chunks must not force hosted state rebuilds"
         );
 
@@ -187,7 +187,7 @@ fn hosted_agents_surface_live_chat_title_and_activity_and_invalidate_stamp_selec
             })
             .unwrap();
         assert!(
-            view.hosted_stamp() != before_chunk,
+            view.hosted_stamp(cx) != before_chunk,
             "session title updates must invalidate hosted stamp"
         );
         let state = view.hosted_state(cx);

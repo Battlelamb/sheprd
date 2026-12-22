@@ -340,6 +340,15 @@ fn mute_commands() {
         (&["worktree", "status"], control::WorktreeCommand::Status),
         (&["worktree", "mute"], control::WorktreeCommand::Mute),
         (&["worktree", "unmute"], control::WorktreeCommand::Unmute),
+        (
+            &["worktree", "protection"],
+            control::WorktreeCommand::Protection,
+        ),
+        (&["worktree", "protect"], control::WorktreeCommand::Protect),
+        (
+            &["worktree", "unprotect"],
+            control::WorktreeCommand::Unprotect,
+        ),
     ] {
         assert_eq!(command(words), ControlCommand::Worktree(expected));
     }

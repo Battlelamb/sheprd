@@ -114,7 +114,7 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             let suggestions = crate::chat::next_steps::with_history(
                 chat.session.transcript(),
                 &shortcuts,
-                &view.chat_recommendations(chat),
+                &view.chat_recommendations(chat, cx),
             )
             .into_iter()
             .map(|row| crate::control::protocol::chat::SuggestionInfo {

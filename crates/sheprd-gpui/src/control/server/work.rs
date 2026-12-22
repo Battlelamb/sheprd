@@ -13,6 +13,7 @@ mod flows;
 mod mute;
 mod notes;
 mod progress;
+mod protect;
 mod remote;
 pub(super) mod spaces;
 #[cfg(test)]
@@ -189,6 +190,8 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
         WorkOp::Notes => notes::list(cx),
         WorkOp::Note => notes::get(&caller, cx),
         WorkOp::SetNote { text } => notes::set(&caller, &text, cx),
+        WorkOp::ProtectStatus => protect::status(&caller, cx),
+        WorkOp::Protect { protected } => protect::set(&caller, protected, cx),
         WorkOp::MuteStatus => in_window(&caller, cx, |view, _, cx| mute::status(view, &caller, cx)),
         WorkOp::Mute { muted } => in_window(&caller, cx, |view, _, cx| {
             mute::set(view, &caller, muted, cx)

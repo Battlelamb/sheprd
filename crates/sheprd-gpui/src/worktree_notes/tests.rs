@@ -87,10 +87,12 @@ fn the_largest_collection_the_store_accepts_reads_back() {
             repo_key: field.clone(),
             branch: field.clone(),
         };
-        assert!(notes.set(checkout, &"\u{1F4DD}".repeat(MAX_CHARS)));
+        assert!(notes.set(checkout.clone(), &"\u{1F4DD}".repeat(MAX_CHARS)));
+        assert!(notes.set_protected(checkout, true));
     }
     let bytes = serde_json::to_vec(&Saved {
         notes: notes.notes.clone(),
+        protected: notes.protected.clone(),
     })
     .unwrap();
     assert!(
@@ -98,7 +100,9 @@ fn the_largest_collection_the_store_accepts_reads_back() {
         "{} bytes",
         bytes.len()
     );
-    assert_eq!(parse(&bytes).unwrap().len(), MAX_NOTES);
+    let saved = parse(&bytes).unwrap();
+    assert_eq!(saved.notes.len(), MAX_NOTES);
+    assert_eq!(saved.protected.len(), MAX_PROTECTED);
 
     // A key too long to bound is refused rather than saved unreadable.
     let long = Checkout {
@@ -108,4 +112,39 @@ fn the_largest_collection_the_store_accepts_reads_back() {
     let revision = notes.revision();
     assert!(!notes.set(long, "note"));
     assert_eq!(notes.revision(), revision);
+}
+
+#[test]
+fn protection_is_per_checkout_and_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("gpui").join(FILE);
+    let mut notes = Notes::at(Some(path.clone()));
+    assert!(notes.set_protected(checkout("keep"), true));
+    assert!(
+        !notes.set_protected(checkout("keep"), true),
+        "already protected"
+    );
+    assert!(
+        !notes.set_protected(checkout("other"), false),
+        "nothing to lift"
+    );
+    assert!(notes.is_protected("local", "/r/.git", "keep"));
+    assert!(!notes.is_protected("ssh:box", "/r/.git", "keep"));
+    assert!(!notes.is_protected("local", "/r/.git", "other"));
+    notes.writer.take().unwrap().finish();
+
+    let mut reopened = Notes::at(Some(path.clone()));
+    assert!(reopened.is_protected("local", "/r/.git", "keep"));
+    assert!(reopened.set_protected(checkout("keep"), false));
+    assert!(!reopened.is_protected("local", "/r/.git", "keep"));
+
+    // Files from before protection existed still load.
+    let old = br#"{"notes":[{"endpoint":"local","repo_key":"/r/.git","branch":"b","text":"x"}]}"#;
+    assert!(parse(old).unwrap().protected.is_empty());
+    let damaged =
+        br#"{"notes":[],"protected":[{"endpoint":"","repo_key":"/r/.git","branch":"b"}]}"#;
+    assert!(matches!(
+        parse(damaged),
+        Err(crate::Error::InvalidWorktreeNotes)
+    ));
 }

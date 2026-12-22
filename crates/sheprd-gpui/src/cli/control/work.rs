@@ -26,6 +26,10 @@ pub enum WorktreeCommand {
     Status,
     Mute,
     Unmute,
+    /// Whether the caller's checkout is protected from merged cleanup.
+    Protection,
+    Protect,
+    Unprotect,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,6 +138,9 @@ pub(super) fn worktree(args: &mut Args) -> Result<WorktreeCommand, CliError> {
         Some("status") => WorktreeCommand::Status,
         Some("mute") => WorktreeCommand::Mute,
         Some("unmute") => WorktreeCommand::Unmute,
+        Some("protection") => WorktreeCommand::Protection,
+        Some("protect") => WorktreeCommand::Protect,
+        Some("unprotect") => WorktreeCommand::Unprotect,
         _ => return Err(unknown("worktree", verb)),
     })
 }

@@ -8,9 +8,9 @@ fn unread_agents_are_marked_and_restamp_the_state(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     view.update(cx, |view, cx| {
         view.live.snapshot = Some(Arc::new(crate::sidebar::layout_tests::snapshot(2)));
-        let before = view.hosted_stamp();
+        let before = view.hosted_stamp(cx);
         view.agent_read = Arc::new(Sets::unread(&[(crate::endpoint::LOCAL, &["p0"])]));
-        assert!(view.hosted_stamp() != before, "a new unread set is drawn");
+        assert!(view.hosted_stamp(cx) != before, "a new unread set is drawn");
         let state = view.hosted_state(cx);
         let agents = state.main["agents"].as_array().unwrap();
         let unread = |pane: &str| {

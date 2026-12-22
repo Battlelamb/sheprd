@@ -41,6 +41,9 @@ impl From<&Note> for NoteInfo {
     }
 }
 
+/// Why a workspace can have no note.
+const NOTES_NEED: &str = "Notes are kept on Git checkouts with a branch";
+
 /// Room for notes in one answer, short of the socket's message bound.
 const LIST_BUDGET: usize = MAX_MESSAGE - 4096;
 /// Room for notes in a remote work reply, short of its much smaller bound,
@@ -89,24 +92,25 @@ pub(super) fn within(all: Vec<NoteInfo>, budget: usize) -> (Vec<NoteInfo>, usize
     (notes, omitted)
 }
 
-/// The caller's checkout, as the window showing its workspace names it.
-fn caller_checkout(caller: &Caller, cx: &mut App) -> Result<Checkout, Response> {
+/// The caller's checkout, as the window showing its workspace names it;
+/// `needs` says why a workspace off a Git branch has none.
+pub(super) fn caller_checkout(
+    caller: &Caller,
+    needs: &'static str,
+    cx: &mut App,
+) -> Result<Checkout, Response> {
     let handle = window_for(caller, cx)?;
     handle
         .read_with(cx, |view, _| {
             let found = find(view, caller)?;
-            checkout_of(&view.endpoints[found.index].id, &found.workspace).ok_or_else(|| {
-                Response::error(
-                    ErrorCode::InvalidRequest,
-                    "Notes are kept on Git checkouts with a branch",
-                )
-            })
+            checkout_of(&view.endpoints[found.index].id, &found.workspace)
+                .ok_or_else(|| Response::error(ErrorCode::InvalidRequest, needs))
         })
         .unwrap_or_else(|_| Err(Response::error(ErrorCode::NoWindow, "The window closed")))
 }
 
 pub(super) fn get(caller: &Caller, cx: &mut App) -> Response {
-    let checkout = match caller_checkout(caller, cx) {
+    let checkout = match caller_checkout(caller, NOTES_NEED, cx) {
         Ok(checkout) => checkout,
         Err(response) => return response,
     };
@@ -123,7 +127,7 @@ pub(super) fn get_at(checkout: &Checkout, cx: &App) -> Response {
 }
 
 pub(super) fn set(caller: &Caller, text: &str, cx: &mut App) -> Response {
-    let checkout = match caller_checkout(caller, cx) {
+    let checkout = match caller_checkout(caller, NOTES_NEED, cx) {
         Ok(checkout) => checkout,
         Err(response) => return response,
     };

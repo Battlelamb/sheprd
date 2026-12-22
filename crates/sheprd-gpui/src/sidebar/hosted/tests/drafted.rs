@@ -8,7 +8,7 @@ fn drafted_agents_are_marked_and_restamp_the_state(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     view.update(cx, |view, cx| {
         view.live.snapshot = Some(Arc::new(crate::sidebar::layout_tests::snapshot(2)));
-        let before = view.hosted_stamp();
+        let before = view.hosted_stamp(cx);
         view.chat_drafts = Arc::new(
             [Place::Herdr {
                 endpoint: crate::endpoint::LOCAL.to_owned(),
@@ -16,7 +16,7 @@ fn drafted_agents_are_marked_and_restamp_the_state(cx: &mut TestAppContext) {
             }]
             .into(),
         );
-        assert!(view.hosted_stamp() != before, "a new pencil is drawn");
+        assert!(view.hosted_stamp(cx) != before, "a new pencil is drawn");
         let state = view.hosted_state(cx);
         let agents = state.main["agents"].as_array().unwrap();
         let drafted = |pane: &str| {

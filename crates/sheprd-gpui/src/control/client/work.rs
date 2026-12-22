@@ -15,7 +15,10 @@ use crate::{
         ErrorCode,
         protocol::{
             Request, Response,
-            work::{FanOutRequest, MuteInfo, NoteInfo, ProgressInfo, ProgressState, Reply, WorkOp},
+            work::{
+                FanOutRequest, MuteInfo, NoteInfo, ProgressInfo, ProgressState, ProtectInfo, Reply,
+                WorkOp,
+            },
         },
     },
 };
@@ -108,6 +111,20 @@ pub(super) fn notes(command: NotesCommand, context: &Context) -> crate::Result<O
     }
 }
 
+/// What `worktree` says about a checkout's protection from cleanup.
+pub(super) fn describe_protect(protect: &ProtectInfo) -> String {
+    let ProtectInfo {
+        branch, protected, ..
+    } = protect;
+    if *protected {
+        format!("{branch} is protected: merged cleanup never removes it nor suggests removing it")
+    } else {
+        format!(
+            "{branch} is not protected: merged cleanup may remove it once its pull request merges"
+        )
+    }
+}
+
 /// What `worktree` says about a mute.
 pub(super) fn describe_mute(mute: &MuteInfo) -> String {
     let MuteInfo {
@@ -169,6 +186,9 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
         WorktreeCommand::Status => WorkOp::MuteStatus,
         WorktreeCommand::Mute => WorkOp::Mute { muted: true },
         WorktreeCommand::Unmute => WorkOp::Mute { muted: false },
+        WorktreeCommand::Protection => WorkOp::ProtectStatus,
+        WorktreeCommand::Protect => WorkOp::Protect { protected: true },
+        WorktreeCommand::Unprotect => WorkOp::Protect { protected: false },
     };
     match context.call(Request::Work, op)? {
         Response::Work {
@@ -208,6 +228,9 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
         Response::Work {
             reply: Reply::Mute { mute },
         } => Output::data(describe_mute(&mute), &mute),
+        Response::Work {
+            reply: Reply::Protect { protect },
+        } => Output::data(describe_protect(&protect), &protect),
         response => Err(unexpected(response)),
     }
 }

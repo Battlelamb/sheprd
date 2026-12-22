@@ -10,9 +10,10 @@ fn focused_merged_worktree_asks_with_the_delete_dialog(cx: &mut gpui::TestAppCon
             snapshot.workspaces[4].agent_status = sheprd_client::protocol::AgentStatus::Idle;
             let mut pr = crate::pull_request::fixture().unwrap();
             pr.state = crate::pull_request::State::Merged;
-            let candidate = crate::merged_cleanup::candidates(snapshot, |_| Some(&pr))
-                .next()
-                .unwrap();
+            let candidate =
+                crate::merged_cleanup::candidates(snapshot, |_| Some(&pr), |_, _| false)
+                    .next()
+                    .unwrap();
             view.ask_merged_removal(&candidate, window, cx);
             assert_eq!(
                 view.menu.page,

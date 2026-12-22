@@ -75,7 +75,7 @@ fn core_split_agents_use_saved_pane_names_and_open_core_context_menu(cx: &mut Te
             assert_eq!(second["title"], "Test runner");
 
             // Renaming a split in `shown.names` invalidates Stamp and updates hosted title.
-            let before = view.hosted_stamp();
+            let before = view.hosted_stamp(cx);
             view.core_terminals
                 .tabs
                 .get_mut(&tab)
@@ -83,7 +83,7 @@ fn core_split_agents_use_saved_pane_names_and_open_core_context_menu(cx: &mut Te
                 .names
                 .insert(t2.clone(), "Migration check".into());
             assert!(
-                view.hosted_stamp() != before,
+                view.hosted_stamp(cx) != before,
                 "renaming a core split must invalidate hosted stamp"
             );
             let state = view.hosted_state(cx);

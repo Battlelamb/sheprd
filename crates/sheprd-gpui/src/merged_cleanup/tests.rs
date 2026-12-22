@@ -38,14 +38,35 @@ fn clean() -> Report {
 fn only_linked_worktrees_with_a_merged_pull_request_are_candidates() {
     let snapshot = snapshot();
     let pr = merged(State::Merged);
-    let found: Vec<_> = candidates(&snapshot, |_| Some(&pr)).collect();
+    let found: Vec<_> = candidates(&snapshot, |_| Some(&pr), |_, _| false).collect();
     // Workspace 3 is the main checkout; 4 and 5 are linked worktrees.
     assert_eq!(found, [candidate(&snapshot, 4), candidate(&snapshot, 5)]);
     for state in [State::Open, State::Closed, State::Unknown] {
         let pr = merged(state);
-        assert_eq!(candidates(&snapshot, |_| Some(&pr)).count(), 0, "{state:?}");
+        assert_eq!(
+            candidates(&snapshot, |_| Some(&pr), |_, _| false).count(),
+            0,
+            "{state:?}"
+        );
     }
-    assert_eq!(candidates(&snapshot, |_| None::<&PullRequest>).count(), 0);
+    assert_eq!(
+        candidates(&snapshot, |_| None::<&PullRequest>, |_, _| false).count(),
+        0
+    );
+}
+
+#[test]
+fn a_protected_checkout_is_never_a_candidate() {
+    let snapshot = snapshot();
+    let pr = merged(State::Merged);
+    let protected = &snapshot.workspaces[4];
+    let (key, branch) = (
+        protected.worktree.as_ref().unwrap().key.clone(),
+        protected.branch.clone().unwrap(),
+    );
+    let found: Vec<_> =
+        candidates(&snapshot, |_| Some(&pr), |k, b| k == key && b == branch).collect();
+    assert_eq!(found, [candidate(&snapshot, 5)]);
 }
 
 #[test]

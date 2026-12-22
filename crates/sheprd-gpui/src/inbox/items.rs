@@ -149,7 +149,7 @@ impl SheprdWindow {
             chat.session.transcript(),
             chat.next_dismissed,
             &chat.hidden_hints,
-            &self.chat_recommendations(chat),
+            &self.chat_recommendations(chat, cx),
             &crate::text_shortcuts::Store::current(cx),
         )?;
         Some(Steps {

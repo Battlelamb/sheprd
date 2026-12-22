@@ -61,6 +61,7 @@ impl WorkspaceTarget {
             source: Source::of(snapshot, workspace),
             keeper: sheprd_session::Keeper::Herdr1,
             muted: false,
+            protected: None,
             retained: false,
             retained_pr: None,
         }
@@ -453,12 +454,12 @@ impl SheprdWindow {
             self.selection_epoch,
             self.endpoints[self.selected_endpoint].generation,
         );
-        let muted = self.muted_on_selected(crate::notification_mutes::Scope::Workspace, id, cx);
         self.menu.target = Some(WorkspaceTarget {
-            muted,
+            muted: self.muted_on_selected(crate::notification_mutes::Scope::Workspace, id, cx),
             fold_key: self.sidebar_fold_key(id, cx),
             ..WorkspaceTarget::new(snapshot, workspace)
         });
+        self.mark_menu_protection(cx);
         self.menu.anchor = anchor;
         self.menu.page = Some(Page::Workspace);
         self.refresh_workspace_pr();
@@ -633,9 +634,7 @@ impl SheprdWindow {
         if self.checkpoint_checkout().is_some() {
             items.push((WorkspaceMenuAction::Checkpoints, Label::CHECKPOINTS));
         }
-        if self.note_checkout().is_some() {
-            items.push((Dialog(WorkspaceAction::Note), Label::NOTE));
-        }
+        items.extend(self.checkout_items());
         if target.worktree.is_some() && self.orchestrator_host() {
             items.push((WorkspaceMenuAction::Orchestrator, Label::ORCHESTRATOR));
         }
@@ -984,6 +983,7 @@ impl SheprdWindow {
             WorkspaceMenuAction::TeleportBack => self.teleport_back(window, cx),
             WorkspaceMenuAction::ClearTeleported => self.clear_teleport_mark(window, cx),
             WorkspaceMenuAction::Checkpoints => self.open_checkpoints(window, cx),
+            WorkspaceMenuAction::Protect(on) => self.set_menu_protection(on, window, cx),
             WorkspaceMenuAction::FanOut => self.open_fan_out(window, cx),
             WorkspaceMenuAction::Script(kind) => self.run_workspace_script(kind, window, cx),
             #[cfg(feature = "cloud")]

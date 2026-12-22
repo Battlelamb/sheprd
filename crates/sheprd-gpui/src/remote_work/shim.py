@@ -168,6 +168,10 @@ def parse(arguments):
             operation = {"op": "kept_" + verb}
         elif verb in ("mute", "unmute"):
             operation = {"op": "mute", "muted": verb == "mute"}
+        elif verb in ("protect", "unprotect"):
+            operation = {"op": "protect", "protected": verb == "protect"}
+        elif verb == "protection":
+            operation = {"op": "protect_status"}
         elif verb == "status":
             operation = {"op": "mute_status"}
         else:
@@ -355,6 +359,13 @@ def output(response, as_json):
             text = result["workspace"] + (" is muted" if result["muted"] else " is not muted")
             if result["host_muted"]:
                 text += "; its host is muted"
+        elif kind == "protect":
+            result = reply["protect"]
+            text = result["branch"] + (
+                " is protected from merged cleanup"
+                if result["protected"]
+                else " is not protected from merged cleanup"
+            )
         elif kind == "note":
             result = {"note": reply["note"]}
             text = reply["note"]["text"] if reply["note"] else "This checkout has no note"
@@ -391,7 +402,7 @@ def run(arguments):
         print("""Remote Herdr 2 work and tab commands [--json] [--window ID]:
   tab [list]                                   (scoped to this workspace and host)
   tab close-finished [ID...] [--dry-run]       (closes only definitively finished tabs)
-  worktree [status|mute|unmute|list|open|delete]
+  worktree [status|mute|unmute|protection|protect|unprotect|list|open|delete]
   worktree create [BRANCH] [--base REF] [--cwd DIR] [--backend NAME] [--agent NAME [--prompt TEXT]] [--yes]
                                                (--yes creates without the dialog;
                                                --cwd picks another repository)

@@ -50,6 +50,21 @@ fn only_kept_linked_checkouts_with_a_merged_pull_request_qualify() {
 }
 
 #[test]
+fn a_protected_kept_checkout_does_not_qualify() {
+    let workspaces = [kept("kept-lane", true, Keeper::App)];
+    let pr = merged(State::Merged);
+    let branch = workspaces[0].branch.clone().unwrap();
+    let protected = |key: &str, name: &str| key == format!("{ROOT}/app/.git") && name == branch;
+    let found = crate::merged_cleanup::kept::kept_candidates_on(
+        &workspaces,
+        false,
+        |_| Some(&pr),
+        protected,
+    );
+    assert_eq!(found.count(), 0);
+}
+
+#[test]
 fn a_busy_kept_agent_keeps_its_checkout() {
     let workspaces = [kept("kept-lane", true, Keeper::App)];
     let pr = merged(State::Merged);

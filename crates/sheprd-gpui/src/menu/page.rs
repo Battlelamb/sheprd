@@ -218,6 +218,9 @@ pub(crate) enum WorkspaceMenuAction {
     /// applied at once: the mute belongs to this client, never the daemon.
     Mute,
     Unmute,
+    /// Protect the checkout from merged cleanup (`true`), or allow cleanup
+    /// again. Applied at once; the mark belongs to this client.
+    Protect(bool),
 }
 
 impl Page {
@@ -350,6 +353,7 @@ impl WorkspaceMenuAction {
             Self::Script(_) => "icons/play.svg",
             Self::Mute => crate::icons::MUTED,
             Self::Unmute => "icons/bell.svg",
+            Self::Protect(_) => "icons/shield.svg",
             Self::PullRequest => return None,
         })
     }

@@ -11,9 +11,9 @@ fn the_broom_asks_once_for_every_merged_worktree(cx: &mut gpui::TestAppContext) 
         view.update(cx, |view, cx| {
             let candidate = merged_window(view);
             // Only the verified local daemon's checkouts are looked up.
-            assert!(view.merged_worktrees().is_empty());
+            assert!(view.merged_worktrees(cx).is_empty());
             view.live.local_daemon_peer = true;
-            assert_eq!(view.merged_worktrees(), [candidate]);
+            assert_eq!(view.merged_worktrees(cx), [candidate]);
             view.open_merged_sweep(window, cx);
             assert_eq!(view.menu.page, Some(Page::RemoveMerged));
             // Asking removes nothing yet.
@@ -24,12 +24,45 @@ fn the_broom_asks_once_for_every_merged_worktree(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
+fn the_broom_leaves_a_protected_worktree_out(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let candidate = merged_window(view);
+            view.live.local_daemon_peer = true;
+            assert_eq!(view.merged_worktrees(cx), std::slice::from_ref(&candidate));
+            let workspace = view
+                .live
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .workspaces
+                .iter()
+                .find(|workspace| workspace.workspace_id == candidate.workspace)
+                .unwrap()
+                .clone();
+            let checkout = crate::worktree_notes::Checkout {
+                endpoint: view.endpoints[view.selected_endpoint].id.clone(),
+                repo_key: workspace.worktree.unwrap().key,
+                branch: workspace.branch.unwrap(),
+            };
+            crate::worktree_notes::Notes::update(cx, |notes| {
+                notes.set_protected(checkout.clone(), true)
+            });
+            assert!(view.merged_worktrees(cx).is_empty());
+            crate::worktree_notes::Notes::update(cx, |notes| notes.set_protected(checkout, false));
+            assert_eq!(view.merged_worktrees(cx), [candidate]);
+        })
+    });
+}
+
+#[gpui::test]
 fn nothing_merged_says_so_instead_of_asking(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.live.status = crate::state::ConnectionStatus::Connected;
-            assert!(view.merged_worktrees().is_empty());
+            assert!(view.merged_worktrees(cx).is_empty());
             view.open_merged_sweep(window, cx);
             assert_eq!(view.menu.page, None);
             assert_eq!(

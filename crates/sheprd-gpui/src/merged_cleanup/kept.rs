@@ -59,19 +59,29 @@ pub(crate) fn kept_candidates<'a, R: std::ops::Deref<Target = PullRequest>>(
     workspaces: &'a [Workspace],
     pull_request: impl Fn(&Input) -> Option<R> + 'a,
 ) -> impl Iterator<Item = Candidate> + 'a {
-    kept_candidates_on(workspaces, false, pull_request)
+    kept_candidates_on(workspaces, false, pull_request, |_, _| false)
 }
 
+/// Like [`super::candidates`], a checkout `protected` names by repository
+/// key and branch never qualifies.
 pub(super) fn kept_candidates_on<'a, R: std::ops::Deref<Target = PullRequest>>(
     workspaces: &'a [Workspace],
     remote: bool,
     pull_request: impl Fn(&Input) -> Option<R> + 'a,
+    protected: impl Fn(&str, &str) -> bool + 'a,
 ) -> impl Iterator<Item = Candidate> + 'a {
     workspaces.iter().filter_map(move |workspace| {
-        workspace
+        let tree = workspace
             .worktree
             .as_ref()
             .filter(|tree| tree.linked && workspace.keeper == Keeper::App)?;
+        if workspace
+            .branch
+            .as_deref()
+            .is_some_and(|branch| protected(&tree.key, branch))
+        {
+            return None;
+        }
         let mut input = crate::pull_request::kept_input(workspace, remote)?;
         let pr = pull_request(&input).filter(|pr| pr.state == State::Merged)?;
         // The PR cache is keyed by repository and branch, but the probe
@@ -142,9 +152,13 @@ impl SheprdWindow {
         };
         let cache = &self.menu.pr_cache;
         let cleanup = &self.merged_cleanup;
-        let found = kept_candidates_on(&workspaces, self.selected_is_remote(), |input| {
-            cache.peek_input(&view, input)
-        })
+        let protected = self.cleanup_protection(self.selected_endpoint, cx);
+        let found = kept_candidates_on(
+            &workspaces,
+            self.selected_is_remote(),
+            |input| cache.peek_input(&view, input),
+            protected,
+        )
         .find(|candidate| {
             !cleanup.kept.ledger.waiting(candidate, now) && !cleanup.handled(candidate)
         });
@@ -178,9 +192,13 @@ impl SheprdWindow {
             return;
         };
         let cache = &self.menu.pr_cache;
-        let current = kept_candidates_on(&workspaces, self.selected_is_remote(), |input| {
-            cache.peek_input(&view, input)
-        })
+        let protected = self.cleanup_protection(self.selected_endpoint, cx);
+        let current = kept_candidates_on(
+            &workspaces,
+            self.selected_is_remote(),
+            |input| cache.peek_input(&view, input),
+            protected,
+        )
         .any(|c| c == candidate);
         let workspace = workspaces
             .iter()

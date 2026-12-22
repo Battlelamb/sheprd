@@ -1,5 +1,5 @@
 //! The remote-label boundary never impersonates a local socket caller.
-use super::{Source, find, flows, mute, notes, progress, worktrees};
+use super::{Source, find, flows, mute, notes, progress, protect, worktrees};
 use crate::{
     SheprdWindow,
     browser::{Location, Store},
@@ -193,6 +193,17 @@ impl SheprdWindow {
             WorkOp::SetNote { text } => checkout.map_or_else(
                 || Response::error(ErrorCode::InvalidRequest, "Missing checkout"),
                 |checkout| notes::set_at(checkout, &text, cx),
+            ),
+            WorkOp::ProtectStatus | WorkOp::Protect { .. } if checkout.is_none() => {
+                Response::error(ErrorCode::InvalidRequest, protect::PROTECT_NEEDS)
+            }
+            WorkOp::ProtectStatus => checkout.map_or_else(
+                || Response::error(ErrorCode::InvalidRequest, "Missing checkout"),
+                |checkout| protect::status_at(&checkout, cx),
+            ),
+            WorkOp::Protect { protected } => checkout.map_or_else(
+                || Response::error(ErrorCode::InvalidRequest, "Missing checkout"),
+                |checkout| protect::set_at(checkout, protected, cx),
             ),
             WorkOp::MuteStatus => mute::status(self, source, cx),
             WorkOp::Mute { muted } => mute::set(self, source, muted, cx),

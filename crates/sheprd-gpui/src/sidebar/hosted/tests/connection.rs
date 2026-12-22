@@ -13,12 +13,12 @@ fn the_status_is_the_classic_bars_connection_message(cx: &mut TestAppContext) {
         assert_eq!(view.connection_message(), None);
         assert_eq!(view.hosted_state(cx).main["status"], Value::Null);
 
-        let before = view.hosted_stamp();
+        let before = view.hosted_stamp(cx);
         view.live.status = ConnectionStatus::Disconnected;
         view.live.error = Some("socket closed".into());
         let message = view.connection_message();
         assert!(message.is_some(), "a Herdr 1 the user runs reports it");
         assert_eq!(view.hosted_state(cx).main["status"], json!(message));
-        assert!(view.hosted_stamp() != before, "a new message is drawn");
+        assert!(view.hosted_stamp(cx) != before, "a new message is drawn");
     });
 }

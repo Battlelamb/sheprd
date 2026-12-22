@@ -295,7 +295,7 @@ mod window {
                 );
                 assert!(view.apply_reported_pull_requests(cx));
                 let chat = view.chats.pane("w1:p1").unwrap();
-                view.chat_recommendations(chat)
+                view.chat_recommendations(chat, cx)
                     .hints
                     .into_iter()
                     .map(|hint| hint.label)

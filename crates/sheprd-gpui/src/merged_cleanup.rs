@@ -134,16 +134,22 @@ pub(crate) fn decide_status(
 }
 
 /// The workspaces of `snapshot` whose cached pull request is merged, in
-/// snapshot order. Only linked worktrees qualify, never a main checkout.
+/// snapshot order. Only linked worktrees qualify, never a main checkout, and
+/// never one `protected` names by repository key and branch.
 pub(crate) fn candidates<'a, R: std::ops::Deref<Target = PullRequest>>(
     snapshot: &'a ClientShellSnapshot,
     pull_request: impl Fn(&Input) -> Option<R> + 'a,
+    protected: impl Fn(&str, &str) -> bool + 'a,
 ) -> impl Iterator<Item = Candidate> + 'a {
     snapshot.workspaces.iter().filter_map(move |workspace| {
-        if !workspace
+        let tree = workspace
             .worktree
             .as_ref()
-            .is_some_and(|tree| tree.is_linked_worktree)
+            .filter(|tree| tree.is_linked_worktree)?;
+        if workspace
+            .branch
+            .as_deref()
+            .is_some_and(|branch| protected(&tree.key, branch))
         {
             return None;
         }
@@ -412,6 +418,25 @@ fn probe(input: &Input, cancelled: &AtomicBool) -> crate::Result<Report> {
 }
 
 impl SheprdWindow {
+    /// Whether a checkout of endpoint `index`, by repository key and branch,
+    /// is protected from cleanup: it is never removed or offered for removal.
+    pub(crate) fn cleanup_protection<'a>(
+        &'a self,
+        index: usize,
+        cx: &'a gpui::App,
+    ) -> impl Fn(&str, &str) -> bool + 'a {
+        let notes = crate::worktree_notes::Notes::of(cx);
+        let endpoint = self
+            .endpoints
+            .get(index)
+            .map(|endpoint| endpoint.id.as_str());
+        move |key, branch| {
+            notes
+                .zip(endpoint)
+                .is_some_and(|(notes, endpoint)| notes.is_protected(endpoint, key, branch))
+        }
+    }
+
     fn start_removal_probe(
         &self,
         candidate: Candidate,
@@ -485,7 +510,8 @@ impl SheprdWindow {
         };
         let cache = &self.menu.pr_cache;
         let cleanup = &self.merged_cleanup;
-        let found = candidates(snapshot, |input| cache.get(input)).find(|candidate| {
+        let protected = self.cleanup_protection(self.selected_endpoint, cx);
+        let found = candidates(snapshot, |input| cache.get(input), protected).find(|candidate| {
             !cleanup.ledger.waiting(candidate, now) && !cleanup.handled(candidate)
         });
         self.merged_cleanup.idle = found.is_none();
@@ -512,7 +538,9 @@ impl SheprdWindow {
             return;
         };
         let cache = &self.menu.pr_cache;
-        let current = candidates(&snapshot, |input| cache.get(input)).any(|c| c == candidate);
+        let protected = self.cleanup_protection(self.selected_endpoint, cx);
+        let current =
+            candidates(&snapshot, |input| cache.get(input), protected).any(|c| c == candidate);
         let workspace = snapshot
             .workspaces
             .iter()

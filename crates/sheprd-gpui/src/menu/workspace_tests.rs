@@ -25,6 +25,7 @@ mod left_checkout_lookup;
 mod merged_removal;
 mod mute;
 mod naming;
+mod protect;
 mod pull_requests;
 mod remote_branches;
 mod rename_double_click;

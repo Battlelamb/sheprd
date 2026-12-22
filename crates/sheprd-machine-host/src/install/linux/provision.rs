@@ -16,9 +16,13 @@ use crate::{
     store,
 };
 use std::{
+    fs::{self, File, TryLockError},
     path::{Path, PathBuf},
     sync::atomic::Ordering,
 };
+
+/// The file whose lock one Linux install holds, in the downloads folder.
+const LOCK: &str = ".linux-install.lock";
 
 pub use crate::progress::Stage;
 
@@ -48,6 +52,9 @@ fn provision_in(
         return Err(crate::Error::Exists(name.clone()));
     }
     cancelled(counter)?;
+    // Sheprd and the broker are separate processes sharing the download and
+    // the staging folders: one install at a time, across them both.
+    let _lock = lock(downloads)?;
     let image = downloads.join(download_filename(entry));
     on_stage(Stage::Downloading);
     forget_other_downloads(&image);
@@ -77,6 +84,19 @@ fn provision_in(
     let staging = prepare_in(&request, create_efi, &counter.cancel)?;
     cancelled(counter)?;
     publish_in(staging, root, name)
+}
+
+/// Takes the install lock in `downloads`, held until the file is dropped;
+/// the system releases it if the process dies.
+fn lock(downloads: &Path) -> Result<File> {
+    fs::create_dir_all(downloads).map_err(|source| download::file_error(downloads, source))?;
+    let path = downloads.join(LOCK);
+    let file = File::create(&path).map_err(|source| download::file_error(&path, source))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(Error::AnotherInstall.into()),
+        Err(TryLockError::Error(source)) => Err(download::file_error(&path, source).into()),
+    }
 }
 
 fn cancelled(counter: &Counter) -> Result<()> {

@@ -4,6 +4,10 @@ use thiserror::Error;
 /// Why a new machine could not be made from Apple's macOS.
 #[derive(Debug, Error)]
 pub enum Error {
+    /// Another app on this computer holds the Linux install lock, so the
+    /// shared download and staging folders are its until it ends.
+    #[error("Another app on this computer is already making a Linux machine")]
+    AnotherInstall,
     #[error("Stopped before it finished")]
     Cancelled,
     #[error("Downloaded image checksum mismatch (expected {expected}, got {actual})")]

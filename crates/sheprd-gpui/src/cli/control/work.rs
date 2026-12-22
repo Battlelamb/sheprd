@@ -5,6 +5,8 @@ use crate::control::protocol::work::{Progress, ProgressState};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorktreeCommand {
     Groups,
+    /// Move the caller's workspace into a group; `None` takes it out.
+    Group(Option<String>),
     List,
     Create {
         agent: Option<String>,
@@ -94,6 +96,21 @@ pub(super) fn worktree(args: &mut Args) -> Result<WorktreeCommand, CliError> {
     Ok(match verb.to_str() {
         Some("list") => WorktreeCommand::List,
         Some("groups") => WorktreeCommand::Groups,
+        Some("group") => {
+            let clear = args.flag("--clear");
+            let name = args.words()?;
+            match (name, clear) {
+                (Some(name), false) => WorktreeCommand::Group(Some(bounded(name)?)),
+                (None, true) => WorktreeCommand::Group(None),
+                (Some(_), true) => return Err(CliError::InvalidValue("NAME or --clear, not both")),
+                (None, false) => {
+                    return Err(CliError::MissingArgument {
+                        command: "worktree group",
+                        what: "NAME or --clear",
+                    });
+                }
+            }
+        }
         Some("create") => {
             let agent = args.text_option("--agent")?;
             if agent

@@ -202,7 +202,7 @@ impl SheprdWindow {
             WorkOp::Script { kind } => flows::script(self, source, kind, cx),
             WorkOp::Teleport { host } => flows::teleport(self, source, &host, window, cx),
             WorkOp::FanOut(request) => flows::fan_out(self, source, request, window, cx),
-            WorkOp::ProjectGroups {} => Response::error(
+            WorkOp::ProjectGroups {} | WorkOp::ProjectGroupSet { .. } => Response::error(
                 ErrorCode::Unsupported,
                 "Project groups belong to the local desktop",
             ),

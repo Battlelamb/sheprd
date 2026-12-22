@@ -17,6 +17,13 @@ pub enum WorkOp {
     /// List the app-kept worktrees on the caller's host.
     KeptList {},
     ProjectGroups {},
+    /// Move the caller's workspace into the group named `group`, made if no
+    /// group has that name, whatever its case; `None` takes it out of its own
+    /// group. Groups hold the local desktop's checkouts only.
+    ProjectGroupSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
+    },
     /// Open the new-worktree dialog, where the user confirms creation; with
     /// `yes`, create the worktree at once instead, without the dialog.
     KeptCreate {

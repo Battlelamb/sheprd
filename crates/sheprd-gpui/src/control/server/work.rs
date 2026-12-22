@@ -10,6 +10,7 @@
 mod close;
 mod closed;
 mod flows;
+mod groups;
 mod mute;
 mod notes;
 mod progress;
@@ -152,6 +153,14 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
                 "Project groups belong to the local Moonframe desktop",
             )
         }),
+        WorkOp::ProjectGroupSet { group } => {
+            in_window(&caller, cx, |view, _, cx| match find(view, &caller) {
+                Ok(found) => {
+                    groups::place(&view.endpoints[found.index], &found.workspace, group, cx)
+                }
+                Err(error) => error,
+            })
+        }
         WorkOp::KeptList {} => in_window(&caller, cx, |view, _, _| worktrees::list(view, &caller)),
         WorkOp::SpaceList {} => {
             in_window(&caller, cx, |view, _, cx| close::list(view, &caller, cx))

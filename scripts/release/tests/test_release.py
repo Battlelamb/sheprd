@@ -358,6 +358,7 @@ class ReleaseTests(unittest.TestCase):
             "Contents/Helpers/SheprdVM.app/Contents/Info.plist",
             "Contents/Helpers/SheprdVMMenuBar.app/Contents/MacOS/sheprd-vm-menubar",
             "Contents/Helpers/SheprdVMMenuBar.app/Contents/Info.plist",
+            "Contents/Helpers/SheprdVMMenuBar.app/Contents/Resources/Sheprd.icns",
             "Contents/Info.plist", "Contents/Resources/Sheprd.icns",
             "Contents/Resources/Assets.car",
             "Contents/Resources/LICENSE-APACHE", "Contents/Resources/NOTICE.md",

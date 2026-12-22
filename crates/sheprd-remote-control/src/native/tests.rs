@@ -35,7 +35,7 @@ mod term_bytes_herdr1;
 #[cfg(all(unix, feature = "tmux"))]
 mod term_bytes_live;
 #[cfg(all(unix, feature = "tmux"))]
-mod term_bytes_tmux;
+pub(super) mod term_bytes_tmux;
 mod term_prompt;
 mod term_scroll;
 mod term_size;

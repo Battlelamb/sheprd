@@ -463,3 +463,32 @@ fn an_unheld_screen_past_the_bounds_stays_attached_and_clips() {
     let bytes = frame.next(&huge("b")).expect("still attached");
     assert!(!bytes.windows(4).any(|bytes| bytes == b"\x1b[2J"), "a diff");
 }
+
+#[cfg(all(unix, feature = "tmux"))]
+#[tokio::test]
+async fn typing_between_two_attaches_shows_the_live_screen_in_the_next() {
+    use crate::native::tests::term_bytes_tmux::{PANE, lines, with_tmux};
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _tmux) = with_tmux(dir.path());
+    let device = DeviceId("phone".into());
+    let mut screens = HubScreens::new(state.clone(), device.clone(), PANE.into());
+    let live = lines(16..=20).join("\n");
+    let history = lines(12..=16).join("\n");
+    let mut reader = screens.reader();
+    assert_eq!(reader.read().await.unwrap(), live);
+    screens.scroll(4).await;
+    assert_eq!(reader.read().await.unwrap(), history);
+
+    // The phone falls behind: no reader hears another phone type, then this
+    // one.
+    drop(reader);
+    state.typed.typed_by(PANE, &DeviceId("another".into()));
+    assert_eq!(screens.reader().read().await.unwrap(), history);
+    state.typed.typed_by(PANE, &device);
+    assert_eq!(screens.reader().read().await.unwrap(), live);
+
+    // A scroll after typing not heard yet is kept.
+    state.typed.typed_by(PANE, &device);
+    screens.scroll(4).await;
+    assert_eq!(screens.reader().read().await.unwrap(), history);
+}

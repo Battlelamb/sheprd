@@ -7,13 +7,13 @@ use sheprd_terminal::{Emulator, Size};
 use sheprd_tmux::{CommandHost, CommandTask, Error, Tmux};
 use std::sync::{Arc, Mutex};
 
-const PANE: &str = "tmux:tmux-00000000-0000-4000-8000-000000000001";
+pub(in crate::native) const PANE: &str = "tmux:tmux-00000000-0000-4000-8000-000000000001";
 const COLS: u16 = 46;
 const ROWS: u16 = 5;
 
 /// A pane's lines, its history first; the last [`ROWS`] are its screen.
 #[derive(Clone)]
-struct FakeTmux(Arc<Mutex<Vec<String>>>);
+pub(in crate::native) struct FakeTmux(Arc<Mutex<Vec<String>>>);
 
 impl CommandHost for FakeTmux {
     fn with_command(
@@ -100,19 +100,26 @@ impl Phone {
     }
 }
 
-fn lines(range: std::ops::RangeInclusive<u32>) -> Vec<String> {
+pub(in crate::native) fn lines(range: std::ops::RangeInclusive<u32>) -> Vec<String> {
     range.map(|line| format!("行 {line}")).collect()
+}
+
+/// A state whose terminal [`PANE`] shows twenty [`lines`], most of them
+/// history.
+pub(in crate::native) fn with_tmux(dir: &std::path::Path) -> (Shared, FakeTmux) {
+    let mut layout = layout(EndpointId::random());
+    layout.workspaces[0].terminals[0].panes[0].pane = PANE.into();
+    let tmux = FakeTmux(Arc::new(Mutex::new(lines(1..=20))));
+    let hub = Hub::offline_with_tmux(layout, Tmux::new(0).on_host(tmux.clone()));
+    (crate::web::tests::state_with(dir, hub), tmux)
 }
 
 #[tokio::test]
 async fn a_tmux_pane_streams_its_screen_and_scrolls_its_history() {
     let dir = tempfile::tempdir().unwrap();
-    let mut layout = layout(EndpointId::random());
-    layout.workspaces[0].terminals[0].panes[0].pane = PANE.into();
-    let tmux = FakeTmux(Arc::new(Mutex::new(lines(1..=20))));
-    let hub = Hub::offline_with_tmux(layout, Tmux::new(0).on_host(tmux.clone()));
+    let (state, tmux) = with_tmux(dir.path());
     let mut phone = Phone {
-        session: Session::start(crate::web::tests::state_with(dir.path(), hub)),
+        session: Session::start(state),
         emulator: Emulator::new(Size::new(COLS, ROWS).unwrap(), 0),
         seq: 0,
     };

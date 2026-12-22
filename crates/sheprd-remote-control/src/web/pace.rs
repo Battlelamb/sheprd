@@ -6,7 +6,10 @@
 use crate::control::DeviceId;
 use std::{collections::VecDeque, time::Duration};
 use tokio::{
-    sync::broadcast::{self, error::RecvError},
+    sync::broadcast::{
+        self,
+        error::{RecvError, TryRecvError},
+    },
     time::Instant,
 };
 
@@ -101,12 +104,8 @@ impl Pace {
             tokio::select! {
                 () = tokio::time::sleep_until(due) => break,
                 signal = typed => match signal {
-                    Ok((pane, device)) if pane == self.pane => {
-                        self.own |= device.is_some() && device == self.device;
-                        self.typed_now();
-                    }
-                    Ok(_) => {}
-                    Err(RecvError::Lagged(_)) => self.typed_now(),
+                    Ok((pane, device)) => self.heard(&pane, device.as_ref()),
+                    Err(RecvError::Lagged(_)) => self.missed(),
                     Err(RecvError::Closed) => self.typed = None,
                 },
             }
@@ -119,9 +118,30 @@ impl Pace {
     }
 
     /// Whether the following device typed into the pane since the last
-    /// time this was asked.
+    /// time this was asked, waited for or not: a follower that stopped
+    /// reading a while hears here what it missed.
     pub(crate) fn typed_here(&mut self) -> bool {
+        while let Some(signal) = self.typed.as_mut().map(broadcast::Receiver::try_recv) {
+            match signal {
+                Ok((pane, device)) => self.heard(&pane, device.as_ref()),
+                Err(TryRecvError::Lagged(_)) => self.missed(),
+                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+            }
+        }
         std::mem::take(&mut self.own)
+    }
+
+    fn heard(&mut self, pane: &str, device: Option<&DeviceId>) {
+        if pane == self.pane {
+            self.own |= device.is_some() && device == self.device.as_ref();
+            self.typed_now();
+        }
+    }
+
+    /// Signals were dropped, which may have been the device's own typing.
+    fn missed(&mut self) {
+        self.own |= self.device.is_some();
+        self.typed_now();
     }
 
     fn typed_now(&mut self) {

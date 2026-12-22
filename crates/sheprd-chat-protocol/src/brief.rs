@@ -38,17 +38,22 @@ pub struct DelegatedTask {
 
 impl DelegatedTask {
     pub fn new(parent: Delegation, brief: &str) -> Self {
-        let title = brief
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or("Agent");
         Self {
             parent,
-            label: crate::excerpt::one_line(title, 80),
+            label: label(brief),
             prompted: false,
         }
     }
+}
+
+/// The short name of the task a brief sets: its first line with words.
+pub fn label(brief: &str) -> String {
+    let title = brief
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("Agent");
+    crate::excerpt::one_line(title, 80)
 }
 
 /// A user entry another agent wrote.
@@ -94,6 +99,17 @@ impl Transcript {
         }
         self.briefs.push(brief);
         Ok(())
+    }
+
+    /// Forgets the oldest brief but the first, which the chat was usually
+    /// started with, when no other fits. Returns whether it did: no change
+    /// says so, so clients then need a new snapshot.
+    pub fn make_room_for_brief(&mut self) -> bool {
+        let full = self.briefs.len() >= MAX_BRIEFS;
+        if full {
+            self.briefs.remove(1);
+        }
+        full
     }
 
     /// Forgets the briefs of entries dropped from the front.

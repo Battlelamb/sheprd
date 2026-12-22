@@ -139,13 +139,14 @@ pub(crate) fn save_creator(dir: &Path, session: &str, creator: &str) -> Result<(
     write(dir, session, &file)
 }
 
-/// Keeps `brief` among `session`'s; the oldest go past [`MAX_BRIEFS`].
+/// Keeps `brief` among `session`'s; past [`MAX_BRIEFS`] the oldest go, but
+/// for the first, which the chat was usually started with.
 pub(crate) fn save(dir: &Path, session: &str, brief: Known) -> Result<(), Error> {
     let mut file = load(dir, session);
     file.briefs.retain(|known| known.sum != brief.sum);
     file.briefs.push(brief);
     let excess = file.briefs.len().saturating_sub(MAX_BRIEFS);
-    file.briefs.drain(..excess);
+    file.briefs.drain(1..1 + excess);
     write(dir, session, &file)
 }
 

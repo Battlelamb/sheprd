@@ -266,6 +266,12 @@ pub enum Command {
     AddPullRequest {
         url: String,
     },
+    /// A chat this one delegated work to finished, asks, or failed. Sent
+    /// only over the local attach socket; programs before it refuse it as
+    /// [`Rejection::Unsupported`].
+    ReportWorker {
+        report: Box<crate::WorkerReport>,
+    },
     /// Keeps what a composer holds and has not sent as the chat's draft,
     /// for every client to show; empty text clears it. Refused with
     /// [`Rejection::PromptTooLong`] beyond [`MAX_PROMPT_SIZE`].

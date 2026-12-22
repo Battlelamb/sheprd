@@ -72,6 +72,9 @@ fn handoff(path: &Path, branch: Option<&str>) -> Option<(i64, String)> {
 #[derive(Default)]
 pub(super) struct Cache {
     jobs: Vec<launch::Job>,
+    /// The task of the chat being started, which gets it as its first
+    /// prompt. Scoped to the synchronous spawn, like `Chats::creator`.
+    pub(super) task: Option<String>,
     checkouts: HashMap<PathBuf, Read<Option<Project>>>,
     recent: HashMap<PathBuf, Read<Vec<Resumable>>>,
 }

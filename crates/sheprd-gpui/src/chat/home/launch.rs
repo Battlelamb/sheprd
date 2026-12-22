@@ -63,6 +63,14 @@ fn unavailable() -> String {
     fl!("chat-home-unavailable")
 }
 
+/// The name `prompt` gives its task, fit for an environment variable.
+pub(super) fn task(prompt: &str) -> String {
+    sheprd_chat_protocol::brief::label(prompt)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
 impl Job {
     fn status(&self) -> String {
         match &self.step {
@@ -179,6 +187,7 @@ impl Job {
                 }
                 let workspace = self.workspace.as_deref().ok_or_else(unavailable)?;
                 view.chats.creator = self.creator.clone();
+                view.chats.home.task = self.prompt.as_deref().map(task);
                 let started = view.start_chat_in_existing_workspace_with_settings(
                     &self.host,
                     &self.target,
@@ -189,6 +198,7 @@ impl Job {
                     cx,
                 );
                 view.chats.creator = None;
+                view.chats.home.task = None;
                 let (_, endpoint) = started
                     .map_err(|error| error.to_string())?
                     .ok_or_else(unavailable)?;

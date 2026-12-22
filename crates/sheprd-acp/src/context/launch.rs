@@ -86,7 +86,11 @@ pub(super) fn guide(sheprd: &Path, agent: &str, running: &Running) -> String {
          too, so the person can tell which one finished.\n\
          To silence push alerts for workers you orchestrate, add `--no-push` to `chat new` with a \
          brief, or run `{sheprd} chat push off --pane PANE` for a running chat with desktop confirmation. This also mutes \
-         questions and errors, so monitor those workers yourself. Use `on` to restore alerts.\n\
+         questions and errors, so watch for those yourself. Use `on` to restore alerts.\n\
+         A chat you start on this computer with a prompt wakes this chat with one when it \
+         finishes, fails, is stopped, or waits for the person: do not poll it, end your turn \
+         when nothing else is left to do. When its report needs nothing more from you, say so \
+         in a line.\n\
          To inspect the ACP agents and models this chat can switch to, run `{sheprd} chat switch`. \
          To switch this chat's agent/provider or model (for example `{sheprd} chat switch claude` \
          or `{sheprd} chat switch --model MODEL`), run `{sheprd} chat switch [AGENT] [--model MODEL]` \

@@ -2,6 +2,11 @@
 //! chat was started with, and on a continued session the replayed prompts
 //! whose text matches one kept for it.
 
+mod workers;
+
+#[cfg(test)]
+pub(super) use workers::deliver;
+
 use std::path::PathBuf;
 
 use sheprd_chat_protocol::{Brief, Change, CommandId, EntryId, EntryKind, MAX_BRIEFS, NoticeLevel};
@@ -21,6 +26,19 @@ pub(super) struct Briefs {
     /// receiving the pull requests this one works on after the person
     /// speaks here too.
     pub(super) parent: Option<super::pull_requests::Parent>,
+    /// Tells the chat that started this one with a brief when it finishes,
+    /// asks, or fails.
+    reporter: Option<workers::Reporter>,
+    /// The queued prompt that holds this chat's own workers' reports.
+    reports: Option<CommandId>,
+}
+
+/// The chat whose agent started this one.
+fn creator() -> Option<sheprd_chat_protocol::EndpointId> {
+    std::env::var(sheprd_chat_protocol::EndpointId::CREATOR_ENV)
+        .ok()?
+        .parse()
+        .ok()
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -39,16 +57,49 @@ impl<R: FnMut(Update)> Session<R> {
         if muted && let Some(state) = &mut self.transcript.inbox {
             state.push_enabled = Some(false);
         }
-        use sheprd_chat_protocol::brief::{DelegatedTask, Delegation};
-        self.transcript.delegation = std::env::var(Delegation::ENV)
+        use sheprd_chat_protocol::brief::Delegation;
+        let parent = std::env::var(Delegation::ENV)
             .ok()
-            .and_then(|value| serde_json::from_str::<Delegation>(&value).ok())
-            .map(|parent| DelegatedTask::new(parent, text));
-        self.briefs.parent = self
-            .transcript
-            .delegation
+            .and_then(|value| serde_json::from_str(&value).ok());
+        self.delegate(text, parent, creator());
+    }
+
+    /// Reports to the chat that started this one with a task but no brief:
+    /// the app sends the task as the first prompt, as for a new worktree.
+    pub(crate) fn link_task(&mut self) {
+        let task = std::env::var(sheprd_chat_protocol::EndpointId::TASK_ENV).ok();
+        self.take_task(task, creator());
+    }
+
+    /// A continued chat has done its task, or said how it went.
+    pub(super) fn take_task(
+        &mut self,
+        task: Option<String>,
+        creator: Option<sheprd_chat_protocol::EndpointId>,
+    ) {
+        if self.config.load.is_none()
+            && let Some(task) = task
+            && let Some(creator) = creator
+        {
+            self.briefs.reporter = Some(workers::Reporter::new(creator, task));
+        }
+    }
+
+    /// `parent` owns the Live Activity and lists the pull requests: for a
+    /// worker's own worker, the chat that began it all. `creator` started
+    /// this chat itself, so it is the one waiting to hear how it went.
+    pub(super) fn delegate(
+        &mut self,
+        brief: &str,
+        parent: Option<sheprd_chat_protocol::brief::Delegation>,
+        creator: Option<sheprd_chat_protocol::EndpointId>,
+    ) {
+        use sheprd_chat_protocol::brief::{DelegatedTask, label};
+        self.briefs.parent = parent
             .as_ref()
-            .map(|task| super::pull_requests::Parent::new(task.parent.endpoint.clone()));
+            .map(|parent| super::pull_requests::Parent::new(parent.endpoint.clone()));
+        self.briefs.reporter = creator.map(|creator| workers::Reporter::new(creator, label(brief)));
+        self.transcript.delegation = parent.map(|parent| DelegatedTask::new(parent, brief));
     }
 
     /// Keeps briefs in `dir`, and marks the continued session's earlier
@@ -146,7 +197,14 @@ impl<R: FnMut(Update)> Session<R> {
         if self.transcript.brief(id) == Some(&brief) {
             return;
         }
-        self.emit(Change::Brief { brief });
+        if self.transcript.make_room_for_brief() {
+            // Clients refuse a mark past the limit and no change takes one
+            // away, so they get the marks as they are now.
+            self.transcript.briefs.push(brief);
+            self.resend_snapshot();
+        } else {
+            self.emit(Change::Brief { brief });
+        }
         self.save_brief(id);
     }
 

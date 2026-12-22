@@ -754,6 +754,8 @@ pub(crate) fn run_owned(
             session.link_creator();
             if let Some(brief) = &brief {
                 session.link_delegation(&brief.text, options.muted_brief);
+            } else {
+                session.link_task();
             }
             if let Some(dir) = crate::briefs::dir() {
                 session.keep_briefs(dir);

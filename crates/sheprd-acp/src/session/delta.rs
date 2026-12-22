@@ -174,4 +174,41 @@ impl<R: FnMut(Update)> Session<R> {
             });
         }
     }
+
+    /// Sends every client the whole transcript, after an edit that no change
+    /// describes. The epoch stays, so clients keep the history they loaded,
+    /// and the log goes, so none catches up past the edit without it.
+    pub(super) fn resend_snapshot(&mut self) {
+        self.seq += 1;
+        self.log.clear();
+        self.log_bytes = 0;
+        let cursor = self.cursor();
+        let full = ServerMessage::Snapshot {
+            cursor,
+            transcript: Box::new(self.transcript.clone()),
+        };
+        let stripped = self.subscribers.iter().any(|s| s.caps.lazy_media).then(|| {
+            let mut transcript = self.transcript.clone();
+            self.media.strip_transcript(&mut transcript);
+            ServerMessage::Snapshot {
+                cursor,
+                transcript: Box::new(transcript),
+            }
+        });
+        let before = self.remote_clients();
+        self.subscribers.retain_mut(|subscriber| {
+            // It now holds every live entry.
+            subscriber.floor = None;
+            let message = match &stripped {
+                Some(stripped) if subscriber.caps.lazy_media => stripped,
+                _ => &full,
+            };
+            subscriber.outbox.try_send(message.clone()).is_ok()
+        });
+        if self.remote_clients() != before {
+            self.emit(Change::Clients {
+                count: self.remote_clients(),
+            });
+        }
+    }
 }

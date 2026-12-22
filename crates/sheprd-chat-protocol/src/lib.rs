@@ -44,6 +44,7 @@ pub mod shortcut_hint;
 pub mod state_layout;
 pub mod thread;
 mod wire;
+mod worker;
 pub mod worktree_rail;
 
 pub use agent_manage::{
@@ -86,6 +87,7 @@ pub use rail_tab::{RailTab, RailTabs};
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use shortcut_hint::ShortcutHint;
 pub use wire::*;
+pub use worker::{MAX_WORKER_TEXT, WorkerReport, WorkerState};
 
 #[cfg(test)]
 mod tests;

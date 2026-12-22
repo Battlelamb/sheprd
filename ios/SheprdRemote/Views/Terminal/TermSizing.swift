@@ -44,16 +44,20 @@ final class TermSizing {
         if pinch == nil {
             hiding?.cancel()
             pinch = TermPinch(base: look.points)
-            // Again before the terminal took the last size: its screen is
-            // still the one before.
-            if asked == nil { drawn = look.points }
-            self.columns = columns
+            show(columns, look: look)
         } else if columns != self.columns {
             self.columns = columns
             drawn = look.points
         }
         if pinch?.pinch(magnification) == true { Feedback.shared.touch(.tap) }
         read(fitting)
+    }
+
+    /// A gesture starts over a screen `columns` wide. That is still the one
+    /// before while the terminal has not taken the last size asked for.
+    private func show(_ columns: Int, look: TermLookStore) {
+        if asked == nil || columns != self.columns { drawn = look.points }
+        self.columns = columns
     }
 
     private func read(_ fitting: (Int) -> TermSize?) {
@@ -71,8 +75,7 @@ final class TermSizing {
 
     /// Back to the default size, for a double tap.
     func reset(columns: Int, look: TermLookStore, fitting: (Int) -> TermSize?) {
-        if asked == nil { drawn = look.points }
-        self.columns = columns
+        show(columns, look: look)
         take(TermPinch.fitting(TermTextSize.standard) { fitting($0) != nil }, look: look, fitting: fitting)
     }
 

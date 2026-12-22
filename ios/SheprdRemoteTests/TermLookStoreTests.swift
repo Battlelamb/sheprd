@@ -106,6 +106,31 @@ final class TermLookStoreTests: XCTestCase {
         XCTAssertNil(sizing.scale(for: 40), "the terminal's own size fits")
     }
 
+    func testAgainRightAfterTheTerminalTookTheSizeStartsFromIt() throws {
+        let store = TermLookStore(defaults: defaults), sizing = TermSizing()
+        sizing.follow(1.25, columns: 50, look: store, fitting: room)
+        sizing.finish(look: store, fitting: room)
+        XCTAssertEqual(sizing.asked, 15)
+        // Its answer is on screen, 40 columns wide, before the wait is over.
+        sizing.follow(1, columns: 40, look: store, fitting: room)
+        XCTAssertEqual(try XCTUnwrap(sizing.scale(for: 40)), 1, accuracy: 0.001)
+        sizing.finish(look: store, fitting: room)
+
+        store.points = 12
+        sizing.follow(1.25, columns: 50, look: store, fitting: room)
+        sizing.finish(look: store, fitting: room)
+        sizing.reset(columns: 40, look: store, fitting: room)
+        XCTAssertEqual(try XCTUnwrap(sizing.scale(for: 40)), 0.8, accuracy: 0.001)
+    }
+
+    func testAgainBeforeTheTerminalTookTheSizeKeepsTheTextWhereItIs() throws {
+        let store = TermLookStore(defaults: defaults), sizing = TermSizing()
+        sizing.follow(1.25, columns: 50, look: store, fitting: room)
+        sizing.finish(look: store, fitting: room)
+        sizing.follow(1, columns: 50, look: store, fitting: room)
+        XCTAssertEqual(try XCTUnwrap(sizing.scale(for: 50)), 1.25, accuracy: 0.001)
+    }
+
     func testAPinchPastWhatFitsKeepsTheLargestThatDoes() {
         let store = TermLookStore(defaults: defaults), sizing = TermSizing()
         sizing.follow(2, columns: 50, look: store, fitting: room)

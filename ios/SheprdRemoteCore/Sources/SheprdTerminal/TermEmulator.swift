@@ -200,6 +200,17 @@ public final class TermEmulator: @unchecked Sendable {
     /// The history and screen, in rows, and where the viewport is.
     public var scrollbar: TermScrollbar { lock.withLock { scrollbarLocked() } }
 
+    /// Where a swipe goes: wheel notches to the computer while the program
+    /// is on the alternate screen or asked for mouse reports, else the
+    /// phone's own scrollback.
+    public var scrollRoute: TermScrollRoute {
+        lock.withLock {
+            let screen = value(GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, as: GhosttyTerminalScreen.self)
+            let mouse = value(GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, as: Bool.self) ?? false
+            return TermScrollRoute(alternateScreen: screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE, mouseTracking: mouse)
+        }
+    }
+
     func scrollbarLocked() -> TermScrollbar {
         let bar = value(GHOSTTY_TERMINAL_DATA_SCROLLBAR, as: GhosttyTerminalScrollbar.self)
             ?? GhosttyTerminalScrollbar(total: 0, offset: 0, len: 0)
@@ -257,6 +268,7 @@ public final class TermEmulator: @unchecked Sendable {
     public var rows: Int { 0 }
     public func resize(columns: Int, rows: Int, cellWidth: Int = 0, cellHeight: Int = 0) {}
     public var scrollbar: TermScrollbar { TermScrollbar(total: 0, offset: 0, visible: 0) }
+    public var scrollRoute: TermScrollRoute { .local }
     public func scroll(toRow row: Int) {}
     public func scrollToBottom() {}
     public func frame(force: Bool = false) -> TermFrame? { nil }

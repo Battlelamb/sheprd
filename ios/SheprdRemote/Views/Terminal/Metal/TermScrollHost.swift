@@ -31,6 +31,16 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
     /// Text the menu's Paste hands back.
     var onPaste: ((String) -> Void)?
     var onTap: (() -> Void)?
+    /// Wheel notches for the computer, above zero going back. Set, a swipe
+    /// on the alternate screen or with mouse reports on sends them instead
+    /// of scrolling the phone's history (the plan's "Scrolling" rule).
+    var onWheel: ((Int) -> Void)? {
+        didSet { followRoute() }
+    }
+    private let wheel = UIPanGestureRecognizer()
+    private var swipe = TermWheelSwipe()
+    private var coasting: Task<Void, Never>?
+    private var route = TermScrollRoute.local
 
     init(emulator: TermEmulator, fontSize: CGFloat, scale: CGFloat) {
         terminal = TermMetalView(emulator: emulator, fontSize: fontSize, scale: scale)
@@ -55,8 +65,15 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
         press.minimumPressDuration = 0.4
         scroller.addGestureRecognizer(press)
         scroller.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
+        wheel.addTarget(self, action: #selector(wheeled(_:)))
+        wheel.maximumNumberOfTouches = 1
+        wheel.isEnabled = false
+        scroller.addGestureRecognizer(wheel)
         terminal.onScrollbar = { [weak self] in self?.update($0) }
-        terminal.onFrame = { [weak self] in self?.followSelection() }
+        terminal.onFrame = { [weak self] in
+            self?.followSelection()
+            self?.followRoute()
+        }
     }
 
     @available(*, unavailable)
@@ -119,6 +136,57 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
 
     func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
         scrollViewDidScroll(scrollView)
+    }
+
+    /// One gesture goes to one place: the phone's history on the primary
+    /// screen, wheel notches when the program takes the mouse or the
+    /// alternate screen, where the view stays on the newest rows.
+    private func followRoute() {
+        let wanted: TermScrollRoute = onWheel == nil ? .local : emulator.scrollRoute
+        guard wanted != route else { return }
+        route = wanted
+        scroller.isScrollEnabled = wanted == .local
+        wheel.isEnabled = wanted == .remote
+        if wanted == .remote {
+            coasting?.cancel()
+            following = true
+            terminal.scroll(to: nil)
+            layoutContent()
+        }
+    }
+
+    @objc private func wheeled(_ recognizer: UIPanGestureRecognizer) {
+        let line = cell.height
+        let moved = recognizer.translation(in: self).y
+        switch recognizer.state {
+        case .began:
+            coasting?.cancel()
+            _ = swipe.moved(to: 0, line: line)
+        case .changed:
+            notches(swipe.moved(to: moved, line: line))
+        case .ended:
+            // About where a scroll view's normal deceleration would stop.
+            let predicted = moved + recognizer.velocity(in: self).y * 0.5
+            coast(swipe.ended(at: moved, predicted: predicted, line: line))
+        default:
+            _ = swipe.ended(at: moved, predicted: moved, line: line)
+        }
+    }
+
+    private func notches(_ count: Int) {
+        for _ in 0..<abs(count) { onWheel?(count.signum()) }
+    }
+
+    /// Sends `count` notches one by one, quickly then slowing, like momentum.
+    private func coast(_ count: Int) {
+        guard count != 0 else { return }
+        coasting = Task { @MainActor [weak self] in
+            for step in 0..<abs(count) {
+                guard !Task.isCancelled, let self, route == .remote else { return }
+                notches(count.signum())
+                try? await Task.sleep(for: .milliseconds(25 + step * 6))
+            }
+        }
     }
 
     #if DEBUG

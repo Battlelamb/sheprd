@@ -12,9 +12,12 @@ struct TerminalScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
+    @Environment(\.displayScale) private var displayScale
     let key: PaneKey
     let title: String
-    @State private var store: TermStore?
+    /// The pane's screens, or its raw output with the Labs renderer on.
+    @State private var source: TermPaneSource?
+    private var store: TermStore? { source?.store }
     @State private var typing: TermTyping?
     @State private var keyboard = false
     @State private var dictation = Dictation()
@@ -51,7 +54,16 @@ struct TerminalScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
-            if let screen = store?.screen {
+            if let live = source?.live {
+                ZStack {
+                    TermLiveSurface(session: live, onTap: { keyboard.toggle() }, onPaste: { typing?.paste($0) }) {
+                        model.fleet.scrollTerm(key, lines: $0 * TermWheelSwipe.notchLines)
+                    }
+                    if live.phase != .live {
+                        TermWaitingView(store: live.store, retry: live.retry).background(Self.background)
+                    }
+                }
+            } else if let screen = store?.screen {
                 // In cells: the computer counts a wide character as one.
                 let columns = screen.fitColumns(held: store?.size)
                 let fitted = fit(columns: columns, width: geometry.size.width - 16)
@@ -274,7 +286,8 @@ struct TerminalScreen: View {
         .onDisappear { shown = false }
         .onAppear {
             shown = true
-            store = model.fleet.openTerm(key)
+            if source == nil { source = TermPaneSource(key: key, fleet: model.fleet) }
+            source?.open(scale: displayScale)
             model.recentDevice = key.device
             if typing == nil { typing = TermTyping(key: key, fleet: model.fleet) }
             #if DEBUG
@@ -283,11 +296,13 @@ struct TerminalScreen: View {
             #endif
         }
         .task(id: space) {
-            // Settles first, so a keyboard sliding in resizes once.
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, let store, let size = Self.termSize(fitting: space) else { return }
-            model.fleet.sizeTerm(store, to: size)
+            // Settles first, so a keyboard sliding in resizes once; a
+            // terminal followed as bytes attaches at its first size at once.
+            if source?.wantsSizeNow != true { try? await Task.sleep(for: .milliseconds(250)) }
+            guard !Task.isCancelled else { return }
+            source?.size(to: space)
         }
+        .modifier(TermPaneSourceFollowing(source: source))
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
             clipboardHasText = UIPasteboard.general.hasStrings
         }
@@ -306,7 +321,7 @@ struct TerminalScreen: View {
                     dictation.reset()
                 }
             }
-            if let store { model.fleet.closeTerm(store) }
+            source?.close()
         }
         .readsPane(key)
     }

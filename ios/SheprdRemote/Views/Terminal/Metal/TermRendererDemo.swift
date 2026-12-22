@@ -22,7 +22,7 @@ struct LabsSettingsSection: View {
         } header: {
             Text("Labs")
         } footer: {
-            Text("Draws terminals with Ghostty's emulator and Metal at up to 120 frames a second. For now it plays recorded output in Renderer Demo; terminals on your computers keep the current view.")
+            Text("Draws terminals with Ghostty's emulator and Metal at up to 120 frames a second, fed the terminal's own output, on computers whose Sheprd streams it. Other terminals keep the current view. Renderer Demo plays recorded output and shows frame timing.")
         }
     }
 }
@@ -35,7 +35,7 @@ enum TermRendererLab {
 }
 
 /// Plays recorded terminal output through the new renderer and shows its
-/// frame timing, until computers stream live bytes (`term_bytes`).
+/// frame timing, for measurements away from a computer.
 struct TermRendererDemo: View {
     enum Recording: String, CaseIterable, Identifiable {
         case agent, top, flood

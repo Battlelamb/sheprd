@@ -11,22 +11,31 @@ import UIKit
 /// its drag extends it, the handles and copy menu are the current
 /// terminal's (`TermHandles`, `TermMenuView`). The content view's
 /// coordinates are the history's, a row per line height, so handles and
-/// menu scroll with the text.
+/// menu scroll with the text. Dragging to the top or bottom edge scrolls
+/// the history under the finger (`TermEdgeScroll`), and a handle shows the
+/// system's loupe. VoiceOver reads the rows (`TermScrollHost+Accessibility`).
 @MainActor
 final class TermScrollHost: UIView, UIScrollViewDelegate {
     let terminal: TermMetalView
-    private let scroller = UIScrollView()
+    let scroller = UIScrollView()
     private let content = UIView()
     private let handles = CAShapeLayer()
     private let grip = TermScrollGrip()
     private let menu = TermMenuView()
-    private var bar = TermScrollbar(total: 0, offset: 0, visible: 0)
+    private(set) var bar = TermScrollbar(total: 0, offset: 0, visible: 0)
     /// Whether the view stays on the newest output as it comes.
     private var following = true
     /// Set while this view moves the scroll view itself.
     private var moving = false
     private var pressed: TermScreenSelection?
     private var held: TermHandleDrag?
+    /// The finger extending the selection, in this view: where it went down
+    /// and where it is. It stays put while the history scrolls under it.
+    private var finger: (from: CGPoint, at: CGPoint)?
+    private var edgeLink: CADisplayLink?
+    private let loupe = TermLoupe()
+    /// A row each for VoiceOver.
+    var spokenRows: [TermRowElement] = []
     private var shows = 0
     /// Text the menu's Paste hands back.
     var onPaste: ((String) -> Void)?
@@ -40,7 +49,7 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
     private let wheel = UIPanGestureRecognizer()
     private var swipe = TermWheelSwipe()
     private var coasting: Task<Void, Never>?
-    private var route = TermScrollRoute.local
+    private(set) var route = TermScrollRoute.local
 
     init(emulator: TermEmulator, fontSize: CGFloat, scale: CGFloat) {
         terminal = TermMetalView(emulator: emulator, fontSize: fontSize, scale: scale)
@@ -59,7 +68,10 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
         content.layer.addSublayer(handles)
         menu.isUserInteractionEnabled = false
         content.addSubview(menu)
-        grip.changed = { [weak self] state, point in self?.drag(state, at: point) }
+        grip.changed = { [weak self] recognizer in
+            guard let self else { return }
+            drag(recognizer.state, at: recognizer.location(in: self))
+        }
         content.addSubview(grip)
         let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
         press.minimumPressDuration = 0.4
@@ -73,13 +85,19 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
         terminal.onFrame = { [weak self] in
             self?.followSelection()
             self?.followRoute()
+            self?.followSpokenRows()
         }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { letGo() }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    private var cell: CGSize { terminal.metrics.cellSize }
+    var cell: CGSize { terminal.metrics.cellSize }
     private var emulator: TermEmulator { terminal.emulator }
 
     override func layoutSubviews() {
@@ -173,7 +191,7 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
         }
     }
 
-    private func notches(_ count: Int) {
+    func notches(_ count: Int) {
         for _ in 0..<abs(count) { onWheel?(count.signum()) }
     }
 
@@ -194,6 +212,9 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
     /// output settles: `-rendererDemoScroll 12.5` scrolls to history row
     /// 12 and half the next, `-rendererDemoSelect ROW,COLUMN` selects the
     /// word there, in screen rows, and shows the copy menu.
+    /// `-rendererDemoDrag ROW,COLUMN,Y` selects the word there, then holds
+    /// its end handle Y points down the view (below zero for its start, that
+    /// far above the top), which shows the loupe and scrolls at an edge.
     /// `-rendererDemoSweep YES`: scrolls up a quarter line each display
     /// refresh for 600 refreshes, as a steady finger would, to time
     /// scrolling frames.
@@ -217,7 +238,8 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
         let scroll = defaults.object(forKey: "rendererDemoScroll") == nil ? nil : defaults.double(forKey: "rendererDemoScroll")
         let target = defaults.string(forKey: "rendererDemoSelect")?.split(separator: ",").compactMap { Int($0) }
         let sweep = defaults.bool(forKey: "rendererDemoSweep")
-        guard scroll != nil || target != nil || sweep else { return }
+        let hold = defaults.string(forKey: "rendererDemoDrag")?.split(separator: ",").compactMap { Int($0) }
+        guard scroll != nil || target != nil || sweep || hold != nil else { return }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(4))
             guard let self else { return }
@@ -230,6 +252,20 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
                 select(emulator.word(at: at) ?? TermScreenSelection(start: at, end: at))
                 showMenu()
             }
+            if let hold, hold.count == 3 { await holdHandle(row: hold[0], column: hold[1], y: CGFloat(hold[2])) }
+        }
+    }
+
+    private func holdHandle(row: Int, column: Int, y: CGFloat) async {
+        let at = TermScreenPoint(row: row, column: column)
+        select(emulator.word(at: at) ?? TermScreenSelection(start: at, end: at))
+        guard let selection else { return }
+        let bar = convert(TermHandles(selection, cell: cell).bar(y < 0 ? .start : .end), from: content)
+        let from = CGPoint(x: bar.midX, y: bar.midY)
+        drag(.began, at: from)
+        for step in 1...20 {
+            try? await Task.sleep(for: .milliseconds(20))
+            drag(.changed, at: CGPoint(x: from.x, y: from.y + (y - from.y) * CGFloat(step) / 20))
         }
     }
     #endif
@@ -237,7 +273,7 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
     // MARK: Selection
 
     private func point(_ location: CGPoint) -> TermScreenPoint {
-        TermScreenPoint(row: max(0, Int(location.y / cell.height)),
+        TermScreenPoint(row: min(max(0, bar.total - 1), max(0, Int(location.y / cell.height))),
                         column: max(0, min(max(0, emulator.columns - 1), Int(location.x / cell.width))))
     }
 
@@ -255,19 +291,27 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
     }
 
     @objc private func pressed(_ recognizer: UILongPressGestureRecognizer) {
-        let at = point(recognizer.location(in: content))
-        switch recognizer.state {
+        press(recognizer.state, at: recognizer.location(in: self))
+    }
+
+    /// A long press selects the word at `location` (in this view), its drag
+    /// extends that, and letting go shows the copy menu.
+    func press(_ state: UIGestureRecognizer.State, at location: CGPoint) {
+        switch state {
         case .began:
+            let at = point(convert(location, to: content))
             let word = emulator.word(at: at) ?? TermScreenSelection(start: at, end: at)
             pressed = word
+            finger = (location, location)
             menu.dismiss()
             select(word)
         case .changed:
-            guard let pressed else { return }
-            select(at < pressed.start ? TermScreenSelection(start: at, end: pressed.end)
-                : TermScreenSelection(start: pressed.start, end: max(at, pressed.end)))
+            follow(location)
         case .ended:
+            letGo()
             showMenu()
+        case .cancelled, .failed:
+            letGo()
         default:
             break
         }
@@ -287,23 +331,96 @@ final class TermScrollHost: UIView, UIScrollViewDelegate {
         }
     }
 
-    /// A handle follows the finger cell by cell; the other end stays.
-    private func drag(_ state: UIGestureRecognizer.State, at location: CGPoint) {
+    /// A handle follows the finger, at `location` in this view, cell by
+    /// cell; the other end stays. The loupe shows what the finger covers.
+    func drag(_ state: UIGestureRecognizer.State, at location: CGPoint) {
         switch state {
         case .began:
-            held = selection.flatMap { TermHandleDrag(TermHandles($0, cell: cell), at: location) }
+            held = selection.flatMap { TermHandleDrag(TermHandles($0, cell: cell), at: convert(location, to: content)) }
+            finger = (location, location)
             menu.dismiss()
+            moveLoupe()
         case .changed:
-            guard let held else { return }
-            let moved = point(CGPoint(x: location.x - held.offset.width, y: location.y - held.offset.height))
-            let fixed = TermScreenPoint(row: held.fixed.row, column: held.fixed.column)
-            select(TermScreenSelection(start: fixed, end: moved))
+            follow(location)
         case .ended, .cancelled:
-            held = nil
+            letGo()
             showMenu()
         default:
             break
         }
+    }
+
+    /// The finger moved while it extends the selection.
+    private func follow(_ location: CGPoint) {
+        guard let from = finger?.from else { return }
+        finger = (from, location)
+        extend()
+        followEdge()
+    }
+
+    /// Extends the selection to the row and column under the finger, no
+    /// further than the rows that show.
+    private func extend() {
+        guard let finger else { return }
+        let offset = held?.offset ?? .zero
+        let inside = CGPoint(x: finger.at.x - offset.width,
+                             y: min(max(0, finger.at.y - offset.height), max(0, scroller.frame.height - 1)))
+        let at = point(convert(inside, to: content))
+        if let held {
+            let fixed = TermScreenPoint(row: held.fixed.row, column: held.fixed.column)
+            select(TermScreenSelection(start: fixed, end: at))
+            moveLoupe()
+        } else if let pressed {
+            select(at < pressed.start ? TermScreenSelection(start: at, end: pressed.end)
+                : TermScreenSelection(start: pressed.start, end: max(at, pressed.end)))
+        }
+    }
+
+    private func moveLoupe() {
+        guard let held, let finger, let selection else { return }
+        let caret = TermHandles(selection, cell: cell).bar(held.end(in: selection)).insetBy(dx: -1, dy: 0)
+        loupe.show(at: finger.at, caret: convert(caret, from: content), in: self)
+    }
+
+    private func letGo() {
+        finger = nil
+        pressed = nil
+        held = nil
+        loupe.end()
+        followEdge()
+    }
+
+    // MARK: Scrolling at the edge
+
+    /// Scrolls while the finger rests at an edge, on the phone's own
+    /// history only. A press that begins there scrolls once it moves.
+    private func followEdge() {
+        let wanted = finger.map { finger in
+            route == .local && !TermHandles.isTap(from: finger.from, to: finger.at) && edges.speed(at: finger.at.y) != 0
+        } ?? false
+        guard wanted != (edgeLink != nil) else { return }
+        guard wanted else {
+            edgeLink?.invalidate()
+            edgeLink = nil
+            return
+        }
+        let link = CADisplayLink(target: TermEdgeTarget(self), selector: #selector(TermEdgeTarget.tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        edgeLink = link
+    }
+
+    private var edges: TermEdgeScroll { TermEdgeScroll(height: scroller.frame.height, line: cell.height) }
+
+    fileprivate func scrollAtEdge(_ link: CADisplayLink) {
+        guard let finger, route == .local else { return letGo() }
+        let offset = scroller.contentOffset.y
+        let next = edges.offset(from: offset, at: finger.at.y, after: link.targetTimestamp - link.timestamp,
+                                last: scroller.contentSize.height - scroller.bounds.height)
+        // At the end of the history: wait for the finger, or more output.
+        guard next != offset else { return }
+        scroller.contentOffset.y = next
+        extend()
     }
 
     private func showMenu(at location: CGPoint? = nil) {
@@ -366,12 +483,25 @@ private final class TermSweep: NSObject {
 }
 #endif
 
+/// Holds the view weakly: a display link retains its target.
+@MainActor
+private final class TermEdgeTarget: NSObject {
+    weak var host: TermScrollHost?
+
+    init(_ host: TermScrollHost) { self.host = host }
+
+    @objc func tick(_ link: CADisplayLink) {
+        guard let host else { return link.invalidate() }
+        host.scrollAtEdge(link)
+    }
+}
+
 /// Takes touches only on a handle's target, so elsewhere the scroll view
 /// scrolls and the long press selects.
 @MainActor
 private final class TermScrollGrip: UIView {
     var handles: TermHandles?
-    var changed: (UIGestureRecognizer.State, CGPoint) -> Void = { _, _ in }
+    var changed: (UILongPressGestureRecognizer) -> Void = { _ in }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -388,6 +518,6 @@ private final class TermScrollGrip: UIView {
     }
 
     @objc private func pressed(_ recognizer: UILongPressGestureRecognizer) {
-        changed(recognizer.state, recognizer.location(in: self))
+        changed(recognizer)
     }
 }

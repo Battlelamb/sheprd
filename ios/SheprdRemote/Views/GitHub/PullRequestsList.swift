@@ -13,6 +13,7 @@ struct PullRequestsList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.stackPush) private var stackPush
+    @Environment(\.valuePush) private var valuePush
     var section: Binding<GitHubTabSection>? = nil
     /// A workspace opened from a row's menu.
     @State private var opened: WorkspaceKey?
@@ -31,7 +32,7 @@ struct PullRequestsList: View {
             model: model,
             config: .init(query: query, sort: sort, filter: filter),
             actions: PullRequestsTableController.Actions(
-                openPullRequest: { openedPullRequest = $0 },
+                openPullRequest: { if let valuePush { valuePush.push($0) } else { openedPullRequest = $0 } },
                 // On the path, so the tabs it opens stack above it.
                 openWorkspace: { key in
                     if let stackPush { stackPush.push(.workspace(key)) } else { opened = key }

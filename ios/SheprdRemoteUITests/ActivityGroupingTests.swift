@@ -8,7 +8,7 @@ final class ActivityGroupingTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-tab", "settings",
-                               "-openNotifications", "YES", "-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
+                               "-accountDetent", "large", "-openNotifications", "YES", "-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
         app.launch()
         func row(_ label: String) -> XCUIElement {
             app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label + ", ")).firstMatch

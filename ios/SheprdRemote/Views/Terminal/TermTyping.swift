@@ -96,6 +96,8 @@ final class TermTyping {
             finish([tag].compactMap { $0 }, false)
             return false
         }
+        // Not a key that waits for the link: that is no measure of typing.
+        if queue.phase == .ready { TermRecorder.shared.pressed(in: key) }
         if queue.isEmpty {
             if queue.echo.allTaken { scheduleSettle() }
             return true

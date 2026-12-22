@@ -20,12 +20,14 @@ extension TermEmulator {
             if heldSince == nil { ghostty_render_state_update(render, terminal) }
             var dirty = GHOSTTY_RENDER_STATE_DIRTY_FALSE
             ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty)
-            guard force || dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE else { return nil }
-            let full = force || dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL
-
             var colors = GhosttyRenderStateColors()
             colors.size = MemoryLayout<GhosttyRenderStateColors>.stride
             ghostty_render_state_get(render, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors)
+            let cursor = cursor(colors)
+            guard force || dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE || cursor != framedCursor else { return nil }
+            framedCursor = cursor
+            let full = force || dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL
+
             let palette = Self.palette(colors)
             var columns: UInt16 = 0
             var rows: UInt16 = 0
@@ -45,7 +47,7 @@ extension TermEmulator {
 
             let frame = TermFrame(
                 full: full, columns: Int(columns), rows: Int(rows), changed: changed,
-                cursor: cursor(colors), foreground: TermRGB(colors.foreground), background: TermRGB(colors.background),
+                cursor: cursor, foreground: TermRGB(colors.foreground), background: TermRGB(colors.background),
                 scrollbar: scrollbarLocked()
             )
             ghostty_render_state_clean(render)

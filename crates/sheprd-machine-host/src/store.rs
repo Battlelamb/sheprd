@@ -492,6 +492,40 @@ pub fn delete_folder(folder: &Path) -> Result<()> {
     }
 }
 
+/// Renames machine `name`, which the caller holds so that nothing starts it
+/// meanwhile. A suspended one is refused: its saved state names its files.
+pub fn rename(name: &Name, new_name: &Name) -> Result<()> {
+    rename_in(&root()?, name, new_name)
+}
+
+fn rename_in(root: &Path, name: &Name, new_name: &Name) -> Result<()> {
+    if root.join(name.as_str()).join(STATE).is_file() {
+        return Err(Error::Suspended(name.clone()));
+    }
+    rename_folder(root, name, new_name)
+}
+
+/// Renames what `root` keeps as `name`, never over something else.
+pub(crate) fn rename_folder(root: &Path, name: &Name, new_name: &Name) -> Result<()> {
+    let (from, to) = (root.join(name.as_str()), root.join(new_name.as_str()));
+    if !from.join(DISK).is_file() {
+        return Err(Error::NotInstalled(from));
+    }
+    // On a volume that ignores case, a name that differs only in case is the
+    // same folder.
+    let same = match (fs::metadata(&from), fs::metadata(&to)) {
+        (Ok(from), Ok(to)) => from.dev() == to.dev() && from.ino() == to.ino(),
+        _ => false,
+    };
+    if to.exists() && !same {
+        return Err(Error::Exists(new_name.clone()));
+    }
+    fs::rename(&from, &to).map_err(|source| match source.kind() {
+        ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty => Error::Exists(new_name.clone()),
+        _ => write_error(&to, source),
+    })
+}
+
 /// `path` parsed, or `None` for a file missing or damaged: a machine with
 /// damaged settings still boots with the defaults.
 fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {

@@ -3,6 +3,7 @@
 //! the machines' queue.
 
 mod input;
+mod installs;
 mod leaving;
 mod machine;
 mod screen;
@@ -97,7 +98,7 @@ fn exit_when_idle() {
 fn look_again(after: Duration) {
     xpc::after(after, || {
         // The last one to end looks again.
-        if !machines().is_empty() || LEAVING.get() {
+        if !ended() || LEAVING.get() {
             return WATCHED.set(false);
         }
         match idle_for(ASKED.get().map(|asked| asked.elapsed())) {
@@ -152,6 +153,7 @@ fn forget(id: u64) {
     for name in app.into_iter().flat_map(|app| app.watching.into_keys()) {
         rest(&name);
     }
+    installs::forget(id);
 }
 
 /// Closes the screen of machine `name` if no app watches it.
@@ -203,9 +205,16 @@ fn answer(id: u64, request: Request, message: Message) {
                 &Reply::Hello {
                     protocol: PROTOCOL,
                     machines,
+                    installs: true,
                 },
             );
         }
+        Request::LatestMacos => return installs::latest(message),
+        Request::Install { spec, image } => {
+            return settle(&message, installs::begin(id, &spec, &image));
+        }
+        Request::InstallProgress { name } => return reply(&message, &installs::progress(&name)),
+        Request::CancelInstall { name } => return settle(&message, installs::cancel(&name)),
         Request::Start { spec } => return start(spec, message),
         Request::Unwatch { name } => {
             APPS.with_borrow_mut(|apps| {
@@ -255,7 +264,13 @@ fn answer(id: u64, request: Request, message: Message) {
             ..
         } => machine.resize(width, height, retina),
         Request::Input { input, .. } => machine.input(&input),
-        Request::Hello | Request::Start { .. } | Request::Unwatch { .. } => {}
+        Request::Hello
+        | Request::Start { .. }
+        | Request::Unwatch { .. }
+        | Request::LatestMacos
+        | Request::Install { .. }
+        | Request::InstallProgress { .. }
+        | Request::CancelInstall { .. } => {}
     }
 }
 
@@ -266,6 +281,9 @@ fn start(spec: crate::protocol::Spec, message: Message) {
     // Two windows, or two copies of the app, may ask at once.
     if find(&spec.name).is_some() {
         return reply(&message, &Reply::Done);
+    }
+    if installs::has(&spec.name) {
+        return refuse(&message, "macOS is still being installed on this machine");
     }
     let name = spec.name.clone();
     match Machine::new(spec) {
@@ -390,9 +408,9 @@ fn send_cursor(machine: &Machine, only: Option<u64>) {
     });
 }
 
-/// Whether every machine has ended.
+/// Whether every machine has ended, and every install.
 fn ended() -> bool {
-    machines().is_empty()
+    machines().is_empty() && installs::none()
 }
 
 fn is_running(machine: &Machine) -> bool {

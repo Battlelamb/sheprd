@@ -155,7 +155,12 @@ pub(in crate::machine) async fn adopt(start: bool, cx: &mut AsyncApp) -> Result<
             Err(ServiceError::Lost.into())
         };
         match answer {
-            Ok((Reply::Hello { protocol, machines }, _)) if protocol == PROTOCOL || replaced => {
+            Ok((
+                Reply::Hello {
+                    protocol, machines, ..
+                },
+                _,
+            )) if protocol == PROTOCOL || replaced => {
                 break machines;
             }
             // Another version's service, kept by its machines. It saves them

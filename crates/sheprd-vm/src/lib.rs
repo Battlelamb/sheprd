@@ -20,6 +20,8 @@ pub mod configuration;
 pub mod daemon;
 mod error;
 #[cfg(target_os = "macos")]
+pub mod install;
+#[cfg(target_os = "macos")]
 mod peer;
 pub mod protocol;
 #[cfg(target_os = "macos")]

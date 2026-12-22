@@ -253,6 +253,20 @@ struct TermEmulatorTests {
         #expect(frame.changed.count == 10)
     }
 
+    @Test func swipesGoToTheComputerOnTheAlternateScreenOrWithMouseReports() throws {
+        let emulator = try TermEmulator(columns: 20, rows: 5)
+        #expect(emulator.scrollRoute == .local)
+        emulator.write(Data("\u{1B}[?1049h".utf8))
+        #expect(emulator.scrollRoute == .remote)
+        emulator.write(Data("\u{1B}[?1049l".utf8))
+        #expect(emulator.scrollRoute == .local)
+        emulator.write(Data("\u{1B}[?1000h".utf8))
+        #expect(emulator.scrollRoute == .remote)
+        // A paint resets the modes with the screen.
+        emulator.apply(.reset(Data("prompt$ ".utf8)))
+        #expect(emulator.scrollRoute == .local)
+    }
+
     @Test func tellsTheViewWhenOutputCame() throws {
         let emulator = try TermEmulator(columns: 10, rows: 2)
         let count = Counter()

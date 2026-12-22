@@ -72,6 +72,7 @@ class TermOfflineQueueTests {
             val queue = TermSendQueue()
             queue.enqueue(listOf(keys("a")), now = 0)
             val out = queue.popNext(now = 0)!!
+            queue.relink(TermLink.DOWN)
             drop(queue)
             assertFalse(queue.unsent(out))
             assertTrue(queue.isEmpty)

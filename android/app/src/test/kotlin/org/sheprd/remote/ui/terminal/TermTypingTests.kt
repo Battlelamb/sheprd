@@ -314,4 +314,41 @@ class TermTypingTests {
         assertSame(first.program, second.program)
         second.leave()
     }
+
+    @Test
+    fun onlineTypingGoesOnWhenAProgramEnds() = runTest {
+        val typing = typing()
+        typing.type("a")
+        runCurrent()
+        typing.type("b")
+        typing.programEnded()
+        assertTrue(stillCurrent())
+        // Even when that request has to be tried again, no key of the line is lost.
+        gate.complete(TermSent.NotSent("unreachable"))
+        runCurrent()
+        assertEquals("ab", typing.echo)
+        typing.type("c")
+        repeat(2) {
+            runCurrent()
+            gate.complete(TermSent.Delivered)
+        }
+        runCurrent()
+        assertEquals(listOf("a", "a", "b", "c"), sentKeys())
+        assertNull(typing.problem)
+    }
+
+    @Test
+    fun aRequestThatWaitedIsStoppedWhenItsProgramEnded() = runTest {
+        val typing = typing()
+        typing.relink(TermLink.DOWN)
+        typing.type("a")
+        typing.relink(TermLink.UP)
+        runCurrent()
+        assertTrue(stillCurrent())
+        typing.programEnded()
+        assertFalse(stillCurrent())
+        gate.complete(TermSent.NotSent("stopped"))
+        runCurrent()
+        assertFalse(typing.busy)
+    }
 }

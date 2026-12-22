@@ -157,7 +157,7 @@ internal class TermTyping(
 
     /** What ran in the terminal ended: what waits was typed for it, and must not reach what follows. */
     fun programEnded() {
-        epoch += 1
+        if (queue.outWaited) epoch += 1
         val waited = queue.hasWaited
         queue.dropWaiting().forEach(::dropped)
         refresh()

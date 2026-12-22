@@ -37,6 +37,10 @@ class TermSendQueue {
     /** What the request out was typed for is gone, so its input must not wait again. */
     private var disowned = false
 
+    /** Whether the input of the request out had to wait, or the link dropped since it was taken. */
+    var outWaited = false
+        private set
+
     val echo = TermEcho()
 
     var link: TermLink = TermLink.UP
@@ -102,7 +106,11 @@ class TermSendQueue {
         this.link = link
         stalled = false
         return when (link) {
-            TermLink.DOWN -> emptyList<Int>().also { markWaited() }
+            TermLink.DOWN -> {
+                outWaited = true
+                markWaited()
+                emptyList()
+            }
             TermLink.ENDED -> dropWaiting()
             else -> emptyList()
         }
@@ -110,11 +118,11 @@ class TermSendQueue {
 
     /**
      * What the input was typed for is gone: drops everything when some of it
-     * had to wait, and keeps the request out from waiting again. Returns the
-     * tags of dropped batches.
+     * had to wait, and keeps a request out that did from waiting again.
+     * Ordinary online typing goes on. Returns the tags of dropped batches.
      */
     fun dropWaiting(): List<Int> {
-        disowned = true
+        if (outWaited) disowned = true
         return if (hasWaited) failAll() else emptyList()
     }
 
@@ -129,6 +137,7 @@ class TermSendQueue {
         echo.sending(if (batch.send is TermInput.Send.Keys) batch.send.keys.size else 1)
         sentAt = now
         disowned = false
+        outWaited = batch.waited
         return batch
     }
 

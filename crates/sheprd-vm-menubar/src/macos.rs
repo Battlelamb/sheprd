@@ -173,15 +173,18 @@ impl StatusBarDelegate {
     fn show_viewer(&self, machine: &str) {
         let mtm = MainThreadMarker::from(self);
         let mut state = self.ivars().borrow_mut();
-        let Some((socket_path, leases)) = state.controller.as_ref().map(|controller| {
+        let Some((socket_path, leases, requests)) = state.controller.as_ref().map(|controller| {
             (
                 controller.socket_path().to_owned(),
                 controller.human_leases(),
+                controller.lease_requests(),
             )
         }) else {
             return;
         };
-        state.viewers.show(mtm, socket_path, machine, leases);
+        state
+            .viewers
+            .show(mtm, socket_path, machine, leases, requests);
     }
 
     fn teardown(&self) {

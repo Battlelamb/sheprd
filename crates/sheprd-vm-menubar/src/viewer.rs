@@ -5,6 +5,7 @@
 //! lease, input through the human lease, so an agent driving the VM is never
 //! interrupted by a viewer and a viewer can never post input on its own.
 
+pub mod control;
 pub mod input;
 pub mod picture;
 pub mod session;
@@ -45,7 +46,14 @@ impl HumanLeases {
 }
 
 /// The viewer window's title: the machine, then what the person can do.
-pub fn window_title(machine: &str, state: &ViewerState, controlling: bool, now: Instant) -> String {
+/// `stalled` says a Take Over or Release request did not happen in time.
+pub fn window_title(
+    machine: &str,
+    state: &ViewerState,
+    controlling: bool,
+    stalled: bool,
+    now: Instant,
+) -> String {
     let detail = match &state.status {
         ViewerStatus::Connecting => "Connecting…".to_owned(),
         ViewerStatus::Failed(reason) => reason.clone(),
@@ -59,13 +67,18 @@ pub fn window_title(machine: &str, state: &ViewerState, controlling: bool, now: 
                     None => "Controlling".to_owned(),
                 }
             } else if hinted {
-                "View only · choose Claim for Human Control to use mouse and keyboard".to_owned()
+                "View only · click Take Over to use mouse and keyboard".to_owned()
             } else {
                 "View only".to_owned()
             }
         }
     };
-    format!("{machine} — {detail}")
+    if stalled {
+        // The worker's reason is in the menu bar menu's Error line.
+        format!("{machine} — {detail} · control did not change, see the menu bar")
+    } else {
+        format!("{machine} — {detail}")
+    }
 }
 
 #[cfg(test)]

@@ -6,13 +6,17 @@
 
 #![allow(unsafe_code)]
 
-use crate::viewer::{
-    HumanLeases, ViewerSession,
-    input::{
-        ClickSequencer, ScrollAccumulator, direct_key, fit_rect, named_key, pointer_release,
-        to_guest, to_guest_clamped, typed_text,
+use crate::{
+    controller::LeaseRequests,
+    viewer::{
+        HumanLeases, ViewerSession,
+        control::{ControlButton, ControlSwitch},
+        input::{
+            ClickSequencer, ScrollAccumulator, direct_key, fit_rect, named_key, pointer_release,
+            to_guest, to_guest_clamped, typed_text,
+        },
+        window_title,
     },
-    window_title,
 };
 use objc2::{
     DefinedClass, MainThreadOnly, define_class, msg_send,
@@ -21,8 +25,9 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSColor, NSEvent, NSEventModifierFlags, NSImage, NSRectFill,
-    NSResponder, NSTextInputClient, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSApplication, NSBackingStoreType, NSButton, NSColor, NSControlSize, NSEvent,
+    NSEventModifierFlags, NSImage, NSLayoutAttribute, NSRectFill, NSResponder, NSTextInputClient,
+    NSTitlebarAccessoryViewController, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSData, NSNotFound,
@@ -62,6 +67,12 @@ struct ViewState {
     marked: String,
     /// The key being interpreted, for `doCommandBySelector:`.
     command_key: Option<AgentRequest>,
+    /// Asks the menu bar's worker for the human lease.
+    requests: Option<LeaseRequests>,
+    /// The title bar's Take Over / Release button.
+    button: Option<Retained<NSButton>>,
+    shown_button: Option<ControlButton>,
+    switch: ControlSwitch,
 }
 
 define_class!(
@@ -182,6 +193,11 @@ define_class!(
             self.key_equivalent(event)
         }
 
+        #[unsafe(method(onTakeOver:))]
+        fn on_take_over(&self, _sender: &NSButton) {
+            self.toggle_control();
+        }
+
         #[unsafe(method(onTick:))]
         fn on_tick(&self, _timer: &NSTimer) {
             let due = self.ivars().borrow_mut().clicks.tick(Instant::now());
@@ -285,9 +301,14 @@ fn text_of(string: &AnyObject) -> String {
 }
 
 impl ViewerView {
-    fn new(mtm: MainThreadMarker, session: ViewerSession) -> Retained<Self> {
+    fn new(
+        mtm: MainThreadMarker,
+        session: ViewerSession,
+        requests: LeaseRequests,
+    ) -> Retained<Self> {
         let this = mtm.alloc::<Self>().set_ivars(RefCell::new(ViewState {
             session: Some(session),
+            requests: Some(requests),
             ..ViewState::default()
         }));
         unsafe { msg_send![super(this), init] }
@@ -316,12 +337,18 @@ impl ViewerView {
             return;
         };
         let latest = session.state();
-        let title = window_title(
-            session.machine(),
-            &latest,
-            session.controlling(),
-            Instant::now(),
-        );
+        let now = Instant::now();
+        let controlling = session.controlling();
+        let machine = session.machine().to_owned();
+        let control = state.switch.button(controlling, now);
+        let stalled = state.switch.stalled(now);
+        let title = window_title(&machine, &latest, controlling, stalled, now);
+        let button = (state.shown_button != Some(control))
+            .then(|| state.button.clone())
+            .flatten();
+        if button.is_some() {
+            state.shown_button = Some(control);
+        }
         let mut redraw = false;
         if latest.generation != state.generation
             && let Some(encoded) = latest.image.as_ref()
@@ -346,6 +373,11 @@ impl ViewerView {
         }
         state.aspect_set |= first_size.is_some();
         drop(state);
+
+        if let Some(button) = button {
+            button.setTitle(&NSString::from_str(control.label()));
+            button.setEnabled(control.enabled());
+        }
 
         if let Some(window) = self.window() {
             if title_changed {
@@ -484,6 +516,67 @@ impl ViewerView {
         self.ivars().borrow_mut().command_key = None;
     }
 
+    /// Takes control of the VM, or gives it back, through the menu bar's
+    /// worker. The button shows the request at once; `refresh` settles it
+    /// when the published lease changes.
+    fn toggle_control(&self) {
+        let request = {
+            let mut state = self.ivars().borrow_mut();
+            let Some(session) = state.session.as_ref() else {
+                return;
+            };
+            let (machine, controlling) = (session.machine().to_owned(), session.controlling());
+            state
+                .switch
+                .press(controlling, Instant::now())
+                .map(|take| (machine, take, state.requests.clone()))
+        };
+        if let Some((machine, take, Some(requests))) = request {
+            requests.request(&machine, take);
+        }
+        self.refresh();
+        // Keep typing going to the guest, not the button.
+        if let Some(window) = self.window() {
+            window.makeFirstResponder(Some(self));
+        }
+    }
+
+    /// Adds the Take Over / Release button to the window's title bar.
+    fn add_control_button(&self, mtm: MainThreadMarker, window: &NSWindow) {
+        let target: &AnyObject = self.as_ref();
+        let button = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str(ControlButton::TakingOver.label()),
+                Some(target),
+                Some(sel!(onTakeOver:)),
+                mtm,
+            )
+        };
+        button.setControlSize(NSControlSize::Small);
+        // Sized for its longest label so it never jumps when the label changes.
+        button.sizeToFit();
+        let size = button.frame().size;
+        let container = NSView::initWithFrame(
+            mtm.alloc::<NSView>(),
+            NSRect::new(
+                NSPoint::new(0.0, 0.0),
+                NSSize::new(size.width + 16.0, size.height + 6.0),
+            ),
+        );
+        button.setFrameOrigin(NSPoint::new(8.0, 3.0));
+        container.addSubview(&button);
+        let accessory = NSTitlebarAccessoryViewController::new(mtm);
+        accessory.setView(&container);
+        accessory.setLayoutAttribute(NSLayoutAttribute::Right);
+        window.addTitlebarAccessoryViewController(&accessory);
+        {
+            let mut state = self.ivars().borrow_mut();
+            state.button = Some(button);
+            state.shown_button = None;
+        }
+        self.refresh();
+    }
+
     fn send(&self, request: AgentRequest) {
         let held = self.ivars().borrow_mut().clicks.before(&request);
         if let Some(session) = self.ivars().borrow().session.as_ref() {
@@ -510,6 +603,7 @@ impl Viewers {
         socket_path: PathBuf,
         machine: &str,
         leases: HumanLeases,
+        requests: LeaseRequests,
     ) {
         self.open.retain(|(_, window)| window.isVisible());
         let app = NSApplication::sharedApplication(mtm);
@@ -520,7 +614,7 @@ impl Viewers {
         }
 
         let session = ViewerSession::open(socket_path, machine.to_owned(), leases);
-        let view = ViewerView::new(mtm, session);
+        let view = ViewerView::new(mtm, session, requests);
         let style = NSWindowStyleMask::Titled
             | NSWindowStyleMask::Closable
             | NSWindowStyleMask::Miniaturizable
@@ -543,6 +637,7 @@ impl Viewers {
         window.setDelegate(Some(ProtocolObject::from_ref(&*view)));
         window.setAcceptsMouseMovedEvents(true);
         window.makeFirstResponder(Some(&view));
+        view.add_control_button(mtm, &window);
         window.center();
         window.makeKeyAndOrderFront(None);
         view.start_timer();

@@ -12,7 +12,7 @@ class CommandRetryTests {
         for (path in listOf(
             "chat/core%3At1/command", "chat/core%3At1/command?context_epoch=old",
             "chat/p1/deliveries/1", "v2/workspaces/w/chats", "v2/workspaces/w/changes/git",
-            "v2/automations/actions", "v2/chat-moves",
+            "v2/automations/actions", "v2/chat-moves", "term/core%3At1/keys", "term/core%3At1/paste",
         )) {
             val transport = OkHttpClient.Builder()
             val url = "https://example.test/api/$path".toHttpUrl()

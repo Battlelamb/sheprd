@@ -3,125 +3,22 @@ import SheprdTerminal
 import SwiftUI
 import UIKit
 
-/// Sends what is typed into one terminal, in order: one request at a
-/// time, with keys typed meanwhile gathered into the next, so fast
-/// typing neither reorders nor floods the computer.
-@MainActor
-@Observable
-final class TermTyping {
-    let key: PaneKey
-    /// Held by the key row: ctrl and alt for the next key, shift until
-    /// tapped off.
-    var modifiers: TermInput.Modifiers = []
-    private(set) var problem: String?
-    /// What was typed but is not on the screen yet.
-    var echo: TermEcho { queue.echo }
-    /// What an input method is composing, typed once a candidate is picked.
-    var composing = ""
-    private var queue = TermSendQueue()
-    @ObservationIgnored private var callbacks: [Int: (Bool) -> Void] = [:]
-    @ObservationIgnored private var nextTag = 0
-    private var draining = false
-    private weak var fleet: Fleet?
-
-    init(key: PaneKey, fleet: Fleet) {
-        self.key = key
-        self.fleet = fleet
-    }
-
-    /// Typed text, with the held modifiers, which are then released. The
-    /// keyboard has already applied its own shift.
-    func type(_ text: String) {
-        enqueue(TermInput.sends(for: text, modifiers: modifiers.subtracting(.shift)))
-        modifiers = modifiers.afterKey
-    }
-
-    /// A named key (`esc`, `up`) or a combination (`ctrl+c`), with the held
-    /// modifiers added.
-    func press(_ name: String) {
-        enqueue([.keys([TermInput.pressed(name, held: modifiers)])])
-        modifiers = modifiers.afterKey
-    }
-
-    /// Pastes `text` whole, over as many requests as it takes; text past
-    /// what one paste may send is refused rather than cut off. `done` hears
-    /// whether all of it reached the terminal, so a caller can keep what
-    /// failed to arrive.
-    func paste(_ text: String, done: ((Bool) -> Void)? = nil) {
-        guard !text.isEmpty else { return }
-        guard text.utf8.count <= TermInput.maxPasted else {
-            problem = "That text is too long to paste; the limit is 1 MB."
-            done?(false)
-            return
-        }
-        enqueue(TermInput.pastes(for: text), done: done)
-    }
-
-    /// `done` is called once, after the last of `sends` is delivered or
-    /// dropped.
-    private func enqueue(_ sends: [TermInput.Send], done: ((Bool) -> Void)? = nil) {
-        TermRecorder.shared.pressed(in: key)
-        let tag: Int?
-        if let done {
-            nextTag += 1
-            tag = nextTag
-            callbacks[nextTag] = done
-        } else {
-            tag = nil
-        }
-        queue.enqueue(sends, at: .now, tag: tag)
-        if queue.isEmpty {
-            if queue.echo.allTaken { scheduleSettle() }
-            return
-        }
-        guard !draining else { return }
-        draining = true
-        Task { await drain() }
-    }
-
-    private func drain() async {
-        defer { draining = false }
-        while let fleet, let batch = queue.popNext(at: .now) {
-            let send = batch.send
-            let pane = key.pane
-            do {
-                try await fleet.call(key.device) { client, token in
-                    switch send {
-                    case let .keys(keys): try await client.termKeys(keys, pane: pane, bearer: token)
-                    case let .paste(text): try await client.termPaste(text, pane: pane, bearer: token)
-                    }
-                }
-                problem = nil
-                queue.delivered(at: .now)
-                if let tag = batch.tag { callbacks.removeValue(forKey: tag)?(true) }
-                scheduleSettle()
-            } catch {
-                // What failed is dropped rather than replayed later into
-                // a screen that has moved on.
-                problem = error.localizedDescription
-                if let tag = batch.tag { callbacks.removeValue(forKey: tag)?(false) }
-                for tag in queue.failAll() { callbacks.removeValue(forKey: tag)?(false) }
-            }
-        }
-    }
-
-    private func scheduleSettle() {
-        Task { [weak self] in
-            // Typing since pushes this back: a later delivery
-            // tries again after its own wait.
-            try? await Task.sleep(for: TermEcho.quiet)
-            self?.queue.settle(at: .now)
-        }
-    }
-}
-
 /// What was typed but is not on the screen yet, above the key rows: its
 /// end, dotted, as the terminal never draws text.
 struct TermEchoStrip: View {
     let text: String
+    /// It has not left the phone: the computer is out of reach, or the
+    /// person has yet to send it.
+    var waiting = false
 
     var body: some View {
         HStack(spacing: 0) {
+            if waiting {
+                // Arrows and pastes show no text of their own, so the
+                // words also say that something waits.
+                Label("Waiting", systemImage: "clock").font(.footnote).padding(.trailing, 8)
+                    .fixedSize()
+            }
             Text(text).underline(pattern: .dot)
             Text("▏").foregroundStyle(.tint)
         }
@@ -134,7 +31,8 @@ struct TermEchoStrip: View {
         // Part of the key rows below, not the terminal above: its own
         // background keeps it legible over a light themed program.
         .background(.bar)
-        .accessibilityLabel("Typed, not on the screen yet: \(text)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(waiting ? "Waiting to be sent: \(text)" : "Typed, not on the screen yet: \(text)")
     }
 }
 
@@ -299,16 +197,20 @@ extension View {
 /// text (`TermInputView+TextInput.swift`) and type what they commit.
 struct TermKeyboard: UIViewRepresentable {
     let typing: TermTyping
+    /// The terminal's cell on screen, which a cursor drag steps by.
+    let cell: CGSize
     @Binding var shown: Bool
 
     func makeUIView(context: Context) -> TermInputView {
         let view = TermInputView()
         view.typing = typing
+        view.cell = cell
         return view
     }
 
     func updateUIView(_ view: TermInputView, context: Context) {
         view.typing = typing
+        view.cell = cell
         if shown, !view.isFirstResponder {
             DispatchQueue.main.async { view.becomeFirstResponder() }
         } else if !shown, view.isFirstResponder {
@@ -322,6 +224,9 @@ final class TermInputView: UIView {
     var composition = TermComposition() {
         didSet { typing?.composing = composition.marked }
     }
+    var cell = CGSize(width: 8, height: 16)
+    /// Holding the spacebar moves the cursor (`updateFloatingCursor`).
+    var drag = TermCursorDrag()
     var markedTextStyle: [NSAttributedString.Key: Any]?
     weak var inputDelegate: (any UITextInputDelegate)?
     lazy var tokenizer: any UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)

@@ -89,6 +89,7 @@ fn provision_user_data_hardens_grub_and_configures_wayland_desktop() {
         cfg!(target_os = "linux")
     );
     assert!(user.contains("sway xwayland grim wtype foot epiphany-browser"));
+    assert!(user.contains("wl-clipboard perl"));
     assert!(user.contains("fonts-noto-cjk fonts-noto-color-emoji"));
     assert!(user.contains("org.gnome.Epiphany ask-for-default false"));
     // Embeds Linux guest agent and runs it in the graphical systemd user session.

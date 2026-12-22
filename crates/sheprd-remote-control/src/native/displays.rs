@@ -460,7 +460,7 @@ pub(crate) async fn frame(
     }
 }
 
-fn attach_frame_headers(headers: &mut HeaderMap, hash: &str, width: u32, height: u32) {
+pub(super) fn attach_frame_headers(headers: &mut HeaderMap, hash: &str, width: u32, height: u32) {
     if let Ok(etag) = HeaderValue::from_str(&format!("\"{hash}\"")) {
         headers.insert(header::ETAG, etag);
     }

@@ -157,7 +157,8 @@ pub(crate) enum ServerMessage {
         columns: usize,
         rows: Vec<Vec<Run>>,
     },
-    /// A terminal's raw output, for a phone that sent `term_attach`. With
+    /// A terminal's raw output, or its screens painted as escape codes when
+    /// it is not a Herdr 2 one, for a phone that sent `term_attach`. With
     /// `reset`, the phone resets its emulator first, then applies `data`:
     /// the first paint, and a fresh one after the phone fell behind or the
     /// size changed, which also carries the size the bytes are for. `seq`
@@ -174,7 +175,7 @@ pub(crate) enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rows: Option<u16>,
     },
-    /// This terminal cannot stream its raw output, as a Herdr 1 one cannot:
+    /// This terminal's screen cannot be read, so it has no bytes to send:
     /// the phone follows it with `subscribe` and `term_screen` instead.
     TermUnsupported {
         pane: String,

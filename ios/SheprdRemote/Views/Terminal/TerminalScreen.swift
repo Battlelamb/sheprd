@@ -153,9 +153,14 @@ struct TerminalScreen: View {
                         Text(reason).font(.footnote).foregroundStyle(.orange).padding(6)
                             .frame(maxWidth: .infinity).background(.bar)
                     }
+                    if case let .held(hold) = typing.phase {
+                        TermHeldBanner(typing: typing, hold: hold, online: online)
+                    }
                     let echo = typing.echo.text
                     if dictation.active {
                         TermEchoStrip(text: dictation.text)
+                    } else if typing.waits {
+                        TermEchoStrip(text: typing.echo.waitingText, waiting: true)
                     } else if !echo.isEmpty {
                         TermEchoStrip(text: echo)
                     }
@@ -163,7 +168,7 @@ struct TerminalScreen: View {
             }
         }
         .background(Self.background)
-        .background { if let typing { TermKeyboard(typing: typing, shown: $keyboard).frame(width: 1, height: 1).opacity(0) } }
+        .background { if let typing { TermKeyboard(typing: typing, cell: dragCell, shown: $keyboard).frame(width: 1, height: 1).opacity(0) } }
         .safeAreaInset(edge: .top, spacing: 0) { paneChips }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let typing {
@@ -290,6 +295,7 @@ struct TerminalScreen: View {
             source?.open(scale: displayScale)
             model.recentDevice = key.device
             if typing == nil { typing = TermTyping(key: key, fleet: model.fleet) }
+            typing?.enter()
             #if DEBUG
             // The simulator loop's `-type TEXT` types into the terminal.
             if let text = UserDefaults.standard.string(forKey: "type") { typing?.type(text) }
@@ -303,6 +309,7 @@ struct TerminalScreen: View {
             source?.size(to: space)
         }
         .modifier(TermPaneSourceFollowing(source: source))
+        .modifier(TermTypingFollowing(typing: typing, ended: source?.live?.phase == .ended))
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
             clipboardHasText = UIPasteboard.general.hasStrings
         }
@@ -311,6 +318,7 @@ struct TerminalScreen: View {
         }
         .onDisappear {
             keyboard = false
+            typing?.leave()
             dictationPaste?.cancel()
             let dictation = dictation
             // A pending paste already owns stopping and resetting. Do not
@@ -380,6 +388,15 @@ struct TerminalScreen: View {
             }
             .background(Self.background)
         }
+    }
+
+    private var online: Bool { model.fleet.status(of: key.device).map(Fleet.isOnline) ?? false }
+
+    /// What a cursor drag steps by: a cell at the readable size, or larger
+    /// when zoomed in. A desktop-wide screen's tiny cells would race.
+    private var dragCell: CGSize {
+        let size = Self.readable * max(1, zoom)
+        return CGSize(width: Self.cellRatio * size, height: Self.lineHeight(size))
     }
 
     // MARK: Actions

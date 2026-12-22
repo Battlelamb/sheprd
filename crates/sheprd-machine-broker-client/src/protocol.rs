@@ -456,6 +456,13 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ttl_seconds: Option<u64>,
     },
+    /// Read or patch next cold boot settings under the driver lease.
+    Configure {
+        lease_id: LeaseId,
+        cpus: Option<u16>,
+        memory_gib: Option<u16>,
+        display: Option<String>,
+    },
     /// Start or resume the leased machine.
     Start { lease_id: LeaseId },
     /// Save the leased machine's memory state and stop it.
@@ -543,6 +550,11 @@ pub enum Reply {
     },
     Capacity {
         capacity: CapacityInfo,
+    },
+    Settings {
+        cpus: u16,
+        memory_gib: u16,
+        display: String,
     },
     Claimed {
         lease: LeaseInfo,

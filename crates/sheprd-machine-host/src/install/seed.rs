@@ -192,7 +192,7 @@ write_files:
       apt-get install -y --no-install-recommends \
         sway xwayland grim wtype foot epiphany-browser waybar librsvg2-common \
         fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji \
-        dbus-user-session seatd libglib2.0-bin ffmpeg
+        dbus-user-session seatd libglib2.0-bin ffmpeg wl-clipboard perl
       echo "Starting the desktop..." >/dev/tty1
       su - sheprd -c 'dbus-run-session -- gsettings set org.gnome.Epiphany ask-for-default false' || true
       touch /var/lib/sheprd/provisioned

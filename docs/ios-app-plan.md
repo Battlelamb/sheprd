@@ -107,8 +107,8 @@ This is a new module beside `web/`. It reads the same hub and uses the same
     `chat_changes {pane, revision, changes: [Change]}` (coalesced at 120 ms),
     `term_screen {pane, rows: [[Run]]}` (only when it changed, 300 ms),
     `term_bytes {pane, seq, reset, data}` (a Herdr 2 terminal's raw
-    output, or a Herdr 1 terminal's screens painted as VT, after
-    `term_attach`), and
+    output, or a Herdr 1, tmux or Sheprd terminal's screens painted as
+    VT, after `term_attach`), and
     `reload {view}` when the client lagged past the bounded queue.
   - `?compress=deflate` sends `home` and `home_changes` as binary frames
     of one DEFLATE stream, several times smaller than their JSON; the
@@ -401,19 +401,24 @@ Past 256 KiB unacknowledged the daemon stops sending and lets the attach
 go; once the phone has acknowledged everything sent, it attaches again
 and sends a fresh `reset` paint instead of the backlog. A size change
 also paints afresh. `seq` keeps counting across those paints and starts
-at zero with each new view, as after a reconnect. A Herdr 1 terminal
-has only cell screens, so the daemon reads its screen as for `term`
-(every 300 ms, and at once and shortly after the phone types) and sends
-it as VT bytes: the first paint (the screen alone, no history) with
-`reset: true` and the phone's size, then only the changed spans of
-changed rows, and nothing while the screen is unchanged. Each new paint
-above (size change, catching up) is a full one again. Its `term_scroll`
-scrolls the terminal itself, as for `term`, and the scrolled screen
-arrives as changes. A tmux or Sheprd terminal answers
-`term_unsupported`, and so does a Herdr 1 terminal on an older daemon,
-so the phone subscribes to `term` instead. On a Herdr 2 terminal
-`term_scroll` turns the wheel for a program that reads it, and otherwise
-the phone scrolls its own history.
+at zero with each new view, as after a reconnect. A Herdr 1, tmux or
+Sheprd terminal is read as cell screens, as for `term` (every 300 ms,
+and at once and shortly after the phone types), and sent as VT bytes:
+the first paint (the screen alone, no history) with `reset: true` and
+the phone's size, then only the changed spans of changed rows, and
+nothing while the screen is unchanged. Each new paint above (size change,
+catching up) is a full one again. Their history stays on the computer, so
+each paint first switches the phone's emulator to its alternate screen,
+where a swipe sends `term_scroll` instead of scrolling the phone's own,
+empty history. `term_scroll` then does what it does for `term`: Herdr 1
+scrolls the terminal itself, and a tmux or Sheprd view moves through the
+history the computer keeps, stays on its lines as output arrives, and
+shows the live screen again when this phone types. The scrolled screen
+arrives as changes. A pane whose screen cannot be read answers
+`term_unsupported`, and so does a tmux, Sheprd or Herdr 1 terminal on an
+older daemon, so the phone subscribes to `term` instead. On a Herdr 2
+terminal `term_scroll` turns the wheel for a program that reads it, and
+otherwise the phone scrolls its own history.
 
 `data` is base64 in a JSON text frame. Binary frames already carry the
 optional DEFLATE stream of the lists, which the phone inflates frame by

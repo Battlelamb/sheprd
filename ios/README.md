@@ -20,6 +20,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   to browse saved views, discuss an issue and create a linked worktree.
 - [Virtual devices](../docs/mobile-devices.md) let you watch an attached simulator or emulator and request control of isolated targets.
 - [Live workspace tabs](../docs/mobile-browser.md) let you watch a paired Mac’s page and request control. Phone previews remain separate.
+- [Host Sharing](../docs/cli.md#approve-and-watch-from-iphone) lets the device chosen on a Mac approve or deny agent access, watch the main display and stop sharing. Tap **Review** in the app or open **Workspaces → computer ⋯ → Host Sharing**.
 - **What it shows:** the chats and terminal tabs running in Sheprd on every
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
 - **Labels.** Tap a label to filter Home to agents with that exact label, ignoring case. This includes labels shared across a worktree. Tap the same label again or the filter’s × to clear it. To edit, long-press an agent and choose **Manage labels**. Add searches labels on the same computer and lets you create a new one. Tap a name to rename it, × to remove it, then Done to save both sections. Each accepts up to eight labels of 24 characters each.
@@ -71,7 +72,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 | `SheprdRemoteCore/Sources/SheprdGitHub/` | The phone's GitHub client, its own target over `SheprdRemoteCore` (never the reverse) and linked by the app alone: hosts, leased and signed-in tokens, the GraphQL and REST reads, pull requests, checks, and their logs |
 | `SheprdRemoteCore/Sources/SheprdNearby/` | Nearby pairing over Bluetooth: the offer exchange, framing, the short code, and the sightings the scan keeps; the radio is in `SheprdRemote/Nearby/`. Over `SheprdRemoteCore`, linked by the app alone |
 | `SheprdRemoteCore/Sources/SheprdRelay/` | Reaching a computer through Sheprd relays: dial proofs, sessions, the local proxy, racing, nearness, and the saved list. Over `SheprdRemoteCore` and `SheprdTunnel`, linked by the app alone; the saved `RelayRecord` itself stays in Core |
-| `SheprdRemoteCore/Sources/SheprdTerminal/` | A terminal tab's input and selection: keys, echo, composition, dictation, handles, cells, and waiting. Over `SheprdRemoteCore`, linked by the app alone |
+| `SheprdRemoteCore/Sources/SheprdTerminal/` | A terminal tab's input and selection: keys, echo, composition, dictation, handles, cells, waiting, the spacebar cursor drag, and what may be sent after a lost link. Over `SheprdRemoteCore`, linked by the app alone |
 | `SheprdRemoteCore/Sources/SheprdTunnel/` | The end-to-end tunnel inside a relay stream, checked against the Rust `sheprd-tunnel` vectors. It depends on nothing, and Core uses it to check the identity a relay record pins |
 | `SheprdRemoteCore/Sources/SheprdVoice/` | Voice commands: the parser, names, the on-device model's schema, drafts, plans, and follow-ups. Over `SheprdRemoteCore`, linked by the app alone |
 | `SheprdRemote/` | The app: `Fleet` (one link per computer), `Cache`, the pinned HTTPS and WebSocket client, pairing, Keychain, and `Views/` |

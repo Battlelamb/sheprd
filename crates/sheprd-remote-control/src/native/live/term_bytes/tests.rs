@@ -109,6 +109,10 @@ impl Harness {
     }
 }
 
+fn device() -> DeviceId {
+    DeviceId("phone".into())
+}
+
 async fn within<T>(future: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(5), future)
         .await
@@ -332,7 +336,7 @@ async fn detaching_stops_the_view_and_lets_the_attach_go() {
         pane: "core:t1".into(),
         seq: 9,
     };
-    assert_eq!(handle(&state, &mut views, ack, &out), None);
+    assert_eq!(handle(&state, &device(), &mut views, ack, &out), None);
     within(acks.changed()).await.unwrap();
     assert_eq!(*acks.borrow(), 9, "an ack reaches the view");
     // A `term_screen` view's size is not resized by a subscription: it
@@ -342,7 +346,7 @@ async fn detaching_stops_the_view_and_lets_the_attach_go() {
     let detach = ClientMessage::TermDetach {
         pane: "core:t1".into(),
     };
-    assert_eq!(handle(&state, &mut views, detach, &out), None);
+    assert_eq!(handle(&state, &device(), &mut views, detach, &out), None);
     assert!(views.terms.is_empty() && views.running.is_empty());
     drop(harness.acks);
     drop(harness.size);
@@ -446,9 +450,12 @@ async fn a_stale_ack_past_what_was_sent_does_not_hide_later_ones() {
         seq,
     };
     // An ack from before a reconnect, past anything this view sent.
-    assert_eq!(handle(&state, &mut views, ack(1 << 30), &out), None);
+    assert_eq!(
+        handle(&state, &device(), &mut views, ack(1 << 30), &out),
+        None
+    );
     within(acks.changed()).await.unwrap();
-    assert_eq!(handle(&state, &mut views, ack(9), &out), None);
+    assert_eq!(handle(&state, &device(), &mut views, ack(9), &out), None);
     within(acks.changed()).await.unwrap();
     assert_eq!(*acks.borrow(), 9, "the valid ack reaches the view");
 

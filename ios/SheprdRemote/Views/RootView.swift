@@ -209,6 +209,7 @@ struct RootView: View {
             await model.signing.follow(model.fleet, computers: read.online, waiting: read.waiting)
         }
         // Along the top edge on every screen; sheets carry their own.
+        .overlay(alignment: .top) { HostSharingNotice() }
         .overlay(alignment: .top) { SyncBar().ignoresSafeArea(edges: .top) }
         // The split view reports its own.
         .onChange(of: wide ? nil : compactFront, initial: true) { _, front in

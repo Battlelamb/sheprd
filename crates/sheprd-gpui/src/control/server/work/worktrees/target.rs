@@ -14,18 +14,20 @@ use std::sync::{
 /// The base a creation starts from, as Git reads it, or why there is none.
 pub(super) type Resolved = Result<String, Response>;
 
-/// The workspace on the caller's host whose checkout holds `cwd`: the one
+/// The workspace on the host at `index` whose checkout holds `cwd`: the one
 /// whose folder is deepest among those `cwd` is in, else the main checkout
-/// of the repository whose folder holds it. `caller` is the caller's own,
-/// which wins a tie and names the host.
+/// of the repository whose folder holds it. `caller` is the caller's own
+/// workspace, when it is known, which wins a tie. The window need not show
+/// the host or any workspace.
 pub(super) fn workspace_at(
     view: &SheprdWindow,
-    caller: String,
+    index: usize,
+    caller: Option<&str>,
     cwd: &str,
     wait_for_git: bool,
 ) -> Result<String, Response> {
-    let sessions = view.sessions(view.selected_endpoint);
-    let scope = crate::browser::scope(&view.endpoints[view.selected_endpoint]);
+    let sessions = view.sessions(index);
+    let scope = crate::browser::scope(&view.endpoints[index]);
     let found = sessions
         .each()
         .flat_map(|session| &session.workspaces)
@@ -41,7 +43,7 @@ pub(super) fn workspace_at(
                 .filter(|folder| holds(folder, cwd))
                 .map(str::len)
                 .max()?;
-            Some((depth, workspace.id == caller, &workspace.id))
+            Some((depth, Some(workspace.id.as_str()) == caller, &workspace.id))
         })
         .max_by_key(|(depth, own, _)| (*depth, *own))
         .map(|(_, _, id)| id.clone())
@@ -90,27 +92,33 @@ fn holds(folder: &str, path: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
 }
 
-/// Reads `base` in workspace `id`'s repository on the shown host, in the
-/// background; the answer is its revision or a refusal naming the
-/// repository, with the local branch it probably meant.
+/// Reads `base` in workspace `id`'s repository on the host at `index`, in
+/// the background; the answer is its revision or a refusal naming the
+/// repository, with the local branch it probably meant. With
+/// `own_checkout`, the commit checked out in the workspace's own folder
+/// instead, which a linked worktree's main checkout does not share.
 pub(super) fn resolve(
     view: &SheprdWindow,
+    index: usize,
     id: &str,
     base: &str,
+    own_checkout: bool,
 ) -> Result<Receiver<Resolved>, Response> {
-    let sessions = view.sessions(view.selected_endpoint);
+    let sessions = view.sessions(index);
     let workspace = sessions
         .workspace(id)
         .ok_or_else(|| super::not_found(format!("No window shows workspace {id}")))?;
     let tree = workspace.worktree.as_ref();
     // The repository's main checkout, which a Herdr 1 shell may have left,
-    // else the workspace's own folder.
+    // else the workspace's own folder; `own_checkout` reads the commit
+    // checked out in the workspace's folder instead of `base`.
     let checkout = tree
+        .filter(|_| !own_checkout)
         .and_then(|tree| crate::worktree::checkout_root(&tree.key))
         .unwrap_or(&workspace.cwd)
         .to_owned();
     let repository = super::super::repository(workspace).to_owned();
-    let endpoint = &view.endpoints[view.selected_endpoint];
+    let endpoint = &view.endpoints[index];
     let host = work::host_for_kept(&endpoint.connection.target)
         .map_err(|error| Response::error(ErrorCode::Failed, error.to_string()))?;
     let base = base.to_owned();
@@ -118,7 +126,12 @@ pub(super) fn resolve(
     std::thread::Builder::new()
         .name("worktree-base".into())
         .spawn(move || {
-            let resolved = work::resolve_base(&host, &checkout, &base, &AtomicBool::new(false));
+            let cancelled = AtomicBool::new(false);
+            let resolved = if own_checkout {
+                work::head_commit(&host, &checkout, &cancelled)
+            } else {
+                work::resolve_base(&host, &checkout, &base, &cancelled)
+            };
             let _ = send.send(answer(resolved, &base, &repository, &checkout));
         })
         .map_err(|error| {

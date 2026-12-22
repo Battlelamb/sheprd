@@ -92,6 +92,7 @@ import org.sheprd.model.TermScreen
 import org.sheprd.model.TermSize
 import org.sheprd.model.TerminalItem
 import org.sheprd.terminal.TermInput
+import org.sheprd.terminal.TermSent
 import org.sheprd.terminal.TermWait
 import org.sheprd.model.Transcript
 import org.sheprd.nearby.NearbyComputer
@@ -381,6 +382,7 @@ class FleetController(
                 status = MachineLinkState.ONLINE,
                 activeOrigin = DemoData.ORIGIN,
                 home = DemoData.home(pc.device),
+                homeLive = true,
             )
         }
         _state.update {
@@ -721,7 +723,7 @@ class FleetController(
         val flow = terms.getOrPut(key) { MutableStateFlow(TermViewState(key)) }
         flow.update { it.copy(askedAtMs = android.os.SystemClock.elapsedRealtime()) }
         if (DemoData.owns(key.device)) {
-            flow.update { it.copy(screen = DemoData.screen(key.pane)) }
+            flow.update { it.copy(screen = DemoData.screen(key.pane), live = true) }
             return flow.asStateFlow()
         }
         subscribe(key.device, LiveView.Term(key.pane))
@@ -731,7 +733,7 @@ class FleetController(
     /** Closes one screen's hold on [key]'s terminal; the subscription ends with the last one. */
     fun closeTerm(key: PaneKey) {
         if (!paneViewOwners.release(LiveView.Term(key.pane) to key.device)) return
-        terms[key]?.update { it.copy(size = null) }
+        terms[key]?.update { it.copy(size = null, live = false) }
         if (!DemoData.owns(key.device)) unsubscribe(key.device, LiveView.Term(key.pane))
     }
 
@@ -839,26 +841,30 @@ class FleetController(
     }
 
     /**
-     * Sends one request of terminal input; returns why it failed, or null. Sent
-     * in the fleet's scope, so leaving the terminal right after Enter does not
-     * drop it.
+     * Sends one request of terminal input; returns what became of it. Sent in
+     * the fleet's scope, so leaving the terminal right after Enter does not
+     * drop it, though it does not leave once [current] is false.
      */
-    suspend fun sendTerm(key: PaneKey, send: TermInput.Send): String? {
-        if (DemoData.owns(key.device)) return null
+    suspend fun sendTerm(key: PaneKey, send: TermInput.Send, current: () -> Boolean = { true }): TermSent {
+        if (DemoData.owns(key.device)) return TermSent.Delivered
         return scope.async {
-            runCatching {
-                val (client, bearer) = sessionFor(key.device)
+            sendTermInput(
+                now = android.os.SystemClock::elapsedRealtime,
+                paired = { _state.value.machines.any { it.computer.device == key.device } },
+                current = current,
+                connect = { sessionFor(key.device) },
+            ) { (client, bearer) ->
                 when (send) {
                     is TermInput.Send.Keys -> client.termKeys(send.keys, key.pane, bearer)
                     is TermInput.Send.Paste -> client.termPaste(send.text, key.pane, bearer)
                 }
-            }.exceptionOrNull()?.let { it.message ?: "The terminal did not take that." }
+            }
         }.await()
     }
 
     /** Sends [sends] in order, stopping at the first that fails; returns why, or null. */
     suspend fun sendTerm(key: PaneKey, sends: List<TermInput.Send>): String? {
-        for (send in sends) sendTerm(key, send)?.let { return it }
+        for (send in sends) (sendTerm(key, send) as? TermSent.Failed)?.let { return it.reason }
         return null
     }
 
@@ -1666,6 +1672,7 @@ class FleetController(
             forgetChats(device)
         }
         if (status != MachineLinkState.ONLINE) {
+            terms.forEach { (key, flow) -> if (key.device == device) flow.update { it.copy(live = false) } }
             chats.forEach { (key, flow) ->
                 if (key.device == device) {
                     resetChatFlush(key)
@@ -1689,6 +1696,7 @@ class FleetController(
                             status = status,
                             activeOrigin = origin ?: m.activeOrigin,
                             diagnostic = diagnostic,
+                            homeLive = m.homeLive && status == MachineLinkState.ONLINE,
                         )
                     } else m
                 },
@@ -1703,7 +1711,7 @@ class FleetController(
                 _state.update { st ->
                     st.copy(
                         machines = st.machines.map { m ->
-                            if (m.computer.device == device) m.copy(home = st.merges.apply(event.home), status = MachineLinkState.ONLINE, diagnostic = null) else m
+                            if (m.computer.device == device) m.copy(home = st.merges.apply(event.home), status = MachineLinkState.ONLINE, diagnostic = null, homeLive = true) else m
                         },
                         pendingFavorites = st.pendingFavorites.settle({ it.device == device }) { event.home.favoriteState(it.pane) },
                     )
@@ -1761,7 +1769,7 @@ class FleetController(
             is LiveEvent.TermScreenEvent -> {
                 val key = PaneKey(device, event.pane)
                 terms.getOrPut(key) { MutableStateFlow(TermViewState(key)) }.update {
-                    it.copy(screen = event.toScreen(), problem = null)
+                    it.copy(screen = event.toScreen(), problem = null, live = true)
                 }
             }
 

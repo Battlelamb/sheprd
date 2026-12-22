@@ -17,6 +17,8 @@ pub enum WorktreeCommand {
         /// An absolute folder of the repository to branch, instead of the
         /// caller's workspace's.
         cwd: Option<String>,
+        /// The host to make it on, by ID or label; absent, the caller's.
+        host: Option<String>,
         /// Create at once, without the dialog.
         yes: bool,
     },
@@ -109,9 +111,18 @@ pub(super) fn worktree(args: &mut Args) -> Result<WorktreeCommand, CliError> {
             {
                 return Err(CliError::InvalidValue("--prompt needs text and --agent"));
             }
+            let host = args.text_option("--host")?.map(bounded).transpose()?;
+            let yes = args.flag("--yes");
+            if host.is_some() && !yes {
+                return Err(CliError::MissingArgument {
+                    command: "worktree create --host",
+                    what: "--yes",
+                });
+            }
             WorktreeCommand::Create {
                 agent,
                 prompt,
+                host,
                 backend: args
                     .text_option("--backend")?
                     .map(|name| {
@@ -125,7 +136,7 @@ pub(super) fn worktree(args: &mut Args) -> Result<WorktreeCommand, CliError> {
                     .option("--cwd")?
                     .map(|path| super::spaces::absolute(path, "--cwd"))
                     .transpose()?,
-                yes: args.flag("--yes"),
+                yes,
                 branch: args.optional_text()?.map(bounded).transpose()?,
             }
         }

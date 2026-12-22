@@ -26,6 +26,9 @@ pub enum ChatCommand {
         label: String,
         brief: Option<BriefSource>,
         no_push: bool,
+        /// The host to create the space on, by ID or label; absent, the
+        /// caller's.
+        host: Option<String>,
     },
     /// List the earlier sessions of a project a chat can continue, or
     /// continue one, by its session id, in a new chat tab.
@@ -204,6 +207,7 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         Some("new") => {
             let pane = args.text_option("--pane")?;
             let space = args.text_option("--new-space")?;
+            let host = args.text_option("--host")?;
             let no_push = args.flag("--no-push");
             let brief = brief(args)?;
             if no_push && brief.is_none() {
@@ -226,6 +230,13 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
                     label,
                     brief,
                     no_push,
+                    host,
+                });
+            }
+            if host.is_some() {
+                return Err(CliError::MissingArgument {
+                    command: "chat new --host",
+                    what: "--new-space",
                 });
             }
             return Ok(ChatCommand::New {

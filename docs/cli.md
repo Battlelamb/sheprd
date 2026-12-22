@@ -285,13 +285,13 @@ that chat.
 | `progress busy\|done [--label TEXT]`, `progress failed [PERCENT] [--label TEXT]` | Work with no known end, finished work (cleared after 8 seconds), or work that stopped short. A report nobody updates for 30 minutes goes by itself |
 | `progress [status]`, `progress clear` | What your space shows now, or remove it |
 | `worktree list` | List app-kept Git workspaces on the caller's host, with host, workspace, path, branch and linked-checkout status; unopened Git checkouts are in the Existing picker. Each space sharing a linked worktree and each additional space on a main checkout gets a fifth column, `shared:checkout`, or `shared:contended` while agents work in both; JSON has it as `shared_checkout` |
-| `space create [DIR] [--label NAME] [--backend BACKEND] [--focus\|--no-focus]` | Create a new space (workspace) in the background on the caller's host, or on the selected host outside a workspace. Without `--backend`, picks the backend you used last (`herdr`, `herdr-core`, `tmux`, or `sheprd`) when the host can run it, else the backend with the most open spaces, else your terminal backend setting. Pass `--backend herdr`, `herdr-core`, `tmux`, or `sheprd` to override (and remember it as your last-used backend). `DIR` defaults to the caller's or frontmost workspace folder (relative paths are resolved here, and local paths are checked off the UI thread); `--label` sets its display name; `--focus` switches the window to the new space (`--no-focus` is accepted for compatibility). Waits until the space's first terminal starts and opens its tab (returning the failure and cleaning up the workspace if the backend refuses); prints tab-separated `host`, `workspace`, `backend`, `label`, `path`, and `pane` (for a space with only a chat, use `chat new --new-space NAME`); `--json` returns `{host, workspace, backend, label, path, pane?}` |
+| `space create [DIR] [--label NAME] [--backend BACKEND] [--host HOST] [--focus\|--no-focus]` | Create a new space (workspace) in the background on the caller's host, or on the selected host outside a workspace. `--host HOST` (an ID or label as `host list` shows it) creates it on that host instead, in `DIR` there or the host's default folder. Without `--backend`, picks the backend you used last (`herdr`, `herdr-core`, `tmux`, or `sheprd`) when the host can run it, else the backend with the most open spaces, else your terminal backend setting. Pass `--backend herdr`, `herdr-core`, `tmux`, or `sheprd` to override (and remember it as your last-used backend). `DIR` defaults to the caller's or frontmost workspace folder (relative paths are resolved here, and local paths are checked off the UI thread); `--label` sets its display name; `--focus` switches the window to the new space (`--no-focus` is accepted for compatibility). Waits until the space's first terminal starts and opens its tab (returning the failure and cleaning up the workspace if the backend refuses); prints tab-separated `host`, `workspace`, `backend`, `label`, `path`, and `pane` (for a space with only a chat, use `chat new --new-space NAME`); `--json` returns `{host, workspace, backend, label, path, pane?}` |
 | `space list` | Every space Sheprd keeps on the caller's host, Git checkout or not (Herdr 2, tmux, Sheprd daemon, and worktree spaces), in sidebar order: one tab-separated line each with ID, label, and folder, and `own` after the caller's own space; `--json` returns `{spaces: [{workspace, label, path, own?}], omitted}`; an answer too long for one message keeps the first spaces and counts the rest in `omitted`. Exits 4 when there are none. Herdr 1 workspaces are listed by `herdr workspace list` |
 | `space close ID... [--force] [--dry-run]` | Close other spaces Sheprd keeps on the caller's host (Herdr 2, tmux, Sheprd daemon, and worktree spaces; IDs from `sheprd space list`), as each one's menu Close does: their tabs close and their terminals end. Never closes the caller's own space, and leaves a space with an agent working or waiting on the person open unless `--force`. `--dry-run` reports what would close. Prints one tab-separated line per ID: ID, outcome (`closed`, `would close`, `not found`, `caller's own`, `busy`), and label, then the busy terminals; `--json` returns `{spaces: [{workspace, label?, outcome, busy?}], dry_run}`. Exits 1 when any named space stays open. Herdr 1 workspaces close with `herdr workspace close` |
 | `space closed [list] [--repo PATH] [--gone] [--merged]` | The closed spaces the window's hosts keep: the dotted Spaces rows of folders whose last tab closed, kept so they can reopen. One tab-separated line each: ID, folder state (`exists`, `gone`, or `unknown` off this computer), last pull request (`#328 merged`), branch, label, and folder; JSON has `id`, `host`, `label`, `path`, `exists`, `branch`, `repository` (the Git directory), `linked`, and `pr` (`number`, `state`, `url`); an answer too long for one message keeps the first spaces and counts the rest in `omitted`. A `--repo` naming one space's folder stands for that space's whole repository. `--repo` keeps one repository's spaces (its main checkout, its Git directory, or a space's folder; relative paths are resolved here), `--gone` those whose folder no longer exists, `--merged` those whose pull request was merged; filters narrow together. Folders are checked off the UI thread. Exits 4 when none match |
 | `space closed forget ID... \| --gone \| --merged \| --repo PATH \| --all [--dry-run]` | Forget closed spaces so their rows leave every window's sidebar: those named by ID (all must exist, else exit 5 and nothing goes), those matching every filter given, or with `--all` every one. Only the reopen entry goes: no folder, branch, or terminal is touched, which is why nothing asks to confirm, as the sidebar's Remove Project does not. `--dry-run` prints what would go. Rows of linked worktrees whose checkout was removed also go by themselves while the app runs |
 | `worktree groups` | List the local desktop’s named project groups and their IDs. JSON output includes each group’s fold state. |
-| `worktree create [BRANCH] [--backend BACKEND] [--base REF] [--cwd DIR] [--agent NAME [--prompt TEXT]] [--yes]`, `worktree open`, `worktree delete` | Open the caller's new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. `create` works from any workspace, Herdr 1's included; `open` and `delete` from a Herdr 2 workspace. Pass `--backend herdr`, `herdr-core`, `tmux`, `sheprd`, or `t3code` to preselect the backend (without it, the dialog offers the backend the last worktree created from it used, when the host can run it), and `--base` with a local branch or `HEAD` to preselect the commit the new branch starts from; a branch the repository lacks leaves `HEAD` chosen and says so in the dialog. `create` acts on the repository of the caller's workspace, not of the current directory; `--cwd DIR` branches the repository of `DIR` instead, through a workspace open in it on the caller's host (the deepest one holding `DIR`, else its repository's main checkout), and refuses when none is open there. With `--yes`, `create` creates the worktree at once instead, without the dialog, on any backend: Herdr 1's daemon makes a Herdr 1 worktree in the background, and Git the others. It waits until the new checkout's workspace exists, behind the caller's, and prints its host, workspace, path, and branch, or exits 1 with the refusal. If Git is still inspecting a newly opened source space, the command waits for its first result. For a new Sheprd space it also waits for the terminal tab. If that fails, the command exits 1 and reports the checkout path so you can reopen it after fixing the host. Without `BRANCH` it generates one, as the dialog proposes, without `--backend` it uses the backend the dialog would offer, and without `--base` it starts where the dialog would. With `--yes`, `--base` is read in the repository as Git reads it: a local branch first, so a tag of the same name cannot shadow it, else a remote branch such as `origin/main`, a tag, or a commit, which the new branch starts from without tracking it; a name that is none of these exits 1 naming the repository, the local branch it probably meant, and `--cwd`; a setup script not yet trusted still asks. `--yes` works from a terminal on this computer and, through the managed shim, from a Herdr 2 terminal on an SSH host, which waits up to 120 seconds for the answer (600 with `--agent`). Host identity follows the caller, including SSH, cloud and WSL devices |
+| `worktree create [BRANCH] [--backend BACKEND] [--base REF] [--cwd DIR] [--host HOST] [--agent NAME [--prompt TEXT]] [--yes]`, `worktree open`, `worktree delete` | Open the caller's new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. `create` works from any workspace, Herdr 1's included; `open` and `delete` from a Herdr 2 workspace. Pass `--backend herdr`, `herdr-core`, `tmux`, `sheprd`, or `t3code` to preselect the backend (without it, the dialog offers the backend the last worktree created from it used, when the host can run it), and `--base` with a local branch or `HEAD` to preselect the commit the new branch starts from; a branch the repository lacks leaves `HEAD` chosen and says so in the dialog. `create` acts on the repository of the caller's workspace, not of the current directory; `--cwd DIR` branches the repository of `DIR` instead, through a workspace open in it on the caller's host (the deepest one holding `DIR`, else its repository's main checkout), and refuses when none is open there. With `--yes`, `create` creates the worktree at once instead, without the dialog, on any backend: Herdr 1's daemon makes a Herdr 1 worktree in the background, and Git the others. It works whatever host or workspace the window shows: the caller's own workspace (from its herdr-core terminal or Herdr workspace) names the repository and host, and the new workspace opens in the background on that host without changing what the window shows. Herdr 1 makes worktrees only on the host the window shows, so on another host `--backend herdr` is refused and the default backend is herdr-core. `--host HOST` (with `--yes`; an ID or label as `host list` shows it) makes the worktree on another host than the caller's: `--base` is read in the caller's repository, the same repository there is found by remote URL, else by name, and cloned when missing, as the dialog's host picker does, and the new herdr-core workspace, with any `--agent` chat, opens there in the background; it waits up to ten minutes. Only a terminal on this computer can name another host: one on an SSH host is refused, so a program there cannot start work on the other computers this window reaches. A caller in no workspace Sheprd keeps, such as a plain terminal, can still pass `--cwd DIR`, a folder on this computer. It waits until the new checkout's workspace exists, behind the caller's, and prints its host, workspace, path, and branch, or exits 1 with the refusal. If Git is still inspecting a newly opened source space, the command waits for its first result. For a new Sheprd space it also waits for the terminal tab. If that fails, the command exits 1 and reports the checkout path so you can reopen it after fixing the host. Without `BRANCH` it generates one, as the dialog proposes, without `--backend` it uses the backend the dialog would offer, and without `--base` it starts where the dialog would. With `--yes`, `--base` is read in the repository as Git reads it: a local branch first, so a tag of the same name cannot shadow it, else a remote branch such as `origin/main`, a tag, or a commit, which the new branch starts from without tracking it; a name that is none of these exits 1 naming the repository, the local branch it probably meant, and `--cwd`; a setup script not yet trusted still asks. `--yes` works from a terminal on this computer and, through the managed shim, from a Herdr 2 terminal on an SSH host, which waits up to 120 seconds for the answer (600 with `--agent`). Host identity follows the caller, including SSH, cloud and WSL devices |
 | `worktree create --agent codex --prompt "Fix the failing tests" --yes` | Start a chat in the new herdr-core worktree. The optional prompt requires an enabled chat agent and accepts up to 16 KiB. With `--yes`, Sheprd keeps focus on your current workspace and waits up to five minutes for worktree setup, including any trust decision. The agent starts after setup succeeds or you skip it. The command waits up to ten minutes overall for the agent to start and accept the message. Without `--yes`, review the agent and prompt in the dialog. If startup fails after creation, the checkout remains available. |
 | `feedback [--wait S]` | Notes the user sent your pane from pages, reviews, or terminals |
 | `checkpoint [list]` | Checkpoints of the current directory's checkout, newest first (no app needed). With `--json`, a checkpoint linked to a [chat turn](rich-chat.md#chat-timeline-and-worktree-history) includes `turn.chat` (opaque chat ID), `turn.entry` (prompt ID) and `turn.before` (baseline checkpoint ID, which can expire). For a stopped, kept chat use these IDs to [preview a rewind](acp-rewind.md) with `sheprd-acp rewind THREAD PROMPT_ENTRY` |
@@ -324,7 +324,7 @@ that chat.
 | `chat voice [on\|off\|toggle] [--pane ID]` | Open voice mode over the chat in your pane (or ID, else the focused one), or end it (default: toggle): it listens on the microphone, sends what the person says as a spoken prompt once they pause, and reads the answer aloud (see [Voice mode](rich-chat.md#voice-mode)). Needs a transcription provider in Settings > Voice; without one, voice mode opens and asks for it. Exits 5 when the pane shows no chat that takes prompts |
 | `chat show\|hide\|toggle [--pane ID]` | Show the native chat view over your pane (or ID, else the focused one), or its terminal |
 | `chat switch [AGENT] [--model MODEL] [--pane ID]` | Inspect the current ACP agent/provider, current model, available ACP agents, and selectable models for your chat (or `--pane ID`, else the focused chat) when both `AGENT` and `--model` are omitted, or switch its ACP agent/provider (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`) and/or `--model MODEL` (matched by id or display name). When run inside a `sheprd-acp` chat without `--pane` or `--window`, reaches that chat directly over `SHEPRD_CHAT_ENDPOINT` so it works with or without Sheprd running (including on SSH hosts). Switching to another agent while a turn is running schedules the switch for when that turn finishes, preserving the conversation handoff; switching models on the current agent applies immediately. Exits 5 when the pane has no chat, 8 when the chat cannot switch or the agent is not installed, and 1 for an unknown model |
-| `chat new [AGENT] --new-space NAME [--prompt TEXT \| --prompt-file PATH] [--no-push]` | Create a background space on the caller’s host in its workspace folder, with the ACP chat as its only tab. Uses the caller’s Herdr 2, tmux, or Sheprd daemon backend. Otherwise uses the configured kept backend (`sheprd` or `tmux` when configured, else Herdr 2). Inherits the agent and settings as below. Waits for the tab to open and returns the same fields as `space create`, including the chat’s `pane`. Cannot be combined with `--pane`. Requires control protocol 35. |
+| `chat new [AGENT] --new-space NAME [--host HOST] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | Create a background space on the caller’s host in its workspace folder, with the ACP chat as its only tab. `--host HOST` creates it on that host instead, in its default folder. Uses the caller’s Herdr 2, tmux, or Sheprd daemon backend. Otherwise uses the configured kept backend (`sheprd` or `tmux` when configured, else Herdr 2). Inherits the agent and settings as below. Waits for the tab to open and returns the same fields as `space create`, including the chat’s `pane`. Cannot be combined with `--pane`. Requires control protocol 35. |
 | `chat new [AGENT] [--pane ID] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | With a brief, add `--no-push` to mute this worker from the first prompt, including with `--new-space`. Open a background tab running a `sheprd-acp` chat with a built-in agent (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`) in the workspace and folder of your pane (or ID). `--prompt` or `--prompt-file` (`-` reads standard input) groups the delegated task on the calling turn’s iOS Live Activity and starts it with a brief, at most 96 KB, sent as its first prompt and shown as the calling agent's rather than the person's (see [Starting a chat with a brief](rich-chat.md#starting-a-chat-with-a-brief)); exits 2 for an empty, binary, or longer brief. A chat on an SSH, cloud, or WSL host (Herdr 1, Herdr 2, or tmux) reads a private copy of the brief made there first; exits 8 when that host's `sheprd-acp` predates briefs or the copy cannot be made. Run by a chat's agent, it starts a chat like that one: AGENT left out is the chat's own agent, and the chat's own agent, named or not, starts with the chat's model, thinking level, permission mode, and auto-accepting (see [Starting a chat like this one](rich-chat.md#starting-a-chat-like-this-one)); AGENT may be left out only there. While its agent is idle, a chat on this machine can switch to another installed agent from its composer, which hands the new agent the conversation. On an SSH host the tab runs that host's `sheprd-acp` (see [Chats on SSH hosts](#chats-on-ssh-hosts)). A Herdr 2 caller gets a background tab in its workspace and folder (see [Chats in Herdr 2 panes](rich-chat.md#chats-in-herdr-2-panes)). Exits 8 when `sheprd-acp` is missing here, the host cannot be reached, or the agent is not installed on it (`sheprd-acp agents` lists those that are) |
 
 The mobile [chat continuation](rich-chat.md#fork-from-this-response-on-a-phone)
@@ -659,6 +659,164 @@ The existing display commands work separately.
   for file locations, automatic stops and format limits.
 - `screenshot` captures one scaled JPEG frame and writes it to `PATH` on this
   computer.
+
+### Standalone VM broker over MCP
+
+For a client that only needs virtual machines, run the broker service and
+launch `sheprd-machine-broker mcp` as its stdio server. On macOS the binary
+ships in `/Applications/Sheprd.app/Contents/MacOS/`. The separate
+`sheprd mcp` command exposes the desktop app's tools. To use HTTP, enable
+the broker's authenticated loopback endpoint and connect to
+`http://127.0.0.1:7475/mcp` with a bearer token.
+
+Keep one MCP session per authorized driver. Use `vm_list`, then
+`vm_claim {"name":"dev"}`, `vm_start` if stopped and `vm_agent` to check
+guest permissions. Pass the same `name` on each call. Use
+`vm_pause_for_human` before manual sign-in. The paused driver cannot submit
+new guest operations or change settings. Wait for the person to finish
+and acquire a fresh lease before continuing. Use `vm_release` when done.
+
+| Tool | Arguments in addition to `name` |
+| --- | --- |
+| `vm_settings` | Read the CPU count, RAM and display for the next cold boot. |
+| `vm_configure` | Supply at least one of `cpus`, `memory_gib` and `display` (`fit` or e.g. `1920x1080`). The broker validates the complete change against guest and host limits. Resuming saved state preserves its original settings. |
+| `vm_frame` | Optionally pass `since` with the previous frame hash. An unchanged frame returns `changed: false` without a JPEG. Use the last returned frame or screenshot pixels for pointer tools. |
+| `vm_file_read` | Absolute guest `path` and optional byte `offset`. Read standard base64 from `structuredContent.data`. Repeat with `next_offset` until `eof`. |
+| `vm_file_write` | Absolute guest `path`, standard base64 `data` (up to 48 KiB decoded) and optional byte `offset`. Zero creates a new file exclusively. Subsequent chunks append only if the current length matches the supplied offset. Check the destination after interrupted writes. |
+| `vm_clipboard_read` | Read `structuredContent.text` from the guest's clipboard. |
+| `vm_clipboard_write` | Replace guest clipboard contents with `text`. Both clipboard tools accept up to 24 KiB of UTF-8. |
+
+File and clipboard calls run a fixed helper through guest exec as the
+logged-in guest user. They require `/usr/bin/perl` with `MIME::Base64`
+and use `pbcopy` and `pbpaste` on macOS or `wl-clipboard` on Wayland.
+New Sheprd Ubuntu desktop installs include the packages. No host
+directory or clipboard is shared. Treat guest data as untrusted.
+
+For a live viewer, send `GET /mcp/watch` to the same loopback HTTP server.
+Include the session's `Authorization: Bearer …`, `Mcp-Session-Id` and
+`X-Sheprd-Machine: dev` headers. The response is a multipart MJPEG stream
+with one viewer per MCP session. Reconnect after 60 seconds while still
+authorized. Retry HTTP 409 after a busy call or another viewer closes.
+Revocation, lease loss, pause or session closure ends the preview.
+Viewing leaves agent pointer coordinates unchanged. Stdio clients can
+request individual frames with `vm_frame`.
+
+### Share this Mac over MCP
+
+Host sharing is off by default. The optional **Sheprd Host Sharing** app
+owns a separate loopback HTTPS endpoint, permission prompts and agent keys.
+Starting the VM broker never enables it. VM tokens have no host access.
+
+Build on Apple silicon with macOS 14 or later and choose a new output path.
+The development build is ad hoc signed. macOS may require fresh permissions
+after a rebuild.
+
+```sh
+cargo build --locked -p sheprd-machine-broker
+bash scripts/build-host-sharing.sh "$HOME/Applications/Sheprd Host Sharing.app"
+open "$HOME/Applications/Sheprd Host Sharing.app"
+```
+
+1. Choose **Copy certificate** in the Mac helper. Configure the MCP client
+   to trust this public PEM certificate specifically for the host connection.
+   Use Streamable HTTP at `https://127.0.0.1:7476/mcp`. Keep certificate and
+   IP address verification enabled. Never fetch the certificate from the port
+   or accept an unverified connection. A different local process could own
+   that port while sharing is off. If the client cannot verify this certificate,
+   do not give it a key. When upgrading from a plain HTTP preview, remove the
+   old URL and revoke its keys before creating replacements.
+2. Name each agent locally and create a separate key for it (up to eight).
+   **Ask every session** and **View main display** are the defaults.
+   **Trust for one hour** allows reconnections without approval for an hour
+   after starting sharing. Both modes use temporary keys.
+   **Until revoked** saves that agent’s access across launches. For example,
+   choose it for Moltis to reconnect without a prompt or an hourly cutoff.
+   **View and control** adds keyboard and pointer input in any mode.
+   Treat control as access to your logged-in account. An agent can operate
+   Terminal and other apps even without direct shell, file or clipboard tools.
+3. Copy the key into the client's private bearer-token setting and choose
+   **Done**. This clears the clipboard if the copied key is still there.
+   Anyone with that key can present as that agent. Give each agent its own
+   MCP connection and keep keys out of chat, URLs and logs.
+4. Confirm **Start sharing** locally. Grant Screen Recording and Accessibility,
+   then reopen the helper if prompted. Accessibility is required even for
+   viewing so local typing can stop sharing. Use `Authorization: Bearer <key>`
+   over HTTPS. For a remote client use a private encrypted
+   tunnel, for example a local SSH forward over Tailscale from the client
+   machine to the Mac. Keep both ends on loopback and keep the tunnel
+   credentials separate from the agent. Keep HTTPS inside the tunnel.
+5. Call `host_request`. If the result is `pending`, approve on the Mac
+   or the [selected phone](#approve-and-watch-from-iphone) within a minute
+   and repeat the request with the same `Mcp-Session-Id`.
+   Denying revokes the key. Once `active`, call `host_screenshot` for a
+   JPEG of the main display. Use image coordinates directly in
+   `host_click`, `host_move`, `host_drag` and `host_scroll`. For keyboard
+   input use `host_key` or `host_type` (up to 128 UTF-16 units per call).
+   Call `host_release` when finished.
+
+One session can use the Mac at a time. After five idle minutes, call
+`host_request` again and take a new screenshot. Saved keys keep their
+original view or control permission. Temporary keys expire together after
+one hour, even if a saved key keeps sharing open.
+
+**Stop sharing** disconnects everyone and discards all temporary keys.
+Use the red menu bar control or the selected iPhone. Detected local input
+during an active session, locking the Mac, sleep or closing the window
+also stops sharing. The VM broker is independent. Relaunching the helper
+leaves sharing off until you confirm **Start sharing** on the Mac. That
+enables all listed keys again, including saved agents.
+
+**Revoke** on the Mac removes the selected key permanently. Revoke a lost
+key and issue a new one. The helper keeps only hashes and metadata for
+saved keys in private `view.json` and `control.json` files under
+`~/Library/Application Support/so.pen.sheprd.host-sharing/`. The original
+bearer key cannot be retrieved from those files. The private server identity
+in the same directory (`host-identity.pem`) stays on this Mac. Never share
+that file. **Copy certificate** exports only its public certificate. The
+bundled broker's `host-certificate DIR` command returns the same public PEM
+for that directory, creating the identity if absent. If the identity changes,
+verify the change locally and update the client's trusted certificate before
+reconnecting.
+
+#### Approve and watch from iPhone
+
+Use matching builds of the helper, Sheprd Remote Control daemon and iOS
+app. Pair your iPhone with the Mac in Sheprd first. Before starting the
+helper's sharing window, click **Find phones** and choose one paired device
+under **Approve and watch**. Check the device name and ID. **This Mac only**
+is the default each time. No agent token goes on the phone.
+
+While Sheprd is open on that iPhone, tap **Review** on a Mac access
+request. Check the computer, agent and requested access, then choose
+**Allow this session** and confirm, or **Deny and revoke key**. This is
+an in-app notice. There is no background push. Agents with **Trust for one
+hour** or **Until revoked** connect without a prompt and can still be watched
+and stopped from the selected phone.
+
+To watch an active session, open **Workspaces → computer ⋯ →
+Host Sharing**. Tap the picture to expand it, then pinch to zoom. The
+viewer fetches conditional JPEG frames of the main display over the
+existing paired connection. Viewing sends no input and does not extend
+the agent's idle timeout. Leaving the screen or backgrounding the app
+ends viewing. **Stop sharing** ends access for all agents on that Mac.
+The helper also stops sharing if it loses its local Remote Control
+connection or the selected device is unpaired. The iPhone going offline
+alone does not end a session.
+
+To test with a simulated desktop and temporary credentials, leave port
+7476 free and run these commands after building the broker.
+
+```sh
+python3 macos/sheprd-host-sharing/tests/bridge.py target/debug/sheprd-machine-broker
+testdir=$(mktemp -d)
+xcrun swiftc macos/sheprd-host-sharing/{Policy,tests/main}.swift -o "$testdir/policy"
+"$testdir/policy"
+xcrun swiftc -swift-version 6 macos/sheprd-machine-agent/Input.swift macos/sheprd-host-sharing/{Takeover,tests/InputStop}.swift -o "$testdir/input-stop"
+"$testdir/input-stop"
+xcrun swiftc macos/sheprd-host-sharing/{Phone,tests/PhonePipeTest}.swift -o "$testdir/pipe"
+"$testdir/pipe"
+cargo test --locked -p sheprd-remote-control --lib host_sharing
+```
 
 ### Virtual Macs on other computers
 

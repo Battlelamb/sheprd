@@ -20,12 +20,12 @@ class TermSendQueueTests {
     fun keysTypedWhileARequestIsInFlightGoInTheNextOneInOrder() {
         val queue = TermSendQueue()
         queue.enqueue(listOf(keys("a")), now = 0)
-        val first = queue.popNext()!!
+        val first = queue.popNext(now = 0)!!
         queue.enqueue(listOf(keys("b")), now = 1)
         queue.enqueue(listOf(keys("c")), now = 2)
         assertEquals(keys("a"), first.send)
-        assertEquals(keys("b", "c"), queue.popNext()!!.send)
-        assertNull(queue.popNext())
+        assertEquals(keys("b", "c"), queue.popNext(now = 0)!!.send)
+        assertNull(queue.popNext(now = 2))
     }
 
     @Test
@@ -33,7 +33,7 @@ class TermSendQueueTests {
         val queue = TermSendQueue()
         queue.enqueue(listOf(keys("a", "b")), now = 0)
         queue.enqueue(listOf(keys("backspace")), now = 1)
-        assertEquals(listOf(TermSendQueue.Batch(keys("a"))), queue.queued)
+        assertEquals(listOf(keys("a")), queue.queued.map { it.send })
         assertEquals("a", queue.echo.text)
         queue.enqueue(listOf(keys("backspace")), now = 2)
         assertTrue(queue.isEmpty)
@@ -44,13 +44,13 @@ class TermSendQueueTests {
     fun backspaceAfterASentCharacterIsSent() {
         val queue = TermSendQueue()
         queue.enqueue(listOf(keys("a")), now = 0)
-        queue.popNext()
+        queue.popNext(now = 0)
         queue.enqueue(listOf(keys("backspace")), now = 1)
-        assertEquals(keys("backspace"), queue.popNext()!!.send)
+        assertEquals(keys("backspace"), queue.popNext(now = 0)!!.send)
         // Nor does it cancel a chord or a paste.
         queue.enqueue(listOf(keys("ctrl+c")), now = 2)
         queue.enqueue(listOf(keys("backspace")), now = 3)
-        assertEquals(keys("ctrl+c", "backspace"), queue.popNext()!!.send)
+        assertEquals(keys("ctrl+c", "backspace"), queue.popNext(now = 0)!!.send)
         queue.enqueue(listOf(Send.Paste("hi")), now = 4)
         queue.enqueue(listOf(keys("backspace")), now = 5)
         assertEquals(2, queue.queued.size)
@@ -61,7 +61,7 @@ class TermSendQueueTests {
         val queue = TermSendQueue()
         queue.enqueue(listOf(keys("a")), now = 0)
         queue.enqueue(listOf(Send.Paste("one"), Send.Paste("two")), now = 0, tag = 7)
-        queue.popNext()
+        queue.popNext(now = 0)
         assertEquals(listOf(7), queue.failAll())
         assertTrue(queue.isEmpty)
         assertEquals("", queue.echo.text)
@@ -72,7 +72,7 @@ class TermSendQueueTests {
         val queue = TermSendQueue()
         queue.enqueue(listOf(keys("l", "s", "enter")), now = 0)
         assertEquals("ls⏎", queue.echo.text)
-        queue.popNext()
+        queue.popNext(now = 0)
         queue.settle(now = 5_000)
         assertEquals("ls⏎", queue.echo.text)
         queue.delivered(now = 100)

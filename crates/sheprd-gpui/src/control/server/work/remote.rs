@@ -215,8 +215,19 @@ impl SheprdWindow {
                 backend,
                 base,
                 cwd,
+                host,
                 yes: true,
             } => {
+                // A program on one host must not start work on another
+                // through this window's connections; only a terminal on this
+                // computer, which the person controls, names another host.
+                if host.is_some() {
+                    return Response::error(
+                        ErrorCode::Unsupported,
+                        "--host works only from a terminal on this computer; a terminal on an SSH host creates on its own host",
+                    )
+                    .into();
+                }
                 return match worktrees::start_now(
                     self,
                     source,
@@ -227,6 +238,7 @@ impl SheprdWindow {
                         backend,
                         base,
                         cwd,
+                        host,
                     }),
                     cx,
                 ) {
@@ -241,6 +253,7 @@ impl SheprdWindow {
                 backend,
                 base,
                 cwd,
+                host,
                 yes: false,
             } => worktrees::dialog(
                 self,
@@ -252,6 +265,7 @@ impl SheprdWindow {
                     backend,
                     base,
                     cwd,
+                    host,
                 }),
                 window,
                 cx,

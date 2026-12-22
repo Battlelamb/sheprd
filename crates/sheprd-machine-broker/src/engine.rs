@@ -169,6 +169,24 @@ impl<B: Backend> BrokerEngine<B> {
                 owner,
                 ttl_seconds,
             } => self.watch(&machine, owner, ttl_seconds, clock.now()),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            Request::Configure {
+                lease_id,
+                cpus,
+                memory_gib,
+                display,
+            } => {
+                let patch = sheprd_machine_host::Patch {
+                    cpus,
+                    memory_gib,
+                    display: display.map(|s| s.parse()).transpose()?,
+                };
+                self.configure(&lease_id, patch, clock)
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            Request::Configure { .. } => Err(Error::Unsupported(
+                "VM configuration requires macOS or Linux".into(),
+            )),
             Request::Start { lease_id } => self.start_machine(&lease_id, clock),
             Request::Suspend { lease_id } => self.suspend_machine(&lease_id, clock),
             Request::Stop { lease_id, force } => self.stop_machine(&lease_id, force, clock),

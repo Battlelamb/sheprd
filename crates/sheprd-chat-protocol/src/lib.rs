@@ -35,6 +35,7 @@ pub mod outline;
 pub mod picks;
 mod private;
 pub mod rail;
+pub mod rail_tab;
 pub mod restore;
 pub mod screen;
 mod settings;
@@ -81,6 +82,7 @@ pub use rail::{
     RailPanel, RailProgress, RailScope, RailSegment, RailSource, RailStat, RailTone, RailWhen,
     WorktreeRailPanel,
 };
+pub use rail_tab::{RailTab, RailTabs};
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use shortcut_hint::ShortcutHint;
 pub use wire::*;

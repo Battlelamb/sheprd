@@ -111,3 +111,19 @@ chat-rail-main-ci-partial = { $verdict ->
 
 # What was sent in this chat: pictures, files, pages, and links.
 chat-rail-shared = Shared here
+# The agent's tabs in the rail. `+` asks the agent ($agent, such as Claude)
+# for a tab; the prompt it sends is chat-rail-tabs-ask.
+chat-rail-tabs-add = Ask { $agent } for a tab here
+chat-rail-tabs-ask = Show me this as UI in a tab of the right pane.
+chat-rail-tabs-new = New tab
+chat-rail-tabs-building = { $agent } is building this tab…
+chat-rail-tabs-loading = Loading this tab…
+chat-rail-tabs-missing = This tab’s file could not be read.
+chat-rail-tabs-mode = { $agent } shows results in tabs here
+chat-rail-tabs-off = Turn off
+chat-rail-tabs-close = Close { $title }
+chat-rail-tabs-closed = Closed { $title }
+chat-rail-tabs-undo = Undo
+chat-rail-tabs-recent = Recently closed
+chat-rail-tabs-reopen = Reopen { $title }
+chat-rail-tabs-reopen-short = Reopen

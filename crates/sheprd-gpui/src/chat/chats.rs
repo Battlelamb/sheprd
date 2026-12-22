@@ -17,6 +17,7 @@ mod reroute;
 mod retry;
 mod room;
 mod schedule;
+mod tab_source;
 mod view_sync;
 
 pub(crate) use connect::connect;
@@ -568,13 +569,23 @@ impl ChatPane {
             self.sync_view();
         }
         if changed {
-            let transcript = self.session.transcript();
+            let written = self.session.take_tab_written();
+            let (sources, transcript) = self.session.tab_sources();
             self.rail_state
                 .retain_panels(&transcript.rail_panels, &transcript.worktree_rail_panels);
+            super::rail_tabs::retain(
+                &mut self.rail_state.tabs,
+                written.as_deref(),
+                sources,
+                &mut self.widgets,
+                transcript,
+            );
         }
         changed &= !hidden_text_only;
         changed |= self.apply_received_media();
+        changed |= self.follow_tab_ask();
         self.flush_media_requests();
+        self.flush_tab_source();
         if shown {
             self.load_outline();
             if changed || caught_up {

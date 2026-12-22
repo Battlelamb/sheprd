@@ -786,6 +786,7 @@ impl WorkerTracker {
             | ServerMessage::DeltaSnapshot(_)
             | ServerMessage::History { .. }
             | ServerMessage::Media { .. }
+            | ServerMessage::RailTabSource { .. }
             | ServerMessage::Outline { .. }
             | ServerMessage::Ack { .. }
             | ServerMessage::Bye { .. } => None,

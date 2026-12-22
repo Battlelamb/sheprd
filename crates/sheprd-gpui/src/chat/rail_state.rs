@@ -74,6 +74,8 @@ pub(crate) struct RailPanelState {
     pub(crate) pinned_open: bool,
     /// Whether the inline `Sections` visibility & order panel is open.
     pub(crate) customize_open: bool,
+    /// Which of the agent's tabs is in front, and what the person saw.
+    pub(crate) tabs: super::rail_tabs::TabsUi,
     /// GitHub job IDs the person expanded, independent of check order.
     open_jobs: BoundedMap<u64, ()>,
     /// A panel remembers its initial state even if another chat changes the default.

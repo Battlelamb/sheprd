@@ -147,6 +147,10 @@ pub(crate) struct Hub {
     /// without restarting it. Tests leave it off.
     search_program: bool,
     sessions: Arc<sessions::Sessions>,
+    /// The tmux server panes are read, typed into and held on. Tests give
+    /// one of their own, so none reaches this user's.
+    #[cfg(feature = "tmux")]
+    tmux: sheprd_tmux::Tmux,
     /// Held while this machine's core starts, so phones start one at most;
     /// when the last start failed.
     waking: tokio::sync::Mutex<Option<std::time::Instant>>,
@@ -218,6 +222,8 @@ impl Hub {
             program: locate_program(),
             search_program: true,
             sessions,
+            #[cfg(feature = "tmux")]
+            tmux: sheprd_tmux::Tmux::new(0),
             waking: tokio::sync::Mutex::default(),
             worktrees: core::worktree::root(),
         });
@@ -252,6 +258,14 @@ impl Hub {
     #[cfg(all(test, unix))]
     pub(crate) fn offline_with_api(layout: Layout, client_socket: PathBuf) -> Arc<Self> {
         Arc::new(Self::offline_in(layout, None, Some(client_socket)))
+    }
+
+    /// An offline hub whose tmux panes are `tmux`'s.
+    #[cfg(all(test, unix, feature = "tmux"))]
+    pub(crate) fn offline_with_tmux(layout: Layout, tmux: sheprd_tmux::Tmux) -> Arc<Self> {
+        let mut hub = Self::offline_in(layout, None, None);
+        hub.tmux = tmux;
+        Arc::new(hub)
     }
 
     /// An offline hub that connects to the chats of `layout` in `chat_dir`,
@@ -310,6 +324,8 @@ impl Hub {
             program: None,
             search_program: false,
             sessions: sessions::Sessions::offline(),
+            #[cfg(feature = "tmux")]
+            tmux: tmux::offline(),
             waking: tokio::sync::Mutex::default(),
             worktrees: None,
         }

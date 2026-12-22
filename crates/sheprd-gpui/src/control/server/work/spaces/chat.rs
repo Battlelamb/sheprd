@@ -12,14 +12,18 @@ impl ChatSpace {
         view: &SheprdWindow,
         caller: &Caller,
         label: String,
+        host: Option<String>,
         cx: &App,
     ) -> Result<Self, Response> {
-        let (index, target) = capture_target(view, caller)?;
+        let (index, target) = capture_target(view, caller, host.as_deref())?;
+        // The caller's own backend, while the space is on the caller's host.
+        let on_callers_host = target.caller_ws.is_some();
         // An app-kept space can launch ACP directly on Herdr 2 or tmux.
         // Herdr 1 creates a shell with every workspace.
         let backend = caller
             .terminal_id
             .as_deref()
+            .filter(|_| on_callers_host || host.is_none())
             .and_then(|id| sheprd_backend::TerminalId::new(id).ok())
             .map(|id| TerminalBackend::owner(&id))
             .unwrap_or(match view.config.terminal_backend {
@@ -32,6 +36,7 @@ impl ChatSpace {
             label: Some(label),
             backend: Some(backend),
             focus: false,
+            host: None,
         })?;
         let (mut plan, _) = prepare_for_target(view, target, args, cx)?;
         // Following a caller's backend does not change their preference.

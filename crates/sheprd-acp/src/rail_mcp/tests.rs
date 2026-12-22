@@ -7,6 +7,7 @@ use serde_json::json;
 fn rail_upsert_schema_documents_all_components_actions_and_below_header() {
     let mut handler = RailHandler {
         address: PathBuf::from("/nonexistent"),
+        tabs: None,
     };
     let tools = handler.tools();
     let upsert = tools
@@ -126,6 +127,7 @@ fn payload_following_published_schema_validates_all_component_types() {
 fn rail_mcp_rejects_unknown_scope() {
     let handler = RailHandler {
         address: PathBuf::from("/nonexistent"),
+        tabs: None,
     };
     let args = json!({
         "scope": "global",
@@ -178,6 +180,7 @@ fn merge_request_offers_only_a_native_confirmation_for_the_exact_pr() {
 
     let mut handler = RailHandler {
         address: PathBuf::new(),
+        tabs: None,
     };
     let tool = handler
         .tools()

@@ -39,8 +39,10 @@ impl State {
         // nobody edits its replacement before the old source appears again.
         self.forms
             .retain(|key, form| prepared.shows_widget(*key, &form.document));
-        self.luau
-            .retain(|key, source| prepared.shows_luau(key, source));
+        // Rail tabs are no message's: the rail keeps those itself.
+        self.luau.retain(|key, source| {
+            crate::chat::rail_tabs::is_tab(key) || prepared.shows_luau(key, source)
+        });
     }
 
     pub(crate) fn form(&self, key: Key, document: &Document) -> Option<&Form> {

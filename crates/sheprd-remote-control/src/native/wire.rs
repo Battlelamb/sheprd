@@ -58,6 +58,20 @@ pub(crate) enum ClientMessage {
     /// history, negative down. Only a terminal followed at the phone's
     /// size scrolls.
     TermScroll { pane: String, lines: i32 },
+    /// Follows a terminal as its raw output (`term_bytes`) in place of
+    /// `term_screen`, held at `columns` by `rows` while it does. Sent
+    /// again, it resizes and paints afresh.
+    TermAttach {
+        pane: String,
+        columns: u16,
+        rows: u16,
+    },
+    /// Stops a terminal followed with `term_attach`, which hands its size
+    /// back to the layout.
+    TermDetach { pane: String },
+    /// The phone applied a followed terminal's bytes through `seq`, which
+    /// gives the computer that much credit back.
+    TermAck { pane: String, seq: u64 },
     /// Whether agents on this computer may drive the phone's app
     /// (`control::phone`), as its person set it there; sent after each
     /// connect while on, and when it changes.
@@ -143,6 +157,29 @@ pub(crate) enum ServerMessage {
         columns: usize,
         rows: Vec<Vec<Run>>,
     },
+    /// A terminal's raw output, or its screens painted as escape codes when
+    /// it is not a Herdr 2 one, for a phone that sent `term_attach`. With
+    /// `reset`, the phone resets its emulator first, then applies `data`:
+    /// the first paint, and a fresh one after the phone fell behind or the
+    /// size changed, which also carries the size the bytes are for. `seq`
+    /// counts every byte sent on this attach up to the end of `data`, which
+    /// `term_ack` returns. `data` is base64 in JSON.
+    TermBytes {
+        pane: String,
+        seq: u64,
+        reset: bool,
+        #[serde(with = "base64_bytes")]
+        data: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        columns: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rows: Option<u16>,
+    },
+    /// This terminal's screen cannot be read, so it has no bytes to send:
+    /// the phone follows it with `subscribe` and `term_screen` instead.
+    TermUnsupported {
+        pane: String,
+    },
     /// The view lagged or went away: fetch it again.
     Reload {
         #[serde(flatten)]
@@ -166,4 +203,21 @@ pub(crate) enum ServerMessage {
         #[serde(flatten)]
         drive: Drive,
     },
+}
+
+/// Bytes as standard base64 text: JSON frames carry no raw bytes.
+mod base64_bytes {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
+
+    pub(super) fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(bytes))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        STANDARD.decode(text).map_err(D::Error::custom)
+    }
 }

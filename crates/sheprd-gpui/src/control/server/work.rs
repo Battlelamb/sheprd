@@ -53,6 +53,7 @@ pub(super) fn serve(
         backend,
         base,
         cwd,
+        host,
         yes: true,
     } = op
     {
@@ -63,6 +64,7 @@ pub(super) fn serve(
             backend,
             base,
             cwd,
+            host,
         });
         worktrees::create_now(caller, dialog, incoming, watches, wait, cx);
         return;
@@ -76,6 +78,7 @@ pub(super) fn serve(
         label,
         backend,
         focus,
+        host,
     } = op
     {
         spaces::create(
@@ -85,6 +88,7 @@ pub(super) fn serve(
                 label,
                 backend,
                 focus,
+                host,
             },
             incoming,
             watches,
@@ -172,6 +176,7 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
             backend,
             base,
             cwd,
+            host,
             yes: false,
         } => in_free_window(&caller, cx, |view, window, cx| {
             worktrees::dialog(
@@ -184,6 +189,7 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
                     backend,
                     base,
                     cwd,
+                    host,
                 }),
                 window,
                 cx,
@@ -222,6 +228,20 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
         }),
     };
     incoming.respond(response);
+}
+
+/// The window's host that `host` names: an exact ID, else one label,
+/// ignoring case.
+pub(super) fn host_index(view: &SheprdWindow, host: &str) -> Result<usize, Response> {
+    let hosts = view
+        .endpoints
+        .iter()
+        .map(|endpoint| (endpoint.id.as_str(), endpoint.label.as_str()));
+    let (id, _) = flows::pick_host(hosts, host)?;
+    view.endpoints
+        .iter()
+        .position(|endpoint| endpoint.id == id)
+        .ok_or_else(|| not_found(format!("No host is named {host}")))
 }
 
 /// The caller's workspace as one window shows it.

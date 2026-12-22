@@ -84,6 +84,8 @@ pub(crate) struct Told {
     pub(crate) memory: bool,
     /// The text shortcuts block as the note wrote it, see [`shortcuts`].
     pub(crate) shortcuts: Option<String>,
+    /// What the note last said of the rail's tabs, already [`escape`]d.
+    pub(crate) rail_tabs: Option<String>,
 }
 
 impl Told {

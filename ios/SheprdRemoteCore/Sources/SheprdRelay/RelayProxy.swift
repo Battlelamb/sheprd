@@ -22,7 +22,8 @@ public final class RelayProxy: @unchecked Sendable {
     public static let maxSessions = 4
 
     private let listener: NWListener
-    private let open: OpenCarried
+    /// Read and replaced on `queue`. Each accepted connection keeps its own snapshot.
+    private var open: OpenCarried
     private let queue = DispatchQueue(label: "sheprd.relay.proxy")
     /// The connections carried now, at most `maxSessions`; touched on
     /// `queue` only.
@@ -75,6 +76,27 @@ public final class RelayProxy: @unchecked Sendable {
                 self.listener.start(queue: self.queue)
             }
         }
+    }
+
+    /// Apply new rankings to future connections without dropping the live
+    /// socket that triggered the refresh. A route, trust or endpoint change
+    /// requires the caller to replace the proxy instead.
+    public func refresh(from old: RelayRecord?, to new: RelayRecord?, dialing: RelayDialing) -> Bool {
+        refresh(from: old, to: new) { try await $0.open(dialing) }
+    }
+
+    func refresh(
+        from old: RelayRecord?, to new: RelayRecord?,
+        open: @escaping @Sendable (RelayRecord) async throws -> any RelayCarried
+    ) -> Bool {
+        guard let old, let new, old.route == new.route, old.identity == new.identity,
+              old.dialKey == new.dialKey, old.tunnelKey == new.tunnelKey,
+              Set(old.relays) == Set(new.relays)
+        else { return false }
+        queue.async {
+            self.open = { try await open(new) }
+        }
+        return true
     }
 
     /// Stops listening and ends every session carried: cancelling a

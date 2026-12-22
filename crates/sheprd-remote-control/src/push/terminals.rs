@@ -159,7 +159,11 @@ pub(crate) fn decide(agent: &Seen<'_>, moved: &Moved, privacy: Privacy) -> Optio
             .filter(|task| !task.trim().is_empty())
             .unwrap_or_else(|| agent.chat.task_title()),
     };
-    let mut alert = Notification::outcome(&agent.chat, kind, task, status);
+    let mut alert = if kind == Kind::TerminalDone && privacy == Privacy::Excerpt {
+        Notification::finished(&agent.chat, kind, task, "")
+    } else {
+        Notification::outcome(&agent.chat, kind, task, status)
+    };
     alert.transcript = agent.observable;
     Some(alert)
 }

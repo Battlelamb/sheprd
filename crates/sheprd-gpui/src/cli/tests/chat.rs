@@ -300,3 +300,22 @@ fn chat_push_is_explicit_and_targeted() {
     ));
     assert!(parse(&["chat", "push", "toggle"]).is_err());
 }
+
+#[test]
+fn chat_auto_parses_like_the_other_switches() {
+    assert_eq!(
+        command(&["chat", "auto"]),
+        ControlCommand::Chat(ChatCommand::Auto {
+            switch: Switch::Toggle,
+            pane: None
+        })
+    );
+    assert_eq!(
+        command(&["chat", "auto", "off", "--pane", "w1:p2"]),
+        ControlCommand::Chat(ChatCommand::Auto {
+            switch: Switch::Off,
+            pane: Some("w1:p2".into())
+        })
+    );
+    assert!(parse(&["chat", "auto", "maybe"]).is_err());
+}

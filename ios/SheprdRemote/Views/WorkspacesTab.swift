@@ -51,6 +51,7 @@ struct WorkspacesTab: View {
     @State private var openedWorkspace: WorkspaceKey?
     /// The computer whose page is open from its header menu.
     @State private var details: String?
+    @State private var sharingDevice: String?
     @State private var automationDevice: String?
     @State private var forgetting: Computer?
     /// What the table shows, as the toolbar needs it: updated only when a
@@ -69,6 +70,9 @@ struct WorkspacesTab: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
         .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
+        .sheet(isPresented: Binding(get: { sharingDevice != nil }, set: { if !$0 { sharingDevice = nil } })) {
+            if let sharingDevice { NavigationStack { HostSharingScreen(device: sharingDevice) } }
+        }
         .navigationDestination(item: $automationDevice) { AutomationScreen(device: $0) }
         .navigationDestination(item: $details) { ComputerScreen(device: $0).makesRoomForConnectionToast() }
         .onChange(of: model.pendingComputer, initial: true) { _, device in
@@ -117,6 +121,7 @@ struct WorkspacesTab: View {
                 openWorkspace: { key in
                     if let stackPush { stackPush.push(.workspace(key)) } else { openedWorkspace = key }
                 },
+                openHostSharing: { sharingDevice = $0 },
                 openAutomations: { automationDevice = $0 },
                 openDetails: { details = $0 },
                 forget: { forgetting = $0 },

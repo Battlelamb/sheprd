@@ -136,7 +136,7 @@ pub(super) fn checked(args: &Map<String, Value>) -> Result<(String, String), Str
 }
 
 #[cfg(not(target_env = "musl"))]
-fn try_out(source: &str) -> Result<(), String> {
+pub(super) fn try_out(source: &str) -> Result<(), String> {
     let component = sheprd_mods::Component::check(source, std::time::SystemTime::now())
         .map_err(|fault| format!("Not shown; fix this and call again. {fault}"))?;
     if component.tree.is_none() {
@@ -146,7 +146,7 @@ fn try_out(source: &str) -> Result<(), String> {
 }
 
 #[cfg(target_env = "musl")]
-fn try_out(_source: &str) -> Result<(), String> {
+pub(super) fn try_out(_source: &str) -> Result<(), String> {
     Ok(())
 }
 

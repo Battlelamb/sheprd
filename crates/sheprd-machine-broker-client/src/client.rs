@@ -8,8 +8,8 @@ use crate::protocol::{
 use crate::{
     Error, Result, paths,
     protocol::{
-        AuditEntry, CapacityInfo, ClaimTarget, ImageInfo, LeaseId, LeaseInfo, LeasePolicy,
-        MachineInfo, Owner, Reply, Request,
+        AuditEntry, CapacityInfo, ClaimTarget, ImageInfo, InstallInfo, LeaseId, LeaseInfo,
+        LeasePolicy, MachineInfo, Owner, Reply, Request,
     },
 };
 use sheprd_machine_protocol::{
@@ -154,8 +154,36 @@ impl Client {
                 machines,
                 images,
                 capacity,
+                ..
             } => Ok((machines, images, capacity)),
             _ => Err(Error::Protocol("expected status reply")),
+        }
+    }
+
+    /// Starts making a Linux desktop machine; `None` picks a free name and
+    /// the default image. Returns the install as it starts.
+    pub fn create_linux(
+        &mut self,
+        owner: Owner,
+        name: Option<String>,
+        image: Option<String>,
+    ) -> Result<InstallInfo> {
+        owner.validate()?;
+        match self.call(&Request::CreateLinux { owner, name, image })? {
+            Reply::Install {
+                install: Some(install),
+            } => Ok(install),
+            _ => Err(Error::Protocol("expected install reply")),
+        }
+    }
+
+    /// Stops the running install, or clears a failed one. Returns what is
+    /// left: a stopping install until its worker notices, otherwise `None`.
+    pub fn cancel_install(&mut self, owner: Owner) -> Result<Option<InstallInfo>> {
+        owner.validate()?;
+        match self.call(&Request::CancelInstall { owner })? {
+            Reply::Install { install } => Ok(install),
+            _ => Err(Error::Protocol("expected install reply")),
         }
     }
 

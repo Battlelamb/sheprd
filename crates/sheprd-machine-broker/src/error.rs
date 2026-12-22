@@ -10,6 +10,8 @@ pub enum Error {
     // keep-sorted start
     #[error("guest agent refused: {message}")]
     AgentRefused { message: String },
+    #[error("guest reply: {0}")]
+    AgentReply(#[from] sheprd_machine_protocol::Error),
     #[error("guest agent unreachable for {machine}: {reason}")]
     AgentUnreachable { machine: String, reason: String },
     #[error("machine or image already exists: {0}")]
@@ -53,19 +55,26 @@ impl Error {
     /// Maps an internal broker error onto the wire [`ErrorCode`] and message.
     pub fn to_wire(&self) -> (ErrorCode, String) {
         let code = match self {
-            Self::AgentRefused { .. } => ErrorCode::AgentRefused,
+            Self::AgentRefused { .. } | Self::AgentReply(_) => ErrorCode::AgentRefused,
             Self::AgentUnreachable { .. } => ErrorCode::AgentUnreachable,
             Self::AlreadyExists(_) => ErrorCode::AlreadyExists,
             Self::Busy(_) => ErrorCode::Busy,
             Self::CapacityFull(_) => ErrorCode::CapacityFull,
             Self::Client(client) => client.broker_code().unwrap_or(ErrorCode::Internal),
             Self::Host(host) => match host {
-                sheprd_machine_host::Error::InvalidName => ErrorCode::InvalidRequest,
+                sheprd_machine_host::Error::Cpus { .. }
+                | sheprd_machine_host::Error::Memory { .. }
+                | sheprd_machine_host::Error::InvalidDisplay
+                | sheprd_machine_host::Error::InvalidName => ErrorCode::InvalidRequest,
                 sheprd_machine_host::Error::NotInstalled(_)
                 | sheprd_machine_host::Error::ImageNotFound(_) => ErrorCode::NotFound,
                 sheprd_machine_host::Error::Exists(_) => ErrorCode::AlreadyExists,
                 sheprd_machine_host::Error::Suspended(_) => ErrorCode::MachineRunning,
                 sheprd_machine_host::Error::Unsupported => ErrorCode::Unsupported,
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                sheprd_machine_host::Error::Install(
+                    sheprd_machine_host::install::Error::AnotherInstall,
+                ) => ErrorCode::Busy,
                 _ => ErrorCode::Internal,
             },
             Self::InvalidRequest(_) => ErrorCode::InvalidRequest,

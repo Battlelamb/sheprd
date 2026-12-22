@@ -2,12 +2,13 @@
 //! service (`sheprd-vm` on macOS, QEMU/KVM on Linux).
 
 use super::{Backend, BackendMachine};
-use crate::{Error, Result};
+use crate::{Error, Result, install::Install};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use sheprd_machine_broker_client::protocol::GuestOs;
 use sheprd_machine_broker_client::protocol::{CapacityInfo, ImageInfo, MachineState};
 use sheprd_machine_host::Name;
 use sheprd_machine_protocol::Request as AgentRequest;
+use std::sync::Arc;
 
 #[cfg(target_os = "linux")]
 use super::linux::LinuxRuntime as PlatformRuntime;
@@ -117,6 +118,26 @@ impl Backend for HostBackend {
         })
     }
 
+    fn configure(
+        &self,
+        name: &Name,
+        patch: sheprd_machine_host::Patch,
+    ) -> Result<sheprd_machine_host::Settings> {
+        use sheprd_machine_host::{Limits, Patch, store};
+        if patch == Patch::default() {
+            return store::list()?
+                .into_iter()
+                .find(|item| &item.name == name)
+                .map(|item| item.settings)
+                .ok_or_else(|| Error::NotFound(name.as_str().into()));
+        }
+        Ok(store::update_settings_with_guest(name, |os, current| {
+            let settings = patch.apply(current);
+            Limits::host_for_guest(os).check(&settings)?;
+            Ok(settings)
+        })?)
+    }
+
     fn start(&self, name: &Name) -> Result<MachineState> {
         self.runtime.start(name)
     }
@@ -131,6 +152,24 @@ impl Backend for HostBackend {
 
     fn agent_request(&self, name: &Name, request: &AgentRequest) -> Result<serde_json::Value> {
         self.runtime.agent_request(name, request)
+    }
+
+    fn begin_linux_install(&self, install: Arc<Install>) -> Result<()> {
+        std::thread::Builder::new()
+            .name("broker-linux-install".into())
+            .spawn(move || {
+                let made = sheprd_machine_host::install::linux::provision(
+                    install.machine(),
+                    install.image(),
+                    &install.counter,
+                    |stage| install.set_stage(stage),
+                );
+                if let Err(error) = &made {
+                    tracing::warn!(machine = %install.machine(), %error, "Cannot make a Linux machine");
+                }
+                install.finish(made.map(|_| ()).map_err(|error| error.to_string()));
+            })?;
+        Ok(())
     }
 }
 
@@ -197,6 +236,12 @@ impl Backend for HostBackend {
     }
 
     fn agent_request(&self, _name: &Name, _request: &AgentRequest) -> Result<serde_json::Value> {
+        Err(Error::Unsupported(
+            "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
+        ))
+    }
+
+    fn begin_linux_install(&self, _install: Arc<Install>) -> Result<()> {
         Err(Error::Unsupported(
             "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
         ))

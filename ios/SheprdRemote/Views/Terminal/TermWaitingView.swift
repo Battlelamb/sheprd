@@ -7,6 +7,8 @@ import SwiftUI
 struct TermWaitingView: View {
     @Environment(AppModel.self) private var model
     let store: TermStore?
+    /// Asks again; by default for the computer's screen of the terminal.
+    var retry: (() -> Void)?
 
     var body: some View {
         // Ticks so a wait that goes on too long is said without an event.
@@ -25,8 +27,10 @@ struct TermWaitingView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                     if let store {
-                        Button("Try Again") { model.fleet.retryTerm(store) }
-                            .buttonStyle(.bordered)
+                        Button("Try Again") {
+                            if let retry { retry() } else { model.fleet.retryTerm(store) }
+                        }
+                        .buttonStyle(.bordered)
                     }
                 } else {
                     ProgressView()

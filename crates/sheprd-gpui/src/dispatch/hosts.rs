@@ -285,12 +285,31 @@ impl SheprdWindow {
         repo_key: &str,
         repo_label: &str,
     ) -> Option<FreshOrigin> {
-        let selected = &self.endpoints[self.selected_endpoint];
         let keeper = if self.is_kept_workspace(workspace_id) {
             sheprd_session::Keeper::App
         } else {
             sheprd_session::Keeper::Herdr1
         };
+        self.dispatch_origin_at(
+            self.selected_endpoint,
+            keeper,
+            workspace_id,
+            repo_key,
+            repo_label,
+        )
+    }
+
+    /// [`Self::dispatch_origin`] on the host at `index`, shown or not, from
+    /// a workspace `keeper` keeps.
+    pub(crate) fn dispatch_origin_at(
+        &self,
+        index: usize,
+        keeper: sheprd_session::Keeper,
+        workspace_id: &str,
+        repo_key: &str,
+        repo_label: &str,
+    ) -> Option<FreshOrigin> {
+        let selected = self.endpoints.get(index)?;
         Some(FreshOrigin {
             place: Place {
                 endpoint_id: selected.id.clone(),

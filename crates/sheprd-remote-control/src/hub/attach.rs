@@ -5,6 +5,7 @@
 
 use super::{ApiMethod, Error, Hub, Result};
 use serde_json::json;
+use sheprd_backend::TerminalBackend;
 use sheprd_client::{TerminalAttach, terminal_attach};
 use std::{sync::Arc, time::Duration};
 
@@ -67,6 +68,20 @@ impl Hub {
         super::core::owns(&json!({"pane_id": pane}))
     }
 
+    /// Whether `pane` names a terminal whose screen its backend can read: a
+    /// Sheprd chat, a malformed id, or a tmux pane without tmux support
+    /// names none.
+    pub(crate) fn reads_screens(pane: &str) -> bool {
+        match super::pane_backend(pane) {
+            TerminalBackend::Core | TerminalBackend::Herdr => true,
+            TerminalBackend::Sheprd => super::sheprd::parse_terminal_pane(pane).is_ok(),
+            #[cfg(feature = "tmux")]
+            TerminalBackend::Tmux => super::tmux::terminal_id(pane).is_some(),
+            #[cfg(not(feature = "tmux"))]
+            TerminalBackend::Tmux => false,
+        }
+    }
+
     /// Turns the wheel for the program a Herdr 2 `pane` runs, as Herdr 1
     /// routes a phone's scroll; false when it reads none, and the view
     /// scrolls the pane's history instead.
@@ -74,6 +89,24 @@ impl Hub {
         let core = self.core.clone().ok_or(super::core::Error::Disconnected)?;
         let pane = pane.to_owned();
         tokio::task::spawn_blocking(move || core.wheel(&pane, lines))
+            .await
+            .map_err(|_| super::core::Error::Disconnected)?
+    }
+
+    /// Watches a Herdr 2 `pane` as raw output, its first paint holding
+    /// `history` lines ([`core::Source::observe`](super::core::Source)).
+    /// Herdr 1, tmux, and Sheprd terminals are read as screens instead.
+    pub(crate) async fn observe_terminal(
+        &self,
+        pane: &str,
+        history: u32,
+    ) -> Result<sheprd_core_client::Attachment> {
+        if !Self::is_core_pane(pane) {
+            return Err(Error::Response);
+        }
+        let core = self.core.clone().ok_or(super::core::Error::Disconnected)?;
+        let pane = pane.to_owned();
+        tokio::task::spawn_blocking(move || core.observe(&pane, history))
             .await
             .map_err(|_| super::core::Error::Disconnected)?
     }
@@ -95,7 +128,7 @@ impl Hub {
                 .map_err(|_| super::core::Error::Disconnected)??;
             return Ok(TermHold::Core(Arc::new(hold)));
         }
-        if super::pane_backend(pane) == sheprd_backend::TerminalBackend::Sheprd {
+        if super::pane_backend(pane) == TerminalBackend::Sheprd {
             let pane = pane.to_owned();
             let hold =
                 tokio::task::spawn_blocking(move || super::sheprd::Hold::open(&pane, cols, rows))
@@ -104,12 +137,13 @@ impl Hub {
             return Ok(TermHold::Sheprd(hold));
         }
         #[cfg(feature = "tmux")]
-        if super::pane_backend(pane) == sheprd_backend::TerminalBackend::Tmux {
-            let pane = pane.to_owned();
-            let hold =
-                tokio::task::spawn_blocking(move || super::tmux::Hold::open(&pane, cols, rows))
-                    .await
-                    .map_err(|_| Error::NotConnected)??;
+        if super::pane_backend(pane) == TerminalBackend::Tmux {
+            let (tmux, pane) = (self.tmux.clone(), pane.to_owned());
+            let hold = tokio::task::spawn_blocking(move || {
+                super::tmux::Hold::open(&tmux, &pane, cols, rows)
+            })
+            .await
+            .map_err(|_| Error::NotConnected)??;
             return Ok(TermHold::Tmux(hold));
         }
         // A named session's pane is asked of, and attached on, its socket.

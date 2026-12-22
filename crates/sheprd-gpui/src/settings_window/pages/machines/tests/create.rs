@@ -18,7 +18,7 @@ fn name(text: &str) -> Name {
 #[gpui::test]
 fn the_page_offers_to_make_a_machine_first(cx: &mut TestAppContext) {
     let (_view, cx) = page(cx, vec![listing("one", false)], None);
-    let create = cx.debug_bounds("machine-create").unwrap();
+    let create = cx.debug_bounds("machine-create-menu").unwrap();
     let first = cx.debug_bounds("machine-one-open").unwrap();
     assert!(create.bottom() < first.top());
     assert!(cx.debug_bounds("machine-create-bar").is_none());
@@ -38,7 +38,7 @@ fn a_download_shows_its_progress_and_a_stop_button(cx: &mut TestAppContext) {
         },
     );
     let (_view, cx) = page(cx, Vec::new(), None);
-    assert!(cx.debug_bounds("machine-create").is_none());
+    assert!(cx.debug_bounds("machine-create-menu").is_none());
     assert!(cx.debug_bounds("machine-create-cancel").is_some());
     let bar = cx.debug_bounds("machine-create-bar").unwrap();
     let row = cx.debug_bounds("machine-create-row").unwrap();
@@ -65,18 +65,44 @@ fn progress_is_a_fraction_of_what_is_known() {
     assert_eq!(fraction(15, 10), 1.);
 }
 
-/// Try again makes the machine its failed row names, not the next default.
+/// The New machine button opens a list of the kinds this host makes, each
+/// with a line on what it downloads.
+#[gpui::test]
+fn the_new_machine_button_lists_the_kinds_of_machine(cx: &mut TestAppContext) {
+    let (view, cx) = page(cx, Vec::new(), None);
+    click(cx, "machine-create-menu");
+    let open = view.read_with(cx, |view, _| {
+        view.dropdown
+            .as_ref()
+            .map(|open| open.field == crate::settings_window::inputs::DropdownField::NewMachine)
+    });
+    assert_eq!(open, Some(true));
+}
+
+/// A Mac offers macOS first, then Ubuntu, which is not named `default` so
+/// `sheprd machine open` keeps finding the first macOS machine.
+#[cfg(target_os = "macos")]
 #[test]
-fn a_retry_keeps_the_failed_name() {
+fn a_mac_offers_macos_then_ubuntu() {
+    use super::super::create::Kind;
+    assert_eq!(Kind::MENU, [Kind::Macos, Kind::Linux]);
+    assert_eq!(Kind::Macos.first_name(), "default");
+    assert_eq!(Kind::Linux.first_name(), "ubuntu");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_offers_ubuntu_then_custom_qemu() {
+    use super::super::create::Kind;
+    assert_eq!(Kind::MENU, [Kind::Linux, Kind::Custom]);
+}
+
+/// A name asked for wins; otherwise the first free `default`.
+#[test]
+fn a_new_name_takes_the_asked_name_or_the_next_free_default() {
     use super::super::create::new_name;
-    let taken = |text: &str| text == "default";
-    assert_eq!(
-        new_name(None, Some(name("work")), taken),
-        Some(name("work"))
-    );
-    assert_eq!(
-        new_name(Some(name("ci")), Some(name("work")), taken),
-        Some(name("ci"))
-    );
-    assert_eq!(new_name(None, None, taken), Some(name("default-2")));
+    let taken = |text: &str| text == "default" || text == "ci";
+    assert_eq!(new_name(Some(name("work")), taken), Some(name("work")));
+    assert_eq!(new_name(Some(name("ci")), taken), Some(name("ci-2")));
+    assert_eq!(new_name(None, taken), Some(name("default-2")));
 }

@@ -51,6 +51,7 @@ mod pod;
 mod prompt_titles;
 mod pull_requests;
 mod questions;
+mod rail_tabs;
 mod resets;
 mod restart;
 mod resume;

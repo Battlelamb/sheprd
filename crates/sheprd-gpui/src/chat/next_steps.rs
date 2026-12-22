@@ -11,7 +11,7 @@ use sheprd_chat_protocol::{
     directive::{self, Directive},
     next_step::{collect, next_line},
 };
-use sheprd_remote_control::control::recommendations::Recommendations;
+use sheprd_remote_control::control::recommendations::{Hint, Recommendations};
 use sheprd_remote_control::control::shortcuts::TextShortcuts;
 
 /// The suggestions a chat offers, main first, and the agent message they
@@ -257,19 +257,23 @@ fn live_chips(live: &Recommendations, hidden: &[String], shortcuts: &TextShortcu
     live.hints
         .iter()
         .filter(|hint| !hidden.contains(&hint.key))
-        .map(|hint| {
-            let shortcut = hint.shortcut.as_ref().and_then(|name| {
-                shortcuts
-                    .visible()
-                    .find(|item| item.title.eq_ignore_ascii_case(name))
-            });
-            Chip {
-                label: shortcut.map_or_else(|| hint.label.clone(), |item| item.label()),
-                text: shortcut.map_or_else(|| hint.label.clone(), |item| item.text.clone()),
-                shortcut: shortcut.map(|item| item.id.clone()),
-            }
-        })
+        .map(|hint| hint_chip(hint, shortcuts))
         .collect()
+}
+
+/// `hint` as its chip: a text shortcut it names shows its title and sends
+/// its text.
+pub(crate) fn hint_chip(hint: &Hint, shortcuts: &TextShortcuts) -> Chip {
+    let shortcut = hint.shortcut.as_ref().and_then(|name| {
+        shortcuts
+            .visible()
+            .find(|item| item.title.eq_ignore_ascii_case(name))
+    });
+    Chip {
+        label: shortcut.map_or_else(|| hint.label.clone(), |item| item.label()),
+        text: shortcut.map_or_else(|| hint.label.clone(), |item| item.text.clone()),
+        shortcut: shortcut.map(|item| item.id.clone()),
+    }
 }
 
 pub(crate) fn with_history(

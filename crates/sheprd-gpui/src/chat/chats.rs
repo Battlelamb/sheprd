@@ -17,6 +17,7 @@ mod reroute;
 mod retry;
 mod room;
 mod schedule;
+mod tab_source;
 mod view_sync;
 
 pub(crate) use connect::connect;
@@ -78,6 +79,8 @@ pub(crate) struct ChatPane {
     /// The agent message whose `::next` suggestions the person put away.
     pub(crate) next_dismissed: Option<EntryId>,
     pub(crate) hidden_hints: Vec<String>,
+    /// Auto: follows the Next suggestions until the pull request is ready.
+    pub(crate) autopilot: sheprd_remote_control::control::autopilot::Autopilot,
     pub(crate) composer: Option<Entity<MultilineInput>>,
     /// The composer grown into a long-form Markdown editor.
     pub(crate) long_form: super::long_form::LongForm,
@@ -292,6 +295,7 @@ impl ChatPane {
             palette: Default::default(),
             next_dismissed: None,
             hidden_hints: Vec::new(),
+            autopilot: Default::default(),
             composer: None,
             long_form: Default::default(),
             composer_typed: None,
@@ -568,13 +572,23 @@ impl ChatPane {
             self.sync_view();
         }
         if changed {
-            let transcript = self.session.transcript();
+            let written = self.session.take_tab_written();
+            let (sources, transcript) = self.session.tab_sources();
             self.rail_state
                 .retain_panels(&transcript.rail_panels, &transcript.worktree_rail_panels);
+            super::rail_tabs::retain(
+                &mut self.rail_state.tabs,
+                written.as_deref(),
+                sources,
+                &mut self.widgets,
+                transcript,
+            );
         }
         changed &= !hidden_text_only;
         changed |= self.apply_received_media();
+        changed |= self.follow_tab_ask();
         self.flush_media_requests();
+        self.flush_tab_source();
         if shown {
             self.load_outline();
             if changed || caught_up {
@@ -631,6 +645,8 @@ pub(crate) struct Chats {
     /// Stream epochs already offered the opt-in policy. Kept across detach
     /// and reconnect so a later manual toggle wins for that session.
     auto_accepted: HashSet<uuid::Uuid>,
+    /// When Auto last looked at the chats.
+    pub(super) autopilot_at: Option<Instant>,
     /// Stream epochs already asked to list their checkout's pull request.
     origin_pulls: HashSet<uuid::Uuid>,
     /// New terminal agents `[chat] auto_convert` moves into chats.

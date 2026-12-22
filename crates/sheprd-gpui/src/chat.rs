@@ -17,6 +17,7 @@
 
 pub(crate) mod audio;
 mod auto_convert;
+mod autopilot;
 mod background;
 pub(crate) mod brief;
 pub(crate) mod cache;
@@ -59,6 +60,7 @@ pub(crate) mod rail_merge;
 pub(crate) mod rail_pulls;
 pub(crate) mod rail_run;
 pub(crate) mod rail_state;
+pub(crate) mod rail_tabs;
 pub(crate) mod rail_target;
 mod reader;
 mod recommendations;
@@ -93,6 +95,7 @@ pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
 #[cfg(feature = "diagram")]
 pub(crate) use diagram::Chart;
 pub(crate) use text::duration as format_duration;
+pub(crate) use view::autopilot::status as autopilot_status;
 #[cfg(feature = "diagram")]
 pub(crate) use view::diagram::picture::{Palette as DiagramPalette, picture as diagram_picture};
 

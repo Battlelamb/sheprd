@@ -241,6 +241,48 @@ impl SettingsWindow {
                 ),
             )
             .child(
+                ui::row(
+                    theme,
+                    "sidebar-pull-requests-count",
+                    fl!("settings-sidebar-pull-requests-count-title"),
+                )
+                .description(fl!("settings-sidebar-pull-requests-count-hint"))
+                .switch(
+                    ui::toggle(
+                        theme,
+                        "sidebar-pull-requests-count-toggle",
+                        self.config.sidebar_style.pull_requests_count,
+                        ready,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let mut intent = SidebarIntent::of(&this.config);
+                        intent.style.pull_requests_count = !intent.style.pull_requests_count;
+                        this.commit_sidebar(intent, cx);
+                    })),
+                ),
+            )
+            .child(
+                ui::row(
+                    theme,
+                    "sidebar-issues-count",
+                    fl!("settings-sidebar-issues-count-title"),
+                )
+                .description(fl!("settings-sidebar-issues-count-hint"))
+                .switch(
+                    ui::toggle(
+                        theme,
+                        "sidebar-issues-count-toggle",
+                        self.config.sidebar_style.issues_count,
+                        ready,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let mut intent = SidebarIntent::of(&this.config);
+                        intent.style.issues_count = !intent.style.issues_count;
+                        this.commit_sidebar(intent, cx);
+                    })),
+                ),
+            )
+            .child(
                 ui::row(theme, "sidebar-select", fl!("settings-sidebar-select"))
                     .description(fl!("settings-sidebar-select-description"))
                     .control(ui::segmented(

@@ -162,8 +162,8 @@ fn a_finished_turn_reports_its_summary() {
     assert!(!generic.body.contains("tests"));
 
     let excerpt = decide(&CHAT, &before, &turn(TurnEnd::Done), Privacy::Excerpt).unwrap();
-    assert_eq!(excerpt.title, "All tests pass.");
-    assert_eq!(excerpt.body, "herdr-gpui · Done");
+    assert_eq!(excerpt.body, "All tests pass.");
+    assert_eq!(excerpt.title, "herdr-gpui");
 }
 
 #[test]
@@ -305,11 +305,11 @@ fn messages_link_to_the_chat() {
 }
 
 #[test]
-fn a_bare_done_uses_the_task_and_the_web_message_has_the_same_status() {
+fn a_bare_done_labels_the_task_without_claiming_it_succeeded() {
     let before = transcript_with_answer("Done.");
     let ended = decide(&CHAT, &before, &turn(TurnEnd::Done), Privacy::Excerpt).unwrap();
-    assert_eq!(ended.message(0).title, "remote plan");
-    assert_eq!(ended.message(0).body, "herdr-gpui · Done");
+    assert_eq!(ended.message(0).title, "herdr-gpui");
+    assert_eq!(ended.message(0).body, "Task: remote plan");
 }
 
 #[test]
@@ -318,7 +318,7 @@ fn a_reply_leads_with_the_sentence_set_larger() {
         "I checked the branch. :big[All 214 tests pass] on main. Next: docs.",
     );
     let ended = decide(&CHAT, &before, &turn(TurnEnd::Done), Privacy::Excerpt).unwrap();
-    assert_eq!(ended.title, "All 214 tests pass on main.");
+    assert_eq!(ended.body, "All 214 tests pass on main.");
 }
 
 #[test]
@@ -424,4 +424,84 @@ fn push_mute_suppresses_turns_and_questions_but_keeps_clears() {
     );
     before.inbox.as_mut().unwrap().push_enabled = Some(true);
     assert!(decide(&CHAT, &before, &turn(TurnEnd::Done), Privacy::Generic).is_some());
+}
+
+#[test]
+fn generated_workspace_keeps_the_task_above_the_result() {
+    let chat = Chat {
+        workspace: "worktree-green-forest-0c5b",
+        title: "a bug came back, the scrollbar…",
+        ..CHAT
+    };
+    let before = transcript_with_answer(
+        ":big[Done.] Fixed the scrollbar jumping when loading older messages.\n::next Commit",
+    );
+    let alert = decide(&chat, &before, &turn(TurnEnd::Done), Privacy::Excerpt).unwrap();
+    assert_eq!(alert.title, chat.title);
+    assert_eq!(
+        alert.body,
+        "Fixed the scrollbar jumping when loading older messages."
+    );
+    assert_eq!(alert.next, ["Commit"]);
+}
+
+#[test]
+fn only_a_completed_edit_this_turn_can_replace_a_bare_done() {
+    let mut before = transcript_with_answer("Done.");
+    let edit = |status: &str| Entry {
+        id: EntryId(3),
+        kind: EntryKind::Tool(
+            serde_json::from_value(serde_json::json!({
+                "call_id":"edit", "title":"private command", "status":status,
+                "content":[{"type":"diff","path":"/private/src/scroll.rs","new":"private code"}]
+            }))
+            .unwrap(),
+        ),
+    };
+    let body = |before: &Transcript, privacy| {
+        decide(&CHAT, before, &turn(TurnEnd::Done), privacy)
+            .unwrap()
+            .body
+    };
+    before.entries.insert(0, edit("failed"));
+    assert_eq!(body(&before, Privacy::Excerpt), "Task: remote plan");
+    before.entries[0] = edit("completed");
+    assert_eq!(body(&before, Privacy::Excerpt), "Edited scroll.rs");
+    assert_eq!(body(&before, Privacy::Generic), "Done");
+    let Change::Push { entry } = turn(TurnEnd::Done) else {
+        unreachable!()
+    };
+    before.entries.insert(1, entry);
+    assert_eq!(body(&before, Privacy::Excerpt), "Task: remote plan");
+}
+
+#[test]
+fn codex_edit_uses_only_a_completed_edits_file_name() {
+    let body = |kind: &str, status: &str, privacy| {
+        let mut before = transcript_with_answer("Done.");
+        before.entries.insert(0, Entry {
+            id: EntryId(3),
+            kind: EntryKind::Tool(serde_json::from_value(serde_json::json!({
+                "call_id":"codex", "title":"private title", "kind":kind, "status":status,
+                "content":[{"type":"text","text":"private diff"}],
+                "locations":["/private/first.rs",r"C:\private\scroll.rs","/bad/name\nsecret"]
+            })).unwrap()),
+        });
+        decide(&CHAT, &before, &turn(TurnEnd::Done), privacy)
+            .unwrap()
+            .body
+    };
+    assert_eq!(
+        body("edit", "completed", Privacy::Excerpt),
+        "Edited scroll.rs"
+    );
+    assert_eq!(
+        body("read", "completed", Privacy::Excerpt),
+        "Task: remote plan"
+    );
+    assert_eq!(
+        body("edit", "failed", Privacy::Excerpt),
+        "Task: remote plan"
+    );
+    assert_eq!(body("edit", "completed", Privacy::Generic), "Done");
 }

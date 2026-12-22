@@ -1,3 +1,6 @@
+// Installing apps over the air is left out of store builds (App Review
+// guideline 2.5.2): see APP_INSTALL in project.yml.
+#if APP_INSTALL
 import SheprdRemoteCore
 import SwiftUI
 import UIKit
@@ -78,6 +81,18 @@ struct AppInstallView: View {
             }
         } catch {
             if !Task.isCancelled { problem = error.localizedDescription }
+        }
+    }
+}
+
+/// Says how a check ended when the app's reply relaunched Sheprd.
+struct InstallCheckAlert: ViewModifier {
+    @Bindable var verification: InstallVerification
+
+    func body(content: Content) -> some View {
+        content.alert(item: $verification.resumedCheck) { check in
+            Alert(title: Text(check.matches ? "Installation verified" : "Different build running"),
+                  message: Text("\(check.bundle) reported version \(check.version), build \(check.build)."))
         }
     }
 }
@@ -235,3 +250,4 @@ struct InstallDetails: View {
         .disabled(opening != nil)
     }
 }
+#endif

@@ -22,6 +22,7 @@ error-machine-install-cancelled = Stopped. The download is kept, so trying again
 error-machine-install-checksum-mismatch = The downloaded image did not match its expected SHA-256 checksum ({ $actual } instead of { $expected }). The file was removed; try again.
 error-machine-install-download = Cannot download macOS: { $error }
 error-machine-install-failed = macOS did not install: { $message }
+error-machine-install-another = Another app on this computer, such as the VM menu bar, is already making a Linux machine. Try again once it finishes.
 error-machine-install-fetch = Cannot ask Apple which macOS this Mac runs: { $message }
 error-machine-install-image-format = Cannot prepare the Linux disk image: { $message }.
 error-machine-install-incomplete = The download stopped at { $got } of { $expected } GB. Try again to finish it.

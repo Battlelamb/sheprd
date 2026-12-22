@@ -27,7 +27,7 @@ fn only_a_pending_check_holds_close_and_risky_reports_warn() {
     }
     check.report = Some(Report::default());
     assert!(check.ready());
-    assert!(!check.report.as_ref().unwrap().warns());
+    assert!(check.report.as_ref().is_some_and(|report| !report.warns()));
 }
 
 #[test]
@@ -46,7 +46,7 @@ fn disconnected_worker_warns_and_drop_cancels() {
     let target = WorkspaceTarget::new(&snapshot, &snapshot.workspaces[3]);
     let mut check = CloseCheck::fixture(&snapshot, &target, None);
     assert!(check.poll());
-    assert!(check.report.as_ref().unwrap().unknown);
+    assert!(check.report.as_ref().is_some_and(|report| report.unknown));
     assert!(check.ready());
     let cancelled = check.cancelled.clone();
     drop(check);

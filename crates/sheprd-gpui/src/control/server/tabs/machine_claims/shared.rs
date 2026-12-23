@@ -31,6 +31,8 @@ const TTL_SECONDS: u64 = 60;
 const RENEW_INTERVAL: Duration = Duration::from_secs(2);
 const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// How often a claim looks whether the one before it is answered.
+const CLAIM_POLL: Duration = Duration::from_millis(25);
 
 /// A lease at the broker, and the machine it is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,20 +217,23 @@ pub(super) async fn claim(
 ) -> Option<Response> {
     let socket = socket()?;
     let machine = name.as_str().to_owned();
-    let needed = cx.update(|cx| {
-        cx.default_global::<Reservations>()
-            .0
-            .get(&machine)
-            .is_some_and(|reservation| reservation.shared.lease.is_none())
-    });
-    if !needed {
-        return None;
-    }
+    let ended = loop {
+        let next = cx.update(|cx| {
+            cx.default_global::<Reservations>()
+                .begin_claim(caller, &machine)
+        });
+        match next {
+            Next::Ask(ended) => break ended,
+            Next::Done(answer) => return answer,
+            Next::Wait => cx.background_executor().timer(CLAIM_POLL).await,
+        }
+    };
     let (owner, claimed) = cx
         .background_executor()
         .spawn({
             let machine = machine.clone();
             async move {
+                run(&socket, ended.into_iter().map(Errand::Release).collect());
                 let owner = who.owner();
                 let claimed = claim_at(&socket, &machine, &owner);
                 (owner, claimed)
@@ -241,7 +246,43 @@ pub(super) async fn claim(
     })
 }
 
+/// What a claim does next about the broker.
+enum Next {
+    /// Ask it, once these leases on the machine are given back.
+    Ask(Vec<Lease>),
+    /// It is being asked for the same machine: its answer decides.
+    Wait,
+    Done(Option<Response>),
+}
+
 impl Reservations {
+    /// Starts asking the broker for `machine`, one claim at a time: of two at
+    /// once it would refuse one, and undo what the other had won.
+    fn begin_claim(&mut self, caller: &Caller, machine: &str) -> Next {
+        if self.2.contains(machine) {
+            return Next::Wait;
+        }
+        let mine = owner(caller);
+        let Some(reservation) = self
+            .0
+            .get(machine)
+            .filter(|reservation| Some(&reservation.owner) == mine.as_ref())
+        else {
+            // The claim this one waited for was refused, or released.
+            return Next::Done(Some(Response::error(
+                ErrorCode::Busy,
+                format!("{machine} is no longer reserved for you. Claim it again"),
+            )));
+        };
+        if reservation.shared.lease.is_some() {
+            return Next::Done(reservation.held_up(machine));
+        }
+        self.2.insert(machine.to_owned());
+        let (ended, others) = self.1.drain(..).partition(|lease| lease.machine == machine);
+        self.1 = others;
+        Next::Ask(ended)
+    }
+
     /// Applies the broker's answer to a reservation made just before.
     fn claimed(
         &mut self,
@@ -250,6 +291,7 @@ impl Reservations {
         broker_owner: Owner,
         claimed: Claimed,
     ) -> Option<Response> {
+        self.2.remove(machine);
         let mine = owner(caller);
         let reservation = self
             .0
@@ -296,12 +338,27 @@ impl Reservations {
             if matches!(shared.state, State::Ended(_)) {
                 continue;
             }
+            // A claim that is under way brings its own answer.
+            if shared.lease.is_none() && self.2.contains(machine) {
+                continue;
+            }
             if let Some(owner) = &shared.owner {
                 errands.push(Errand::Keep {
                     machine: machine.clone(),
                     owner: owner.clone(),
                     lease: shared.lease.as_ref().map(|lease| lease.id.clone()),
                 });
+            }
+        }
+        // Without a lease, keeping it is a claim like any other.
+        for errand in &errands {
+            if let Errand::Keep {
+                machine,
+                lease: None,
+                ..
+            } = errand
+            {
+                self.2.insert(machine.clone());
             }
         }
         errands
@@ -313,6 +370,9 @@ impl Reservations {
             before,
             kept,
         } = news;
+        if before.is_none() {
+            self.2.remove(&machine);
+        }
         let current = self.0.get_mut(&machine).filter(|reservation| {
             reservation.shared.lease.as_ref().map(|lease| &lease.id) == before.as_ref()
         });

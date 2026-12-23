@@ -179,6 +179,46 @@ fn a_chat_and_an_outside_agent_cannot_both_hold_a_machine() {
     assert!(reservations.0.is_empty());
 }
 
+/// A chat may ask twice at once. The second waits for the first one's answer
+/// and shares it, so no refusal undoes what the first had won.
+#[test]
+fn two_claims_from_one_pane_share_one_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let broker = broker(dir.path());
+    let mut reservations = Reservations::default();
+    let ask = |reservations: &mut Reservations| {
+        reservations.change(&caller("t1"), "dev", false, Instant::now(), Ok(()));
+        reservations.begin_claim(&caller("t1"), "dev")
+    };
+    assert!(matches!(ask(&mut reservations), Next::Ask(_)));
+    assert!(matches!(ask(&mut reservations), Next::Wait));
+    // Nor does keeping up ask meanwhile.
+    assert!(reservations.errands(Instant::now()).is_empty());
+
+    let won = claim_at(&broker.socket, "dev", &chat());
+    assert_eq!(
+        reservations.claimed(&caller("t1"), "dev", chat(), won),
+        None
+    );
+    assert!(matches!(ask(&mut reservations), Next::Done(None)));
+    keep(&mut reservations, &broker.socket);
+    assert_eq!(broker.driver().unwrap().label, "Claude");
+
+    // Refused, both are told so.
+    reservations.change(&caller("t1"), "dev", true, Instant::now(), Ok(()));
+    assert!(matches!(ask(&mut reservations), Next::Ask(ended) if ended.len() == 1));
+    let lost = Claimed::Refused("dev is held by Cursor".into());
+    assert!(
+        reservations
+            .claimed(&caller("t1"), "dev", chat(), lost)
+            .is_some()
+    );
+    assert!(matches!(
+        reservations.begin_claim(&caller("t1"), "dev"),
+        Next::Done(Some(_))
+    ));
+}
+
 #[test]
 fn a_person_in_the_vm_app_pauses_the_chat_and_hands_back() {
     let dir = tempfile::tempdir().unwrap();

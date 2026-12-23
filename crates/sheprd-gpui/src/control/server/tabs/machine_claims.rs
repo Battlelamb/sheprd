@@ -274,7 +274,14 @@ impl Reservation {
 
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 #[derive(Default)]
-struct Reservations(BTreeMap<String, Reservation>, Vec<shared::Lease>);
+struct Reservations(
+    BTreeMap<String, Reservation>,
+    /// Leases to give back to the broker.
+    Vec<shared::Lease>,
+    /// The machines the broker is being asked for right now.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    std::collections::BTreeSet<String>,
+);
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 impl gpui::Global for Reservations {}
 

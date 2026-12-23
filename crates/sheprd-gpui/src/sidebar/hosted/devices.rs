@@ -26,7 +26,6 @@ use crate::{
 use gpui::App;
 use serde_json::{Value, json};
 use sheprd_session::{Keeper, Workspace};
-#[cfg(feature = "moonframe")]
 use std::path::Path;
 use std::{
     collections::{HashMap, HashSet},
@@ -415,6 +414,21 @@ impl SheprdWindow {
             });
         let closed = self.closed_project(&place.endpoint.id, &workspace.id, cx);
         let retained = closed.is_some();
+        let local_folder = (place.endpoint.id == crate::endpoint::LOCAL
+            && !place.endpoint.connection.target.is_remote()
+            && (workspace.keeper == Keeper::App || self.local_git_endpoint(place.index))
+            && !retained)
+            .then_some(&workspace.cwd);
+        // Only the focused checkout is measured: its size is what the Details
+        // pane shows. The scan runs off the UI thread and answers later.
+        let project_size = if place.focused
+            && self.details_position.visible()
+            && self.config.features.moonframe_tools
+        {
+            local_folder.and_then(|folder| crate::project_size::of(Path::new(folder)))
+        } else {
+            None
+        };
         // A session left alone for a week, with nothing running in it, recedes
         // in the sidebar; the user still sees it is there.
         let dormant = activity.dormant(workspace, retained, place.focused, place.status);
@@ -477,7 +491,8 @@ impl SheprdWindow {
         let project_key: Option<&str> = None;
         let mut row = json!({
             "project_key": project_key,
-            "local_folder": (place.endpoint.id == crate::endpoint::LOCAL && !place.endpoint.connection.target.is_remote() && (workspace.keeper == Keeper::App || self.local_git_endpoint(place.index)) && !retained).then_some(&workspace.cwd),
+            "local_folder": local_folder,
+            "project_size": project_size,
             "project_group": membership, "group_session": session,
             "added": counts.map(|counts| counts.additions.clone()),
             "agent_status": status_name(place.status),

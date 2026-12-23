@@ -36,4 +36,13 @@ settings-sidebar-hosts-empty = ホストに接続すると色を設定できま�
 settings-sidebar-host-tint = ホストの見出しと、そのワークスペース、ワークツリー、エージェントに色を付けます。
 settings-sidebar-host-uncoloured = 接続済み。色は未設定です。
 settings-sidebar-host-offline = 未接続です。
+settings-sidebar-section-project-size = プロジェクトサイズ
+settings-sidebar-size-green-label = 緑の開始
+settings-sidebar-size-green-description = これ未満はグレーで表示します。
+settings-sidebar-size-yellow-label = 黄色の開始
+settings-sidebar-size-yellow-description = このサイズで黄色になります。
+settings-sidebar-size-orange-label = オレンジの開始
+settings-sidebar-size-orange-description = このサイズでオレンジになります。
+settings-sidebar-size-red-label = 赤の開始
+settings-sidebar-size-red-description = このサイズで赤になります。
 # The hex field of a host with no colour.

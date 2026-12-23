@@ -47,6 +47,7 @@ pub(in crate::settings_window) enum Unit {
     Percent,
     Pixels,
     Seconds,
+    Megabytes,
 }
 
 impl Unit {
@@ -56,6 +57,7 @@ impl Unit {
             Self::Percent => fl!("settings-unit-percent"),
             Self::Pixels => fl!("settings-unit-pixels"),
             Self::Seconds => fl!("settings-unit-seconds"),
+            Self::Megabytes => fl!("settings-unit-megabytes"),
         }
     }
 }

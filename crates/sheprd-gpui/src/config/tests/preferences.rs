@@ -35,6 +35,32 @@ fn usage_visibility_preserves_settings_and_rejects_invalid_tables() -> anyhow::R
 }
 
 #[test]
+fn project_size_bands_save_in_place_and_reject_a_non_table() -> anyhow::Result<()> {
+    let temp = TempDirectory::new()?;
+    let path = temp.0.join("config.toml");
+    let original = "theme = 'Nord' # keep\n[sidebar]\nindent = 12\n";
+    fs::write(&path, original)?;
+    let scale = ProjectSizeScale {
+        green: 200,
+        yellow: 600,
+        orange: 1_200,
+        red: 2_400,
+    };
+    Config::save_project_size_path(scale, &path)?;
+    let saved = fs::read_to_string(&path)?;
+    assert!(saved.contains("theme = 'Nord' # keep"));
+    assert!(saved.contains("indent = 12"));
+    assert_eq!(Config::parse(&saved)?.project_size, scale);
+    fs::write(&path, "project_size = false\n")?;
+    let error = Config::save_project_size_path(scale, &path)
+        .err()
+        .context("a non-table project_size must be rejected")?;
+    assert!(matches!(&error, crate::Error::Path { source, .. }
+        if matches!(**source, crate::Error::Settings(Error::InvalidProjectSizeTable))));
+    Ok(())
+}
+
+#[test]
 fn show_agents_saves_in_place_and_keeps_other_settings() -> anyhow::Result<()> {
     let temp = TempDirectory::new()?;
     let path = temp.0.join("config.toml");

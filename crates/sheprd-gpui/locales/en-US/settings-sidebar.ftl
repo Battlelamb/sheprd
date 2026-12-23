@@ -40,4 +40,13 @@ settings-sidebar-hosts-empty = Connect to a host to give it a colour.
 settings-sidebar-host-tint = Tints the host header, its workspaces, worktrees and agents.
 settings-sidebar-host-uncoloured = Connected, no colour set.
 settings-sidebar-host-offline = Not connected.
+settings-sidebar-section-project-size = Project size
+settings-sidebar-size-green-label = Green from
+settings-sidebar-size-green-description = The Details pill stays gray below this size.
+settings-sidebar-size-yellow-label = Yellow from
+settings-sidebar-size-yellow-description = The pill turns yellow at this size.
+settings-sidebar-size-orange-label = Orange from
+settings-sidebar-size-orange-description = The pill turns orange at this size.
+settings-sidebar-size-red-label = Red from
+settings-sidebar-size-red-description = The pill turns red at this size.
 # The hex field of a host with no colour.

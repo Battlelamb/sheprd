@@ -23,6 +23,8 @@ return style {
 		-- pages; in a window of its own that shows black. Sheprd's dialog
 		-- surface (`card`) keeps it on the theme in light and dark.
 		[".feedback-window"] = { background = "card" },
+		-- The Details title's project-weight pill.
+		[".details-size"] = { background = "muted", color = "muted-foreground", radius = 999, padding = { 1, 6 }, size = "small", weight = "semibold" },
 		[".status-item:hover"] = { opacity = 0.75 },
 		[".sheprd-link:hover"] = { opacity = 0.75 },
 		-- The device footer and its sheet, as Sheprd's own answer the pointer.

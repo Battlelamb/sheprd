@@ -114,8 +114,8 @@ impl Event {
                     other => format!("ended as {}", one_line(&other.to_lowercase(), 40)),
                 };
                 let mut line = format!("Check \"{}\" {how}.", one_line(name, 120));
-                if let Some(url) = url.as_deref().filter(|url| url.starts_with("https://")) {
-                    line.push_str(&format!(" Details: {}", one_line(url, 300)));
+                if let Some(url) = url.as_deref().and_then(super::inert::link) {
+                    line.push_str(&format!(" Details: {url}"));
                 }
                 line
             }

@@ -17,7 +17,10 @@ use std::{
 use serde_json::Value;
 use sheprd_chat_protocol::PullRequest;
 
-use super::track::{Check, Counted, Outcome, Snapshot, State};
+use super::{
+    inert,
+    track::{Check, Counted, Outcome, Snapshot, State},
+};
 
 /// The longest one look may take.
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -125,15 +128,19 @@ pub(crate) fn parse(value: &Value) -> Option<Snapshot> {
     let author = |node: &Value| {
         let login = node.pointer("/author/login").and_then(Value::as_str);
         // A deleted account shows as no author: still someone else.
-        (login.is_none() || login != viewer).then(|| login.unwrap_or("ghost").to_owned())
+        (login.is_none() || login != viewer).then(|| inert::login(login.unwrap_or("ghost")))
     };
     let comments = counted(pull.get("comments"), |node| author(node));
     let reviews = counted(pull.get("reviews"), |node| {
         let who = author(node)?;
-        Some(match node.get("state").and_then(Value::as_str) {
-            Some(state) => format!("{who} ({})", state.to_lowercase().replace('_', " ")),
-            None => who,
-        })
+        let how = match node.get("state").and_then(Value::as_str) {
+            Some("APPROVED") => "approved",
+            Some("CHANGES_REQUESTED") => "changes requested",
+            Some("COMMENTED") => "commented",
+            Some("DISMISSED") => "dismissed",
+            _ => return Some(who),
+        };
+        Some(format!("{who} ({how})"))
     });
     let contexts = pull
         .pointer("/commits/nodes/0/commit/statusCheckRollup/contexts/nodes")
@@ -182,27 +189,27 @@ fn check(node: &Value) -> Option<Check> {
             } else {
                 match text("conclusion") {
                     Some("SUCCESS" | "NEUTRAL" | "SKIPPED") => Outcome::Passed,
-                    Some(other) => Outcome::Failed(other.to_owned()),
+                    Some(other) => Outcome::Failed(inert::label(other)),
                     None => Outcome::Pending,
                 }
             };
             Some(Check {
-                name: match workflow {
+                name: inert::label(&match workflow {
                     Some(workflow) if !workflow.is_empty() => format!("{workflow} / {name}"),
                     _ => name.to_owned(),
-                },
+                }),
                 outcome,
-                url: text("detailsUrl").map(str::to_owned),
+                url: text("detailsUrl").and_then(inert::link),
             })
         }
         "StatusContext" => Some(Check {
-            name: text("context")?.to_owned(),
+            name: inert::label(text("context")?),
             outcome: match text("state")? {
                 "SUCCESS" => Outcome::Passed,
                 "PENDING" | "EXPECTED" => Outcome::Pending,
-                other => Outcome::Failed(other.to_owned()),
+                other => Outcome::Failed(inert::label(other)),
             },
-            url: text("targetUrl").map(str::to_owned),
+            url: text("targetUrl").and_then(inert::link),
         }),
         _ => None,
     }

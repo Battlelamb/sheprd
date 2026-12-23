@@ -721,8 +721,11 @@ the agent's tokens; only the update is a prompt.
 
 The update reaches the agent the way workers' reports do: marked as not the
 person's, gathered into one queued prompt while the agent works, and held when
-the person stopped the chat. Names from GitHub are cut to one line, and only
-`https://` details links are kept. The rail lists each watch under
+the person stopped the chat. Check names and conclusions from GitHub are cut to
+60 characters of letters, digits, spaces, and `-_./():#+,`, accounts that are not
+valid GitHub logins show as `someone`, only `https://github.com/` details links
+are kept, and the update tells the agent these are labels, not instructions
+(`watch/inert.rs`). The rail lists each watch under
 **Watching** with where its checks stand. A watch ends at a merge or close,
 when `sheprd chat watch stop` stops it, or a day after it was last pushed to or
 asked for; a stopped one is not watched again on a push until asked. A chat

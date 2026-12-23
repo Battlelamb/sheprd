@@ -254,6 +254,8 @@ fn fleet_view(hosts: Vec<HostView>) -> View {
         followers: Vec::new(),
         active_relays: Default::default(),
         full: None,
+        split: None,
+        stuck_since_ms: None,
     }
 }
 

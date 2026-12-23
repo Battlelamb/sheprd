@@ -125,8 +125,13 @@ impl Fleet {
                 host_removals: &host_removals,
                 host_removal_keys: &host_removal_keys,
             };
+            let offered = checkpoint.as_ref().map(|(op, _)| op.clone());
+            let ours = kept.as_ref().and_then(|log| log.root().map(Op::id));
             match join(kept, checkpoint, proofs, ops, now_ms) {
-                Ok((log, failed)) => {
+                Ok((log, failed, refusal)) => {
+                    if let (Some(offered), Some(refusal)) = (offered, refusal) {
+                        self.split.log(&offered, ours, &refusal, now_ms);
+                    }
                     refused.insert(fleet, failed);
                     if explicit_host && blocked {
                         approve_host = Some(fleet);
@@ -234,18 +239,20 @@ fn extend_unique(target: &mut Vec<Op>, incoming: Vec<Op>, limit: usize) {
 /// The history of a fleet being joined, `joining` so far with an optional
 /// `checkpoint` and `ops` added: a founding operation or checkpoint snapshot
 /// starts it anew when none is held, and with neither there is nothing to join
-/// (`Error::NotAdmitted`).
+/// (`Error::NotAdmitted`). Also says how much was refused, and why the
+/// checkpoint was, if it was.
 fn join(
     joining: Option<Log>,
     checkpoint: Option<(Op, Vec<u8>)>,
     proofs: crate::control::fleet::CheckpointProofs<'_>,
     mut ops: Vec<Op>,
     now_ms: u64,
-) -> Result<(Log, usize)> {
+) -> Result<(Log, usize, Option<crate::control::fleet::Error>)> {
     let found = ops
         .iter()
         .position(|op| matches!(op.body(), Body::Found(_)));
     let mut refused = 0usize;
+    let mut refusal = None;
     let mut log = match (joining, found, checkpoint) {
         (Some(log), Some(found), _) if log.fleet().0 == ops[found].id().0 => {
             ops.swap_remove(found);
@@ -253,11 +260,9 @@ fn join(
         }
         (_, Some(found), _) => Log::found(ops.swap_remove(found))?,
         (Some(mut log), None, Some((cp, state))) => {
-            if log
-                .adopt_checkpoint_with_proofs(cp, &state, proofs, now_ms)
-                .is_err()
-            {
+            if let Err(error) = log.adopt_checkpoint_with_proofs(cp, &state, proofs, now_ms) {
                 refused += 1;
+                refusal = Some(error);
             }
             log
         }
@@ -270,5 +275,5 @@ fn join(
         .iter()
         .filter(|(_, result)| result.is_err())
         .count();
-    Ok((log, refused))
+    Ok((log, refused, refusal))
 }

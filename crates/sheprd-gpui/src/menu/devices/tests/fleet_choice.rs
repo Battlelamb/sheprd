@@ -12,6 +12,8 @@ fn member_view() -> View {
         followers: Vec::new(),
         active_relays: Default::default(),
         full: None,
+        split: None,
+        stuck_since_ms: None,
         fleet: "f".repeat(64),
         me: "me".into(),
         members: vec![MemberView {

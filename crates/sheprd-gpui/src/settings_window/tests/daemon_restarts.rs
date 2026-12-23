@@ -237,6 +237,8 @@ fn fleet_machines_restart_individual_and_all_services(cx: &mut TestAppContext) {
                         followers: Vec::new(),
                         active_relays: Default::default(),
                         full: None,
+                        split: None,
+                        stuck_since_ms: None,
                         fleet: "f".repeat(64),
                         me: "a".into(),
                         members: vec![MemberView {

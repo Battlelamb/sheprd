@@ -156,6 +156,8 @@ fn sample_fleet() -> FleetView {
         followers: Vec::new(),
         active_relays: BTreeMap::new(),
         full: None,
+        split: None,
+        stuck_since_ms: None,
     }
 }
 

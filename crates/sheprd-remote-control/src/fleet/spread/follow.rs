@@ -76,6 +76,7 @@ impl Drop for Registered<'_> {
         {
             shared.streams.remove(&self.peer);
             shared.below.remove(&self.peer);
+            shared.said.remove(&self.peer);
             if shared
                 .roster
                 .as_ref()
@@ -202,6 +203,7 @@ async fn session(
                 let ok = match message {
                     Message::Hello { digest, level: said_level, locators } => {
                         fleet.peers.heard(peer, said_level);
+                        fleet.peers.said(peer, digest);
                         given.clear();
                         *followed = true;
                         let ok = answer(fleet, serving, peer, outbox, digest, &locators, &mut said);

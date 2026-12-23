@@ -412,8 +412,8 @@ and `fleet bundle` are the halves Sheprd on another computer runs here
 over SSH, and `fleet checkpoint` compacts and prunes the log on demand
 (online through the daemon, or offline under the fleet lock). Live
 computer members also checkpoint and prune automatically before signing
-when the log nears or hits its operation bounds and proactively on
-background ticks, and `fleet apply` / `POST /api/v2/fleet/sync` carry the
+when the log hits its operation bounds and proactively on background
+ticks, once the members connected to them hold the same log, and `fleet apply` / `POST /api/v2/fleet/sync` carry the
 pruned checkpoint snapshot to peers whose heads predate the root.
 Removals pass from daemon to daemon inside the relay tunnel,
 so they land while every Sheprd window is shut; a removal whose history

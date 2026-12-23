@@ -27,6 +27,8 @@ static REMOVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 pub(super) static HOSTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// This computer's log refuses changes for being full.
 pub(super) static FULL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The fleet split, as this computer's daemon sees it.
+pub(super) static SPLIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The joins the daemon lists.
 static JOINS: Mutex<Vec<control::fleet::sync::Join>> = Mutex::new(Vec::new());
 /// Hosts the daemon reports as removed (`Ask::RemovedHosts`).
@@ -64,6 +66,8 @@ fn view() -> View {
         followers: Vec::new(),
         active_relays: Default::default(),
         full: None,
+        split: None,
+        stuck_since_ms: None,
         fleet: "f".repeat(64),
         me: "a".into(),
         members: vec![
@@ -100,6 +104,15 @@ fn daemon(_: &Path, request: &Request) -> Result<Response, control::Error> {
                 }
                 if REMOVED.load(Ordering::SeqCst) {
                     view.members.retain(|member| member.id != view.me);
+                }
+                if SPLIT.load(Ordering::SeqCst) {
+                    view.split = Some(control::fleet::SplitView {
+                        since_ms: 1,
+                        last_ms: 2,
+                        root: None,
+                        others: vec!["cd".repeat(32)],
+                        reason: "it lacks a member".into(),
+                    });
                 }
                 if FULL.load(Ordering::SeqCst) {
                     view.full = Some(control::fleet::FullView {
@@ -142,6 +155,7 @@ pub(super) fn page(cx: &mut TestAppContext, in_fleet: bool) -> &mut VisualTestCo
     REMOVED.store(false, Ordering::SeqCst);
     HOSTED.store(false, Ordering::SeqCst);
     FULL.store(false, Ordering::SeqCst);
+    SPLIT.store(false, Ordering::SeqCst);
     ASKED.lock().unwrap().clear();
     JOINS.lock().unwrap().clear();
     REMOVED_HOSTS.lock().unwrap().clear();

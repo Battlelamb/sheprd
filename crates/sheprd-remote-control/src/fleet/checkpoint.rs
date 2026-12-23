@@ -9,7 +9,7 @@ use crate::{
         DeviceId,
         fleet::{
             Body, HostId, HostKind, Inserted, Kind, Log, MAX_CHECKPOINTS_PER_SIGNER, MAX_OPS,
-            MemberId, Op, Unsigned, access, sync,
+            MemberId, Op, Unsigned, access, exchange, sync,
         },
     },
 };
@@ -102,10 +102,9 @@ pub(super) fn checkpoint_log(
 }
 
 /// Prepares `draft` before signing `bodies`: when `draft` is at capacity for
-/// `bodies` (or past the proactive threshold for a non-removal write) and this
-/// computer is a live computer member, checkpoints and prunes `draft` first so
-/// the newly signed operations land after the checkpoint root. Returns whether
-/// `draft` was pruned.
+/// `bodies` and this computer is a live computer member, checkpoints and
+/// prunes `draft` first so the newly signed operations land after the
+/// checkpoint root. Returns whether `draft` was pruned.
 pub(super) fn ensure_room_before_sign(
     draft: &mut Log,
     bodies: &[Body],
@@ -118,7 +117,10 @@ pub(super) fn ensure_room_before_sign(
     if all_removals || !can_checkpoint(draft, me) {
         return Ok(false);
     }
-    if draft.would_overflow_for(bodies) || draft.needs_checkpoint() {
+    // Only for room: past the proactive threshold alone, the next tick
+    // checkpoints, in turn among the computers and once peers hold the same
+    // log. A checkpoint with every write would race theirs.
+    if draft.would_overflow_for(bodies) {
         return checkpoint_log(draft, me, key, now_ms, last_seq);
     }
     Ok(false)
@@ -396,6 +398,12 @@ impl Fleet {
         if suspensions::suspended(inner, log, now_ms).contains(&self.me) {
             return false;
         }
+        // A member connected here holds another log. Checkpointing now would
+        // drop the history the two still have to exchange, and split the
+        // fleet if it checkpoints too.
+        if log.can_wait_to_checkpoint() && self.peers.differ(&exchange::digest(log.heads())) {
+            return false;
+        }
         // While unacknowledged removals are still in-log and the log is not
         // critically close to capacity, let `removals::flood` deliver them with
         // full history first; once critically full (or on demand), pruning
@@ -429,7 +437,8 @@ impl Fleet {
     /// `HostRemove`, `HostAdd`, `Link`, `Admit`, `Remove`). If only this
     /// computer (`self.me`) has unseen operations in `log.ops()`, atomically
     /// re-signs them onto the adopted checkpoint so no local change or access
-    /// denial is ever lost. Returns `1` if refused, `0` otherwise.
+    /// denial is ever lost. Returns `1` if refused, which is logged with its
+    /// reason ([`super::split`]), `0` otherwise.
     pub(super) fn apply_incoming_checkpoint(
         &self,
         inner: &mut Inner,
@@ -457,7 +466,10 @@ impl Fleet {
         let Some(log) = inner.log.as_ref() else {
             return 0;
         };
+        let ours = log.root().map(Op::id);
         if suspensions::suspended(inner, log, now_ms).contains(&cp.signer()) {
+            self.split
+                .log(&cp, ours, &"its signer is suspended", now_ms); // i18n: data
             return 1;
         }
         // If we already hold this checkpoint in our DAG, prune locally if
@@ -483,10 +495,18 @@ impl Fleet {
             return 0;
         }
         let our_seq = highest_seq(log, self.me);
+        let refused = cp.clone();
         let plan = match log.plan_checkpoint_adoption(cp, &state, proofs, Some(self.me), now_ms) {
             Ok(Some(plan)) => plan,
             Ok(None) => return 0,
-            Err(_) => return 1,
+            Err(refusal) => {
+                if refusal.splits() {
+                    self.split.refused(&refused, ours, &refusal, now_ms);
+                } else {
+                    self.split.log(&refused, ours, &refusal, now_ms);
+                }
+                return 1;
+            }
         };
         let (mut next, own_ops) = plan;
         let denied_in_checkpoint: BTreeSet<(HostId, MemberId)> = next
@@ -498,7 +518,7 @@ impl Fleet {
             .collect();
         let mut next_seq = inner.last_seq.max(our_seq);
         for op in &own_ops {
-            if rebase_own_op(
+            if let Err(error) = rebase_own_op(
                 &mut next,
                 op.body(),
                 &denied_in_checkpoint,
@@ -506,9 +526,8 @@ impl Fleet {
                 &self.key,
                 now_ms,
                 &mut next_seq,
-            )
-            .is_err()
-            {
+            ) {
+                self.split.refused(&refused, ours, &error, now_ms);
                 return 1;
             }
         }

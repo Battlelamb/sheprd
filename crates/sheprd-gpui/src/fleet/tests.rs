@@ -160,6 +160,8 @@ fn fleet_view(heads: &[&str]) -> View {
         followers: Vec::new(),
         active_relays: Default::default(),
         full: None,
+        split: None,
+        stuck_since_ms: None,
         fleet: "f".repeat(64),
         me: "a".into(),
         members: Vec::new(),

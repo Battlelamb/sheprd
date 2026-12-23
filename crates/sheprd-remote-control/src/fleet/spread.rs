@@ -87,6 +87,8 @@ struct Shared {
     /// Until when this computer passes changes on as an anchor does,
     /// since a member that ranks it as anchor handed it one.
     serving_until: Option<Instant>,
+    /// The digest each member with a session open said its log has, last.
+    said: BTreeMap<MemberId, [u8; 32]>,
     /// The sessions open with other members, either way ([`follow`]).
     streams: BTreeMap<MemberId, follow::Stream>,
     /// Every member connected, as the one this computer follows last
@@ -275,6 +277,17 @@ impl Peers {
     fn reached_by(&self, member: MemberId) {
         self.shared().alive.insert(member);
         self.woke.notify_one();
+    }
+
+    /// Keeps the digest `member` said its log has, over its open session.
+    pub(super) fn said(&self, member: MemberId, digest: [u8; 32]) {
+        self.shared().said.insert(member, digest);
+    }
+
+    /// Whether a member with a session open said its log is another than
+    /// the one `digest` names.
+    pub(super) fn differ(&self, digest: &[u8; 32]) -> bool {
+        self.shared().said.values().any(|said| said != digest)
     }
 
     fn synced(&self, member: MemberId, digest: [u8; 32]) {

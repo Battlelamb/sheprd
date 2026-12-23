@@ -1,7 +1,8 @@
 //! The warning card atop Settings > Fleet when a computer's fleet log is
 //! stuck: this computer's daemon says its log is full, or another
 //! computer refused this one's changes for a full log or has not taken
-//! them for a while ([`crate::fleet::stuck`]). One click restarts every
+//! them for a while ([`crate::fleet::stuck`]), or the fleet split, or
+//! changes wait here for history that never came. One click restarts every
 //! daemon it names, which loads its current build and trims a full log.
 // i18n: migrated
 
@@ -15,14 +16,28 @@ impl SettingsWindow {
     pub(super) fn fleet_stuck_card(&self, view: &View, cx: &mut Context<Self>) -> Option<Div> {
         let theme = &self.theme;
         let here = view.full.is_some();
+        // A restart helps neither: the fleet split, or changes wait for
+        // history that never came.
+        let split = view.split.is_some();
+        let waiting = view.stuck_since_ms.is_some();
         let stuck = Fleet::stuck(cx);
-        if !here && stuck.is_empty() {
+        if !here && !split && !waiting && stuck.is_empty() {
             return None;
         }
         let mut lines = Vec::new();
         if here {
             lines.push(fl!("settings-fleet-stuck-full-here"));
         }
+        if split {
+            lines.push(fl!("settings-fleet-stuck-split-here"));
+        } else if waiting {
+            lines.push(fl!(
+                "settings-fleet-stuck-waiting-here",
+                count = view.pending
+            ));
+        }
+        let count = usize::from(here || split || waiting) + stuck.len();
+        let restarts = here || !stuck.is_empty();
         let mut targets: Vec<(String, Machine, fleet_restart::Service)> = Vec::new();
         for (id, machine, why) in stuck {
             let name = crate::notifications::safe_text(&machine.label, 80);
@@ -38,8 +53,13 @@ impl SettingsWindow {
                 targets.push((id, machine, service));
             }
         }
-        let count = lines.len();
-        lines.push(fl!("settings-fleet-stuck-description"));
+        if restarts {
+            lines.push(fl!("settings-fleet-stuck-description"));
+        }
+        if split {
+            lines.push(fl!("settings-fleet-stuck-split-description"));
+        }
+        let restarting = usize::from(here) + targets.len();
         let acting = targets.iter().any(|(id, _, _)| Fleet::acting(cx, id))
             || (here && Supervisor::busy(cx));
         let restart = (here || !targets.is_empty()).then(|| {
@@ -49,7 +69,7 @@ impl SettingsWindow {
                 if acting {
                     fl!("settings-fleet-machine-working")
                 } else {
-                    fl!("settings-fleet-stuck-restart", count = count)
+                    fl!("settings-fleet-stuck-restart", count = restarting)
                 },
                 !acting,
             )

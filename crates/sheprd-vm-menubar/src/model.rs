@@ -124,6 +124,20 @@ pub enum MenuAction {
 }
 
 impl MenuAction {
+    /// Whether it still runs while quitting waits for a machine: what takes
+    /// access away, or lets go. Nothing that starts work or lets anyone in.
+    pub fn runs_while_quitting(&self) -> bool {
+        matches!(
+            self,
+            Self::EmergencyDisconnect
+                | Self::RevokeKey(_)
+                | Self::SetPref(Pref::Connections(false))
+                | Self::ReleaseHumanLease(_)
+                | Self::HandBackVm(_)
+                | Self::CancelInstall
+        )
+    }
+
     /// The existing machine it acts on.
     pub fn machine(&self) -> Option<&str> {
         match self {

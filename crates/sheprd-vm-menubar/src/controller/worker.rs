@@ -782,8 +782,15 @@ pub(super) fn run_worker<B: Backend + 'static>(
                 runtime.settle(outcome);
                 finish(&mut runtime, shared, ticket);
             }
-            // Nothing new starts now.
-            Ok(Message::Do { .. }) => {}
+            Ok(Message::Do { ticket, action }) => {
+                if action.runs_while_quitting() {
+                    runtime.execute(ticket, action, shared);
+                } else if !action.is_quit() {
+                    runtime.notice = None;
+                    runtime.last_error = Some("Sheprd VM is quitting".into());
+                }
+                finish(&mut runtime, shared, ticket);
+            }
             Ok(Message::Refresh) | Err(RecvTimeoutError::Timeout) => runtime.refresh(shared),
             Err(RecvTimeoutError::Disconnected) => break,
         }

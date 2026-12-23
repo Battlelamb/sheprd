@@ -349,6 +349,21 @@ fn quitting_waits_for_a_machine_that_is_starting() {
         thread::sleep(Duration::from_millis(10));
     }
     assert!(!bench.controller.is_finished());
+
+    // Meanwhile agents can still be shut out, but nothing new starts.
+    let late = bench.controller.dispatch(MenuAction::CreateVm {
+        image: "base".into(),
+        name: "late".into(),
+        keep: true,
+    });
+    let out = bench.controller.dispatch(MenuAction::EmergencyDisconnect);
+    while !(bench.controller.is_done(late) && bench.controller.is_done(out)) {
+        assert!(Instant::now() < deadline, "ignored while quitting");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let said = bench.controller.feedback().unwrap();
+    assert_eq!((said.ticket, said.failed), (out, false), "{}", said.text);
+    assert!(!bench.shelf.disks().machines.contains_key("late"));
     drop(held);
     let shelf = bench.shelf.clone();
     bench.controller.shutdown();

@@ -10,10 +10,10 @@ fn the_status_bar_buttons_follow_their_settings(cx: &mut TestAppContext) {
         let buttons = view.hosted_state(cx).main["status_bar"].clone();
         assert_eq!(buttons, json!({ "commands": "hidden", "theme": "hidden" }));
 
-        let before = view.hosted_stamp();
+        let before = view.hosted_stamp(cx);
         view.config.status_bar.theme = Button::Label;
         view.config.status_bar.shortcuts = Button::Icon;
-        assert!(view.hosted_stamp() != before, "the new buttons are drawn");
+        assert!(view.hosted_stamp(cx) != before, "the new buttons are drawn");
         let buttons = view.hosted_state(cx).main["status_bar"].clone();
         assert_eq!(buttons, json!({ "commands": "icon", "theme": "label" }));
     });

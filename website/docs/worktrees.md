@@ -161,3 +161,5 @@ To clean up automatically, set `remove_merged_worktrees = true` (**Settings > Ge
 - no agent in it is working or waiting on a prompt
 
 The focused workspace opens the delete dialog instead, a repository with an archive script is left for that dialog, and the branch is never deleted.
+
+To keep a worktree after its pull request is merged, choose **Protect from cleanup** in its menu (**Allow cleanup** undoes it). Automatic cleanup, the sidebar's broom, and the chat's clean-up suggestion then leave it alone. An agent can do the same from a terminal in the worktree with `sheprd worktree protect` (`unprotect` lifts it, `protection` reports it). The mark stays on this computer, for that host, repository, and branch.

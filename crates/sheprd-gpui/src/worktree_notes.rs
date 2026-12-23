@@ -3,6 +3,10 @@
 //! daemon nor written into the repository. Like teleport marks they are keyed
 //! by endpoint, repository, and branch, because workspace IDs do not survive
 //! a daemon restart. Every window shows the same notes.
+//!
+//! The same file keeps the checkouts the user or an agent protected from
+//! cleanup: merged-worktree removal and its suggestions skip them, even once
+//! their pull request is merged.
 use crate::state_file;
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
@@ -10,6 +14,8 @@ use std::path::PathBuf;
 
 /// Notes kept; the least recently edited go first beyond this.
 const MAX_NOTES: usize = 512;
+/// Protected checkouts kept; beyond this a new protection is refused.
+const MAX_PROTECTED: usize = 512;
 /// Characters in one note. A note is a reminder, not a document.
 pub(crate) const MAX_CHARS: usize = 500;
 /// Bytes in each part of a checkout's key. A longer key gets no note, so
@@ -18,8 +24,9 @@ const MAX_FIELD_BYTES: usize = 1024;
 /// Room for the most notes the store keeps, each as large as it accepts:
 /// JSON escapes at most double a string's bytes (quotes and backslashes are
 /// one byte each), plus the field names and punctuation.
-const MAX_FILE_BYTES: u64 =
-    (MAX_NOTES * (2 * (MAX_CHARS * 4 + 3 * MAX_FIELD_BYTES) + 128) + 64) as u64;
+const MAX_FILE_BYTES: u64 = (MAX_NOTES * (2 * (MAX_CHARS * 4 + 3 * MAX_FIELD_BYTES) + 128)
+    + MAX_PROTECTED * (2 * 3 * MAX_FIELD_BYTES + 96)
+    + 96) as u64;
 const FILE: &str = "worktree-notes.json";
 
 /// The checkout a note is about.
@@ -55,9 +62,12 @@ impl Note {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Saved {
     notes: Vec<Note>,
+    /// Absent from files written before protection existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    protected: Vec<Checkout>,
 }
 
 /// One line of bounded text, free of control and bidirectional formatting
@@ -79,18 +89,31 @@ pub(crate) fn clean(text: &str) -> String {
         .to_owned()
 }
 
-fn parse(bytes: &[u8]) -> crate::Result<Vec<Note>> {
-    let saved: Saved = serde_json::from_slice(bytes)?;
-    if saved.notes.len() > MAX_NOTES || !saved.notes.iter().all(Note::valid) {
-        return Err(crate::Error::InvalidWorktreeNotes);
-    }
-    Ok(saved.notes)
+/// Reads the saved file. Notes and protections are checked apart: a damaged
+/// note costs the notes, never the protections, and a damaged protection
+/// costs only itself, so cleanup keeps leaving every readable one alone.
+fn parse(bytes: &[u8]) -> crate::Result<Saved> {
+    let Saved { notes, protected } = serde_json::from_slice(bytes)?;
+    let notes = if notes.len() > MAX_NOTES || !notes.iter().all(Note::valid) {
+        tracing::warn!(error = %crate::Error::InvalidWorktreeNotes, "Dropping damaged worktree notes");
+        Vec::new()
+    } else {
+        notes
+    };
+    let protected = protected
+        .into_iter()
+        .filter(Checkout::valid)
+        .take(MAX_PROTECTED)
+        .collect();
+    Ok(Saved { notes, protected })
 }
 
 /// The app's notes, oldest edit first.
 #[derive(Default)]
 pub(crate) struct Notes {
     notes: Vec<Note>,
+    /// Checkouts cleanup leaves alone, oldest protection first.
+    protected: Vec<Checkout>,
     writer: Option<state_file::Writer<Saved>>,
     quitting: bool,
     /// Counts changes, so a prepared list can tell it is out of date.
@@ -111,11 +134,11 @@ impl Notes {
     }
 
     fn at(path: Option<PathBuf>) -> Self {
-        let notes = path
+        let Saved { notes, protected } = path
             .as_deref()
             .map(|path| {
                 state_file::read(path, MAX_FILE_BYTES)
-                    .and_then(|bytes| bytes.as_deref().map_or(Ok(Vec::new()), parse))
+                    .and_then(|bytes| bytes.as_deref().map_or_else(|| Ok(Saved::default()), parse))
             })
             .transpose()
             .unwrap_or_else(|error| {
@@ -135,6 +158,7 @@ impl Notes {
             );
         Self {
             notes,
+            protected,
             writer,
             quitting: false,
             revision: 0,
@@ -175,6 +199,35 @@ impl Notes {
             .iter()
             .find(|note| note.checkout.is(endpoint, repo_key, branch))
             .map(|note| note.text.as_str())
+    }
+
+    /// Whether cleanup must leave the checkout alone.
+    pub(crate) fn is_protected(&self, endpoint: &str, repo_key: &str, branch: &str) -> bool {
+        self.protected
+            .iter()
+            .any(|checkout| checkout.is(endpoint, repo_key, branch))
+    }
+
+    /// Protects the checkout from cleanup, or lifts its protection.
+    /// Returns whether anything changed. An invalid key is never protected,
+    /// and once the store is full a new protection is refused rather than
+    /// dropping an older one, which cleanup would then remove.
+    pub(crate) fn set_protected(&mut self, checkout: Checkout, protected: bool) -> bool {
+        if !checkout.valid() {
+            return false;
+        }
+        let position = self.protected.iter().position(|old| *old == checkout);
+        match (position, protected) {
+            (Some(_), true) | (None, false) => return false,
+            (Some(index), false) => {
+                self.protected.remove(index);
+            }
+            (None, true) if self.protected.len() >= MAX_PROTECTED => return false,
+            (None, true) => self.protected.push(checkout),
+        }
+        self.revision += 1;
+        self.save();
+        true
     }
 
     pub(crate) fn revision(&self) -> u64 {
@@ -221,6 +274,7 @@ impl Notes {
         if let Some(writer) = &self.writer {
             writer.save(Saved {
                 notes: self.notes.clone(),
+                protected: self.protected.clone(),
             });
         }
     }

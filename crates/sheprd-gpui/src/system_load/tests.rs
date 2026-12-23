@@ -182,6 +182,11 @@ fn history_is_bounded_and_a_failure_keeps_the_last_sample() {
     assert_eq!(reading.error(), None);
 }
 
+/// How long a test waits for this machine's first sample. The loops end as
+/// soon as it lands; the bound only has to outlast a loaded machine running
+/// the whole suite, where the worker thread and its tools start slowly.
+const SAMPLE_WAIT: Duration = Duration::from_secs(60);
+
 #[test]
 fn a_wanted_host_is_sampled_and_a_dropped_one_forgotten() {
     // Only this machine: a remote host would start a real `ssh`.
@@ -195,9 +200,13 @@ fn a_wanted_host_is_sampled_and_a_dropped_one_forgotten() {
         changed,
         reading.latest().is_some() || reading.error().is_some()
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + SAMPLE_WAIT;
     while load.get(&local).and_then(Reading::latest).is_none() {
-        assert!(Instant::now() < deadline, "this machine never answered");
+        assert!(
+            Instant::now() < deadline,
+            "this machine never answered: {:?}",
+            load.get(&local).and_then(Reading::error)
+        );
         load.poll([local.clone()], false);
         thread::sleep(Duration::from_millis(10));
     }
@@ -218,9 +227,13 @@ fn two_windows_sample_this_machine_with_one_worker() {
         load.monitors[&Host::Local].worker.as_ref().unwrap()
     }
     assert!(worker(&first).shares(worker(&second)));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + SAMPLE_WAIT;
     while second.get(&Host::Local).and_then(Reading::latest).is_none() {
-        assert!(Instant::now() < deadline, "the second window never heard");
+        assert!(
+            Instant::now() < deadline,
+            "the second window never heard: {:?}",
+            second.get(&Host::Local).and_then(Reading::error)
+        );
         first.poll([Host::Local], false);
         second.poll([Host::Local], false);
         thread::sleep(Duration::from_millis(10));

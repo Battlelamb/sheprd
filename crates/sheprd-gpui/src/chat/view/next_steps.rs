@@ -83,7 +83,7 @@ impl SheprdWindow {
         if super::autopilot::hides_chips(&auto) {
             return None;
         }
-        let live = self.chat_recommendations(chat);
+        let live = self.chat_recommendations(chat, cx);
         let (offer, chips) = current(
             chat.session.transcript(),
             chat.next_dismissed,
@@ -228,7 +228,7 @@ impl SheprdWindow {
         let Some(chat) = self.chats.pane(pane_id) else {
             return;
         };
-        let live = self.chat_recommendations(chat);
+        let live = self.chat_recommendations(chat, cx);
         let Some((offer, chips)) = current(
             chat.session.transcript(),
             chat.next_dismissed,

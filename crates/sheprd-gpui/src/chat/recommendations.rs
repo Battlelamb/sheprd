@@ -5,6 +5,7 @@ use crate::{
     chat::{Route, chats::ChatPane},
     pull_request::{self, State},
 };
+use gpui::App;
 use sheprd_remote_control::control::{
     pull_requests::MAX_PULL_REQUESTS,
     recommendations::{
@@ -14,7 +15,7 @@ use sheprd_remote_control::control::{
 use std::collections::BTreeMap;
 
 impl SheprdWindow {
-    fn next_checkout(&self, chat: &ChatPane) -> Option<Checkout> {
+    fn next_checkout(&self, chat: &ChatPane, cx: &App) -> Option<Checkout> {
         let (index, id) = self.chat_workspace_id(chat)?;
         let view = self.endpoint_pr_view(index)?;
         let sessions = self.sessions(index);
@@ -22,6 +23,9 @@ impl SheprdWindow {
         let input = pull_request::session_workspace_input(workspace, &view.origin)?;
         let tree = workspace.worktree.as_ref();
         let dirty = tree.and_then(|tree| self.git.dirty(&tree.key, &input.branch));
+        // A checkout the user or an agent protected is never offered for cleanup.
+        let protected =
+            tree.is_some_and(|tree| self.cleanup_protection(index, cx)(&tree.key, &input.branch));
         let ahead = tree.and_then(|tree| self.git.ahead(&tree.key, &input.branch));
         let cache = &self.menu.pr_cache;
         let unopened = ahead.is_some_and(|ahead| cache.unopened_input(&view, &input, &ahead.head));
@@ -38,6 +42,7 @@ impl SheprdWindow {
                 .as_ref()
                 .filter(|pr| {
                     pr.state == State::Merged
+                        && !protected
                         && tree.is_some_and(|tree| tree.linked)
                         && dirty == Some(false)
                 })
@@ -83,8 +88,8 @@ impl SheprdWindow {
         }
     }
 
-    pub(crate) fn chat_recommendations(&self, chat: &ChatPane) -> Recommendations {
-        let checkout = self.next_checkout(chat).unwrap_or_default();
+    pub(crate) fn chat_recommendations(&self, chat: &ChatPane, cx: &App) -> Recommendations {
+        let checkout = self.next_checkout(chat, cx).unwrap_or_default();
         let mut rail = self.rail_facts(chat, &checkout);
         rail.tests = failed_tests(chat.session.transcript());
         checkout.suggest(&rail)
@@ -119,12 +124,13 @@ impl SheprdWindow {
         self.menu.pr_cache.refresh(input, std::time::Instant::now());
     }
 
-    pub(crate) fn local_rail_facts(&self) -> BTreeMap<String, RailFacts> {
+    pub(crate) fn local_rail_facts(&self, cx: &App) -> BTreeMap<String, RailFacts> {
         self.chats
             .all_panes()
             .filter(|chat| matches!(chat.target.route, Route::Local))
             .filter_map(|chat| {
-                let facts = self.rail_facts(chat, &self.next_checkout(chat).unwrap_or_default());
+                let facts =
+                    self.rail_facts(chat, &self.next_checkout(chat, cx).unwrap_or_default());
                 (facts != RailFacts::default()).then(|| (rail_key(&chat.target.endpoint), facts))
             })
             .take(MAX_PULL_REQUESTS)

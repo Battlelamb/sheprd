@@ -17,6 +17,7 @@ pub(crate) struct Label(&'static str);
 
 impl Label {
     // keep-sorted start
+    pub(crate) const ALLOW_CLEANUP: Self = Self::new("worktree-popover-allow-cleanup");
     pub(crate) const CHECKPOINTS: Self = Self::new("worktree-popover-checkpoints");
     pub(crate) const CLEAR_TELEPORTED: Self = Self::new("worktree-popover-clear-teleported");
     pub(crate) const CLOSE: Self = Self::new("worktree-popover-close");
@@ -34,6 +35,7 @@ impl Label {
     pub(crate) const NOTE: Self = Self::new("worktree-popover-note");
     pub(crate) const OPEN_WORKTREE: Self = Self::new("worktree-popover-open-worktree");
     pub(crate) const ORCHESTRATOR: Self = Self::new("worktree-popover-orchestrator");
+    pub(crate) const PROTECT: Self = Self::new("worktree-popover-protect");
     pub(crate) const REMOVE_PROJECT: Self = Self::new("worktree-popover-remove-project");
     pub(crate) const RENAME: Self = Self::new("worktree-popover-rename");
     pub(crate) const REVEAL_FOLDER: Self = if cfg!(target_os = "macos") {

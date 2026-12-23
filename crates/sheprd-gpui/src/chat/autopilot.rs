@@ -116,7 +116,7 @@ impl SheprdWindow {
             let Some(chat) = self.chats.pane(&id) else {
                 continue;
             };
-            let live = self.chat_recommendations(chat);
+            let live = self.chat_recommendations(chat, cx);
             let transcript = chat.session.transcript();
             let busy = transcript.status != Status::Idle
                 || transcript.turn.is_some()

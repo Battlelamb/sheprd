@@ -64,21 +64,21 @@ fn a_stamp_changes_with_the_snapshot_and_not_with_a_redraw(cx: &mut TestAppConte
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     view.update(cx, |view, cx| {
         view.live.snapshot = Some(Arc::new(crate::sidebar::layout_tests::snapshot(2)));
-        let before = view.hosted_stamp();
+        let before = view.hosted_stamp(cx);
         cx.notify();
-        assert!(view.hosted_stamp() == before);
+        assert!(view.hosted_stamp(cx) == before);
         view.live.snapshot = Some(Arc::new(crate::sidebar::layout_tests::snapshot(2)));
-        assert!(view.hosted_stamp() != before);
+        assert!(view.hosted_stamp(cx) != before);
     });
 }
 
 #[gpui::test]
 fn a_stamp_changes_when_the_sidebar_hides(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
-    view.update(cx, |view, _| {
-        let before = view.hosted_stamp();
+    view.update(cx, |view, cx| {
+        let before = view.hosted_stamp(cx);
         view.sidebar_visible = !view.sidebar_visible;
-        assert!(view.hosted_stamp() != before);
+        assert!(view.hosted_stamp(cx) != before);
     });
 }
 
@@ -115,9 +115,9 @@ fn linked_worktrees_follow_their_parent_as_children(cx: &mut TestAppContext) {
 fn the_layout_and_its_spacing_follow_the_config(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     view.update(cx, |view, cx| {
-        let before = view.hosted_stamp();
+        let before = view.hosted_stamp(cx);
         view.config.layout.mode = crate::config::LayoutMode::Orca;
-        assert!(view.hosted_stamp() != before);
+        assert!(view.hosted_stamp(cx) != before);
         let layout = &view.hosted_state(cx).main["layout"];
         assert_eq!(layout["name"], "orca");
         assert_eq!(layout["outline"], true);
@@ -183,9 +183,9 @@ fn folding_every_group_hides_its_worktrees_under_their_checkout(cx: &mut TestApp
         assert_eq!(open[0]["fold_glyph"], "▾");
         assert_eq!(open[1]["child"], true);
 
-        let before = view.hosted_stamp();
+        let before = view.hosted_stamp(cx);
         view.hosted_action(Action::FoldAll(true), window, cx);
-        assert!(view.hosted_stamp() != before);
+        assert!(view.hosted_stamp(cx) != before);
         let folded = rows(view, cx);
         assert_eq!(folded.len(), 2);
         assert_eq!(folded[0]["collapsed"], true);
@@ -224,9 +224,9 @@ fn hiding_agents_hides_the_agents_list(cx: &mut TestAppContext) {
         view.config.show_agents = true;
         view.config.agents_placement = crate::config::AgentsPlacement::Panel;
         assert_eq!(view.hosted_state(cx).main["agents_list"], true);
-        let before = view.hosted_stamp();
+        let before = view.hosted_stamp(cx);
         view.config.show_agents = false;
-        assert!(view.hosted_stamp() != before);
+        assert!(view.hosted_stamp(cx) != before);
         assert_eq!(view.hosted_state(cx).main["agents_list"], false);
         // Agents under their workspaces leave no list of their own.
         view.config.show_agents = true;

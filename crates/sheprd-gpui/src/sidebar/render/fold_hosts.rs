@@ -19,7 +19,7 @@ impl SheprdWindow {
         icon: f32,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        if !self.config.layout.mode.lists_workspaces() || self.merged_worktrees().is_empty() {
+        if !self.config.layout.mode.lists_workspaces() || self.merged_worktrees(cx).is_empty() {
             return None;
         }
         let theme = &self.theme;

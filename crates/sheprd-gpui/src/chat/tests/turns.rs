@@ -170,14 +170,14 @@ fn the_turns_go_with_the_chat(cx: &mut TestAppContext) {
     let program = Program::new();
     let _stream = opened(&view, &program, true, cx);
     assert!(!turns(&view, cx).is_null());
-    let stamp = view.read_with(cx, |view, _| view.hosted_stamp());
+    let stamp = view.read_with(cx, |view, cx| view.hosted_stamp(cx));
     // Back to its terminal: the chat is no longer drawn.
     view.update(cx, |view, _| {
         view.chats.set_raw(PANE, true);
     });
     redraw(&view, cx);
     assert_eq!(turns(&view, cx), Value::Null);
-    assert!(view.read_with(cx, |view, _| view.hosted_stamp()) != stamp);
+    assert!(view.read_with(cx, |view, cx| view.hosted_stamp(cx)) != stamp);
 }
 
 #[gpui::test]

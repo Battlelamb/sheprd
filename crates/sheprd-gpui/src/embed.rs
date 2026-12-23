@@ -317,7 +317,7 @@ impl Host {
 
     /// Equal stamps say [`Self::state`] has nothing new from the window.
     pub fn stamp(&self, cx: &App) -> Stamp {
-        self.window.read(cx).hosted_stamp()
+        self.window.read(cx).hosted_stamp(cx)
     }
 
     /// Has the layout draw the new worktree dialog's form itself, from

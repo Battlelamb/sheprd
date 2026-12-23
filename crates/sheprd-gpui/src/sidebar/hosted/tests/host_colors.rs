@@ -7,16 +7,16 @@ fn host_colors_and_selection_strength_refresh_the_hosted_rows(cx: &mut TestAppCo
         view.endpoints
             .push(crate::sidebar::layout_tests::fixture_remote());
         let label = view.endpoints[view.selected_endpoint].label.clone();
-        let before = view.hosted_stamp();
+        let before = view.hosted_stamp(cx);
         view.config.sidebar_style.hosts.insert(label, 0xff356f);
-        assert!(view.hosted_stamp() != before);
+        assert!(view.hosted_stamp(cx) != before);
         let device = &view.hosted_state(cx).main["devices"][0];
         assert_eq!(device["wash"], "#ff356f1a");
         assert_eq!(device["opacity"], 1.);
 
-        let before = view.hosted_stamp();
+        let before = view.hosted_stamp(cx);
         view.config.sidebar_style.select = crate::config::SelectMode::GroupDim;
-        assert!(view.hosted_stamp() != before);
+        assert!(view.hosted_stamp(cx) != before);
         assert_eq!(
             view.hosted_state(cx).main["devices"][0]["wash"],
             "#ff356f38"

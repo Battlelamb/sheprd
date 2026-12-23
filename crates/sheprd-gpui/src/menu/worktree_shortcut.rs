@@ -208,7 +208,10 @@ impl SheprdWindow {
         {
             return false;
         }
+        // A checkout protected since the dialog opened, from another window
+        // or `sheprd worktree protect`, is no longer offered for removal.
         if !deletion.force
+            && !self.menu_checkout_protected(cx)
             && self.menu_target_current()
             && self
                 .check_merged_activity(&suggestion.candidate, cx)

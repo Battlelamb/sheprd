@@ -46,14 +46,18 @@ impl SheprdWindow {
     /// The selected device's linked worktrees whose pull request is merged:
     /// the daemon's, then those the app keeps for Herdr 2. The same lists the
     /// cleanup checks, so the count matches what a sweep tries.
-    pub(crate) fn merged_worktrees(&self) -> Vec<Candidate> {
+    pub(crate) fn merged_worktrees(&self, cx: &App) -> Vec<Candidate> {
         let cache = &self.menu.pr_cache;
         let mut found = Vec::new();
         if self.live.status.is_connected()
             && self.pr_origin() == Some(Origin::Local)
             && let Some(snapshot) = &self.live.snapshot
         {
-            found.extend(candidates(snapshot, |input| cache.get(input)));
+            found.extend(candidates(
+                snapshot,
+                |input| cache.get(input),
+                self.cleanup_protection(self.selected_endpoint, cx),
+            ));
         }
         let core = self.sessions(self.selected_endpoint).core;
         if let (Some(core), Some(view)) = (core, self.endpoint_pr_view(self.selected_endpoint)) {
@@ -61,6 +65,7 @@ impl SheprdWindow {
                 &core.workspaces,
                 self.selected_is_remote(),
                 |input| cache.peek_input(&view, input),
+                self.cleanup_protection(self.selected_endpoint, cx),
             ));
         }
         found
@@ -69,7 +74,7 @@ impl SheprdWindow {
     /// Asks before removing every merged worktree, or says there is none.
     /// While a sweep runs, shows its progress again.
     pub(crate) fn open_merged_sweep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.merged_cleanup.sweep.is_none() && self.merged_worktrees().is_empty() {
+        if self.merged_cleanup.sweep.is_none() && self.merged_worktrees(cx).is_empty() {
             self.show_flash(Flash::success(fl!("merged-sweep-none")), cx);
             return;
         }
@@ -86,7 +91,7 @@ impl SheprdWindow {
         if self.merged_cleanup.sweep.is_some() {
             return;
         }
-        let total = self.merged_worktrees().len();
+        let total = self.merged_worktrees(cx).len();
         let device = self.sweep_device();
         let cleanup = &mut self.merged_cleanup;
         cleanup.sweep = Some(Sweep {
@@ -178,7 +183,7 @@ impl SheprdWindow {
             return self.render_sweep_progress(sweep, cx);
         }
         let theme = &self.theme;
-        let merged = self.merged_worktrees();
+        let merged = self.merged_worktrees(cx);
         let rest = merged.len().saturating_sub(LISTED);
         let names = merged.iter().take(LISTED).map(|candidate| {
             div()

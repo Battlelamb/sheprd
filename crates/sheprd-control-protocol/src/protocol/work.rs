@@ -108,6 +108,14 @@ pub enum WorkOp {
     SetNote {
         text: String,
     },
+    /// Whether the caller's checkout is protected from merged cleanup.
+    ProtectStatus,
+    /// Protect the caller's checkout from merged cleanup, or lift that:
+    /// while protected, it is never removed nor offered for removal, even
+    /// once its pull request is merged.
+    Protect {
+        protected: bool,
+    },
     /// Whether the caller's workspace is muted.
     MuteStatus,
     /// Mute or unmute the caller's workspace.
@@ -177,6 +185,15 @@ pub struct NoteInfo {
     pub text: String,
 }
 
+/// Whether a checkout is protected from merged cleanup.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProtectInfo {
+    pub host: String,
+    pub repository: String,
+    pub branch: String,
+    pub protected: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectGroupInfo {
     pub id: String,
@@ -217,6 +234,9 @@ pub enum Reply {
     },
     Mute {
         mute: MuteInfo,
+    },
+    Protect {
+        protect: ProtectInfo,
     },
     Progress {
         progress: ProgressInfo,

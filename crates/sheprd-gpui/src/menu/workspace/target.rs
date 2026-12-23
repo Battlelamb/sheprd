@@ -27,6 +27,9 @@ pub(crate) struct WorkspaceTarget {
     /// Whether the user muted the workspace's notifications when the menu
     /// opened, which picks what the toggle in its header does.
     pub(in crate::menu) muted: bool,
+    /// Whether its checkout was protected from merged cleanup when the menu
+    /// opened; `None` when it is no Git checkout on a branch.
+    pub(in crate::menu) protected: Option<bool>,
 }
 
 impl WorkspaceTarget {
@@ -60,6 +63,7 @@ impl WorkspaceTarget {
             source: Source::Directory(cwd),
             keeper: sheprd_session::Keeper::Herdr1,
             muted: false,
+            protected: None,
             retained: true,
             retained_pr,
         }

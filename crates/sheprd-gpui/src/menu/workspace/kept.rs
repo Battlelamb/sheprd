@@ -55,6 +55,7 @@ pub(super) fn items(
             Label::NOTE,
         ));
     }
+    items.extend(crate::menu::worktree_note::protect_item(target));
     // As for Herdr 1: a file is read only once asked, so every Git checkout
     // offers its scripts and one without them says so.
     if git && target.worktree.is_some() {
@@ -114,6 +115,7 @@ impl WorkspaceTarget {
             },
             keeper: Keeper::App,
             muted: false,
+            protected: None,
             retained: false,
             retained_pr: None,
         }
@@ -139,12 +141,12 @@ impl SheprdWindow {
             self.selection_epoch,
             self.endpoints[self.selected_endpoint].generation,
         );
-        let muted = self.muted_on_selected(crate::notification_mutes::Scope::Workspace, id, cx);
         self.menu.target = Some(WorkspaceTarget {
-            muted,
+            muted: self.muted_on_selected(crate::notification_mutes::Scope::Workspace, id, cx),
             fold_key: self.sidebar_fold_key(id, cx),
             ..WorkspaceTarget::kept(workspace)
         });
+        self.mark_menu_protection(cx);
         self.menu.space_groupable = self.groupable_menu_workspace(cx).is_some();
         self.menu.anchor = anchor;
         self.menu.page = Some(Page::Workspace);

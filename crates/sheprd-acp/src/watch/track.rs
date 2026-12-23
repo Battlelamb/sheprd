@@ -1,8 +1,14 @@
 //! What changed on a watched pull request between two looks at it: a pure
 //! diff of [`Snapshot`]s into [`Event`]s, so the rules are tested without
 //! GitHub.
+//!
+//! Nothing GitHub's users wrote reaches an event: check names, logins, and
+//! states are read into fixed words (`&'static str`) and counts, and the
+//! only links kept are the watched repository's own, made of numbers
+//! ([`super::inert`]). Whoever writes a workflow or comments on a pull
+//! request cannot word the agent's prompt.
 
-use sheprd_chat_protocol::{RailTone, excerpt::one_line};
+use sheprd_chat_protocol::RailTone;
 
 /// Where a pull request stood when GitHub was last asked.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -16,8 +22,13 @@ pub(crate) struct Snapshot {
     pub decision: Option<String>,
     pub reviews: Counted,
     pub comments: Counted,
+    /// The latest review threads, for replies on code lines.
+    pub threads: Vec<Thread>,
     /// The checks of the head commit.
     pub checks: Vec<Check>,
+    /// Whether `checks` holds every one: false when there were more pages
+    /// than a look reads, so the checks are never taken as done.
+    pub complete: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -28,21 +39,32 @@ pub(crate) enum State {
     Merged,
 }
 
-/// How many reviews or comments there are, with the authors of the latest,
-/// oldest first, other than the account that watches.
+/// How many reviews or comments there are, with the latest described,
+/// oldest first.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Counted {
     pub total: u64,
-    /// The latest few: who, and for a review its state, `None` for the
+    /// The latest few, such as `a person (approved)`, or `None` for the
     /// watching account's own.
-    pub latest: Vec<Option<String>>,
+    pub latest: Vec<Option<&'static str>>,
+}
+
+/// A review thread on code lines.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Thread {
+    /// GitHub's id for it.
+    pub id: String,
+    pub comments: u64,
+    /// Whether its last comment is someone else's than the watcher's.
+    pub last_by_other: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Check {
-    pub name: String,
+    /// GitHub's id for this run of it, or a status's context.
+    pub id: String,
     pub outcome: Outcome,
-    /// Where its details or log are.
+    /// Its log, when it is one of the watched repository's runs.
     pub url: Option<String>,
 }
 
@@ -51,32 +73,33 @@ pub(crate) enum Outcome {
     Pending,
     /// Passed, or neutral or skipped, which block nothing.
     Passed,
-    /// Failed, timed out, cancelled, or needs action, as GitHub names it.
-    Failed(String),
+    /// How it failed: `failed`, `timed out`, and the like.
+    Failed(&'static str),
 }
 
 /// One thing worth telling the agent.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Event {
     CheckFailed {
-        name: String,
-        conclusion: String,
+        how: &'static str,
         url: Option<String>,
     },
     CheckPassed {
-        name: String,
+        url: Option<String>,
     },
     /// Every check of `head` has ended.
     ChecksDone {
         head: String,
         total: usize,
-        failed: Vec<String>,
+        failed: usize,
     },
-    Decision(String),
-    /// New reviews, each by whom and how.
-    Reviews(Vec<String>),
-    /// New comments, by whom.
-    Comments(Vec<String>),
+    Decision(&'static str),
+    /// New reviews, each described.
+    Reviews(Vec<&'static str>),
+    /// New comments, each by whom.
+    Comments(Vec<&'static str>),
+    /// New comments on code lines by others.
+    Replies(u64),
     Conflicts,
     Merged,
     Closed,
@@ -95,58 +118,33 @@ impl Event {
         matches!(self, Self::ChecksDone { .. } | Self::Merged | Self::Closed)
     }
 
-    /// The line the agent reads for it. Names come from GitHub and from
-    /// whoever wrote the workflow, so each is cut to one short line.
+    /// The line the agent reads for it.
     pub(crate) fn line(&self) -> String {
+        let link = |url: &Option<String>| {
+            url.as_deref()
+                .map(|url| format!(" Log: {url}"))
+                .unwrap_or_default()
+        };
         match self {
-            Self::CheckFailed {
-                name,
-                conclusion,
-                url,
-            } => {
-                let how = match conclusion.as_str() {
-                    "FAILURE" => "failed".to_owned(),
-                    "TIMED_OUT" => "timed out".to_owned(),
-                    "CANCELLED" => "was cancelled".to_owned(),
-                    "ACTION_REQUIRED" => "needs action".to_owned(),
-                    "STARTUP_FAILURE" => "failed to start".to_owned(),
-                    "ERROR" => "errored".to_owned(),
-                    other => format!("ended as {}", one_line(&other.to_lowercase(), 40)),
-                };
-                let mut line = format!("Check \"{}\" {how}.", one_line(name, 120));
-                if let Some(url) = url.as_deref().and_then(super::inert::link) {
-                    line.push_str(&format!(" Details: {url}"));
-                }
-                line
-            }
-            Self::CheckPassed { name } => format!("Check \"{}\" passed.", one_line(name, 120)),
+            Self::CheckFailed { how, url } => format!("A check {how}.{}", link(url)),
+            Self::CheckPassed { url } => format!("A check passed.{}", link(url)),
             Self::ChecksDone {
                 head,
                 total,
                 failed,
             } => {
                 let short: String = head.chars().take(7).collect();
-                if failed.is_empty() {
+                if *failed == 0 {
                     format!("All {total} checks on {short} passed.")
                 } else {
-                    let names: Vec<String> = failed
-                        .iter()
-                        .take(10)
-                        .map(|name| format!("\"{}\"", one_line(name, 80)))
-                        .collect();
-                    format!(
-                        "All {total} checks on {short} finished: {} failed ({}).",
-                        failed.len(),
-                        names.join(", ")
-                    )
+                    format!("All {total} checks on {short} finished: {failed} failed.")
                 }
             }
-            Self::Decision(decision) => format!(
-                "Review decision is now {}.",
-                one_line(&decision.to_lowercase().replace('_', " "), 40)
-            ),
-            Self::Reviews(by) => format!("New review: {}.", people(by)),
+            Self::Decision(decision) => format!("Review decision is now {decision}."),
+            Self::Reviews(by) => format!("New review from {}.", people(by)),
             Self::Comments(by) => format!("New comment from {}.", people(by)),
+            Self::Replies(1) => "A new comment on its code lines.".to_owned(),
+            Self::Replies(count) => format!("{count} new comments on its code lines."),
             Self::Conflicts => "It now conflicts with its base branch.".to_owned(),
             Self::Merged => "It was merged; Sheprd stopped watching it.".to_owned(),
             Self::Closed => "It was closed; Sheprd stopped watching it.".to_owned(),
@@ -154,8 +152,8 @@ impl Event {
     }
 }
 
-fn people(by: &[String]) -> String {
-    let mut names: Vec<String> = by.iter().take(5).map(|who| one_line(who, 60)).collect();
+fn people(by: &[&str]) -> String {
+    let mut names: Vec<String> = by.iter().take(5).map(|who| (*who).to_owned()).collect();
     if by.len() > names.len() {
         names.push(format!("{} more", by.len() - names.len()));
     }
@@ -187,7 +185,7 @@ impl Tracker {
     /// What changed since the last look. The first look only learns where
     /// the pull request stands.
     pub(crate) fn observe(&mut self, new: Snapshot) -> Vec<Event> {
-        let done = done(&new.checks);
+        let done = done(&new);
         let Some(old) = self.last.take() else {
             if done {
                 self.summarized = Some(new.head.clone());
@@ -196,28 +194,62 @@ impl Tracker {
             return Vec::new();
         };
         let mut events = Vec::new();
-        let same_head = old.head == new.head;
         for check in &new.checks {
-            let before = same_head
-                .then(|| old.checks.iter().find(|known| known.name == check.name))
-                .flatten()
+            let before = old
+                .checks
+                .iter()
+                .find(|known| known.id == check.id)
                 .map(|known| &known.outcome);
             match &check.outcome {
-                Outcome::Failed(conclusion) if !matches!(before, Some(Outcome::Failed(_))) => {
+                Outcome::Failed(how) if !matches!(before, Some(Outcome::Failed(_))) => {
                     events.push(Event::CheckFailed {
-                        name: check.name.clone(),
-                        conclusion: conclusion.clone(),
+                        how,
                         url: check.url.clone(),
                     });
                 }
                 Outcome::Passed if before != Some(&Outcome::Passed) => {
                     events.push(Event::CheckPassed {
-                        name: check.name.clone(),
+                        url: check.url.clone(),
                     });
                 }
                 _ => {}
             }
         }
+        self.sum_up(&new, done, &mut events);
+        if new.decision != old.decision {
+            match new.decision.as_deref() {
+                Some("APPROVED") => events.push(Event::Decision("approved")),
+                Some("CHANGES_REQUESTED") => events.push(Event::Decision("changes requested")),
+                _ => {}
+            }
+        }
+        let reviews = fresh(&old.reviews, &new.reviews);
+        if !reviews.is_empty() {
+            events.push(Event::Reviews(reviews));
+        }
+        let comments = fresh(&old.comments, &new.comments);
+        if !comments.is_empty() {
+            events.push(Event::Comments(comments));
+        }
+        let replies = replies(&old.threads, &new.threads);
+        if replies > 0 {
+            events.push(Event::Replies(replies));
+        }
+        if new.conflicting && !old.conflicting {
+            events.push(Event::Conflicts);
+        }
+        match (old.state, new.state) {
+            (State::Merged, _) | (_, State::Open) => {}
+            (_, State::Merged) => events.push(Event::Merged),
+            (State::Open, State::Closed) => events.push(Event::Closed),
+            (State::Closed, State::Closed) => {}
+        }
+        self.last = Some(new);
+        events
+    }
+
+    /// Sums up the checks of `new`'s head once they ended on two looks.
+    fn sum_up(&mut self, new: &Snapshot, done: bool, events: &mut Vec<Event>) {
         if !done {
             // A rerun is summed up again once it ends.
             if self.summarized.as_deref() == Some(new.head.as_str()) {
@@ -235,54 +267,47 @@ impl Tracker {
                         .checks
                         .iter()
                         .filter(|check| matches!(check.outcome, Outcome::Failed(_)))
-                        .map(|check| check.name.clone())
-                        .collect(),
+                        .count(),
                 });
             } else {
                 self.settling = Some(new.head.clone());
             }
         }
-        if new.decision != old.decision
-            && let Some(decision) = new
-                .decision
-                .as_ref()
-                .filter(|decision| matches!(decision.as_str(), "APPROVED" | "CHANGES_REQUESTED"))
-        {
-            events.push(Event::Decision(decision.clone()));
-        }
-        let reviews = fresh(&old.reviews, &new.reviews);
-        if !reviews.is_empty() {
-            events.push(Event::Reviews(reviews));
-        }
-        let comments = fresh(&old.comments, &new.comments);
-        if !comments.is_empty() {
-            events.push(Event::Comments(comments));
-        }
-        if new.conflicting && !old.conflicting {
-            events.push(Event::Conflicts);
-        }
-        match (old.state, new.state) {
-            (State::Merged, _) | (_, State::Open) => {}
-            (_, State::Merged) => events.push(Event::Merged),
-            (State::Open, State::Closed) => events.push(Event::Closed),
-            (State::Closed, State::Closed) => {}
-        }
-        self.last = Some(new);
-        events
     }
 }
 
-/// Whether there are checks and none still runs.
-fn done(checks: &[Check]) -> bool {
-    !checks.is_empty() && checks.iter().all(|check| check.outcome != Outcome::Pending)
+/// Whether there are checks, all of them read, and none still runs.
+fn done(snapshot: &Snapshot) -> bool {
+    snapshot.complete
+        && !snapshot.checks.is_empty()
+        && snapshot
+            .checks
+            .iter()
+            .all(|check| check.outcome != Outcome::Pending)
 }
 
-/// The authors of what `new` counts beyond `old`, other than the watcher.
-fn fresh(old: &Counted, new: &Counted) -> Vec<String> {
+/// What `new` counts beyond `old`, other than the watcher's own.
+fn fresh(old: &Counted, new: &Counted) -> Vec<&'static str> {
     let added = new.total.saturating_sub(old.total);
     let added = usize::try_from(added).unwrap_or(usize::MAX);
     let start = new.latest.len().saturating_sub(added);
-    new.latest[start..].iter().flatten().cloned().collect()
+    new.latest[start..].iter().flatten().copied().collect()
+}
+
+/// Comments on code lines added since `old` to threads whose last comment
+/// is someone else's. A thread `old` did not know only counts when it
+/// already had threads to compare with, so a first look adds none.
+fn replies(old: &[Thread], new: &[Thread]) -> u64 {
+    new.iter()
+        .filter(|thread| thread.last_by_other)
+        .map(|thread| {
+            let before = old
+                .iter()
+                .find(|known| known.id == thread.id)
+                .map_or(0, |known| known.comments);
+            thread.comments.saturating_sub(before)
+        })
+        .sum()
 }
 
 /// How the rail sums up `snapshot`, and its tone.
@@ -305,19 +330,20 @@ pub(crate) fn status(snapshot: &Snapshot) -> (String, RailTone) {
         .count();
     let tone = if failed > 0 || snapshot.conflicting {
         RailTone::Danger
-    } else if total > 0 && pending == 0 {
+    } else if done(snapshot) {
         RailTone::Success
     } else {
         RailTone::Accent
     };
+    let more = if snapshot.complete { "" } else { "+" };
     let mut text = if total == 0 {
         "waiting for checks".to_owned()
     } else if pending > 0 {
-        format!("{pending} of {total} checks running")
+        format!("{pending} of {total}{more} checks running")
     } else if failed > 0 {
-        format!("{failed} of {total} checks failed")
+        format!("{failed} of {total}{more} checks failed")
     } else {
-        format!("{total} checks passed")
+        format!("{total}{more} checks passed")
     };
     if failed > 0 && pending > 0 {
         text.push_str(&format!(", {failed} failed"));

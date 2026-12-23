@@ -1,62 +1,32 @@
-//! What GitHub says, made inert before it reaches the agent's prompt. Check
-//! names come from whoever writes a repository's workflows or installs apps
-//! on it, and logins from whoever comments, so neither is trusted: each is
-//! cut to a short label of plain characters, and only GitHub's own links are
-//! kept. The update says they are labels, not instructions.
+//! The one piece of a GitHub answer the agent's update quotes: a link to a
+//! check's log. A details link is set by whoever installed the check, and a
+//! repository's name is words its owner picked, so only the watched
+//! repository's own addresses are kept, and only when every part after it is
+//! a number or one of the fixed words GitHub uses for runs, such as
+//! `https://github.com/OWNER/REPO/actions/runs/1/job/2`.
 
-/// The longest check name kept, in characters.
-const MAX_LABEL: usize = 60;
-/// GitHub's longest login, with room for a `[bot]` suffix.
-const MAX_LOGIN: usize = 45;
-const MAX_URL: usize = 200;
+/// The parts after the repository a kept link may have besides numbers.
+const WORDS: [&str; 5] = ["actions", "runs", "job", "attempts", "checks"];
+/// The most parts after the repository.
+const MAX_PARTS: usize = 8;
 
-/// `text` as a short label: letters, digits, spaces, and `-_./():#+,`, with
-/// runs of space and anything else as one space.
-pub(crate) fn label(text: &str) -> String {
-    let kept: String = text
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "-_./():#+,".contains(c) {
-                c
-            } else {
-                ' '
-            }
-        })
-        .collect();
-    let words: Vec<&str> = kept.split_whitespace().collect();
-    let mut label = words.join(" ");
-    if label.chars().count() > MAX_LABEL {
-        label = label.chars().take(MAX_LABEL - 1).collect();
-        label.push('…');
+/// `url` when it is a run of `repo` (`OWNER/REPO`) as GitHub links it.
+pub(crate) fn link(url: &str, repo: &str) -> Option<String> {
+    let path = url.strip_prefix("https://github.com/")?;
+    // GitHub names a repository whatever case it is written in.
+    let named = path.get(..repo.len())?;
+    let rest = path.get(repo.len()..)?.strip_prefix('/')?;
+    if !named.eq_ignore_ascii_case(repo) {
+        return None;
     }
-    if label.is_empty() {
-        "unnamed".to_owned()
-    } else {
-        label
-    }
-}
-
-/// A GitHub login as GitHub allows one (letters, digits, and `-`, with an
-/// app's `[bot]` suffix), or `someone` for anything else.
-pub(crate) fn login(text: &str) -> String {
-    let name = text.strip_suffix("[bot]").unwrap_or(text);
-    let valid = !name.is_empty()
-        && text.len() <= MAX_LOGIN
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    if valid {
-        text.to_owned()
-    } else {
-        "someone".to_owned()
-    }
-}
-
-/// `url` when it is a short `https://github.com/` address of plain
-/// characters, such as an Actions run's.
-pub(crate) fn link(url: &str) -> Option<String> {
-    let valid = url.starts_with("https://github.com/")
-        && url.len() <= MAX_URL
-        && url
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_./:?=&%#".contains(&b));
+    let parts: Vec<&str> = rest.split('/').collect();
+    let valid = parts.len() <= MAX_PARTS
+        && parts.first().is_some_and(|first| WORDS.contains(first))
+        && parts.iter().all(|part| {
+            WORDS.contains(part)
+                || (!part.is_empty()
+                    && part.len() <= 20
+                    && part.bytes().all(|b| b.is_ascii_digit()))
+        });
     valid.then(|| url.to_owned())
 }

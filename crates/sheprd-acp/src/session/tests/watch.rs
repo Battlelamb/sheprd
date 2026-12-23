@@ -14,10 +14,11 @@ fn checks(outcome: &CheckOutcome) -> Snapshot {
     Snapshot {
         head: "abc".to_owned(),
         checks: vec![Check {
-            name: "test".to_owned(),
+            id: "run:1".to_owned(),
             outcome: outcome.clone(),
             url: None,
         }],
+        complete: true,
         ..Snapshot::default()
     }
 }
@@ -75,7 +76,7 @@ fn a_pull_request_the_agent_opens_is_watched_and_its_failure_wakes_it() {
     assert_eq!(listed[0].url, "https://github.com/o/r/pull/9");
     assert_eq!(listed[0].status, "1 of 1 checks running");
     harness.sent();
-    *outcome.lock().unwrap() = CheckOutcome::Failed("FAILURE".to_owned());
+    *outcome.lock().unwrap() = CheckOutcome::Failed("failed");
     let later = start + Duration::from_secs(21);
     tick(&mut harness, later);
     assert!(prompts(&harness).is_empty(), "gathered for a moment");
@@ -87,8 +88,9 @@ fn a_pull_request_the_agent_opens_is_watched_and_its_failure_wakes_it() {
         "{}",
         sent[0]
     );
+    assert!(sent[0].contains("A check failed."), "{}", sent[0]);
     assert!(
-        sent[0].contains("Check \\\"test\\\" failed."),
+        sent[0].contains("It names no check or account"),
         "{}",
         sent[0]
     );

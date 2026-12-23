@@ -54,12 +54,17 @@ impl<R: FnMut(Update)> Session<R> {
     pub(super) fn poll_watches(&mut self, now: Instant) {
         let update = self.watches.poll(now, &self.config.cwd);
         self.show_watches();
-        let Some(words) = update else {
+        let Some(update) = update else {
             return;
         };
-        match self.wake_with(CommandId::random(), crate::watch::HEADER, &words, None) {
+        match self.wake_with(
+            CommandId::random(),
+            crate::watch::HEADER,
+            &update.text,
+            None,
+        ) {
             Ok(()) => {}
-            Err(Rejection::QueueFull) => self.watches.hold(words, now),
+            Err(Rejection::QueueFull) => self.watches.hold(update, now),
             // A chat that ended or was settled has nobody to wake.
             Err(_) => {}
         }

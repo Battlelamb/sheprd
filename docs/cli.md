@@ -1743,16 +1743,18 @@ to, and any its agent names with `sheprd chat watch pr URL`, and wakes the
 agent with a prompt instead of having the person ask for an update:
 
 - when a check fails, a reviewer approves or requests changes, someone other
-  than the `gh` account reviews or comments, or the branch starts to conflict,
-  gathered for 20 seconds;
-- at once, when every check of the head commit is done (with the ones that
+  than the `gh` account reviews, comments, or replies on code lines, or the
+  branch starts to conflict, gathered for 20 seconds;
+- at once, when every check of the head commit is done (with how many
   failed), and when the pull request merges or closes.
 
 Passing checks only count toward that summary unless `--each` asks for each.
 The chat asks GitHub itself with the agent's `gh` every 20 seconds while
 checks run, every two minutes after, which spends none of the agent's tokens;
 the side rail lists each watch under **Watching**. The prompt says that the
-person did not write it, and gathers with others while the agent works. A
+person did not write it, and gathers with others while the agent works. It
+names no check or account, so nobody who writes a repository's workflows or
+comments on it words the agent's prompt; the agent reads them with `gh`. A
 watch ends at a merge or close, with `sheprd chat watch stop`, or a day after
 the last push; it lasts as long as the chat's program runs.
 

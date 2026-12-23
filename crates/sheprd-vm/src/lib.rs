@@ -27,6 +27,8 @@ pub mod protocol;
 #[cfg(target_os = "macos")]
 pub mod service;
 #[cfg(target_os = "macos")]
+pub mod view;
+#[cfg(target_os = "macos")]
 pub mod xpc;
 
 pub use error::{Error, Result};

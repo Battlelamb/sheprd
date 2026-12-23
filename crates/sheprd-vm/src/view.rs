@@ -1,9 +1,10 @@
-//! A machine's screen in a tab. The service draws the machine and sends each
+//! A machine's screen in an app. The service draws the machine and sends each
 //! frame as a shared surface, which this view's layer shows as it is; what
 //! the user does here goes back to the service, which posts it to the guest.
+//! Nothing in the guest takes part, so it works before one is set up.
+#![allow(unsafe_code)]
 
-use super::send;
-use crate::machine::{Error, Name, Result};
+use crate::protocol::{Button, Event, Gesture, Input, Pointer, Request, screen_size};
 use objc2::{
     AnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly, class, define_class,
     msg_send,
@@ -11,11 +12,11 @@ use objc2::{
     runtime::{AnyObject, NSObject, NSObjectProtocol},
 };
 use objc2_app_kit::{
-    NSCursor, NSEvent, NSImage, NSResponder, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSCursor, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSResponder, NSTrackingArea,
+    NSTrackingAreaOptions, NSView,
 };
 use objc2_core_graphics::CGEvent;
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, ns_string};
-use sheprd_vm::protocol::{Button, Event, Gesture, Input, Pointer, Request, screen_size};
 use std::cell::{Cell, RefCell};
 
 /// The guest's cursor, as the service describes it. Its size follows the
@@ -52,10 +53,37 @@ impl Shape {
     }
 }
 
-pub(crate) struct Ivars {
-    name: Name,
+/// The app a view is part of.
+pub trait Host {
+    /// Sends the service what needs no answer.
+    fn send(&self, request: &Request);
+
+    /// The user pressed a key or a button, scrolled, or gave the view the
+    /// keyboard.
+    fn touched(&self) {}
+
+    /// Whether what the user does may reach the guest now.
+    fn may_drive(&self) -> bool {
+        true
+    }
+
+    /// Whether the guest gets every shortcut, the app's own too.
+    fn takes_shortcuts(&self) -> bool {
+        false
+    }
+}
+
+pub struct Ivars {
+    name: String,
+    host: Box<dyn Host>,
+    /// Whether the guest was told it has the keyboard.
+    focused: Cell<bool>,
+    /// The buttons the guest holds down.
+    held: Cell<u8>,
     /// Whether the guest's screen follows this view's size.
     fit: Cell<bool>,
+    /// Whether the service has the machine, so input reaches it.
+    attached: Cell<bool>,
     /// The guest's screen, in its pixels, once a frame came.
     screen: Cell<Option<NSSize>>,
     /// The size last asked of the guest.
@@ -71,7 +99,7 @@ define_class!(
     #[thread_kind = MainThreadOnly]
     #[name = "SheprdMachineView"]
     #[ivars = Ivars]
-    pub(crate) struct MachineView;
+    pub struct MachineView;
 
     unsafe impl NSObjectProtocol for MachineView {}
 
@@ -83,14 +111,15 @@ define_class!(
 
         #[unsafe(method(becomeFirstResponder))]
         fn become_first_responder(&self) -> bool {
-            crate::machine::broker::notify_human_interaction(&self.ivars().name);
-            self.input(Input::Focus { focused: true });
+            self.ivars().host.touched();
+            // The window names the view its first responder only after this.
+            self.take_focus();
             true
         }
 
         #[unsafe(method(resignFirstResponder))]
         fn resign_first_responder(&self) -> bool {
-            self.input(Input::Focus { focused: false });
+            self.lose_focus();
             true
         }
 
@@ -138,8 +167,13 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
-            crate::machine::broker::notify_human_interaction(&self.ivars().name);
+            self.ivars().host.touched();
             self.key(event, true);
+        }
+
+        #[unsafe(method(performKeyEquivalent:))]
+        fn key_equivalent(&self, event: &NSEvent) -> bool {
+            self.shortcut(event)
         }
 
         #[unsafe(method(keyUp:))]
@@ -180,7 +214,7 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            crate::machine::broker::notify_human_interaction(&self.ivars().name);
+            self.ivars().host.touched();
             self.pointer(event, Pointer::Down(Button::Left));
         }
 
@@ -196,7 +230,7 @@ define_class!(
 
         #[unsafe(method(rightMouseDown:))]
         fn right_mouse_down(&self, event: &NSEvent) {
-            crate::machine::broker::notify_human_interaction(&self.ivars().name);
+            self.ivars().host.touched();
             self.pointer(event, Pointer::Down(Button::Right));
         }
 
@@ -212,7 +246,7 @@ define_class!(
 
         #[unsafe(method(otherMouseDown:))]
         fn other_mouse_down(&self, event: &NSEvent) {
-            crate::machine::broker::notify_human_interaction(&self.ivars().name);
+            self.ivars().host.touched();
             self.pointer(event, Pointer::Down(Button::Other));
         }
 
@@ -228,7 +262,15 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
-            crate::machine::broker::notify_human_interaction(&self.ivars().name);
+            if !self.ivars().host.may_drive() {
+                // Looking on, a scroll moves the page the screen is part of.
+                // SAFETY: NSView's own method, with its own argument.
+                unsafe {
+                    let () = msg_send![super(self), scrollWheel: event];
+                }
+                return;
+            }
+            self.ivars().host.touched();
             self.gesture(event, Gesture::Scroll);
         }
 
@@ -250,12 +292,16 @@ define_class!(
 );
 
 impl MachineView {
-    /// An empty view for machine `name`.
-    pub(crate) fn new(name: Name) -> Result<Retained<Self>> {
-        let mtm = MainThreadMarker::new().ok_or(Error::Unsupported)?;
+    /// An empty view for machine `name`, or `None` off the main thread.
+    pub fn new(name: String, host: Box<dyn Host>) -> Option<Retained<Self>> {
+        let mtm = MainThreadMarker::new()?;
         let this = Self::alloc(mtm).set_ivars(Ivars {
             name,
+            host,
+            focused: Cell::default(),
+            held: Cell::default(),
             fit: Cell::new(false),
+            attached: Cell::default(),
             screen: Cell::default(),
             asked: Cell::default(),
             cursor: RefCell::default(),
@@ -272,32 +318,36 @@ impl MachineView {
             let () = msg_send![&*layer, setContentsGravity: ns_string!("resizeAspect")];
             let () = msg_send![&*this, setLayer: &*layer];
             this.setWantsLayer(true);
-            Ok(this)
+            Some(this)
         }
     }
 
     /// Shows the machine, which the service has by now.
-    pub(crate) fn attach(&self, fit: bool) {
+    pub fn attach(&self, fit: bool) {
         let ivars = self.ivars();
         ivars.fit.set(fit);
         ivars.asked.take();
-        send(&Request::Watch {
-            name: ivars.name.as_str().to_owned(),
+        ivars.attached.set(true);
+        ivars.host.send(&Request::Watch {
+            name: ivars.name.clone(),
         });
         self.ask_size();
     }
 
     /// Empties the view: its machine ended.
-    pub(crate) fn detach(&self) {
+    pub fn detach(&self) {
         let ivars = self.ivars();
         ivars.fit.set(false);
+        ivars.attached.set(false);
+        ivars.focused.set(false);
+        ivars.held.set(0);
         ivars.screen.take();
         ivars.cursor.take();
         self.set_contents(None);
     }
 
     /// Shows `surface`, the guest's latest frame.
-    pub(crate) fn show(&self, surface: &AnyObject) {
+    pub fn show(&self, surface: &AnyObject) {
         // SAFETY: an `IOSurface`, as the service sends, has both.
         let (width, height): (isize, isize) =
             unsafe { (msg_send![surface, width], msg_send![surface, height]) };
@@ -326,7 +376,7 @@ impl MachineView {
     }
 
     /// Takes the guest's cursor, or the arrow where `picture` is missing.
-    pub(crate) fn take_cursor(&self, event: &Event, picture: Option<&[u8]>) {
+    pub fn take_cursor(&self, event: &Event, picture: Option<&[u8]>) {
         let Event::Cursor {
             width,
             height,
@@ -386,8 +436,8 @@ impl MachineView {
         let scale = window.backingScaleFactor();
         let asked = screen_size(size.width * scale, size.height * scale);
         if ivars.asked.replace(asked) != asked {
-            send(&Request::Resize {
-                name: ivars.name.as_str().to_owned(),
+            ivars.host.send(&Request::Resize {
+                name: ivars.name.clone(),
                 width: asked.0,
                 height: asked.1,
                 retina: scale > 1.,
@@ -395,14 +445,88 @@ impl MachineView {
         }
     }
 
+    /// The guest's screen in pixels, once a frame came.
+    pub fn screen(&self) -> Option<(u32, u32)> {
+        let screen = self.ivars().screen.get()?;
+        Some((screen.width as u32, screen.height as u32))
+    }
+
+    /// Whether what is typed goes to this view.
+    fn has_keyboard(&self) -> bool {
+        let this: &NSResponder = self;
+        self.window().is_some_and(|window| {
+            window.isKeyWindow()
+                && window
+                    .firstResponder()
+                    .is_some_and(|first| std::ptr::eq(&*first, this))
+        })
+    }
+
+    /// Tells the guest whether it has the keyboard, once that has changed:
+    /// the user may start or stop driving without a click. Losing it lets go
+    /// of every key the guest holds.
+    pub fn settle_focus(&self) {
+        if self.ivars().host.may_drive() && self.has_keyboard() {
+            self.take_focus();
+        } else {
+            self.lose_focus();
+        }
+    }
+
+    /// Lets go of the guest's keyboard, for a view that is about to go.
+    pub fn let_go(&self) {
+        self.lose_focus();
+    }
+
+    fn take_focus(&self) {
+        let ivars = self.ivars();
+        if ivars.host.may_drive() && ivars.attached.get() && !ivars.focused.replace(true) {
+            self.post(Input::Focus { focused: true });
+        }
+    }
+
+    fn lose_focus(&self) {
+        if self.ivars().focused.replace(false) {
+            self.post(Input::Focus { focused: false });
+        }
+    }
+
     fn input(&self, input: Input) {
-        // Nothing to post to before the first frame.
-        if self.ivars().screen.get().is_some() {
-            send(&Request::Input {
-                name: self.ivars().name.as_str().to_owned(),
+        if self.ivars().host.may_drive() {
+            self.settle_focus();
+            self.post(input);
+        }
+    }
+
+    fn post(&self, input: Input) {
+        // Before the first frame too: a guest whose display sleeps sends none
+        // until something wakes it.
+        if self.ivars().attached.get() {
+            self.ivars().host.send(&Request::Input {
+                name: self.ivars().name.clone(),
                 input,
             });
         }
+    }
+
+    /// Whether the guest took a shortcut. AppKit offers them to every view of
+    /// the window.
+    fn shortcut(&self, event: &NSEvent) -> bool {
+        let host = &self.ivars().host;
+        let flags = event.modifierFlags();
+        if !flags.contains(NSEventModifierFlags::Command)
+            || event.r#type() != NSEventType::KeyDown
+            || !host.takes_shortcuts()
+            || !host.may_drive()
+            || !self.has_keyboard()
+        {
+            return false;
+        }
+        host.touched();
+        self.key(event, true);
+        // AppKit sends no key up while Command is held.
+        self.key(event, false);
+        true
     }
 
     fn key(&self, event: &NSEvent, down: bool) {
@@ -426,8 +550,30 @@ impl MachineView {
     }
 
     fn pointer(&self, event: &NSEvent, pointer: Pointer) {
+        let ivars = self.ivars();
         let (x, y) = self.place(event);
-        self.input(Input::Pointer {
+        let held = ivars.held.get();
+        let send = match pointer {
+            Pointer::Moved => ivars.host.may_drive(),
+            Pointer::Down(button) => {
+                let may = ivars.host.may_drive();
+                if may {
+                    ivars.held.set(held | bit(button));
+                }
+                may
+            }
+            Pointer::Dragged(button) => held & bit(button) != 0 && ivars.host.may_drive(),
+            // Whoever drives now, the guest must not go on holding it.
+            Pointer::Up(button) => {
+                ivars.held.set(held & !bit(button));
+                held & bit(button) != 0
+            }
+        };
+        if !send {
+            return;
+        }
+        self.settle_focus();
+        self.post(Input::Pointer {
             pointer,
             x,
             y,
@@ -453,6 +599,14 @@ impl MachineView {
                 event: event.to_vec(),
             });
         }
+    }
+}
+
+fn bit(button: Button) -> u8 {
+    match button {
+        Button::Left => 1,
+        Button::Right => 2,
+        Button::Other => 4,
     }
 }
 

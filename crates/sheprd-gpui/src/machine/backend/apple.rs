@@ -1,16 +1,14 @@
 //! Apple Virtualization.framework guests, which run in a service of their own
 //! (`sheprd-vm`) and go on while the app quits, restarts, or updates.
 //!
-//! This is the app's side: [`link`] talks to the service, [`view`] shows a
+//! This is the app's side: [`link`] talks to the service, [`new_view`] shows a
 //! machine's screen, and [`AppleVm`] is a machine the service has. A
 //! machine's files and its macOS install are made by `sheprd-machine-host`.
 #![allow(unsafe_code)]
 
 mod link;
-mod view;
 
 pub(in crate::machine) use link::{adopt, send};
-pub(crate) use view::MachineView;
 
 use crate::machine::{
     Display, Error, Name, Result, agent,
@@ -22,11 +20,34 @@ use crate::machine::{
 };
 use gpui::{App, AsyncApp, Task};
 use objc2::rc::Retained;
-use sheprd_vm::protocol::{Boot, Request, Spec};
+pub(crate) use sheprd_vm::view::MachineView;
+use sheprd_vm::{
+    protocol::{Boot, Request, Spec},
+    view::Host,
+};
 use std::os::fd::OwnedFd;
 
 /// A machine's display, which takes a page's place in a tab.
 pub(crate) type View = Retained<MachineView>;
+
+/// A machine's page, as its view knows it.
+struct Page(Name);
+
+impl Host for Page {
+    fn send(&self, request: &Request) {
+        send(request);
+    }
+
+    fn touched(&self) {
+        crate::machine::broker::notify_human_interaction(&self.0);
+    }
+}
+
+/// An empty view for machine `name`.
+pub(crate) fn new_view(name: &Name) -> Result<View> {
+    MachineView::new(name.as_str().to_owned(), Box::new(Page(name.clone())))
+        .ok_or(Error::Unsupported)
+}
 
 /// One machine the service has, by name.
 #[derive(Clone)]

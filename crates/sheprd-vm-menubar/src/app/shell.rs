@@ -70,7 +70,7 @@ pub(crate) struct Pending {
 }
 
 /// A live screen's status line and size.
-type LiveShown = (Option<String>, Option<(u32, u32)>);
+type LiveShown = (Option<&'static str>, Option<(u32, u32)>);
 
 struct Toast {
     text: SharedString,
@@ -235,10 +235,10 @@ impl AppView {
         {
             self.say(said.text, said.failed, cx);
         }
-        if controller.is_suspending() && !self.told_quitting {
+        if controller.is_finishing() && !self.told_quitting {
             self.told_quitting = true;
             self.say(
-                "Suspending your machines before quitting. Quit again to leave now.",
+                "Finishing work on your machines before quitting. Quit again to leave now.",
                 false,
                 cx,
             );
@@ -290,15 +290,12 @@ impl AppView {
         let shown = self.live.as_ref().map(LiveScreen::machine);
         if shown != wanted.as_ref().map(|machine| machine.name.as_str()) {
             self.live = wanted.and_then(|machine| {
-                LiveScreen::open(
-                    &machine.name,
-                    controller.socket_path(),
-                    controller.human_leases(),
-                    window,
-                    cx,
-                )
+                LiveScreen::open(&machine.name, controller.human_leases(), window, cx)
             });
             cx.notify();
+        }
+        if let Some(live) = &self.live {
+            live.keep_up();
         }
         let line = self
             .live

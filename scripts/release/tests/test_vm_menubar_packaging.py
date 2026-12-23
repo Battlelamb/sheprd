@@ -67,6 +67,8 @@ class VmMenuBarWorkflowTests(unittest.TestCase):
                 dest = bins / name
                 dest.write_bytes(stub_bin.read_bytes())
                 dest.chmod(0o755)
+            disk = bins / "MachineAgent.img"
+            disk.write_bytes(b"disk")
             result = subprocess.run(
                 [
                     "bash",
@@ -76,6 +78,7 @@ class VmMenuBarWorkflowTests(unittest.TestCase):
                     str(bins / "sheprd-vm-menubar"),
                     str(bins / "sheprd-machine-broker"),
                     str(bins / "sheprd-vm"),
+                    str(disk),
                     str(out),
                 ],
                 check=True,
@@ -90,6 +93,7 @@ class VmMenuBarWorkflowTests(unittest.TestCase):
             self.assertTrue((app / "Contents/Resources/LICENSE").is_file())
             self.assertTrue((app / "Contents/Resources/NOTICE").is_file())
             self.assertTrue((app / "Contents/Resources/Sheprd.icns").is_file())
+            self.assertEqual((app / "Contents/Resources/MachineAgent.img").read_bytes(), b"disk")
 
             def plist_get(plist_path: Path, key: str) -> str:
                 return subprocess.check_output(

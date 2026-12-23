@@ -5,7 +5,10 @@
 
 pub mod install;
 
-use crate::prefs::{Pref, Prefs};
+use crate::{
+    activity::BUTTON_OWNER,
+    prefs::{Pref, Prefs},
+};
 use serde_json::json;
 use sheprd_machine_broker::TokenSummary;
 use sheprd_machine_broker_client::protocol::{
@@ -202,9 +205,16 @@ impl BrokerSnapshot {
     pub fn suspended_by_quitting(&self) -> Vec<String> {
         self.machines
             .iter()
-            .filter(|machine| machine.state == MachineState::Running)
+            .filter(|machine| {
+                matches!(
+                    machine.state,
+                    MachineState::Starting | MachineState::Running
+                )
+            })
             .filter(|machine| match &machine.driver {
                 None => true,
+                // One of this app's buttons is at work on it.
+                Some(lease) if lease.owner.id == BUTTON_OWNER => true,
                 Some(_) if self.human_leases.contains(&machine.name) => true,
                 Some(lease) => self.embedded_broker && lease.owner.kind != OwnerKind::Human,
             })

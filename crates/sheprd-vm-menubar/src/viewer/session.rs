@@ -1,15 +1,10 @@
-//! A viewer's broker traffic, kept off the UI thread: one thread streams
-//! frames through a read-only watcher lease, another posts input through the
-//! human lease the menu bar holds, so a slow frame never delays a click.
+//! A small picture's broker traffic, kept off the UI thread: one thread streams
+//! frames through a read-only watcher lease.
 
-use super::{
-    HumanLeases,
-    picture::{frame_fits, valid_screen_size},
-};
+use super::picture::{frame_fits, valid_screen_size};
 use base64::Engine as _;
 use sheprd_machine_broker_client::{
-    Client,
-    agent::{self, Done, Request as AgentRequest},
+    Client, agent,
     protocol::{ErrorCode, LeaseId, Owner, OwnerKind},
 };
 use std::{
@@ -17,25 +12,19 @@ use std::{
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
     time::{Duration, Instant},
 };
 
-/// Time between frame requests (about 10 frames per second at most).
-const FRAME_INTERVAL: Duration = Duration::from_millis(100);
-/// Time between full screenshots, for guest agents too old to send frames.
-const SCREENSHOT_INTERVAL: Duration = Duration::from_millis(500);
 /// Wait after a failed frame before trying again.
 const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 /// Watcher lease lifetime, renewed well before it runs out.
 const WATCH_TTL_SECONDS: u64 = 60;
 const WATCH_RENEW_EVERY: Duration = Duration::from_secs(20);
-/// Frame width asked of the guest; it scales down larger screens.
-const FRAME_WIDTH: u32 = 1920;
-/// A small picture beside a machine's name needs neither.
+/// Time between frames.
 const PREVIEW_INTERVAL: Duration = Duration::from_secs(2);
+/// Frame width asked of the guest; it scales down larger screens.
 const PREVIEW_WIDTH: u32 = 640;
 const FRAME_QUALITY: u8 = 70;
 /// Broker socket timeouts, so a stalled broker cannot wedge a viewer thread.
@@ -59,10 +48,6 @@ pub struct ViewerState {
     /// The guest's screen in pixels, the space input coordinates use.
     pub guest_size: Option<(u32, u32)>,
     pub status: ViewerStatus,
-    /// The last input the guest refused or could not take.
-    pub input_error: Option<String>,
-    /// When input was dropped because the menu bar holds no human lease.
-    pub view_only_hint_at: Option<Instant>,
 }
 
 impl Default for ViewerState {
@@ -72,59 +57,29 @@ impl Default for ViewerState {
             image: None,
             guest_size: None,
             status: ViewerStatus::Connecting,
-            input_error: None,
-            view_only_hint_at: None,
         }
     }
 }
 
 type Shared = Arc<Mutex<ViewerState>>;
 
-/// One open viewer. Dropping it stops both threads and releases the watcher
-/// lease; the human lease stays with the menu bar.
+/// One picture that is kept up. Dropping it stops the thread and releases the
+/// watcher lease.
 pub struct ViewerSession {
-    machine: String,
-    leases: HumanLeases,
     shared: Shared,
     stop: Arc<AtomicBool>,
-    input: Sender<AgentRequest>,
 }
 
 impl ViewerSession {
-    /// Starts streaming `machine` from the broker at `socket_path`.
-    pub fn open(socket_path: PathBuf, machine: String, leases: HumanLeases) -> Self {
-        Self::start(socket_path, machine, leases, FRAME_INTERVAL, FRAME_WIDTH)
-    }
-
-    /// Follows `machine` with a small picture every two seconds, and no input.
+    /// Follows `machine` with a small picture every two seconds.
     pub fn preview(socket_path: PathBuf, machine: String) -> Self {
-        Self::start(
-            socket_path,
-            machine,
-            HumanLeases::default(),
-            PREVIEW_INTERVAL,
-            PREVIEW_WIDTH,
-        )
-    }
-
-    fn start(
-        socket_path: PathBuf,
-        machine: String,
-        leases: HumanLeases,
-        interval: Duration,
-        width: u32,
-    ) -> Self {
         let shared: Shared = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
-        let (input, input_rx) = mpsc::channel();
-
         let frames = FrameLoop {
-            socket_path: socket_path.clone(),
-            machine: machine.clone(),
+            socket_path,
+            machine,
             shared: Arc::clone(&shared),
             stop: Arc::clone(&stop),
-            interval,
-            width,
         };
         if let Err(error) = thread::Builder::new()
             .name("vm-viewer-frames".into())
@@ -132,37 +87,7 @@ impl ViewerSession {
         {
             set_status(&shared, ViewerStatus::Failed(error.to_string()));
         }
-
-        let sender = InputLoop {
-            socket_path,
-            machine: machine.clone(),
-            leases: leases.clone(),
-            shared: Arc::clone(&shared),
-            stop: Arc::clone(&stop),
-        };
-        if let Err(error) = thread::Builder::new()
-            .name("vm-viewer-input".into())
-            .spawn(move || sender.run(input_rx))
-        {
-            set_status(&shared, ViewerStatus::Failed(error.to_string()));
-        }
-
-        Self {
-            machine,
-            leases,
-            shared,
-            stop,
-            input,
-        }
-    }
-
-    pub fn machine(&self) -> &str {
-        &self.machine
-    }
-
-    /// Whether input reaches the guest: the menu bar holds its human lease.
-    pub fn controlling(&self) -> bool {
-        self.leases.get(&self.machine).is_some()
+        Self { shared, stop }
     }
 
     /// A copy of the latest state, without blocking on I/O.
@@ -171,22 +96,6 @@ impl ViewerSession {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
-    }
-
-    /// Queues input for the guest. Without a human lease it is dropped and,
-    /// for anything but hovering, the window says why.
-    pub fn send(&self, request: AgentRequest) {
-        if !self.controlling() {
-            if matches!(request, AgentRequest::Move { .. }) {
-                return;
-            }
-            self.shared
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .view_only_hint_at = Some(Instant::now());
-            return;
-        }
-        let _ = self.input.send(request);
     }
 }
 
@@ -235,8 +144,6 @@ struct FrameLoop {
     machine: String,
     shared: Shared,
     stop: Arc<AtomicBool>,
-    interval: Duration,
-    width: u32,
 }
 
 struct Watch {
@@ -260,12 +167,8 @@ impl FrameLoop {
                     watch = Some(fresh);
                 }),
             };
-            let interval = match watch.as_ref() {
-                Some(current) if !current.frames => self.interval.max(SCREENSHOT_INTERVAL),
-                _ => self.interval,
-            };
             let pause = match result {
-                Ok(()) => interval.saturating_sub(started.elapsed()),
+                Ok(()) => PREVIEW_INTERVAL.saturating_sub(started.elapsed()),
                 Err(FrameError {
                     message, rewatch, ..
                 }) => {
@@ -322,7 +225,12 @@ impl FrameLoop {
     fn frame(&self, watch: &mut Watch) -> Result<(), FrameError> {
         let frame = watch
             .client
-            .agent_frame(&watch.lease, self.width, FRAME_QUALITY, watch.since.clone())
+            .agent_frame(
+                &watch.lease,
+                PREVIEW_WIDTH,
+                FRAME_QUALITY,
+                watch.since.clone(),
+            )
             .map_err(FrameError::from_client)?;
         if !valid_screen_size(frame.width, frame.height) {
             return Err(FrameError::retry("guest sent an impossible screen size"));
@@ -333,7 +241,7 @@ impl FrameLoop {
                     .decode(encoded)
                     .map_err(|error| FrameError::retry(format!("bad frame: {error}")))?;
                 // AppKit decodes whatever format and size the bytes declare.
-                if !frame_fits(&bytes, (frame.width, frame.height), self.width) {
+                if !frame_fits(&bytes, (frame.width, frame.height), PREVIEW_WIDTH) {
                     return Err(FrameError::retry(
                         "guest sent a frame that is not a JPEG of its screen",
                     ));
@@ -446,116 +354,6 @@ fn describe(error: &sheprd_machine_broker_client::Error) -> String {
         Some(ErrorCode::AgentUnreachable) => "waiting for Sheprd Agent in the guest".to_owned(),
         _ => error.to_string(),
     }
-}
-
-struct InputLoop {
-    socket_path: PathBuf,
-    machine: String,
-    leases: HumanLeases,
-    shared: Shared,
-    stop: Arc<AtomicBool>,
-}
-
-impl InputLoop {
-    fn run(self, rx: Receiver<AgentRequest>) {
-        let mut client: Option<Client> = None;
-        while !self.stop.load(Ordering::Acquire) {
-            let first = match rx.recv_timeout(Duration::from_millis(200)) {
-                Ok(request) => request,
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => break,
-            };
-            let mut batch = vec![first];
-            batch.extend(rx.try_iter());
-            deliver(batch, &self.stop, |request| self.post(&mut client, request));
-        }
-    }
-
-    fn post(&self, client: &mut Option<Client>, request: AgentRequest) {
-        let Some(lease) = self.leases.get(&self.machine) else {
-            self.shared
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .view_only_hint_at = Some(Instant::now());
-            return;
-        };
-        if client.is_none() {
-            match connect(&self.socket_path) {
-                Ok(fresh) => *client = Some(fresh),
-                Err(error) => return self.report(Some(error)),
-            }
-        }
-        let Some(connection) = client.as_mut() else {
-            return;
-        };
-        let result = connection
-            .agent_raw(&lease, request)
-            .and_then(|value| Ok(agent::parse_value::<Done>(value)?));
-        match result {
-            Ok(_) => self.report(None),
-            Err(error) => {
-                if error.broker_code().is_none()
-                    && !matches!(error, sheprd_machine_broker_client::Error::Agent(_))
-                {
-                    *client = None;
-                }
-                self.report(Some(describe(&error)));
-            }
-        }
-    }
-
-    fn report(&self, error: Option<String>) {
-        self.shared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .input_error = error;
-    }
-}
-
-/// Posts a batch of queued input in order. Closing the window drops whatever
-/// it had not sent yet, even mid-batch: the human lease outlives the window,
-/// so late input would still reach the guest.
-fn deliver(batch: Vec<AgentRequest>, stop: &AtomicBool, mut post: impl FnMut(AgentRequest)) {
-    for request in coalesce(batch) {
-        if stop.load(Ordering::Acquire) {
-            return;
-        }
-        post(request);
-    }
-}
-
-/// Merges queued input so a burst of pointer moves or scroll notches becomes
-/// one request each, keeping clicks and keys in order.
-pub fn coalesce(batch: Vec<AgentRequest>) -> Vec<AgentRequest> {
-    let mut out: Vec<AgentRequest> = Vec::with_capacity(batch.len());
-    for request in batch {
-        match (out.last_mut(), request) {
-            (Some(AgentRequest::Move { x, y }), AgentRequest::Move { x: nx, y: ny }) => {
-                *x = nx;
-                *y = ny;
-            }
-            (
-                Some(AgentRequest::Scroll {
-                    x,
-                    y,
-                    delta_x,
-                    delta_y,
-                }),
-                AgentRequest::Scroll {
-                    x: nx,
-                    y: ny,
-                    delta_x: dx,
-                    delta_y: dy,
-                },
-            ) if *x == nx && *y == ny => {
-                let limit = agent::MAX_MACHINE_SCROLL_DELTA;
-                *delta_x = delta_x.saturating_add(dx).clamp(-limit, limit);
-                *delta_y = delta_y.saturating_add(dy).clamp(-limit, limit);
-            }
-            (_, request) => out.push(request),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

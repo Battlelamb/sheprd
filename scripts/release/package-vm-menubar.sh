@@ -8,12 +8,14 @@ if [[ ${1:-} == --ad-hoc-sign ]]; then
     shift
 fi
 
-[[ $# == 5 ]] || fail 'Usage: bash package-vm-menubar.sh [--ad-hoc-sign] VERSION MENUBAR_BIN BROKER_BIN VM_BIN OUTPUT_DIR'
+[[ $# == 6 ]] || fail 'Usage: bash package-vm-menubar.sh [--ad-hoc-sign] VERSION MENUBAR_BIN BROKER_BIN VM_BIN AGENT_DISK OUTPUT_DIR'
 version=$1
 menubar_bin=$2
 broker_bin=$3
 vm_bin=$4
-output_dir=$5
+# The disk every new Mac sees, with the installer of Sheprd Agent on it.
+agent_disk=$5
+output_dir=$6
 
 [[ $version =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || fail "Invalid version: $version"
 [[ $(uname -s) == Darwin ]] || fail 'macOS required'
@@ -22,6 +24,8 @@ for bin in "$menubar_bin" "$broker_bin" "$vm_bin"; do
     [[ -f $bin && ! -L $bin ]] || fail "Regular binary file required: $bin"
     [[ $(lipo -archs "$bin") == arm64 ]] || fail "arm64-only binary required: $bin"
 done
+
+[[ -s $agent_disk && ! -L $agent_disk ]] || fail "Regular disk file required: $agent_disk"
 
 out=$(cd -- "$output_dir" && pwd)/SheprdVMMenuBar.app
 new_output "$out"
@@ -75,6 +79,7 @@ plutil -replace CFBundleVersion -string "$version" "$vm/Contents/Info.plist"
 plutil -lint "$vm/Contents/Info.plist" >/dev/null
 
 cp "$release_root/LICENSE" "$release_root/NOTICE" "$release_root/assets/icons/Sheprd.icns" "$app/Contents/Resources/"
+cp "$agent_disk" "$app/Contents/Resources/MachineAgent.img"
 
 if [[ $ad_hoc_sign == 1 ]]; then
     codesign --force --sign - --entitlements "$release_root/assets/macos/SheprdVM.entitlements" "$vm"

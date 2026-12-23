@@ -276,7 +276,7 @@ fn under(anchor: &Anchor, screen: Size<Pixels>, wanted: Size<Pixels>) -> Bounds<
 }
 
 /// Quits, or asks first what to do with the machines that run. A second quit
-/// while machines are being suspended leaves at once.
+/// while it waits for machines leaves at once.
 pub(crate) fn quit(cx: &mut App) {
     let controller = Rc::clone(&cx.global::<Running>().controller);
     if controller.quit_requested() {

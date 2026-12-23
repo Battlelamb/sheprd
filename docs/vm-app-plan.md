@@ -138,7 +138,10 @@ never recorded, extended to the file.
 
 ### 6. Machines, images, agents, activity (built)
 
-- The machine page shows the live screen through `ViewerSession`, Take over,
+- The machine page shows the live screen through `sheprd_vm::view`, straight
+  from the service that runs the machine, so a Mac fresh from Apple can be set
+  up before Sheprd Agent is in it. The small pictures on Overview still come
+  from the agent, through `ViewerSession`. The page has Take over,
   Hand back, power, duplicate, save as image, and keep.
 - New machine: from an image, or Ubuntu through `create_linux`. macOS opens
   Sheprd as today, until step 9.

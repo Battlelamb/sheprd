@@ -863,8 +863,8 @@ in the Screen & System Audio Recording pane the installer opens (for
 screenshots: macOS shows no prompt for it), then shut the machine down and
 keep it as an image, so every machine made from it has the agent and its
 permissions. It needs the user logged in, so turn on automatic login before
-saving the image. The disk comes with builds made by `just bundle`; release
-builds do not carry it yet.
+saving the image. The disk comes with Sheprd VM and with builds made by `just
+bundle`; release builds of Sheprd do not carry it yet.
 
 `machine exec` runs a command as that user, with a Terminal's `PATH`, in
 `--cwd` when given (`~/` being their home). Its output comes back as

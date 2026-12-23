@@ -13607,6 +13607,7 @@ dependencies = [
  "sheprd-machine-broker",
  "sheprd-machine-broker-client",
  "sheprd-machine-host",
+ "sheprd-vm",
  "tempfile",
  "tracing",
  "tracing-subscriber",

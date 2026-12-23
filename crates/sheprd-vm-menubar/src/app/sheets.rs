@@ -284,6 +284,23 @@ impl AppView {
         self.show_sheet(sheet, window, cx);
     }
 
+    pub(crate) fn ask_force_off(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.confirm(
+            format!("Force {name} off?"),
+            "It stops at once, as if its power were cut. Anything not saved in it is lost, so use this only when it does not shut down."
+                .to_owned(),
+            "Force power off",
+            MenuAction::StopVm { name, force: true },
+            window,
+            cx,
+        );
+    }
+
     pub(crate) fn ask_delete_machine(
         &mut self,
         name: String,
@@ -646,6 +663,15 @@ impl AppView {
                             })),
                     )
                     .into_any_element(),
+            );
+        }
+        if *source == Source::Macos {
+            form.push(
+                words(
+                    "Set it up on its screen here, then open Sheprd Agent on its desktop and install it, so agents can use it.",
+                    colors,
+                )
+                .into_any_element(),
             );
         }
         let full = snapshot

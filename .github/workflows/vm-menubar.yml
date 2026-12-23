@@ -20,6 +20,8 @@ on:
       - 'assets/macos/SheprdVMMenuBar-Info.plist'
       - 'assets/macos/SheprdVM-Info.plist'
       - 'assets/macos/SheprdVM.entitlements'
+      - 'macos/sheprd-machine-agent/**'
+      - 'scripts/build-machine-agent.sh'
       - 'scripts/release/package-vm-menubar.sh'
       - 'scripts/release/sign-vm-menubar.sh'
       - 'scripts/release/tests/test_vm_menubar_packaging.py'
@@ -42,6 +44,8 @@ on:
       - 'assets/macos/SheprdVMMenuBar-Info.plist'
       - 'assets/macos/SheprdVM-Info.plist'
       - 'assets/macos/SheprdVM.entitlements'
+      - 'macos/sheprd-machine-agent/**'
+      - 'scripts/build-machine-agent.sh'
       - 'scripts/release/package-vm-menubar.sh'
       - 'scripts/release/sign-vm-menubar.sh'
       - 'scripts/release/tests/test_vm_menubar_packaging.py'
@@ -111,6 +115,8 @@ jobs:
           "target/$TARGET/release/sheprd-vm-menubar" --help >/dev/null
           "target/$TARGET/release/sheprd-machine-broker" --version
           "target/$TARGET/release/sheprd-vm" --version
+      - name: Build the installer disk of Sheprd Agent
+        run: bash scripts/build-machine-agent.sh "target/$TARGET/release/MachineAgent.img"
       - name: Package and verify ad-hoc bundle
         env:
           VERSION: ${{ steps.meta.outputs.version }}
@@ -121,6 +127,7 @@ jobs:
             "target/$TARGET/release/sheprd-vm-menubar" \
             "target/$TARGET/release/sheprd-machine-broker" \
             "target/$TARGET/release/sheprd-vm" \
+            "target/$TARGET/release/MachineAgent.img" \
             dist/preview
           archive="dist/SheprdVMMenuBar-${VERSION}-arm64-apple-darwin.zip"
           ditto -c -k --sequesterRsrc --keepParent dist/preview/SheprdVMMenuBar.app "$archive"
@@ -144,6 +151,7 @@ jobs:
             target/aarch64-apple-darwin/release/sheprd-vm-menubar
             target/aarch64-apple-darwin/release/sheprd-machine-broker
             target/aarch64-apple-darwin/release/sheprd-vm
+            target/aarch64-apple-darwin/release/MachineAgent.img
           retention-days: 1
           if-no-files-found: error
 
@@ -186,6 +194,7 @@ jobs:
             binaries/arm64/sheprd-vm-menubar \
             binaries/arm64/sheprd-machine-broker \
             binaries/arm64/sheprd-vm \
+            binaries/arm64/MachineAgent.img \
             unsigned
       - name: Sign and notarize app, ZIP, and DMG
         env:

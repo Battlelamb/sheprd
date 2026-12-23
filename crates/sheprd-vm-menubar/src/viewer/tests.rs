@@ -2,30 +2,21 @@ use super::*;
 
 #[test]
 fn the_screen_says_why_it_shows_nothing_or_takes_no_input() {
-    let now = Instant::now();
-    let mut state = ViewerState::default();
-    let line = |state: &ViewerState, controlling, now| status_line(state, controlling, now);
-    assert_eq!(line(&state, false, now).as_deref(), Some("Connecting…"));
-
-    state.status = ViewerStatus::Live;
-    assert_eq!(line(&state, false, now), None);
-    assert_eq!(line(&state, true, now), None);
-
-    state.view_only_hint_at = Some(now);
-    assert!(line(&state, false, now).is_some_and(|text| text.contains("Take over")));
-    assert_eq!(line(&state, false, now + Duration::from_secs(10)), None);
-
-    state.input_error = Some("Sheprd Agent refused: no access".into());
+    let seconds = Duration::from_secs;
     assert_eq!(
-        line(&state, true, now).as_deref(),
-        Some("Sheprd Agent refused: no access")
+        status_line(false, Some(seconds(1)), None),
+        Some("Connecting…")
     );
-
-    state.status = ViewerStatus::Failed("VM is not running".into());
-    assert_eq!(
-        line(&state, true, now).as_deref(),
-        Some("VM is not running")
-    );
+    let says = |line: Option<&str>, part| line.is_some_and(|line| line.contains(part));
+    let slow = Some(seconds(20));
+    assert!(says(status_line(false, slow, None), "take over to wake"));
+    assert!(says(status_line(true, slow, None), "Click here"));
+    assert_eq!(status_line(false, None, None), None);
+    let now = Some(seconds(1));
+    assert!(says(status_line(false, None, now), "Take over"));
+    assert!(says(status_line(false, slow, now), "Take over to use"));
+    assert_eq!(status_line(true, None, now), None);
+    assert_eq!(status_line(false, None, Some(seconds(10))), None);
 }
 
 #[test]

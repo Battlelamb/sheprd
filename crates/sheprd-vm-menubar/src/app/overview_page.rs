@@ -168,11 +168,15 @@ impl AppView {
                 .justify_center()
                 .text_size(px(12.))
                 .text_color(colors.sub)
-                .child(if machine.is_running() {
-                    "Waiting for its screen"
-                } else {
-                    machine.state_label()
-                }),
+                .child(
+                    if matches!(self.page, Page::Machine(_)) && machine.is_running() {
+                        "Connecting…"
+                    } else if machine.is_running() {
+                        "Open it to see its screen"
+                    } else {
+                        machine.state_label()
+                    },
+                ),
         }
     }
 

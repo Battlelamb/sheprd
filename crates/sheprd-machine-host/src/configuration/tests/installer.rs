@@ -28,6 +28,21 @@ fn a_resume_keeps_the_disk_the_guest_saw() {
 }
 
 #[test]
+fn an_app_inside_another_uses_the_disk_of_the_one_around_it() {
+    let root = tempfile::tempdir().expect("temporary folder");
+    let outer = root.path().join("Sheprd.app/Contents");
+    let inner = outer.join("Helpers/SheprdVMMenuBar.app/Contents");
+    let executable = inner.join("MacOS/sheprd-vm-menubar");
+    assert_eq!(installer_near(&executable), None);
+    for contents in [&outer, &inner] {
+        let disk = contents.join("Resources/MachineAgent.img");
+        fs::create_dir_all(contents.join("Resources")).expect("resources");
+        fs::write(&disk, b"disk").expect("disk");
+        assert_eq!(installer_near(&executable), Some(disk));
+    }
+}
+
+#[test]
 fn a_build_outside_a_bundle_boots_without_one() {
     let (_root, machine, _bundled) = folders();
     assert_eq!(installer(&machine, None, false), None);

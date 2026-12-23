@@ -52,8 +52,8 @@ struct SharedState {
     snapshot: BrokerSnapshot,
     pending_clipboard: Option<String>,
     quit_requested: bool,
-    /// Whether quitting waits for machines to be suspended.
-    suspending: bool,
+    /// Whether quitting waits for machines to start, stop, or be suspended.
+    finishing: bool,
     /// Today's turns and events, read only while a window shows them.
     history: Option<Arc<History>>,
     /// The last tickets that finished, so buttons know when to settle.
@@ -214,10 +214,10 @@ impl MenuController {
         lock(&self.shared).quit_requested
     }
 
-    /// Whether quitting waits for machines to be suspended, which takes longer
-    /// than letting go of them.
-    pub fn is_suspending(&self) -> bool {
-        lock(&self.shared).suspending
+    /// Whether quitting waits for work on machines, which takes longer than
+    /// letting go of them.
+    pub fn is_finishing(&self) -> bool {
+        lock(&self.shared).finishing
     }
 
     /// Whether the action with this ticket is done, well or not. The snapshot

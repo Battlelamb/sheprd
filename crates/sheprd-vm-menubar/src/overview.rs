@@ -275,6 +275,7 @@ pub fn doing(action: &MenuAction) -> &'static str {
     match action {
         MenuAction::StartVm(_) => "Starting…",
         MenuAction::SuspendVm(_) => "Suspending…",
+        MenuAction::StopVm { force: true, .. } => "Forcing off…",
         MenuAction::StopVm { .. } => "Shutting down…",
         MenuAction::TakeOverVm(_) => "Taking over…",
         MenuAction::HandBackVm(_) => "Handing back…",

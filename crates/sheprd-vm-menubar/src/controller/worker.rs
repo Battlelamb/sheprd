@@ -60,6 +60,8 @@ pub(super) struct WorkerRuntime<B: Backend + 'static> {
     watching_history: Arc<AtomicBool>,
     /// Where slow operations report back.
     results: Sender<Message>,
+    /// How many of them have not yet.
+    under_way: usize,
     human_leases: HashMap<String, LeaseId>,
     published_leases: HumanLeases,
     notice: Option<String>,
@@ -91,6 +93,7 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
             http_mcp: None,
             watching_history,
             results,
+            under_way: 0,
             human_leases: HashMap::new(),
             published_leases,
             notice: None,
@@ -566,10 +569,10 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 settings.is_some_and(|settings| settings.on_quit == OnQuit::Suspend)
             });
             let machines = shared.snapshot.suspended_by_quitting();
-            shared.suspending = wanted && !machines.is_empty();
-            if !shared.suspending {
+            if !wanted || machines.is_empty() {
                 return;
             }
+            shared.finishing = true;
             machines
         };
         thread::scope(|scope| {
@@ -649,7 +652,10 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 let _ = results.send(Message::Finished { ticket, outcome });
             });
         match spawned {
-            Ok(_) => false,
+            Ok(_) => {
+                self.under_way += 1;
+                false
+            }
             Err(error) => {
                 self.last_error = Some(error.to_string());
                 true
@@ -658,6 +664,7 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
     }
 
     fn settle(&mut self, outcome: machine_ops::Outcome) {
+        self.under_way = self.under_way.saturating_sub(1);
         match outcome {
             Ok(done) => {
                 self.last_error = None;
@@ -767,6 +774,20 @@ pub(super) fn run_worker<B: Backend + 'static>(
             Ok(Message::Refresh) | Err(RecvTimeoutError::Timeout) => runtime.refresh(shared),
         }
     };
+    // A machine still starting would run on, unseen by what follows.
+    while runtime.under_way > 0 {
+        lock(shared).finishing = true;
+        match rx.recv_timeout(POLL_INTERVAL) {
+            Ok(Message::Finished { ticket, outcome }) => {
+                runtime.settle(outcome);
+                finish(&mut runtime, shared, ticket);
+            }
+            // Nothing new starts now.
+            Ok(Message::Do { .. }) => {}
+            Ok(Message::Refresh) | Err(RecvTimeoutError::Timeout) => runtime.refresh(shared),
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
     // As it is now, which decides what is suspended.
     runtime.refresh(shared);
 

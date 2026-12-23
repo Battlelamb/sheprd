@@ -13,11 +13,15 @@ struct Disks {
 }
 
 #[derive(Clone, Default)]
-struct Shelf(Arc<Mutex<Disks>>);
+struct Shelf {
+    disks: Arc<Mutex<Disks>>,
+    /// Holds up every start until the test drops its guard.
+    starting: Arc<Mutex<()>>,
+}
 
 impl Shelf {
     fn disks(&self) -> std::sync::MutexGuard<'_, Disks> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.disks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn set(&self, name: &Name, state: MachineState) -> Result<MachineState> {
@@ -101,6 +105,7 @@ impl Backend for Shelf {
     }
 
     fn start(&self, name: &Name) -> Result<MachineState> {
+        let _held = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
         self.set(name, MachineState::Running)
     }
 
@@ -318,6 +323,33 @@ fn quitting_suspends_running_machines_when_told_to() {
     wait_for(&bench.controller, "its ticket", |_| {
         bench.controller.is_done(ticket)
     });
+    let shelf = bench.shelf.clone();
+    bench.controller.shutdown();
+    assert_eq!(shelf.disks().machines["dev"], MachineState::Stopped);
+}
+
+/// A start still under way when the person quits ends first, so the machine it
+/// brings up is suspended with the others.
+#[test]
+fn quitting_waits_for_a_machine_that_is_starting() {
+    let bench = Bench::new();
+    let gate = Arc::clone(&bench.shelf.starting);
+    let held = gate.lock().unwrap_or_else(PoisonError::into_inner);
+    bench.controller.dispatch(MenuAction::CreateVm {
+        image: "base".into(),
+        name: "dev".into(),
+        keep: true,
+    });
+    bench
+        .controller
+        .dispatch(MenuAction::QuitWith { suspend: true });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !bench.controller.is_finishing() {
+        assert!(Instant::now() < deadline, "quitting never waited");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!bench.controller.is_finished());
+    drop(held);
     let shelf = bench.shelf.clone();
     bench.controller.shutdown();
     assert_eq!(shelf.disks().machines["dev"], MachineState::Stopped);

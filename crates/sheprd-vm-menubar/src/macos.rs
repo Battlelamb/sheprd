@@ -27,8 +27,8 @@ use std::{
 };
 
 const QUIT_CLEANUP_CAP: Duration = Duration::from_secs(5);
-/// Saving a machine's memory takes far longer than letting go of it.
-const QUIT_SUSPEND_CAP: Duration = Duration::from_secs(100);
+/// Starting a machine and saving its memory may take 90 seconds each.
+const QUIT_WORK_CAP: Duration = Duration::from_secs(200);
 
 /// Where the item is, for what opens under it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -176,9 +176,9 @@ impl StatusBarDelegate {
         }
 
         let quitting = controller.quit_requested();
-        let suspending = quitting && controller.is_suspending();
-        let title = if suspending {
-            "Suspending…".to_owned()
+        let finishing = quitting && controller.is_finishing();
+        let title = if finishing {
+            "Quitting…".to_owned()
         } else {
             format_status_title(&controller.snapshot())
         };
@@ -207,8 +207,8 @@ impl StatusBarDelegate {
         // leases, some of which need it.
         let started = *state.quit_started_at.get_or_insert_with(Instant::now);
         drop(state);
-        let cap = if suspending {
-            QUIT_SUSPEND_CAP
+        let cap = if finishing {
+            QUIT_WORK_CAP
         } else {
             QUIT_CLEANUP_CAP
         };

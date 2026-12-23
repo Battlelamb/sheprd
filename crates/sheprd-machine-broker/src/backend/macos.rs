@@ -228,7 +228,8 @@ impl MacosRuntime {
     }
 }
 
-fn vm_service() -> Result<Service> {
+/// The service that runs this computer's machines, set up or not.
+pub fn vm_service() -> Result<Service> {
     let root = store::root()?;
     let state_dir = root.parent().ok_or_else(|| {
         Error::InvalidRequest("machine store root has no parent state directory".into())

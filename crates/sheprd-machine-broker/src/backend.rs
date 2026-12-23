@@ -7,6 +7,8 @@ mod linux;
 mod macos;
 
 pub use host::HostBackend;
+#[cfg(target_os = "macos")]
+pub use macos::vm_service;
 
 use crate::{Result, install::Install};
 use sheprd_machine_broker_client::protocol::{

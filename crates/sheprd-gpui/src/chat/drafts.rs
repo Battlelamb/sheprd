@@ -532,10 +532,13 @@ impl SheprdWindow {
         cx.observe_global::<Drafts>(|this, cx| {
             let marks = Drafts::current(cx);
             let marks_changed = !Arc::ptr_eq(&marks, &this.chat_drafts);
-            let popover_open = this
-                .chats
-                .panes()
-                .any(|pane| pane.menu == Some(super::chats::Menu::Drafts));
+            let mut popover_open = false;
+            for pane in this.chats.panes_mut() {
+                if pane.menu == Some(super::chats::Menu::Drafts) {
+                    pane.drafts_menu.note_drafts(marks.len());
+                    popover_open = true;
+                }
+            }
             if marks_changed {
                 this.chat_drafts = marks;
             }

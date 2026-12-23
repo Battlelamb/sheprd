@@ -17,6 +17,52 @@ use gpui::{prelude::*, *};
 const RISE: f32 = 6.;
 /// The popover's width; narrower panes clip it as they clip the menus.
 const WIDTH: f32 = 380.;
+/// The fewest drafts that get a search field: one or none needs no search.
+pub(super) const MIN_SEARCHED: usize = 2;
+
+/// The drafts popover's motion, and whether its search field has shown since
+/// it opened: once shown, the field stays until the popover closes, so the
+/// keyboard it may hold is never hidden by a discard or a cleared query.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DraftsMenu {
+    motion: crate::motion::Toggle,
+    search_shown: bool,
+}
+
+impl DraftsMenu {
+    /// Opens or closes the popover at `now`; opening with `drafts` saved
+    /// decides whether the search field shows from the start.
+    pub(crate) fn set(&mut self, open: bool, now: std::time::Instant, drafts: usize) {
+        if open && !self.motion.is_open() {
+            self.search_shown = drafts >= MIN_SEARCHED;
+        }
+        self.motion.set(open, now, false);
+    }
+
+    /// Whether the search field shows, and so may hold the keyboard.
+    pub(crate) fn search_shown(&self) -> bool {
+        self.search_shown
+    }
+
+    /// Keeps the search field once `drafts` reach [`MIN_SEARCHED`] while
+    /// the popover is open, as when another window saves one.
+    pub(crate) fn note_drafts(&mut self, drafts: usize) {
+        if self.motion.is_open() && drafts >= MIN_SEARCHED {
+            self.search_shown = true;
+        }
+    }
+}
+
+/// What the drafts popover shows above its rows for `total` drafts while
+/// `query` is typed: nothing but the empty note without drafts, and a search
+/// field from [`MIN_SEARCHED`] drafts on, once it has shown since opening, or
+/// while a query still filters.
+fn popover_chrome(total: usize, query: &str, search_shown: bool) -> (bool, bool) {
+    (
+        total > 0,
+        search_shown || total >= MIN_SEARCHED || !query.is_empty(),
+    )
+}
 
 /// Compact relative age label for a draft's last edit timestamp.
 pub(in crate::chat) fn relative_age(updated_ms: u64, now_ms: u64) -> String {
@@ -39,6 +85,28 @@ pub(in crate::chat) fn badge_label(count: usize) -> String {
     } else {
         count.to_string()
     }
+}
+
+/// The framed search field atop the drafts popover.
+fn search_row(
+    search: Entity<crate::search_input::SearchInput>,
+    theme: &crate::config::Theme,
+) -> AnyElement {
+    div()
+        .debug_selector(|| "chat-drafts-search".into())
+        .mx(px(4.))
+        .mb(px(4.))
+        .px(px(6.))
+        .h(px(30.))
+        .flex()
+        .items_center()
+        .rounded(px(corners::SMALL))
+        .border_1()
+        .border_color(rgb(theme.active))
+        .bg(rgb(theme.background))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(search)
+        .into_any_element()
 }
 
 impl SheprdWindow {
@@ -116,9 +184,9 @@ impl SheprdWindow {
         let now = crate::motion::now();
         let reduced = cx.reduce_motion();
         let shown = if cfg!(test) || reduced {
-            f32::from(u8::from(chat.drafts_menu.is_open()))
+            f32::from(u8::from(chat.drafts_menu.motion.is_open()))
         } else {
-            chat.drafts_menu.shown(now)
+            chat.drafts_menu.motion.shown(now)
         };
         if shown <= 0. {
             return None;
@@ -139,6 +207,8 @@ impl SheprdWindow {
         let total = items.len();
         let small = self.chat_small_text();
         let now_ms = super::super::now_ms();
+        let (show_header, show_search) =
+            popover_chrome(total, &query, chat.drafts_menu.search_shown());
         let header = div()
             .px(px(8.))
             .pt(px(4.))
@@ -159,47 +229,29 @@ impl SheprdWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(fl!("chat-drafts-heading")),
             )
-            .when(total > 0, |row| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .px(px(5.))
-                        .py(px(1.))
-                        .rounded_full()
-                        .bg(rgb(theme.active))
-                        .text_size(px(10.))
-                        .text_color(rgb(theme.subtext()))
-                        .child(total.to_string()),
-                )
-            })
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(5.))
+                    .py(px(1.))
+                    .rounded_full()
+                    .bg(rgb(theme.active))
+                    .text_size(px(10.))
+                    .text_color(rgb(theme.subtext()))
+                    .child(total.to_string()),
+            )
             .child(div().flex_1())
-            .when(total > 0, |row| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .text_size(small)
-                        .text_color(rgb(theme.muted))
-                        .child(fl!("chat-drafts-jump-hint")),
-                )
-            });
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(small)
+                    .text_color(rgb(theme.muted))
+                    .child(fl!("chat-drafts-jump-hint")),
+            );
         let mut rows: Vec<AnyElement> = Vec::new();
-        rows.push(
-            div()
-                .debug_selector(|| "chat-drafts-search".into())
-                .mx(px(4.))
-                .mb(px(4.))
-                .px(px(6.))
-                .h(px(30.))
-                .flex()
-                .items_center()
-                .rounded(px(corners::SMALL))
-                .border_1()
-                .border_color(rgb(theme.active))
-                .bg(rgb(theme.background))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .children(search)
-                .into_any_element(),
-        );
+        if let Some(search) = search.filter(|_| show_search) {
+            rows.push(search_row(search, theme));
+        }
         let mut any = false;
         let discard_hint = SharedString::from(fl!("chat-drafts-discard"));
         let (foreground, surface) = (theme.foreground, theme.surface);
@@ -376,7 +428,7 @@ impl SheprdWindow {
                     .into_any_element(),
             );
         }
-        let moving = !cfg!(test) && !reduced && chat.drafts_menu.moving(now);
+        let moving = !cfg!(test) && !reduced && chat.drafts_menu.motion.moving(now);
         let max = super::composer::popover_max_height(chat, below, height, px(360.), cx);
         let slide = if below {
             -(1. - shown) * RISE
@@ -414,7 +466,7 @@ impl SheprdWindow {
                         .border_color(rgb(theme.active))
                         .bg(rgb(theme.surface))
                         .shadow_md()
-                        .child(header.flex_none())
+                        .when(show_header, |popover| popover.child(header.flex_none()))
                         .child(
                             div()
                                 .id("chat-drafts-rows")
@@ -428,5 +480,41 @@ impl SheprdWindow {
                 .when(moving, |frame| frame.child(super::effects::next_frame()))
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DraftsMenu, popover_chrome};
+
+    #[test]
+    fn search_and_heading_appear_only_with_enough_drafts() {
+        assert_eq!(popover_chrome(0, "", false), (false, false));
+        assert_eq!(popover_chrome(1, "", false), (true, false));
+        assert_eq!(popover_chrome(2, "", false), (true, true));
+        // A query typed before discarding down to one keeps its field visible.
+        assert_eq!(popover_chrome(1, "fix", false), (true, true));
+        // So does a field shown since opening, which may hold the keyboard.
+        assert_eq!(popover_chrome(1, "", true), (true, true));
+    }
+
+    #[test]
+    fn a_shown_search_field_stays_until_the_popover_closes() {
+        let now = crate::motion::now();
+        let mut menu = DraftsMenu::default();
+        menu.set(true, now, 1);
+        assert!(!menu.search_shown);
+        // Another window saves a second draft while it is open.
+        menu.note_drafts(2);
+        assert!(menu.search_shown);
+        // Discarding back to one keeps it.
+        menu.note_drafts(1);
+        assert!(menu.search_shown);
+        menu.set(false, now, 1);
+        menu.set(true, now, 1);
+        assert!(!menu.search_shown);
+        menu.set(false, now, 0);
+        menu.note_drafts(3);
+        assert!(!menu.search_shown);
     }
 }

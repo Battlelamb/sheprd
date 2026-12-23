@@ -117,7 +117,7 @@ impl SheprdWindow {
                     pane.menu = None;
                     pane.menu_search = None;
                     pane.shortcuts.set(false, now, false);
-                    pane.drafts_menu.set(false, now, false);
+                    pane.drafts_menu.set(false, now, 0);
                 }
                 let used = std::mem::take(&mut pane.pending_shortcut_uses);
                 let empty_field = input

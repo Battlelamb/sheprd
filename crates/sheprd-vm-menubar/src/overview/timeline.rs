@@ -39,6 +39,8 @@ impl Range {
         let midnight = earliest(clock, now);
         let first = turns
             .iter()
+            // The history also covers what ended yesterday.
+            .filter(|turn| turn.ended_ms.is_none_or(|ended| ended > midnight))
             .map(|turn| turn.started_ms.max(midnight))
             .min()
             .unwrap_or(now);

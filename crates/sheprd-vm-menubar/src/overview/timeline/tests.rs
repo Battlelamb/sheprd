@@ -84,6 +84,21 @@ fn a_turn_from_yesterday_starts_the_range_at_midnight() {
 }
 
 #[test]
+fn what_ended_yesterday_does_not_stretch_today() {
+    let turns = [
+        turn(
+            1,
+            "dev",
+            owner("Codex", None),
+            DAY - 5 * HOUR_MS,
+            Some(DAY - HOUR_MS),
+        ),
+        turn(2, "dev", owner("Codex", None), at(14, 10), None),
+    ];
+    assert_eq!(Range::today(&turns, &CLOCK, at(16, 0)).start, at(14, 0));
+}
+
+#[test]
 fn an_unused_day_still_shows_an_hour() {
     let range = Range::today(&[], &CLOCK, at(9, 30));
     assert_eq!(range.start, at(8, 0));

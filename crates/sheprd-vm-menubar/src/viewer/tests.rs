@@ -1,55 +1,22 @@
 use super::*;
 
 #[test]
-fn title_says_whether_input_reaches_the_guest() {
-    let now = Instant::now();
-    let mut state = ViewerState::default();
+fn the_screen_says_why_it_shows_nothing_or_takes_no_input() {
+    let seconds = Duration::from_secs;
     assert_eq!(
-        window_title("cast", &state, false, false, now),
-        "cast — Connecting…"
+        status_line(false, Some(seconds(1)), None),
+        Some("Connecting…")
     );
-
-    state.status = ViewerStatus::Live;
-    assert_eq!(
-        window_title("cast", &state, false, false, now),
-        "cast — View only"
-    );
-    assert_eq!(
-        window_title("cast", &state, true, false, now),
-        "cast — Controlling"
-    );
-
-    state.view_only_hint_at = Some(now);
-    assert!(window_title("cast", &state, false, false, now).contains("click Take Over"));
-    let later = now + Duration::from_secs(10);
-    assert_eq!(
-        window_title("cast", &state, false, false, later),
-        "cast — View only"
-    );
-
-    state.input_error = Some("Sheprd Agent refused: no access".into());
-    assert_eq!(
-        window_title("cast", &state, true, false, now),
-        "cast — Controlling · Sheprd Agent refused: no access"
-    );
-
-    state.status = ViewerStatus::Failed("VM is not running".into());
-    assert_eq!(
-        window_title("cast", &state, true, false, now),
-        "cast — VM is not running"
-    );
-}
-
-#[test]
-fn title_says_when_control_did_not_change() {
-    let state = ViewerState {
-        status: ViewerStatus::Live,
-        ..ViewerState::default()
-    };
-    assert_eq!(
-        window_title("cast", &state, false, true, Instant::now()),
-        "cast — View only · control did not change, see the menu bar"
-    );
+    let says = |line: Option<&str>, part| line.is_some_and(|line| line.contains(part));
+    let slow = Some(seconds(20));
+    assert!(says(status_line(false, slow, None), "take over to wake"));
+    assert!(says(status_line(true, slow, None), "Click here"));
+    assert_eq!(status_line(false, None, None), None);
+    let now = Some(seconds(1));
+    assert!(says(status_line(false, None, now), "Take over"));
+    assert!(says(status_line(false, slow, now), "Take over to use"));
+    assert_eq!(status_line(true, None, now), None);
+    assert_eq!(status_line(false, None, Some(seconds(10))), None);
 }
 
 #[test]

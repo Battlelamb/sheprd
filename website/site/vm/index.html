@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sheprd VM · macOS menu bar &amp; MCP server for isolated macOS VMs</title>
-<meta name="description" content="Manage up to 2 isolated Apple Silicon macOS VMs from your menu bar and let any MCP client drive them—without installing Sheprd.">
+<title>Sheprd VM · Mac app &amp; MCP server for isolated macOS VMs</title>
+<meta name="description" content="See which agent uses which virtual Mac, take over at any time, and let any MCP client drive them, without installing Sheprd.">
 <meta property="og:title" content="Sheprd VM · Drive macOS VMs, never your Mac">
-<meta property="og:description" content="A standalone macOS menu bar app and MCP server for up to 2 isolated macOS VMs. No Sheprd installation or host permissions required.">
+<meta property="og:description" content="A standalone Mac app and MCP server for up to 2 isolated macOS VMs. No Sheprd installation or host permissions required.">
 <meta property="og:image" content="https://sheprd.org/assets/sheprd-social-preview.png?v=3">
 <meta property="og:site_name" content="Sheprd">
 <meta property="og:url" content="https://sheprd.org/vm/">
@@ -37,9 +37,9 @@
 
 <main id="main" class="tf rd wrap">
   <section class="tf-hero" aria-labelledby="vm-h">
-    <p class="kicker">Sheprd VM · macOS menu bar &amp; MCP server · Apache 2.0</p>
+    <p class="kicker">Sheprd VM · Mac app &amp; MCP server · Apache 2.0</p>
     <h1 id="vm-h">Drive macOS VMs, never your Mac.</h1>
-    <p class="dek">Run up to two isolated Apple Silicon macOS virtual machines from your menu bar and expose them to Claude, Cursor, Moltis, or any MCP client — without installing the Sheprd app.</p>
+    <p class="dek">Run up to two isolated Apple Silicon macOS virtual machines, see which agent uses each one and for which project, and open them to Claude, Cursor, Moltis, or any MCP client. You do not need the Sheprd app.</p>
     <p class="cta">
       <a class="btn" href="#install">Install Sheprd VM</a>
       <a class="btn btn-ghost" href="#mcp">Connect an MCP client</a>
@@ -74,7 +74,7 @@
             <rect x="8" y="7" width="48" height="16" rx="4"/><rect x="8" y="29" width="48" height="16" rx="4"/>
             <path d="M17 15h2m6 0h2M17 37h2m6 0h2"/><path class="signal" d="M41 15h6m-6 22h6"/>
           </svg>
-          <strong>Sheprd VM</strong>Menu bar &amp; broker
+          <strong>Sheprd VM</strong>App &amp; broker
         </div>
         <div class="rd-hop">Guest vsock &amp; leases</div>
         <div class="rd-peer">
@@ -88,7 +88,7 @@
       <figcaption>Agents speak only to the broker over stdio or authenticated loopback HTTP. The host desktop has no Accessibility or Screen Recording bridge.</figcaption>
     </figure>
 
-    <p class="rd-boundary"><strong>Up to two concurrent macOS VMs.</strong> Apple’s Virtualization framework caps concurrent macOS guests at two per Mac. The menu bar status item (<code>VM 0/2</code> to <code>VM 2/2</code>) and Emergency Disconnect kill switch stay one click away.</p>
+    <p class="rd-boundary"><strong>Up to two concurrent macOS VMs.</strong> Apple’s Virtualization framework caps concurrent macOS guests at two per Mac. The menu bar item shows the slots in use (<code>VM 0/2</code> to <code>VM 2/2</code>), and its panel keeps <strong>Disconnect all agents</strong> one click away.</p>
 
     <h3 id="primitives">What ships in the standalone app</h3>
     <ol class="rd-primitives" aria-labelledby="primitives">
@@ -97,8 +97,8 @@
           <rect x="6" y="8" width="68" height="14" rx="4"/><path class="signal" d="M54 15h12"/><path d="M16 15h18"/>
           <rect x="28" y="26" width="38" height="16" rx="4"/>
         </svg>
-        <h4>Menu bar control</h4>
-        <p>Native AppKit status item with no Dock icon. Start, stop, open consoles, create APFS clones, and copy MCP tokens from one menu.</p>
+        <h4>A window and a menu bar panel</h4>
+        <p>See the machines in use, and a timeline of which agent, project, and worktree used each one today. Start, stop, duplicate, and rename machines, keep images, and install macOS or Ubuntu.</p>
       </li>
       <li>
         <svg aria-hidden="true" viewBox="0 0 80 48">
@@ -106,7 +106,7 @@
           <path class="signal" d="M20 24l3 3 6-6"/>
         </svg>
         <h4>Exclusive leases</h4>
-        <p>One driver owns a VM at a time. Click <strong>Take Over</strong> to pause the agent immediately, handle login or MFA yourself, then hand control back.</p>
+        <p>One driver owns a VM at a time. Click <strong>Take over</strong> to pause the agent immediately, handle login or MFA yourself, then hand control back.</p>
       </li>
       <li>
         <svg aria-hidden="true" viewBox="0 0 80 48">
@@ -127,7 +127,7 @@
 
     <h3>Why we built it this way</h3>
     <details>
-      <summary>Why ship a standalone menu bar app instead of requiring Sheprd?</summary>
+      <summary>Why ship a standalone app instead of requiring Sheprd?</summary>
       <p>People using Claude Desktop, Cursor, Moltis, Codex, or custom agent loops should be able to give agents safe macOS sandboxes without adopting a full workspace app. <code>SheprdVMMenuBar.app</code> bundles <code>sheprd-machine-broker</code> and <code>Helpers/SheprdVM.app</code> so it works on its own.</p>
     </details>
     <details>
@@ -136,7 +136,7 @@
     </details>
     <details>
       <summary>How does the HTTP MCP server authenticate clients?</summary>
-      <p>The HTTP listener binds to loopback (<code>127.0.0.1</code> or <code>::1</code>) only and requires <code>Authorization: Bearer &lt;token&gt;</code> on <code>/mcp</code>. Tokens are persisted with <code>0600</code> permissions as salted SHA-256 hashes and can be minted or revoked from the menu bar or CLI.</p>
+      <p>The HTTP listener binds to loopback (<code>127.0.0.1</code> or <code>::1</code>) only and requires <code>Authorization: Bearer &lt;token&gt;</code> on <code>/mcp</code>. Tokens are persisted with <code>0600</code> permissions as salted SHA-256 hashes and can be created or removed under Agents or with the CLI.</p>
     </details>
     <details>
       <summary>What hardware and macOS version are required?</summary>
@@ -161,13 +161,13 @@
     </li>
     <li>
       <span class="tf-n" aria-hidden="true">2</span>
-      <h2>Launch in your menu bar</h2>
-      <p>Open <code>SheprdVMMenuBar.app</code>. It appears in the macOS menu bar as <code>VM 0/2</code> with the broker and VM helper embedded inside—no host permissions prompt.</p>
+      <h2>Open it and make a machine</h2>
+      <p>Open <code>SheprdVMMenuBar.app</code> and click <strong>New machine</strong>. It downloads macOS from Apple and installs it, or Ubuntu. Set a new Mac up on its screen in the app, then open <strong>Sheprd Agent</strong> on its desktop and install it, so agents can use it. Close the window and the app stays in the menu bar as <code>VM 0/2</code>.</p>
     </li>
     <li>
       <span class="tf-n" aria-hidden="true">3</span>
       <h2>Connect your MCP client</h2>
-      <p>Point Claude, Cursor, Moltis, or any MCP client at the bundled <code>sheprd-machine-broker mcp</code> command, or enable loopback HTTP MCP in the menu bar and copy a bearer token.</p>
+      <p>Point Claude, Cursor, Moltis, or any MCP client at the bundled <code>sheprd-machine-broker mcp</code> command, or click <strong>Connect an agent</strong> under Agents to copy a setup with its own key.</p>
     </li>
   </ol>
 
@@ -194,7 +194,7 @@ open target/release/SheprdVMMenuBar.app</code></pre>
     }
   }
 }</code></pre>
-    <p>Or share one running broker across several local clients over <strong>authenticated loopback Streamable HTTP</strong>. Create a token with <strong>Copy MCP Token</strong> in the menu bar (or <code>sheprd-machine-broker token create --label claude</code>):</p>
+    <p>Or share one running broker across several local clients over <strong>authenticated loopback Streamable HTTP</strong>. Create a key with <strong>Connect an agent</strong> in the app (or <code>sheprd-machine-broker token create --label claude</code>):</p>
     <pre><code>{
   "mcpServers": {
     "sheprd-vm": {
@@ -206,11 +206,12 @@ open target/release/SheprdVMMenuBar.app</code></pre>
     }
   }
 }</code></pre>
+    <p>The app shows each agent&rsquo;s project and worktree. With stdio they come from the folder the agent starts in. Over HTTP, add <code>X-Sheprd-Project</code> and <code>X-Sheprd-Worktree</code> headers, or let the agent name them when it claims a VM.</p>
   </section>
 
   <section class="rd-manual" id="crates" aria-labelledby="crates-h">
     <h2 id="crates-h">Reuse the Rust crates</h2>
-    <p>The broker protocol, typed client, and menu bar app live in standalone Apache-2.0 workspace crates with zero GPUI dependency, so tools like Moltis and custom orchestrators can embed them directly:</p>
+    <p>The broker and its typed client are Apache-2.0 crates without GPUI, so tools like Moltis and custom orchestrators can embed them directly:</p>
     <p>
       <a href="https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-machine-broker-client"><code>sheprd-machine-broker-client</code></a> ·
       <a href="https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-machine-broker"><code>sheprd-machine-broker</code></a> ·

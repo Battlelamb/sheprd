@@ -151,6 +151,11 @@ pub fn delete(image: &Name) -> Result<()> {
     store::delete_folder(&root()?.join(image.as_str()))
 }
 
+/// Renames image `image`.
+pub fn rename(image: &Name, new_name: &Name) -> Result<()> {
+    store::rename_folder(&root()?, image, new_name)
+}
+
 /// Clones stopped machine `source` into a new machine `name` with a fresh
 /// identity, leaving `source` untouched.
 pub fn fork(source: &Name, name: &Name) -> Result<()> {

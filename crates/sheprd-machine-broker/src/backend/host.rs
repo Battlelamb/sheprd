@@ -83,11 +83,7 @@ impl Backend for HostBackend {
     }
 
     fn capacity(&self) -> Result<CapacityInfo> {
-        let in_use = self.runtime.live_count();
-        let total_vms = count_host_vm_processes();
-        let others = total_vms.saturating_sub(in_use);
-        let limit = host_slot_limit();
-        Ok(CapacityInfo::new(in_use, others, limit))
+        Ok(host_capacity(&self.runtime))
     }
 
     fn create_from_image(&self, name: &Name, image: &Name) -> Result<()> {
@@ -103,6 +99,18 @@ impl Backend for HostBackend {
     fn delete_machine(&self, name: &Name) -> Result<()> {
         sheprd_machine_host::store::delete(name)?;
         Ok(())
+    }
+
+    fn rename_machine(&self, name: &Name, new_name: &Name) -> Result<()> {
+        Ok(sheprd_machine_host::store::rename(name, new_name)?)
+    }
+
+    fn delete_image(&self, image: &Name) -> Result<()> {
+        Ok(sheprd_machine_host::image::delete(image)?)
+    }
+
+    fn rename_image(&self, image: &Name, new_name: &Name) -> Result<()> {
+        Ok(sheprd_machine_host::image::rename(image, new_name)?)
     }
 
     fn save_image(&self, machine: &Name, image: &Name) -> Result<ImageInfo> {
@@ -167,10 +175,67 @@ impl Backend for HostBackend {
                 if let Err(error) = &made {
                     tracing::warn!(machine = %install.machine(), %error, "Cannot make a Linux machine");
                 }
+                if made.is_ok()
+                    && let Err(error) = apply_defaults(&install, (0, 0))
+                {
+                    // The machine is fine as the installer left it.
+                    tracing::warn!(machine = %install.machine(), %error, "Cannot apply the defaults for new machines");
+                }
                 install.finish(made.map(|_| ()).map_err(|error| error.to_string()));
             })?;
         Ok(())
     }
+
+    #[cfg(target_os = "macos")]
+    fn begin_macos_install(&self, install: Arc<Install>) -> Result<()> {
+        let runtime = self.runtime.clone();
+        std::thread::Builder::new()
+            .name("broker-macos-install".into())
+            .spawn(move || {
+                // Another machine may take the last slot during the download.
+                let free = || host_capacity(&runtime).available > 0;
+                let made = runtime.install_macos(&install, free);
+                match &made {
+                    Ok(needs) => {
+                        if let Err(error) = apply_defaults(&install, *needs) {
+                            // The machine is fine as the installer left it.
+                            tracing::warn!(machine = %install.machine(), %error, "Cannot apply the defaults for new machines");
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(machine = %install.machine(), %error, "Cannot make a Mac");
+                    }
+                }
+                install.finish(made.map(|_| ()).map_err(|error| error.to_string()));
+            })?;
+        Ok(())
+    }
+}
+
+/// Gives a machine just installed what the person wants new ones to have, as
+/// far as this computer can. `needs` is the fewest processors and GB of
+/// memory its system runs with.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn apply_defaults(install: &Install, needs: (u16, u16)) -> Result<()> {
+    use sheprd_machine_host::{Limits, Patch, store};
+    let patch = crate::engine::rules::patch(install.defaults())?;
+    if patch == Patch::default() {
+        return Ok(());
+    }
+    store::update_settings_with_guest(install.machine(), |os, current| {
+        let limits = Limits::host_for_guest(os);
+        let mut settings = patch.apply(current);
+        settings.cpus = settings
+            .cpus
+            .clamp(*limits.cpus.start(), *limits.cpus.end())
+            .max(needs.0);
+        settings.memory_gib = settings
+            .memory_gib
+            .clamp(*limits.memory_gib.start(), *limits.memory_gib.end())
+            .max(needs.1);
+        Ok(settings)
+    })?;
+    Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -246,6 +311,14 @@ impl Backend for HostBackend {
             "Virtual machines require Apple silicon macOS or Linux with KVM".into(),
         ))
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn host_capacity(runtime: &PlatformRuntime) -> CapacityInfo {
+    let in_use = runtime.live_count();
+    // A Mac being installed counts here too: its installer runs it.
+    let others = count_host_vm_processes().saturating_sub(in_use);
+    CapacityInfo::new(in_use, others, host_slot_limit())
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

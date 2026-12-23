@@ -17,7 +17,7 @@ Native ACP chat is on by default, and `[features] acp_chats = false` turns it of
 - Source: `git clone https://github.com/sheprd-labs/sheprd.git && cd sheprd && just install`. See the README for platform build dependencies. Do not use `cargo install sheprd`: it is not published on crates.io.
 - iPhone and iPad (iOS or iPadOS 26.4 or newer): App Store (https://apps.apple.com/app/id6828536568, listed as "Sheprd: AI Coding Agents") or TestFlight beta (https://sheprd.org/testflight/).
 - Android (Android 10 or newer): Google Play closed beta (https://sheprd.org/android/).
-- Standalone macOS VM menu bar & MCP server (Apple Silicon, macOS 14.2+, no Sheprd.app required): https://sheprd.org/vm/ and `vm-menubar-v*` releases at https://github.com/sheprd-labs/sheprd/releases?q=vm-menubar.
+- Standalone app & MCP server for macOS VMs (Apple Silicon, macOS 14.2+, no Sheprd.app required): https://sheprd.org/vm/ and `vm-menubar-v*` releases at https://github.com/sheprd-labs/sheprd/releases?q=vm-menubar.
 
 Manual downloads: https://github.com/sheprd-labs/sheprd/releases/latest. Assets use `Sheprd-VERSION-TARGET` with macOS `.dmg`, Linux `.tar.gz`, `.deb`, `.rpm`, `.pkg.tar.zst`, and Windows `.zip` or `-setup.exe` suffixes. Releases include SHA-256 checksums. Signed Windows installations can update through Check for Updates using the signed installer; unsigned copies require running the installation command or a newer installer again.
 

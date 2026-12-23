@@ -323,11 +323,13 @@ bundle-vm-menubar profile="release":
         *) echo "Unknown profile: {{profile}} (release or debug)" >&2; exit 2 ;;
     esac
     cargo build --locked $flags --target-dir target -p sheprd-vm-menubar -p sheprd-machine-broker -p sheprd-vm
+    bash scripts/build-machine-agent.sh "target/{{profile}}/MachineAgent.img"
     rm -rf "target/{{profile}}/SheprdVMMenuBar.app"
     bash scripts/release/package-vm-menubar.sh --ad-hoc-sign 0.1.0 \
         "target/{{profile}}/sheprd-vm-menubar" \
         "target/{{profile}}/sheprd-machine-broker" \
         "target/{{profile}}/sheprd-vm" \
+        "target/{{profile}}/MachineAgent.img" \
         "target/{{profile}}"
 
 # Build and launch the standalone macOS VM menu bar app.

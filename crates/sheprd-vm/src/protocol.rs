@@ -150,6 +150,39 @@ pub enum Request {
         name: String,
         input: Input,
     },
+    /// Asks Apple for the newest macOS this Mac can run. Answered with
+    /// [`Reply::Macos`]. This and the requests below are understood by a
+    /// service whose [`Reply::Hello`] says it `installs`.
+    LatestMacos,
+    /// Installs the restore image at `image` onto the new machine `spec`
+    /// describes. Answered once it is under way; it is stopped if the app
+    /// that asked goes away.
+    Install {
+        spec: Spec,
+        image: PathBuf,
+    },
+    /// How machine `name`'s install goes. Answered with
+    /// [`Reply::Installing`] while it runs, and once with how it ended.
+    InstallProgress {
+        name: String,
+    },
+    /// Stops machine `name`'s install, which then ends as failed.
+    CancelInstall {
+        name: String,
+    },
+}
+
+/// The newest macOS Apple offers this Mac, and what a machine needs to run it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Release {
+    pub url: String,
+    pub build: String,
+    /// As people read it: 26.1, or 15.6.1.
+    pub version: String,
+    /// The hardware model a machine for it is made with.
+    pub hardware: Vec<u8>,
+    pub min_cpus: u16,
+    pub min_memory_bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +191,15 @@ pub enum Reply {
     Hello {
         protocol: u32,
         machines: Vec<Machine>,
+        /// Whether it can put macOS on a new machine. An older one cannot.
+        #[serde(default)]
+        installs: bool,
+    },
+    Macos {
+        release: Release,
+    },
+    Installing {
+        percent: u8,
     },
     Done,
     Refused {

@@ -1,57 +1,23 @@
-//! The New Machine submenu, and in its place the install under way.
+//! How a machine's install goes, in words and as a share.
 
-use super::{MenuAction, MenuEntry};
 use sheprd_machine_broker_client::protocol::{InstallInfo, InstallPhase};
 
-/// Entries for making a machine: a New Machine submenu, or while the broker
-/// makes one, its progress and a way to stop it, or why it failed.
-pub(super) fn entries(install: Option<&InstallInfo>, can_make_macos: bool) -> Vec<MenuEntry> {
-    let Some(install) = install else {
-        let mut items = vec![MenuEntry::Action {
-            title: "Ubuntu (Wayland)…".to_owned(),
-            action: MenuAction::CreateLinuxVm(None),
-            enabled: true,
-        }];
-        if can_make_macos {
-            items.push(MenuEntry::Action {
-                title: "macOS…".to_owned(),
-                action: MenuAction::NewMacosVm,
-                enabled: true,
-            });
-        }
-        return vec![MenuEntry::Submenu {
-            title: "New Machine".to_owned(),
-            items,
-        }];
-    };
-    let name = &install.machine;
+/// How much of the step under way is done, from 0 to 1, when that is known.
+pub fn share(install: &InstallInfo) -> Option<f32> {
     match &install.phase {
-        InstallPhase::Failed { message } => vec![
-            MenuEntry::Header(format!("Could not make {name}: {message}")),
-            MenuEntry::Action {
-                title: format!("Try Making {name} Again"),
-                action: MenuAction::CreateLinuxVm(Some(name.clone())),
-                enabled: true,
-            },
-            MenuEntry::Action {
-                title: "Dismiss".to_owned(),
-                action: MenuAction::CancelInstall,
-                enabled: true,
-            },
-        ],
-        phase => vec![
-            MenuEntry::Header(format!("Making {name} — {}", progress(phase))),
-            MenuEntry::Action {
-                title: format!("Stop Making {name}"),
-                action: MenuAction::CancelInstall,
-                enabled: true,
-            },
-        ],
+        InstallPhase::Downloading {
+            done_bytes,
+            total_bytes,
+        } if *total_bytes > 0 => Some((*done_bytes as f32 / *total_bytes as f32).min(1.)),
+        InstallPhase::Preparing => install.percent.map(|percent| f32::from(percent) / 100.),
+        _ => None,
     }
 }
 
-fn progress(phase: &InstallPhase) -> String {
-    match phase {
+/// `downloading 512 of 700 MB`, `verifying…`, `preparing…`, `installing macOS,
+/// 42% done`, or what failed.
+pub fn progress(install: &InstallInfo) -> String {
+    match &install.phase {
         InstallPhase::Downloading {
             done_bytes,
             total_bytes: 0,
@@ -65,11 +31,38 @@ fn progress(phase: &InstallPhase) -> String {
             megabytes(*total_bytes)
         ),
         InstallPhase::Verifying => "verifying…".to_owned(),
-        InstallPhase::Preparing => "preparing…".to_owned(),
+        InstallPhase::Preparing => install.percent.map_or_else(
+            || "preparing…".to_owned(),
+            |percent| format!("installing macOS, {percent}% done"),
+        ),
         InstallPhase::Failed { message } => message.clone(),
     }
 }
 
 fn megabytes(bytes: u64) -> u64 {
     bytes / 1_000_000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn install(phase: InstallPhase, percent: Option<u8>) -> InstallInfo {
+        InstallInfo {
+            machine: "mac".into(),
+            image: "macos".into(),
+            phase,
+            percent,
+        }
+    }
+
+    #[test]
+    fn macos_going_on_shows_how_far_it_is() {
+        let going = install(InstallPhase::Preparing, Some(42));
+        assert_eq!(progress(&going), "installing macOS, 42% done");
+        assert_eq!(share(&going), Some(0.42));
+        let before = install(InstallPhase::Preparing, None);
+        assert_eq!(progress(&before), "preparing…");
+        assert_eq!(share(&before), None);
+    }
 }

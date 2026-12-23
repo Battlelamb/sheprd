@@ -2,7 +2,7 @@
 //! machine is saved, or shut down where its guest cannot be.
 #![allow(unsafe_code)]
 
-use super::{LEAVING, ended, is_running, machine::Machine, machines};
+use super::{LEAVING, ended, installs, is_running, machine::Machine, machines};
 use crate::{service::EXIT_TIMEOUT, xpc};
 use block2::{Block, RcBlock};
 use dispatch2::DispatchQueue;
@@ -43,6 +43,7 @@ pub(super) fn install() {
     let block = RcBlock::new(|| {
         if !LEAVING.replace(true) {
             tracing::info!("Told to end");
+            installs::cancel_all();
             let mut farewell = Farewell::default();
             farewell.step();
             wait(farewell);

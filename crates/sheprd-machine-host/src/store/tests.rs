@@ -14,6 +14,24 @@ fn installed(root: &Path, text: &str) -> PathBuf {
 }
 
 #[test]
+fn a_suspended_machine_keeps_its_name() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = installed(root.path(), "work");
+    let (work, home) = (
+        Name::try_from("work".to_owned()).unwrap(),
+        Name::try_from("home".to_owned()).unwrap(),
+    );
+    fs::write(folder.join(STATE), "memory").unwrap();
+    assert!(matches!(
+        rename_in(root.path(), &work, &home),
+        Err(Error::Suspended(_))
+    ));
+    fs::remove_file(folder.join(STATE)).unwrap();
+    rename_in(root.path(), &work, &home).unwrap();
+    assert_eq!(list_in(root.path()).unwrap()[0].name, home);
+}
+
+#[test]
 fn no_folder_lists_no_machines() {
     let root = tempfile::tempdir().unwrap();
     assert!(list_in(&root.path().join("none")).unwrap().is_empty());

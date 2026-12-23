@@ -17,6 +17,7 @@ pub mod http;
 mod picture;
 mod tools;
 mod transfer;
+mod wait;
 
 use crate::{backend::Backend, engine::BrokerEngine};
 use serde_json::{Map, Value, json};
@@ -24,8 +25,8 @@ use sheprd_machine_broker_client::{
     Client, Error as ClientError,
     protocol::{
         ClaimTarget, ErrorCode, LeaseId, LeasePolicy, MAX_AUDIT_LIMIT, MAX_LEASE_TTL_SECONDS,
-        MAX_REASON_BYTES, MAX_WAIT_SECONDS, MIN_LEASE_TTL_SECONDS, Owner, OwnerKind, Reply,
-        Request, clamp_ttl,
+        MAX_REASON_BYTES, MAX_WAIT_SECONDS, MIN_LEASE_TTL_SECONDS, Owner, OwnerContext, OwnerKind,
+        Reply, Request, clamp_ttl,
     },
 };
 use sheprd_machine_protocol::{
@@ -44,7 +45,6 @@ use std::{
 
 const DEFAULT_MCP_LEASE_TTL_SECONDS: u64 = 300;
 const EXEC_OUTPUT_BUDGET: usize = 64 * 1024;
-const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Returns MCP `ServerInfo` advertised during `initialize`.
 pub fn server_info() -> ServerInfo {
@@ -92,26 +92,32 @@ impl TransportError {
 /// Connects to a running `sheprd-machine-broker` over its local Unix socket.
 pub struct SocketTransport {
     socket_path: PathBuf,
+    owner: Owner,
     client: Option<Client>,
 }
 
 impl SocketTransport {
-    pub fn new(socket_path: PathBuf) -> Self {
+    /// `owner` is who this session tells the broker it is when it connects.
+    pub fn new(socket_path: PathBuf, owner: Owner) -> Self {
         Self {
             socket_path,
+            owner,
             client: None,
         }
     }
 
     fn ensure_connected(&mut self) -> Result<&mut Client, TransportError> {
         if self.client.is_none() {
-            let client = Client::connect(&self.socket_path).map_err(|error| TransportError {
-                code: None,
-                message: format!(
-                    "cannot reach machine broker at {}: {error}",
-                    self.socket_path.display()
-                ),
-            })?;
+            // Saying hello tells the broker which refusals this client can read.
+            let client = Client::connect(&self.socket_path)
+                .and_then(|mut client| client.hello(self.owner.clone()).map(|_| client))
+                .map_err(|error| TransportError {
+                    code: None,
+                    message: format!(
+                        "cannot reach machine broker at {}: {error}",
+                        self.socket_path.display()
+                    ),
+                })?;
             self.client = Some(client);
         }
         self.client.as_mut().ok_or_else(|| TransportError {
@@ -179,6 +185,8 @@ pub struct BrokerMcpHandler<T: BrokerTransport> {
     default_ttl_seconds: u64,
     leases: HashMap<String, LeaseId>,
     scales: HashMap<String, desktop::Observation>,
+    /// Where the agent last said it works, for sessions that began without it.
+    reported: Option<OwnerContext>,
 }
 
 impl<T: BrokerTransport> BrokerMcpHandler<T> {
@@ -205,6 +213,7 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
             ),
             leases: HashMap::new(),
             scales: HashMap::new(),
+            reported: None,
         }
     }
 
@@ -218,13 +227,19 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
     }
 
     fn effective_owner(&self, client_name: Option<&str>) -> Owner {
+        let context = self
+            .owner
+            .context
+            .as_deref()
+            .or(self.reported.as_ref())
+            .cloned();
         if self.adopt_client_label
             && let Some(name) = client_name
             && let Ok(owner) = Owner::new(self.owner.id.clone(), name.to_owned(), self.owner.kind)
         {
-            return owner;
+            return owner.with_context(context);
         }
-        self.owner.clone()
+        self.owner.clone().with_context(context)
     }
 
     fn require_lease(&self, machine: &str) -> Result<LeaseId, String> {
@@ -249,10 +264,16 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
     ) -> Result<Reply, TransportError> {
         match self.transport.call(request) {
             Ok(reply) => Ok(reply),
-            Err(error) => {
+            Err(mut error) => {
                 if error.is_lease_lost() {
                     self.leases.remove(machine);
                     self.scales.remove(machine);
+                } else if error.code == Some(ErrorCode::Paused) {
+                    // The person may have changed the screen meanwhile.
+                    self.scales.remove(machine);
+                    error
+                        .message
+                        .push_str(". Call vm_wait to wait for them; your lease is kept");
                 }
                 Err(error)
             }
@@ -432,6 +453,11 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
             disposable,
             ..LeasePolicy::default()
         };
+        // The checkout or headers the session began with win; the agent's own
+        // word fills in for clients that have neither, and its later forks.
+        if let Some(context) = tools::opt_context(args)? {
+            self.reported = Some(context);
+        }
         let owner = self.effective_owner(client_name);
 
         let Reply::Claimed { lease } = self.call_broker(Request::Claim {
@@ -844,50 +870,6 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
         ))
     }
 
-    fn tool_wait(&mut self, args: &Map<String, Value>) -> Result<ToolResult, String> {
-        let name = tools::req_str(args, "name", tools::MAX_NAME_LEN)?.to_owned();
-        let timeout_secs =
-            tools::opt_u64(args, "timeout_seconds", 1, tools::MAX_WAIT_TIMEOUT_SECS)?
-                .unwrap_or(tools::DEFAULT_WAIT_TIMEOUT_SECS);
-        let deadline = Instant::now() + Duration::from_secs(timeout_secs);
-        let mut previous_hash: Option<String> = None;
-        let mut settled = false;
-        loop {
-            let payload = self.send_agent(
-                &name,
-                AgentRequest::Frame {
-                    width: 320,
-                    quality: 30,
-                    since: previous_hash.clone(),
-                },
-            )?;
-            let frame: FrameReply =
-                sheprd_machine_protocol::parse_value(payload).map_err(|error| error.to_string())?;
-            if previous_hash.as_deref() == Some(frame.hash.as_str()) {
-                settled = true;
-                break;
-            }
-            previous_hash = Some(frame.hash);
-            let now = Instant::now();
-            if now >= deadline {
-                break;
-            }
-            thread::sleep(WAIT_POLL_INTERVAL.min(deadline.saturating_duration_since(now)));
-        }
-        Ok(ToolResult::structured(
-            if settled {
-                format!("Screen of '{name}' settled")
-            } else {
-                format!("Timed out after {timeout_secs}s waiting for '{name}' to settle")
-            },
-            picture::json_object(json!({
-                "name": name,
-                "settled": settled,
-                "hash": previous_hash,
-            })),
-        ))
-    }
-
     fn send_agent(&mut self, machine: &str, request: AgentRequest) -> Result<Value, String> {
         self.guest_request(machine, request)
             .map_err(|error| error.to_string())
@@ -907,7 +889,7 @@ impl<T: BrokerTransport> Handler for BrokerMcpHandler<T> {
              Host desktop control is impossible by construction. Call vm_list or vm_images first, \
              acquire an exclusive driver lease with vm_claim (named VM or disposable image clone), \
              boot with vm_start if stopped, inspect with vm_screenshot, and release with vm_release when done. \
-             Use vm_frame for incremental observations. Use vm_pause_for_human before login or 2FA. A paused lease cannot observe or control the guest."
+             Use vm_frame for incremental observations. Use vm_pause_for_human before login or 2FA. A paused lease cannot observe or control the guest. When a person takes a VM over, calls are refused as paused and the lease is kept: call vm_wait until they hand it back, then take a new screenshot."
                 .into(),
         )
     }

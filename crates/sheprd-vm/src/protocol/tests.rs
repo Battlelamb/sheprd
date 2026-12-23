@@ -55,6 +55,33 @@ fn messages_survive_the_trip() {
     });
 }
 
+#[test]
+fn an_older_service_is_known_not_to_install_macos() {
+    let old = r#"{"reply":"hello","protocol":1,"machines":[]}"#;
+    assert_eq!(
+        serde_json::from_str::<Reply>(old).unwrap(),
+        Reply::Hello {
+            protocol: 1,
+            machines: Vec::new(),
+            installs: false,
+        }
+    );
+    round_trip(Request::InstallProgress {
+        name: "mac".to_owned(),
+    });
+    round_trip(Reply::Installing { percent: 42 });
+    round_trip(Reply::Macos {
+        release: Release {
+            url: "https://updates.cdn-apple.com/macos.ipsw".to_owned(),
+            build: "26C91".to_owned(),
+            version: "27.3.1".to_owned(),
+            hardware: vec![1, 2],
+            min_cpus: 2,
+            min_memory_bytes: 4 << 30,
+        },
+    });
+}
+
 /// An older service may hear from a newer app, and the other way round.
 #[test]
 fn a_field_this_version_does_not_know_is_ignored() {

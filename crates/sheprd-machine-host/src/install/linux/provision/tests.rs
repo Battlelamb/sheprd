@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use std::fs;
 
 #[test]
 fn refuses_a_taken_name_before_downloading() {
@@ -60,7 +61,7 @@ fn unknown_images_are_refused() {
 fn a_second_install_is_refused_while_the_lock_is_held() {
     let root = tempfile::tempdir().unwrap();
     let downloads = tempfile::tempdir().unwrap();
-    let held = lock(downloads.path()).unwrap();
+    let held = lock(downloads.path(), LOCK).unwrap();
     let name = Name::try_from("ubuntu".to_owned()).unwrap();
     let mut stages = Vec::new();
     let made = provision_in(
@@ -77,5 +78,5 @@ fn a_second_install_is_refused_while_the_lock_is_held() {
     ));
     assert!(stages.is_empty());
     drop(held);
-    assert!(lock(downloads.path()).is_ok());
+    assert!(lock(downloads.path(), LOCK).is_ok());
 }

@@ -7,6 +7,8 @@ mod linux;
 mod macos;
 
 pub use host::HostBackend;
+#[cfg(target_os = "macos")]
+pub use macos::vm_service;
 
 use crate::{Result, install::Install};
 use sheprd_machine_broker_client::protocol::{
@@ -46,6 +48,20 @@ pub trait Backend: Send + Sync {
     fn create_from_image(&self, name: &Name, image: &Name) -> Result<()>;
     fn fork_machine(&self, source: &Name, name: &Name) -> Result<()>;
     fn delete_machine(&self, name: &Name) -> Result<()>;
+    fn rename_machine(&self, name: &Name, new_name: &Name) -> Result<()> {
+        let _ = (name, new_name);
+        Err(crate::Error::Unsupported(
+            "machines cannot be renamed".into(),
+        ))
+    }
+    fn delete_image(&self, image: &Name) -> Result<()> {
+        let _ = image;
+        Err(crate::Error::Unsupported("images cannot be deleted".into()))
+    }
+    fn rename_image(&self, image: &Name, new_name: &Name) -> Result<()> {
+        let _ = (image, new_name);
+        Err(crate::Error::Unsupported("images cannot be renamed".into()))
+    }
     fn save_image(&self, machine: &Name, image: &Name) -> Result<ImageInfo>;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     /// An empty patch reads the persisted settings without writing them.
@@ -66,6 +82,14 @@ pub trait Backend: Send + Sync {
         let _ = install;
         Err(crate::Error::Unsupported(
             "this backend cannot make Linux machines".into(),
+        ))
+    }
+    /// Starts putting Apple's newest macOS on machine `install`, as
+    /// [`Self::begin_linux_install`] does.
+    fn begin_macos_install(&self, install: Arc<Install>) -> Result<()> {
+        let _ = install;
+        Err(crate::Error::Unsupported(
+            "macOS machines can only be made on a Mac with Apple silicon".into(),
         ))
     }
 }

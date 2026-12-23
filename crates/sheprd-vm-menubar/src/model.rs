@@ -1,14 +1,19 @@
 //! Pure cross-platform view model for the macOS VM menu bar app.
 //!
-//! Converts broker snapshots, active HTTP MCP state, token counts, and audit
-//! entries into a status bar title, a structured menu tree, and copyable MCP
-//! client configuration snippets.
+//! Turns broker snapshots into a status bar title, says which actions there
+//! are, and writes the MCP client configuration people copy.
 
-mod install;
+pub mod install;
 
+use crate::{
+    activity::BUTTON_OWNER,
+    prefs::{Pref, Prefs},
+};
 use serde_json::json;
+use sheprd_machine_broker::TokenSummary;
 use sheprd_machine_broker_client::protocol::{
-    AuditEntry, CapacityInfo, ImageInfo, InstallInfo, MachineInfo, MachineState, OwnerKind,
+    AuditEntry, BrokerSettings, CapacityInfo, ImageInfo, InstallInfo, MachineInfo, MachineState,
+    OwnerKind, SettingsChange,
 };
 use std::collections::BTreeSet;
 
@@ -24,26 +29,34 @@ pub struct BrokerSnapshot {
     pub capacity: Option<CapacityInfo>,
     /// The machine the broker is making, or the last one that failed.
     pub install: Option<InstallInfo>,
-    /// Whether Sheprd.app is found, which makes macOS machines itself.
-    pub can_make_macos: bool,
     pub audit: Vec<AuditEntry>,
     pub mcp_http_url: Option<String>,
     pub mcp_http_sessions: usize,
     pub active_tokens: usize,
+    /// The access keys, those taken back included.
+    pub tokens: Vec<TokenSummary>,
     /// Machine names currently held by this menu bar's own Human Take Over lease.
     pub human_leases: BTreeSet<String>,
+    /// What the person decided for every client. `None` from a broker too old
+    /// to keep any.
+    pub settings: Option<BrokerSettings>,
+    /// Why the broker could not read them; agents get the strictest rules.
+    pub settings_problem: Option<String>,
+    /// Whether the running broker is a service this app can restart.
+    pub broker_service: bool,
+    pub prefs: Prefs,
+    /// Whether the app opens at login; `None` where it cannot.
+    pub opens_at_login: Option<bool>,
     /// Transient feedback banner from the most recent user action.
     pub notice: Option<String>,
     /// Error message when broker connectivity or an action failed.
     pub last_error: Option<String>,
 }
 
-/// Interactive action triggered from a menu item.
+/// Something the person asks for, which the worker does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuAction {
     StartVm(String),
-    /// Opens the window showing a VM's screen (and taking input while held).
-    ViewVm(String),
     StopVm {
         name: String,
         force: bool,
@@ -51,37 +64,177 @@ pub enum MenuAction {
     SuspendVm(String),
     TakeOverVm(String),
     ReleaseHumanLease(String),
-    LaunchDisposableClone(String),
-    /// Make an Ubuntu (Wayland) machine, named or with a free name.
-    CreateLinuxVm(Option<String>),
+    /// Ends the person's lease and returns the VM to the agent waiting for it.
+    HandBackVm(String),
+    /// Make a machine from an image and start it if there is room. A machine
+    /// that is not kept is deleted when the person stops driving it.
+    CreateVm {
+        image: String,
+        name: String,
+        keep: bool,
+    },
+    DeleteVm(String),
+    RenameVm {
+        name: String,
+        new_name: String,
+    },
+    /// Make a temporary machine permanent.
+    KeepVm(String),
+    /// Copy a stopped machine.
+    DuplicateVm {
+        name: String,
+        new_name: String,
+    },
+    /// Save a stopped machine as an image.
+    SaveImage {
+        machine: String,
+        image: String,
+    },
+    DeleteImage(String),
+    RenameImage {
+        image: String,
+        new_name: String,
+    },
+    /// Download macOS, or Ubuntu, and make a machine with it.
+    InstallMachine {
+        macos: bool,
+        name: String,
+    },
     /// Stop the install under way, or dismiss a failed one.
     CancelInstall,
-    /// Ask Sheprd.app to make a macOS machine, which only it can install.
-    NewMacosVm,
-    ToggleHttpMcp,
-    CreateAndCopyBearerToken,
     CopyStdioMcpConfig,
-    CopyHttpMcpConfig,
-    RevokeAllTokens,
+    /// Create a key named after an agent, and copy what connects it.
+    ConnectAgent(String),
+    /// Take one key's access away, by its ID.
+    RevokeKey(String),
     EmergencyDisconnect,
-    RefreshNow,
+    /// Change one of the broker's settings.
+    ChangeSetting(SettingsChange),
+    /// Change one of the app's own.
+    SetPref(Pref),
+    OpenAtLogin(bool),
+    /// Restart the background broker, which an update left running.
+    RestartBroker,
+    /// Quit, doing with running machines what the settings say.
     Quit,
+    /// Quit, suspending the machines nobody else uses, or not.
+    QuitWith {
+        suspend: bool,
+    },
 }
 
-/// One node in the platform-independent menu tree.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MenuEntry {
-    Header(String),
-    Separator,
-    Action {
-        title: String,
-        action: MenuAction,
-        enabled: bool,
-    },
-    Submenu {
-        title: String,
-        items: Vec<MenuEntry>,
-    },
+impl MenuAction {
+    /// Whether it still runs while quitting waits for a machine: what takes
+    /// access away, or lets go. Nothing that starts work or lets anyone in.
+    pub fn runs_while_quitting(&self) -> bool {
+        matches!(
+            self,
+            Self::EmergencyDisconnect
+                | Self::RevokeKey(_)
+                | Self::SetPref(Pref::Connections(false))
+                | Self::ReleaseHumanLease(_)
+                | Self::HandBackVm(_)
+                | Self::CancelInstall
+        )
+    }
+
+    /// The existing machine it acts on.
+    pub fn machine(&self) -> Option<&str> {
+        match self {
+            Self::StartVm(name)
+            | Self::StopVm { name, .. }
+            | Self::SuspendVm(name)
+            | Self::TakeOverVm(name)
+            | Self::ReleaseHumanLease(name)
+            | Self::HandBackVm(name)
+            | Self::DeleteVm(name)
+            | Self::RenameVm { name, .. }
+            | Self::KeepVm(name)
+            | Self::DuplicateVm { name, .. }
+            | Self::SaveImage { machine: name, .. } => Some(name),
+            _ => None,
+        }
+    }
+
+    /// What shows as busy while it runs: a machine, or the image or key it is
+    /// about, marked so that they cannot meet a machine's name.
+    pub fn subject(&self) -> String {
+        match self {
+            Self::CreateVm { name, .. } => name.clone(),
+            Self::DeleteImage(image) | Self::RenameImage { image, .. } => format!("image/{image}"),
+            Self::RevokeKey(id) => format!("key/{id}"),
+            Self::ConnectAgent(_) => "connect/".to_owned(),
+            Self::RestartBroker => "broker/".to_owned(),
+            _ if self.is_setting() => "settings/".to_owned(),
+            other => other.machine().unwrap_or_default().to_owned(),
+        }
+    }
+
+    /// Whether it changes a setting, so that another one may follow before it
+    /// is done.
+    pub fn is_setting(&self) -> bool {
+        matches!(
+            self,
+            Self::ChangeSetting(_) | Self::SetPref(_) | Self::OpenAtLogin(_)
+        )
+    }
+
+    pub fn is_quit(&self) -> bool {
+        matches!(self, Self::Quit | Self::QuitWith { .. })
+    }
+
+    /// The machine it makes or renames to, to open once it is done.
+    pub fn makes(&self) -> Option<&str> {
+        match self {
+            Self::CreateVm { name, .. }
+            | Self::RenameVm { new_name: name, .. }
+            | Self::DuplicateVm { new_name: name, .. } => Some(name),
+            _ => None,
+        }
+    }
+}
+
+impl BrokerSnapshot {
+    /// Shows a changed setting before the broker or the disk has it.
+    pub fn show(&mut self, action: &MenuAction) {
+        match action {
+            MenuAction::ChangeSetting(change) => {
+                self.settings = self.settings.take().map(|now| now.changed(change.clone()));
+            }
+            MenuAction::SetPref(pref) => self.prefs = self.prefs.with(*pref),
+            MenuAction::OpenAtLogin(on) => {
+                self.opens_at_login = self.opens_at_login.map(|_| *on);
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the broker is older than this app and lacks what it needs.
+    pub fn outdated_broker(&self) -> bool {
+        self.connected && self.settings.is_none()
+    }
+
+    /// The machines quitting would suspend: those that run and that nobody
+    /// else uses. The agents of an embedded broker lose theirs with it.
+    pub fn suspended_by_quitting(&self) -> Vec<String> {
+        self.machines
+            .iter()
+            .filter(|machine| {
+                matches!(
+                    machine.state,
+                    MachineState::Starting | MachineState::Running
+                )
+            })
+            .filter(|machine| match &machine.driver {
+                None => true,
+                // One of this app's buttons is at work on it.
+                Some(lease) if lease.owner.id == BUTTON_OWNER => true,
+                Some(_) if self.human_leases.contains(&machine.name) => true,
+                Some(lease) => self.embedded_broker && lease.owner.kind != OwnerKind::Human,
+            })
+            .map(|machine| machine.name.clone())
+            .collect()
+    }
 }
 
 /// Computes the compact menu bar status title shown next to the status icon.
@@ -113,331 +266,7 @@ pub fn format_status_title(snapshot: &BrokerSnapshot) -> String {
     }
 }
 
-/// Builds the full menu tree from `snapshot`.
-pub fn build_menu(snapshot: &BrokerSnapshot) -> Vec<MenuEntry> {
-    let mut entries = Vec::new();
-
-    // 1. Header & structural host safety banner.
-    if snapshot.connected {
-        let mode = if snapshot.embedded_broker {
-            "embedded broker"
-        } else {
-            "shared broker"
-        };
-        if let Some(cap) = &snapshot.capacity {
-            let used = cap.in_use.saturating_add(cap.other_vms);
-            entries.push(MenuEntry::Header(format!(
-                "Sheprd VM ({mode}) — {used}/{} slots ({} ext, {} free)",
-                cap.limit, cap.other_vms, cap.available
-            )));
-        } else {
-            entries.push(MenuEntry::Header(format!("Sheprd VM ({mode})")));
-        }
-    } else {
-        entries.push(MenuEntry::Header("Sheprd VM — Broker offline".to_owned()));
-    }
-    entries.push(MenuEntry::Header(
-        "Host control: impossible (VM-only, no host permissions)".to_owned(),
-    ));
-
-    if let Some(notice) = &snapshot.notice {
-        entries.push(MenuEntry::Header(format!("Status: {notice}")));
-    }
-    if let Some(error) = &snapshot.last_error {
-        entries.push(MenuEntry::Header(format!("Error: {error}")));
-    }
-
-    // 2. Attention items for any VM waiting on human intervention.
-    let paused: Vec<(&str, &str)> = snapshot
-        .machines
-        .iter()
-        .filter_map(|machine| {
-            let reason = machine
-                .driver
-                .as_ref()
-                .and_then(|lease| lease.paused_for_human.as_deref())?;
-            Some((machine.name.as_str(), reason))
-        })
-        .collect();
-    if !paused.is_empty() {
-        entries.push(MenuEntry::Separator);
-        for (name, reason) in paused {
-            entries.push(MenuEntry::Action {
-                title: format!("Needs human: {name} — {reason} (Click to Take Over)"),
-                action: MenuAction::TakeOverVm(name.to_owned()),
-                enabled: true,
-            });
-        }
-    }
-
-    // 3. Virtual machines list.
-    entries.push(MenuEntry::Separator);
-    if !snapshot.connected {
-        entries.push(MenuEntry::Header(format!(
-            "Socket: {}",
-            snapshot.socket_display
-        )));
-    } else if snapshot.machines.is_empty() {
-        entries.push(MenuEntry::Header(
-            "No virtual machines installed".to_owned(),
-        ));
-    } else {
-        for machine in &snapshot.machines {
-            entries.push(build_vm_submenu(machine, &snapshot.human_leases));
-        }
-    }
-
-    if snapshot.connected {
-        entries.extend(install::entries(
-            snapshot.install.as_ref(),
-            snapshot.can_make_macos,
-        ));
-    }
-
-    // 4. Golden images (launch disposable CoW clones).
-    if snapshot.connected && !snapshot.images.is_empty() {
-        entries.push(MenuEntry::Separator);
-        let items = snapshot
-            .images
-            .iter()
-            .map(|image| MenuEntry::Action {
-                title: format!(
-                    "Launch disposable clone from {} ({})",
-                    image.name,
-                    format_bytes(image.disk_bytes)
-                ),
-                action: MenuAction::LaunchDisposableClone(image.name.clone()),
-                enabled: snapshot
-                    .capacity
-                    .as_ref()
-                    .is_none_or(|cap| cap.available > 0),
-            })
-            .collect();
-        entries.push(MenuEntry::Submenu {
-            title: format!("Golden Images ({})", snapshot.images.len()),
-            items,
-        });
-    }
-
-    // 5. MCP server controls & client setup snippets.
-    entries.push(MenuEntry::Separator);
-    let mcp_status = match &snapshot.mcp_http_url {
-        Some(url) => format!(
-            "MCP HTTP: {url} ({}, {})",
-            plural(snapshot.mcp_http_sessions, "session", "sessions"),
-            plural(snapshot.active_tokens, "token", "tokens"),
-        ),
-        None => format!(
-            "MCP HTTP: Off ({})",
-            plural(snapshot.active_tokens, "active token", "active tokens")
-        ),
-    };
-    let mut mcp_items = vec![
-        MenuEntry::Header(mcp_status),
-        MenuEntry::Action {
-            title: if snapshot.mcp_http_url.is_some() {
-                "Stop HTTP MCP Server".to_owned()
-            } else {
-                "Start HTTP MCP Server (127.0.0.1)".to_owned()
-            },
-            action: MenuAction::ToggleHttpMcp,
-            enabled: snapshot.embedded_broker,
-        },
-        MenuEntry::Separator,
-        MenuEntry::Action {
-            title: "Copy Stdio MCP Config (Claude / Cursor / Moltis)".to_owned(),
-            action: MenuAction::CopyStdioMcpConfig,
-            enabled: true,
-        },
-        MenuEntry::Action {
-            title: "Create Token & Copy HTTP MCP Config".to_owned(),
-            action: MenuAction::CopyHttpMcpConfig,
-            enabled: true,
-        },
-        MenuEntry::Action {
-            title: "Create & Copy Bearer Token".to_owned(),
-            action: MenuAction::CreateAndCopyBearerToken,
-            enabled: true,
-        },
-        MenuEntry::Separator,
-        MenuEntry::Action {
-            title: format!("Revoke All Tokens ({})", snapshot.active_tokens),
-            action: MenuAction::RevokeAllTokens,
-            enabled: snapshot.active_tokens > 0,
-        },
-    ];
-    if !snapshot.embedded_broker {
-        mcp_items.insert(
-            2,
-            MenuEntry::Header("HTTP toggle available when running embedded broker".to_owned()),
-        );
-    }
-    entries.push(MenuEntry::Submenu {
-        title: "MCP Server & Tokens".to_owned(),
-        items: mcp_items,
-    });
-
-    // 6. Recent audit log submenu.
-    let audit_items = if snapshot.audit.is_empty() {
-        vec![MenuEntry::Header("No audit entries yet".to_owned())]
-    } else {
-        snapshot
-            .audit
-            .iter()
-            .rev()
-            .take(15)
-            .map(|entry| MenuEntry::Header(format_audit_line(entry)))
-            .collect()
-    };
-    entries.push(MenuEntry::Submenu {
-        title: format!("Audit Log ({})", snapshot.audit.len()),
-        items: audit_items,
-    });
-
-    // 7. Emergency Disconnect kill switch & app controls.
-    entries.push(MenuEntry::Separator);
-    let active_agents = snapshot
-        .machines
-        .iter()
-        .filter(|machine| {
-            machine
-                .driver
-                .as_ref()
-                .is_some_and(|lease| lease.owner.kind != OwnerKind::Human)
-        })
-        .count();
-    let kill_title = if active_agents > 0 || snapshot.mcp_http_sessions > 0 {
-        format!(
-            "Emergency Disconnect ({}, {})",
-            plural(active_agents, "agent lease", "agent leases"),
-            plural(snapshot.mcp_http_sessions, "HTTP session", "HTTP sessions"),
-        )
-    } else {
-        "Emergency Disconnect (Preempt Agents & Revoke Tokens)".to_owned()
-    };
-    entries.push(MenuEntry::Action {
-        title: kill_title,
-        action: MenuAction::EmergencyDisconnect,
-        enabled: true,
-    });
-
-    entries.push(MenuEntry::Separator);
-    entries.push(MenuEntry::Action {
-        title: "Refresh Now".to_owned(),
-        action: MenuAction::RefreshNow,
-        enabled: true,
-    });
-    entries.push(MenuEntry::Action {
-        title: "Quit Sheprd VM Menu Bar".to_owned(),
-        action: MenuAction::Quit,
-        enabled: true,
-    });
-
-    entries
-}
-
-fn build_vm_submenu(machine: &MachineInfo, human_leases: &BTreeSet<String>) -> MenuEntry {
-    let is_live = machine.state.is_live();
-    let has_human_lease = human_leases.contains(&machine.name);
-    let has_agent_driver = machine
-        .driver
-        .as_ref()
-        .is_some_and(|lease| lease.owner.kind != OwnerKind::Human);
-
-    let mut items = vec![MenuEntry::Header(format!(
-        "{} · {} · {}{}",
-        format_guest_os(machine.guest_os),
-        format_bytes(machine.disk_bytes),
-        plural(machine.watchers as usize, "watcher", "watchers"),
-        if machine.disposable {
-            " · disposable"
-        } else {
-            ""
-        }
-    ))];
-
-    if let Some(driver) = &machine.driver {
-        items.push(MenuEntry::Header(format!(
-            "Driver: {} ({:?}, {}s left)",
-            driver.owner.label, driver.owner.kind, driver.expires_in_seconds
-        )));
-        if let Some(reason) = &driver.paused_for_human {
-            items.push(MenuEntry::Header(format!("Paused for human: {reason}")));
-        }
-    } else {
-        items.push(MenuEntry::Header("Driver: none (free)".to_owned()));
-    }
-
-    items.push(MenuEntry::Separator);
-    items.push(MenuEntry::Action {
-        title: if has_human_lease {
-            "View and Control Screen…".to_owned()
-        } else {
-            "View Screen…".to_owned()
-        },
-        action: MenuAction::ViewVm(machine.name.clone()),
-        enabled: is_live,
-    });
-
-    if has_agent_driver {
-        items.push(MenuEntry::Action {
-            title: "Take Over (Preempt Agent)".to_owned(),
-            action: MenuAction::TakeOverVm(machine.name.clone()),
-            enabled: true,
-        });
-    } else if has_human_lease {
-        items.push(MenuEntry::Action {
-            title: "Release Human Lease".to_owned(),
-            action: MenuAction::ReleaseHumanLease(machine.name.clone()),
-            enabled: true,
-        });
-    } else {
-        items.push(MenuEntry::Action {
-            title: "Claim for Human Control".to_owned(),
-            action: MenuAction::TakeOverVm(machine.name.clone()),
-            enabled: true,
-        });
-    }
-
-    items.push(MenuEntry::Separator);
-    items.push(MenuEntry::Action {
-        title: if machine.saved {
-            "Resume VM".to_owned()
-        } else {
-            "Start VM".to_owned()
-        },
-        action: MenuAction::StartVm(machine.name.clone()),
-        enabled: !is_live,
-    });
-    items.push(MenuEntry::Action {
-        title: "Suspend VM (Save State)".to_owned(),
-        action: MenuAction::SuspendVm(machine.name.clone()),
-        enabled: matches!(machine.state, MachineState::Running),
-    });
-    items.push(MenuEntry::Action {
-        title: "Stop VM".to_owned(),
-        action: MenuAction::StopVm {
-            name: machine.name.clone(),
-            force: false,
-        },
-        enabled: is_live,
-    });
-    items.push(MenuEntry::Action {
-        title: "Force Power Off".to_owned(),
-        action: MenuAction::StopVm {
-            name: machine.name.clone(),
-            force: true,
-        },
-        enabled: is_live,
-    });
-
-    MenuEntry::Submenu {
-        title: format_vm_label(machine),
-        items,
-    }
-}
-
-/// Formats a compact one-line VM summary for the top-level menu.
+/// Formats a compact one-line VM summary for `--status-once`.
 pub fn format_vm_label(machine: &MachineInfo) -> String {
     let glyph = match machine.state {
         MachineState::Running => "●",
@@ -455,45 +284,12 @@ pub fn format_vm_label(machine: &MachineInfo) -> String {
     };
     let driver = match &machine.driver {
         Some(lease) if lease.paused_for_human.is_some() => {
-            format!(" · Needs Human ({})", lease.owner.label)
+            format!(" · Needs Human ({})", lease.owner.display_name())
         }
-        Some(lease) => format!(" · {}", lease.owner.label),
+        Some(lease) => format!(" · {}", lease.owner.display_name()),
         None => String::new(),
     };
     format!("{glyph} {} [{state}{driver}]", machine.name)
-}
-
-/// Formats one broker audit entry for the menu bar audit submenu.
-pub fn format_audit_line(entry: &AuditEntry) -> String {
-    let machine = entry.machine.as_deref().unwrap_or("-");
-    let owner = entry
-        .owner
-        .as_ref()
-        .map(|owner| owner.label.as_str())
-        .unwrap_or("-");
-    format!(
-        "#{} {} ({machine}) by {owner}: {}",
-        entry.seq, entry.action, entry.outcome
-    )
-}
-
-/// Formats a guest OS label for menu headers.
-fn format_guest_os(os: sheprd_machine_broker_client::protocol::GuestOs) -> &'static str {
-    use sheprd_machine_broker_client::protocol::GuestOs;
-    match os {
-        GuestOs::Macos => "macOS",
-        GuestOs::Linux => "Linux",
-        GuestOs::Windows => "Windows",
-        GuestOs::Custom => "Custom",
-    }
-}
-
-fn plural(count: usize, singular: &str, plural: &str) -> String {
-    if count == 1 {
-        format!("{count} {singular}")
-    } else {
-        format!("{count} {plural}")
-    }
 }
 
 /// Formats disk size cleanly without floating-point edge cases.

@@ -140,8 +140,8 @@ archive each store the universal binaries only once. `sheprd-notify` and
 `sheprd-machine-broker` postdate the rename.
 `Contents/Helpers/SheprdVM.app` holds `sheprd-vm`, the launch agent that owns
 virtual machines; it is signed first, with the virtualization entitlement only.
-`Contents/Helpers/SheprdVMMenuBar.app` holds the optional macOS VM menu bar
-helper (`LSUIElement = true`, zero host Accessibility or Screen Recording keys)
+`Contents/Helpers/SheprdVMMenuBar.app` holds Sheprd VM, the optional VM app
+(`LSUIElement = true`, zero host Accessibility or Screen Recording keys)
 and reuses `Sheprd.app`'s `SheprdVM.app` and `sheprd-machine-broker` without
 duplicating either binary; it is signed with hardened runtime and no entitlements.
 The signing script checks the links and signs each helper once without the

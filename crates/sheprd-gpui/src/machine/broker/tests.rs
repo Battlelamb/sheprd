@@ -14,7 +14,7 @@ use std::{
 fn preempt_on_missing_socket_is_silent_noop() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("does-not-exist.sock");
-    assert!(preempt_on_socket(&missing, "work", 30).is_none());
+    assert!(preempt_on_socket(&missing, "work", 30, true).is_none());
     assert!(preempt_for_delete_on_socket(&missing, "work").is_none());
 }
 
@@ -49,7 +49,7 @@ fn preempt_on_running_broker_sends_preserving_human_take_over() {
         write_frame(&mut stream, &reply, MAX_RESPONSE_BYTES).unwrap();
     });
 
-    let lease = preempt_on_socket(&socket_path, "macos-dev", 60).unwrap();
+    let lease = preempt_on_socket(&socket_path, "macos-dev", 60, true).unwrap();
     assert!(!lease.disposable);
     server.join().unwrap();
 
@@ -61,12 +61,14 @@ fn preempt_on_running_broker_sends_preserving_human_take_over() {
             owner,
             ttl_seconds,
             keep_machine,
+            keep_driver,
         } => {
             assert_eq!(machine, "macos-dev");
             assert_eq!(owner.kind, OwnerKind::Human);
             assert_eq!(owner.id, "sheprd-ui");
             assert_eq!(*ttl_seconds, Some(60));
             assert!(*keep_machine, "Sheprd takeover must preserve the machine");
+            assert!(*keep_driver, "an agent waits while the person looks");
         }
         other => panic!("unexpected request: {other:?}"),
     }
@@ -156,7 +158,7 @@ fn preempt_for_delete_holds_lease_until_explicit_release_and_fallback_renews_leg
     release_delete_hold(Some(hold), true);
 
     let mut tracked = HashMap::new();
-    record_preempted_lease(&mut tracked, &socket_path, "clone-2", 30);
+    record_preempted_lease(&mut tracked, &socket_path, "clone-2", 30, true);
     assert!(
         tracked.contains_key("clone-2"),
         "still-disposable lease from older broker must be tracked for renewal"

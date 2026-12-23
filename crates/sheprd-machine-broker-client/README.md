@@ -30,3 +30,16 @@ println!("{}", exec.stdout);
 client.release(&lease.lease_id)?;
 # Ok::<(), sheprd_machine_broker_client::Error>(())
 ```
+
+To show people where a client works, add its project and worktree with
+`owner.with_context(Some(OwnerContext::new("forecast", Some("week-view".into()))?))`.
+These are names, never paths, and grant nothing.
+
+## For people only
+
+`create_linux` and `create_macos` make a machine from nothing, and
+`cancel_install` stops that. One install runs at a time. Poll `status` for its
+`install`: the phase, the bytes downloaded, and for a Mac the `percent` of
+macOS on its disk. `update_settings` changes what agents may do. The broker
+refuses all of these to an owner that is not `OwnerKind::Human`, but it cannot
+check what a program of the same user says it is.

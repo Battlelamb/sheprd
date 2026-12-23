@@ -1,6 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod context;
 mod parity;
+#[cfg(unix)]
+mod paused;
 
 use super::{
     BrokerMcpHandler, InProcessTransport,
@@ -249,6 +252,18 @@ impl Backend for MockBackend {
     }
 }
 
+/// Output of a stdio session, readable once the session has ended.
+struct SharedWriter(Arc<Mutex<Vec<u8>>>);
+impl Write for SharedWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[test]
 fn stdio_mcp_claims_scales_clicks_and_releases_on_disconnect() {
     let engine = Arc::new(BrokerEngine::new(MockBackend::new(2)));
@@ -302,17 +317,6 @@ fn stdio_mcp_claims_scales_clicks_and_releases_on_disconnect() {
     for line in &input_lines {
         raw_input.push_str(&serde_json::to_string(line).unwrap());
         raw_input.push('\n');
-    }
-
-    struct SharedWriter(Arc<Mutex<Vec<u8>>>);
-    impl Write for SharedWriter {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
     }
 
     let raw_output = Arc::new(Mutex::new(Vec::new()));

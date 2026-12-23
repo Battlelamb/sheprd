@@ -278,3 +278,17 @@ fn custom_kvm_clone_preserves_attached_local_drives_and_firmware_vars() {
 }
 
 mod linux_efi;
+
+#[test]
+fn a_rename_never_covers_another() {
+    let root = tempfile::tempdir().unwrap();
+    machine(root.path(), "work");
+    machine(root.path(), "other");
+    let taken = store::rename_folder(root.path(), &name("work"), &name("other")).unwrap_err();
+    assert!(matches!(taken, Error::Exists(taken) if taken == name("other")));
+    store::rename_folder(root.path(), &name("work"), &name("Work")).unwrap();
+    store::rename_folder(root.path(), &name("Work"), &name("home")).unwrap();
+    assert!(root.path().join("home").join(DISK).is_file());
+    let gone = store::rename_folder(root.path(), &name("work"), &name("new")).unwrap_err();
+    assert!(matches!(gone, Error::NotInstalled(_)));
+}

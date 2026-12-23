@@ -48,13 +48,18 @@ const INSTALLER: &str = "agent-installer.img";
 /// The installer disk of Sheprd Agent in the app's bundle, beside its
 /// executable. A build run outside a bundle has none.
 fn bundled_installer() -> Option<PathBuf> {
-    let executable = std::env::current_exe().ok()?;
-    let disk = executable
-        .parent()?
-        .parent()?
-        .join("Resources")
-        .join("MachineAgent.img");
-    disk.is_file().then_some(disk)
+    installer_near(&std::env::current_exe().ok()?)
+}
+
+/// The disk in the bundle `executable` is part of, or in the one that holds
+/// that bundle: Sheprd carries Sheprd VM in `Contents/Helpers`.
+fn installer_near(executable: &Path) -> Option<PathBuf> {
+    let contents = [executable.ancestors().nth(2), executable.ancestors().nth(5)];
+    contents
+        .into_iter()
+        .flatten()
+        .map(|contents| contents.join("Resources/MachineAgent.img"))
+        .find(|disk| disk.is_file())
 }
 
 /// The installer disk machine `folder` boots with. A fresh boot takes the

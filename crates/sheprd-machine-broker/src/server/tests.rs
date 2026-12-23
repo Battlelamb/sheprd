@@ -278,6 +278,48 @@ mod suite {
         assert!(!socket_path.exists());
     }
 
+    /// A client from before `paused` existed cannot read it, and gets what it
+    /// got then.
+    #[test]
+    fn only_clients_that_know_paused_are_sent_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let socket_path = dir.path().join("broker.sock");
+        let backend = TestBackend::default();
+        let server = serve_on(&socket_path, Arc::new(BrokerEngine::new(backend))).expect("serve");
+        let owner = Owner::new("agent", "Agent", OwnerKind::Agent).expect("owner");
+        let mut old = Client::connect(&socket_path).expect("connect");
+        let mut new = Client::connect(&socket_path).expect("connect");
+        new.hello(owner.clone()).expect("hello");
+        let target = ClaimTarget::Machine {
+            name: "work".into(),
+        };
+        let lease = new
+            .claim(target, owner, LeasePolicy::default())
+            .expect("claim");
+
+        new.pause_for_human(&lease.lease_id, "Sign in")
+            .expect("pause");
+        let code = |client: &mut Client| {
+            client
+                .agent_type(&lease.lease_id, "hi")
+                .expect_err("refused")
+                .broker_code()
+        };
+        assert_eq!(code(&mut new), Some(ErrorCode::Paused));
+        assert_eq!(code(&mut old), Some(ErrorCode::Unauthorized));
+
+        let mut person = Client::connect(&socket_path).expect("connect");
+        let human = Owner::new("person", "Person", OwnerKind::Human).expect("owner");
+        let held = person
+            .take_over_parking("work", human, None)
+            .expect("take over");
+        assert_eq!(code(&mut new), Some(ErrorCode::Paused));
+        assert_eq!(code(&mut old), Some(ErrorCode::Preempted));
+        let (machine, agent) = person.hand_back(&held.lease_id).expect("hand back");
+        assert_eq!((machine.as_str(), agent.id.as_str()), ("work", "agent"));
+        server.shutdown();
+    }
+
     #[test]
     fn custom_socket_in_existing_directory_preserves_parent_permissions() {
         let dir = tempfile::tempdir().expect("tempdir");

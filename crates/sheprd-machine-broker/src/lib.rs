@@ -13,12 +13,15 @@ pub mod auth;
 pub mod backend;
 pub mod engine;
 mod error;
+mod history;
 pub mod install;
 pub mod mcp;
 pub mod server;
 pub mod service;
 
 pub use auth::{TokenStore, TokenSummary};
+#[cfg(target_os = "macos")]
+pub use backend::vm_service;
 pub use backend::{Backend, BackendMachine, HostBackend};
 pub use engine::BrokerEngine;
 pub use error::{Error, Result};

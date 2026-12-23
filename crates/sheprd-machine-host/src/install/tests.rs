@@ -27,13 +27,6 @@ fn a_new_machine_starts_within_the_host_and_above_what_macos_needs() {
     assert_eq!((demanding.cpus, demanding.memory_gib), (6, 12));
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn versions_read_as_apple_writes_them() {
-    assert_eq!(apple::version(26, 1, 0), "26.1");
-    assert_eq!(apple::version(15, 6, 1), "15.6.1");
-}
-
 /// Another build's download, whole or not, goes once a newer one starts.
 #[cfg(target_os = "macos")]
 #[test]

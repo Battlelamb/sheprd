@@ -346,7 +346,7 @@ fn check_capacity_for(
 /// A new view on machine `name`, started if it is not running.
 #[cfg(target_os = "macos")]
 pub(crate) fn view(name: &Name, cx: &mut App) -> Result<View> {
-    let view = apple::MachineView::new(name.clone())?;
+    let view = apple::new_view(name)?;
     with(name, |machine| {
         if let Some(live) = machine.phase.live() {
             view.attach(live.auto_resize());

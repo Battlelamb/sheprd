@@ -101,6 +101,23 @@ impl SheprdWindow {
             .map(PathBuf::from)
     }
 
+    /// The name of the agent in `pane_id`, in its chat or its terminal.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn pane_agent(&self, pane_id: &str) -> Option<String> {
+        if let Some(pane) = self.chats.pane(pane_id) {
+            let agent = pane.session.agent();
+            if !agent.is_empty() {
+                return Some(agent.to_owned());
+            }
+        }
+        let snapshot = self.live.snapshot.as_ref()?;
+        snapshot
+            .agents
+            .iter()
+            .find(|agent| agent.pane_id == pane_id)
+            .map(|agent| crate::sidebar::agent_name(agent).to_owned())
+    }
+
     /// Opens the picker over the chat on `pane_id`, taking a typed
     /// `/resume` out of its composer, and reads the project's sessions off
     /// the UI thread.

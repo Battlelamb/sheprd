@@ -2,19 +2,25 @@
 //! with priority-ordered waiting and atomic clone-name reservation.
 
 use super::{
-    BrokerEngine, Clock, new_lease_id, parse_name, random_hex,
+    BrokerEngine, Clock,
+    manage::only_a_person,
+    new_lease_id, parse_name, random_hex,
+    rules::Doing,
     state::{ActiveLease, LeaseLocator, LeaseState, MAX_DRIVER_LEASES, WaitTarget},
     validate_network_policy,
 };
 use crate::{Error, Result, backend::Backend};
 use sheprd_machine_broker_client::protocol::{
-    ClaimTarget, LeasePolicy, LeaseRole, NetworkPolicy, Owner, OwnerKind, Reply,
+    ClaimTarget, LeasePolicy, LeaseRole, NetworkPolicy, Owner, OwnerKind, Reply, clamp_ttl,
 };
 use sheprd_machine_host::Name;
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
 };
+
+/// Why an agent does not get the last slot.
+pub(super) const KEPT_SLOT: &str = "the last VM slot is kept for the person at this computer; stop a machine you started, or ask them";
 
 /// RAII guard that guarantees a queued waiter is always removed on every exit
 /// path (success, timeout, or early `?` error), so no orphaned waiter can ever
@@ -57,6 +63,9 @@ impl<B: Backend> BrokerEngine<B> {
                 "backend does not enforce requested network policy {:?}",
                 policy.network
             )));
+        }
+        if matches!(target, ClaimTarget::Image { .. }) {
+            self.lock_state().may(&owner, Doing::MakeMachines)?;
         }
         let ttl = Duration::from_secs(policy.clamped_ttl());
         let wait = Duration::from_secs(policy.clamped_wait());
@@ -143,6 +152,8 @@ impl<B: Backend> BrokerEngine<B> {
                         Ok(id) => id,
                         Err(error) => break Err(error),
                     };
+                    // The rules as they are now: it may have waited a while.
+                    let ttl = guard.ttl_for(owner.kind, ttl);
                     let disposable = guard.disposable_machines.contains_key(&canonical);
                     let source_image = guard
                         .disposable_machines
@@ -182,7 +193,7 @@ impl<B: Backend> BrokerEngine<B> {
                         .map(|holder| {
                             format!(
                                 "{canonical} is held by {} ({}s remaining)",
-                                holder.owner.label,
+                                holder.owner.display_name(),
                                 holder.remaining_seconds(tick)
                             )
                         })
@@ -250,12 +261,9 @@ impl<B: Backend> BrokerEngine<B> {
             } else {
                 Instant::now()
             };
-            let existing: BTreeSet<String> = self
-                .backend
-                .list_machines()?
-                .into_iter()
-                .map(|item| item.name)
-                .collect();
+            let machines = self.backend.list_machines()?;
+            let existing: BTreeSet<String> =
+                machines.iter().map(|item| item.name.clone()).collect();
             let _cap_guard = self.lock_capacity();
             let cap = self.backend.capacity()?;
             let mut guard = self.lock_state();
@@ -263,6 +271,10 @@ impl<B: Backend> BrokerEngine<B> {
                 && let Some(reason) = guard.waiter_preempted(waiter.seq())
             {
                 break Err(Error::Preempted(reason.to_owned()));
+            }
+            // The person may have changed the rules while this waited.
+            if let Err(refused) = guard.may(&owner, Doing::MakeMachines) {
+                break Err(refused);
             }
             let our_turn = match waiter.as_ref() {
                 Some(waiter) => guard.is_front_waiter(waiter.seq(), &WaitTarget::Capacity),
@@ -278,12 +290,16 @@ impl<B: Backend> BrokerEngine<B> {
                     .saturating_add(guard.starting_machines.len()),
             )
             .unwrap_or(u32::MAX);
-            if cap.available > pending && our_turn {
+            let kept = guard.kept_for_person(owner.kind, None, &cap, &machines);
+            if cap.available > pending && our_turn && !kept {
                 let epoch = guard.disconnect_epoch;
                 break reserve_clone_name_locked(&prefix, &existing, &mut guard)
                     .map(|name| (name, epoch));
             }
             if wait.is_zero() || tick >= deadline {
+                if kept {
+                    break Err(Error::CapacityFull(KEPT_SLOT.into()));
+                }
                 break Err(Error::CapacityFull(format!(
                     "all {} VM slots are in use ({} managed, {} external)",
                     cap.limit, cap.in_use, cap.other_vms
@@ -300,6 +316,80 @@ impl<B: Backend> BrokerEngine<B> {
 
         drop(waiter);
         let (clone_name, start_epoch) = reserved_clone?;
+        self.clone_and_lease(
+            clone_name,
+            image,
+            owner,
+            network,
+            ttl,
+            disposable,
+            start_epoch,
+            clock,
+        )
+    }
+
+    /// Makes machine `name`, exactly as the person called it, and gives them
+    /// the lease on it. No slot is needed until it starts.
+    pub(super) fn create_machine(
+        &self,
+        owner: Owner,
+        image: &str,
+        name: &str,
+        disposable: bool,
+        ttl_seconds: Option<u64>,
+        clock: Clock,
+    ) -> Result<Reply> {
+        only_a_person(&owner, "make a machine")?;
+        let image = self.find_image(image)?;
+        let name = parse_name(name)?;
+        let ttl = Duration::from_secs(
+            ttl_seconds.map_or_else(|| LeasePolicy::default().clamped_ttl(), clamp_ttl),
+        );
+        let start_epoch = {
+            let mut guard = self.lock_state();
+            if guard.is_reserved_or_deleting(name.as_str()) {
+                return Err(Error::AlreadyExists(format!("machine {name}")));
+            }
+            guard.pending_clones.insert(name.as_str().to_owned());
+            guard.disconnect_epoch
+        };
+        // Reserved first, so that no other request makes it in between.
+        match self.machine_exists(name.as_str()) {
+            Ok(false) => {}
+            taken => {
+                self.lock_state().pending_clones.remove(name.as_str());
+                self.notify.notify_all();
+                return Err(taken
+                    .err()
+                    .unwrap_or_else(|| Error::AlreadyExists(format!("machine {name}"))));
+            }
+        }
+        self.clone_and_lease(
+            name,
+            image,
+            owner,
+            NetworkPolicy::HostNat,
+            ttl,
+            disposable,
+            start_epoch,
+            clock,
+        )
+    }
+
+    /// Clones `image` as `clone_name`, which the caller has reserved, and
+    /// leases it to `owner`.
+    #[allow(clippy::too_many_arguments)]
+    fn clone_and_lease(
+        &self,
+        clone_name: Name,
+        image: Name,
+        owner: Owner,
+        network: NetworkPolicy,
+        ttl: Duration,
+        disposable: bool,
+        start_epoch: u64,
+        clock: Clock,
+    ) -> Result<Reply> {
         let clone_str = clone_name.as_str().to_owned();
 
         if let Err(error) = self.backend.create_from_image(&clone_name, &image) {
@@ -340,6 +430,7 @@ impl<B: Backend> BrokerEngine<B> {
             return Err(Error::Busy("too many active driver leases".into()));
         }
 
+        let ttl = guard.ttl_for(owner.kind, ttl);
         let source_image = Some(image.as_str().to_owned());
         if disposable {
             guard

@@ -4,9 +4,17 @@
 //! Request frames are capped at [`MAX_REQUEST_BYTES`] and response frames at
 //! [`MAX_RESPONSE_BYTES`] before any payload buffer is allocated.
 
+mod context;
+mod history;
 mod install;
+mod settings;
 
-pub use install::{DEFAULT_LINUX_IMAGE, InstallInfo, InstallPhase};
+pub use context::OwnerContext;
+pub use history::{History, MAX_HISTORY_LIMIT, Turn, TurnEnd};
+pub use install::{DEFAULT_LINUX_IMAGE, InstallInfo, InstallPhase, MACOS_INSTALL};
+pub use settings::{
+    AgentRules, BrokerSettings, MIN_AGENT_LEASE_SECONDS, NewMachineDefaults, OnQuit, SettingsChange,
+};
 
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -33,7 +41,7 @@ pub const MAX_WAIT_SECONDS: u64 = 600;
 /// Longest duration allowed for a guest `Exec` command (10 minutes).
 pub const MAX_EXEC_TIMEOUT_MS: u64 = 600_000;
 
-/// Maximum length of an owner identifier or display label.
+/// Maximum length of an owner identifier, display label, project, or worktree.
 pub const MAX_OWNER_BYTES: usize = 128;
 /// Maximum length of a `pause_for_human` reason.
 pub const MAX_REASON_BYTES: usize = 512;
@@ -94,6 +102,10 @@ pub struct Owner {
     /// Human-readable label shown in the menu bar, Sheprd UI, and audit log.
     pub label: String,
     pub kind: OwnerKind,
+    /// Where the client says it works, when it says so. Boxed, as owners travel
+    /// inside every request and lease.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<Box<OwnerContext>>,
 }
 
 impl Owner {
@@ -103,38 +115,68 @@ impl Owner {
             id: id.into(),
             label: label.into(),
             kind,
+            context: None,
         };
         owner.validate()?;
         Ok(owner)
     }
 
+    /// The same client, working in `context`.
+    #[must_use]
+    pub fn with_context(mut self, context: Option<OwnerContext>) -> Self {
+        self.context = context.map(Box::new);
+        self
+    }
+
+    /// Name for people: `Claude Code (forecast / week-view)`, or the label alone.
+    pub fn display_name(&self) -> String {
+        match &self.context {
+            Some(context) => format!("{} ({})", self.label, context.label()),
+            None => self.label.clone(),
+        }
+    }
+
     /// Checks length and printable-character invariants.
     pub fn validate(&self) -> Result<()> {
-        validate_printable("owner id", &self.id, MAX_OWNER_BYTES)?;
-        validate_printable("owner label", &self.label, MAX_OWNER_BYTES)?;
-        Ok(())
+        validate_printable("owner id", &self.id)?;
+        validate_printable("owner label", &self.label)?;
+        self.context
+            .as_ref()
+            .map_or(Ok(()), |context| context.validate())
     }
 }
 
-fn validate_printable(field: &'static str, value: &str, max_bytes: usize) -> Result<()> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return Err(Error::InvalidOwner(match field {
-            "owner id" => "id must not be empty",
-            _ => "label must not be empty",
-        }));
+fn validate_printable(field: &'static str, value: &str) -> Result<()> {
+    let [empty, long, control] = match field {
+        "owner id" => [
+            "id must not be empty",
+            "id exceeds 128 bytes",
+            "id must not contain control characters",
+        ],
+        "project" => [
+            "project must not be empty",
+            "project exceeds 128 bytes",
+            "project must not contain control characters",
+        ],
+        "worktree" => [
+            "worktree must not be empty",
+            "worktree exceeds 128 bytes",
+            "worktree must not contain control characters",
+        ],
+        _ => [
+            "label must not be empty",
+            "label exceeds 128 bytes",
+            "label must not contain control characters",
+        ],
+    };
+    if value.trim().is_empty() {
+        return Err(Error::InvalidOwner(empty));
     }
-    if value.len() > max_bytes {
-        return Err(Error::InvalidOwner(match field {
-            "owner id" => "id exceeds 128 bytes",
-            _ => "label exceeds 128 bytes",
-        }));
+    if value.len() > MAX_OWNER_BYTES {
+        return Err(Error::InvalidOwner(long));
     }
     if value.chars().any(char::is_control) {
-        return Err(Error::InvalidOwner(match field {
-            "owner id" => "id must not contain control characters",
-            _ => "label must not contain control characters",
-        }));
+        return Err(Error::InvalidOwner(control));
     }
     Ok(())
 }
@@ -303,6 +345,10 @@ pub struct MachineInfo {
     pub disposable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_image: Option<String>,
+    /// The agent waiting for a person to hand the machine back. Boxed, as
+    /// machines travel inside replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked: Option<Box<LeaseSummary>>,
 }
 
 /// Summary of a golden image stored on this host.
@@ -368,6 +414,10 @@ pub enum ErrorCode {
     MachineNotRunning,
     MachineRunning,
     NotFound,
+    /// A person is using the machine; the lease still stands and works again
+    /// once they hand it back. Sent only to clients whose `hello` says they
+    /// know it, as older ones cannot read it.
+    Paused,
     Preempted,
     Unauthorized,
     Unsupported,
@@ -389,6 +439,7 @@ impl fmt::Display for ErrorCode {
             Self::MachineNotRunning => "machine_not_running",
             Self::MachineRunning => "machine_running",
             Self::NotFound => "not_found",
+            Self::Paused => "paused",
             Self::Preempted => "preempted",
             Self::Unauthorized => "unauthorized",
             Self::Unsupported => "unsupported",
@@ -403,7 +454,12 @@ impl fmt::Display for ErrorCode {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     /// Handshake and broker identity.
-    Hello { client: Owner },
+    Hello {
+        client: Owner,
+        /// Whether this client can read [`ErrorCode::Paused`].
+        #[serde(default, skip_serializing_if = "is_false")]
+        knows_paused: bool,
+    },
     /// Combined snapshot of machines, images, and capacity.
     Status,
     /// Installed machines and their current leases.
@@ -425,6 +481,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ttl_seconds: Option<u64>,
     },
+    /// Whether a lease may act on its machine right now. Unlike a renewal it
+    /// changes nothing and leaves no trace, so it can precede every key. An
+    /// older broker refuses it as an invalid request.
+    CheckLease { lease_id: LeaseId },
     /// Release an active lease (and delete its clone if disposable).
     Release { lease_id: LeaseId },
     /// Immediately preempt the current driver (human callers only).
@@ -432,6 +492,10 @@ pub enum Request {
     /// When `keep_machine` is `true`, a disposable clone is promoted to a
     /// persistent machine so lease expiry or release will not delete its disk
     /// or saved state.
+    ///
+    /// When `keep_driver` is `true`, an agent's lease is parked rather than
+    /// ended: the agent waits, and gets the machine back when the caller's
+    /// lease ends in any way. Otherwise its lease, and any parked one, ends.
     TakeOver {
         machine: String,
         owner: Owner,
@@ -439,7 +503,12 @@ pub enum Request {
         ttl_seconds: Option<u64>,
         #[serde(default, skip_serializing_if = "is_false")]
         keep_machine: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        keep_driver: bool,
     },
+    /// End a person's lease and return the machine to the agent waiting for
+    /// it. Refused with `not_found`, keeping the lease, when no agent waits.
+    HandBack { lease_id: LeaseId },
     /// Mark a lease as waiting on human intervention (e.g. sign-in or 2FA).
     PauseForHuman { lease_id: LeaseId, reason: String },
     /// Transfer a running machine's lease to another owner.
@@ -510,12 +579,74 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         image: Option<String>,
     },
+    /// Start making a Mac from the newest macOS Apple offers this one (human
+    /// callers only). It shares the one install, and its progress, with
+    /// [`Self::CreateLinux`].
+    CreateMacos {
+        owner: Owner,
+        /// Machine name; the broker picks a free `mac`, `mac-2`, … when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// Stop the running install, or clear a failed one (human callers only).
     CancelInstall { owner: Owner },
+    /// Make machine `name` from an image and drive it (human callers only).
+    /// Unlike a claim of an image, it gets exactly that name and needs no free
+    /// slot until it starts.
+    CreateMachine {
+        owner: Owner,
+        image: String,
+        name: String,
+        /// Delete it when its last user leaves.
+        #[serde(default, skip_serializing_if = "is_false")]
+        disposable: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ttl_seconds: Option<u64>,
+    },
+    /// Delete a machine nobody drives and that is not running, with its disk
+    /// (human callers only).
+    DeleteMachine { owner: Owner, machine: String },
+    /// Rename a machine nobody drives and that is shut down (human callers
+    /// only). A suspended one is refused: its saved state knows its old place.
+    RenameMachine {
+        owner: Owner,
+        machine: String,
+        name: String,
+    },
+    /// Make a temporary machine permanent without disturbing who drives it
+    /// (human callers only).
+    KeepMachine { owner: Owner, machine: String },
+    /// Delete an image. Machines made from it stay (human callers only).
+    DeleteImage { owner: Owner, image: String },
+    /// Rename an image (human callers only).
+    RenameImage {
+        owner: Owner,
+        image: String,
+        name: String,
+    },
+    /// Read what the person decided for every client.
+    Settings,
+    /// Change one of those settings (human callers only).
+    UpdateSettings {
+        owner: Owner,
+        change: SettingsChange,
+    },
     /// Read recent audit log entries.
     Audit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
+    /// Read who used which machine, from the broker's history on disk.
+    History {
+        /// Only turns still going at or after this time (Unix milliseconds).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since_ms: Option<u64>,
+        /// Only turns begun before this time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until_ms: Option<u64>,
+        /// Newest turns, and newest events, to return at most.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
@@ -562,9 +693,18 @@ pub enum Reply {
     Renewed {
         lease: LeaseInfo,
     },
+    /// The lease is good.
+    Holds {
+        lease: LeaseInfo,
+    },
     Released {
         machine: String,
         deleted: bool,
+    },
+    HandedBack {
+        machine: String,
+        /// The agent driving again.
+        owner: Owner,
     },
     PausedForHuman {
         lease: LeaseInfo,
@@ -578,6 +718,17 @@ pub enum Reply {
     Image {
         image: ImageInfo,
     },
+    /// The machine or image a `delete_*` request deleted.
+    Deleted {
+        name: String,
+    },
+    /// The person's settings, after the change if one was asked for.
+    BrokerSettings {
+        settings: BrokerSettings,
+        /// Why the saved settings could not be read; the strictest apply.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
     Agent {
         /// Raw JSON reply envelope returned by Sheprd Agent inside the guest.
         payload: serde_json::Value,
@@ -588,7 +739,11 @@ pub enum Reply {
     Audit {
         entries: Vec<AuditEntry>,
     },
-    /// The install after a `create_linux` or `cancel_install` request.
+    History {
+        history: History,
+    },
+    /// The install after a `create_linux`, `create_macos`, or
+    /// `cancel_install` request.
     Install {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         install: Option<InstallInfo>,

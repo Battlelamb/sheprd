@@ -2,8 +2,8 @@
 
 use serde_json::{Map, Value, json};
 use sheprd_machine_broker_client::protocol::{
-    MAX_AUDIT_LIMIT, MAX_LEASE_TTL_SECONDS, MAX_REASON_BYTES, MAX_WAIT_SECONDS,
-    MIN_LEASE_TTL_SECONDS,
+    MAX_AUDIT_LIMIT, MAX_LEASE_TTL_SECONDS, MAX_OWNER_BYTES, MAX_REASON_BYTES, MAX_WAIT_SECONDS,
+    MIN_LEASE_TTL_SECONDS, OwnerContext,
 };
 use sheprd_machine_protocol::{
     MAX_MACHINE_SCROLL_DELTA, MAX_MACHINE_TYPE_CHARS, MachineButton, MachineModifier,
@@ -61,6 +61,8 @@ pub(super) fn catalog() -> Vec<Tool> {
                 "image": name_prop("Golden image name to clone and claim (mutually exclusive with name)."),
                 "name_prefix": name_prop("Optional name prefix when cloning from an image."),
                 "disposable": { "type": "boolean", "description": "When cloning from an image, delete the clone automatically on release (default true for images)." },
+                "project": label_prop("Name of the repository or project you are working in, shown to the person beside your name. A name, not a path."),
+                "worktree": label_prop("Name of the Git worktree or branch you are working in, given with project. A name, not a path."),
                 "ttl_seconds": int_prop("Lease lifetime in seconds (renewed on each call).", MIN_LEASE_TTL_SECONDS, MAX_LEASE_TTL_SECONDS),
                 "wait_seconds": int_prop("Seconds to wait in the priority queue if busy (default 0).", 0, MAX_WAIT_SECONDS),
             }),
@@ -339,7 +341,7 @@ pub(super) fn catalog() -> Vec<Tool> {
         tool(
             "vm_wait",
             "Wait for a VM's screen to settle",
-            "Polls guest frames until two consecutive screen frames match (or timeout_seconds elapses). Requires an active driver lease.",
+            "Polls guest frames until two consecutive screen frames match (or timeout_seconds elapses). While a person has the VM paused, waits for them to hand it back first; the result says paused if they have not. Requires an active driver lease.",
             Effect::Read,
             json!({
                 "name": name_prop("Claimed VM name."),
@@ -403,6 +405,11 @@ fn name_prop(description: &'static str) -> Value {
     str_prop(description, MAX_NAME_LEN)
 }
 
+/// A name shown to the person, as long as the broker's owner fields allow.
+fn label_prop(description: &'static str) -> Value {
+    str_prop(description, MAX_OWNER_BYTES)
+}
+
 fn str_prop(description: &'static str, max_len: usize) -> Value {
     json!({
         "type": "string",
@@ -463,6 +470,19 @@ pub(super) fn req_u64(
     max: u64,
 ) -> Result<u64, String> {
     opt_u64(args, key, min, max)?.ok_or_else(|| format!("missing integer parameter '{key}'"))
+}
+
+/// Where the agent says it works (`project`, `worktree`).
+pub(super) fn opt_context(args: &Map<String, Value>) -> Result<Option<OwnerContext>, String> {
+    let text = |key| {
+        opt_str(args, key, MAX_OWNER_BYTES)
+            .map(|value| value.map(str::trim).filter(|text| !text.is_empty()))
+    };
+    let (project, worktree) = (text("project")?, text("worktree")?);
+    project
+        .map(|project| OwnerContext::new(project, worktree.map(str::to_owned)))
+        .transpose()
+        .map_err(|error| error.to_string())
 }
 
 pub(super) fn opt_u64(

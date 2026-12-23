@@ -2,22 +2,27 @@
 //! preemption, read-only watchers, disposable image clones, and audit log.
 
 mod claim;
+mod control;
 mod install;
+mod manage;
 mod ops;
+pub(crate) mod rules;
 mod state;
 
 use crate::{
     Error, Result,
     backend::{Backend, BackendMachine},
+    history::Recorder,
 };
 use sheprd_machine_broker_client::protocol::{
-    LeaseId, LeasePolicy, LeaseRole, MAX_ALLOWLIST_DOMAINS, MAX_REASON_BYTES, MachineInfo,
-    NetworkPolicy, Owner, OwnerKind, PROTOCOL_VERSION, Reply, Request, clamp_ttl,
+    History, LeaseId, LeasePolicy, LeaseRole, MAX_ALLOWLIST_DOMAINS, MachineInfo, NetworkPolicy,
+    Owner, PROTOCOL_VERSION, Reply, Request, clamp_ttl,
 };
 use sheprd_machine_host::Name;
 use state::{ActiveLease, LeaseLocator, LeaseState, MAX_WATCHERS_PER_MACHINE};
 use std::{
-    sync::{Condvar, Mutex},
+    path::PathBuf,
+    sync::{Condvar, Mutex, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -66,6 +71,9 @@ pub struct BrokerEngine<B: Backend> {
     state: Mutex<LeaseState>,
     notify: Condvar,
     install: Mutex<install::Slot>,
+    /// Held while the settings file is written.
+    settings_write: Mutex<()>,
+    history: OnceLock<Recorder>,
 }
 
 impl<B: Backend> BrokerEngine<B> {
@@ -84,7 +92,21 @@ impl<B: Backend> BrokerEngine<B> {
             state: Mutex::new(LeaseState::default()),
             notify: Condvar::new(),
             install: Mutex::default(),
+            settings_write: Mutex::default(),
+            history: OnceLock::new(),
         }
+    }
+
+    /// Starts keeping who used which machine in the file at `path`. Call it
+    /// once this broker has its socket: opening the file ends the turns a
+    /// broker still running would have open.
+    pub fn keep_history(&self, path: PathBuf) -> Result<()> {
+        let recorder = Recorder::start(path)?;
+        let sink = recorder.sink();
+        if self.history.set(recorder).is_ok() {
+            self.lock_state().audit.pass_on(sink);
+        }
+        Ok(())
     }
 
     pub fn backend(&self) -> &B {
@@ -109,7 +131,7 @@ impl<B: Backend> BrokerEngine<B> {
     fn handle_with_clock(&self, request: Request, clock: Clock) -> Result<Reply> {
         self.reap_expired(clock.now());
         match request {
-            Request::Hello { client } => {
+            Request::Hello { client, .. } => {
                 client.validate()?;
                 self.lock_state()
                     .audit
@@ -149,13 +171,26 @@ impl<B: Backend> BrokerEngine<B> {
                 lease_id,
                 ttl_seconds,
             } => self.renew(&lease_id, ttl_seconds, clock.now()),
-            Request::Release { lease_id } => self.release(&lease_id),
+            Request::CheckLease { lease_id } => {
+                let now = clock.now();
+                let lease = self.lock_state().find_lease_mut(&lease_id)?.to_info(now);
+                Ok(Reply::Holds { lease })
+            }
+            Request::Release { lease_id } => self.release(&lease_id, clock),
+            Request::HandBack { lease_id } => self.hand_back(&lease_id, clock),
             Request::TakeOver {
                 machine,
                 owner,
                 ttl_seconds,
                 keep_machine,
-            } => self.take_over(&machine, owner, ttl_seconds, keep_machine, clock),
+                keep_driver,
+            } => {
+                let keep = control::Keep {
+                    machine: keep_machine,
+                    driver: keep_driver,
+                };
+                self.take_over(&machine, owner, ttl_seconds, keep, clock)
+            }
             Request::PauseForHuman { lease_id, reason } => {
                 self.pause_for_human(&lease_id, reason, clock.now())
             }
@@ -202,7 +237,44 @@ impl<B: Backend> BrokerEngine<B> {
                 self.emergency_disconnect(owner, reason)
             }
             Request::CreateLinux { owner, name, image } => self.create_linux(owner, name, image),
+            Request::CreateMacos { owner, name } => self.create_macos(owner, name),
             Request::CancelInstall { owner } => self.cancel_install(owner),
+            Request::CreateMachine {
+                owner,
+                image,
+                name,
+                disposable,
+                ttl_seconds,
+            } => self.create_machine(owner, &image, &name, disposable, ttl_seconds, clock),
+            Request::DeleteMachine { owner, machine } => {
+                self.delete_machine(owner, &machine, clock)
+            }
+            Request::RenameMachine {
+                owner,
+                machine,
+                name,
+            } => self.rename_machine(owner, &machine, &name, clock),
+            Request::KeepMachine { owner, machine } => self.keep_machine(owner, &machine, clock),
+            Request::DeleteImage { owner, image } => self.delete_image(owner, &image),
+            Request::RenameImage { owner, image, name } => self.rename_image(owner, &image, &name),
+            Request::History {
+                since_ms,
+                until_ms,
+                limit,
+            } => {
+                let history = match self.history.get() {
+                    Some(recorder) => recorder.query(since_ms, until_ms, limit)?,
+                    None => History {
+                        problem: Some("this broker keeps no history".into()),
+                        ..History::default()
+                    },
+                };
+                Ok(Reply::History { history })
+            }
+            Request::Settings => Ok(self.settings()),
+            Request::UpdateSettings { owner, change } => {
+                self.update_settings(owner, change, clock.now())
+            }
             Request::Audit { since, limit } => {
                 self.settle_install();
                 let entries = self.lock_state().audit.list(since, limit);
@@ -313,6 +385,7 @@ impl<B: Backend> BrokerEngine<B> {
             Ok(()) => {
                 state.pending_deletes.remove(name);
                 state.disposable_machines.remove(name);
+                state.started_by_agents.remove(name);
                 state
                     .audit
                     .record("disposable_delete", Some(name.to_owned()), owner, "ok");
@@ -387,6 +460,10 @@ impl<B: Backend> BrokerEngine<B> {
             .disposable_machines
             .get(&item.name)
             .and_then(Clone::clone);
+        let parked = state
+            .parked
+            .get(&item.name)
+            .map(|lease| Box::new(lease.to_summary(now)));
         MachineInfo {
             name: item.name,
             guest_os: item.guest_os,
@@ -398,281 +475,8 @@ impl<B: Backend> BrokerEngine<B> {
             watchers,
             disposable,
             source_image,
+            parked,
         }
-    }
-
-    fn renew(&self, lease_id: &LeaseId, ttl_seconds: Option<u64>, now: Instant) -> Result<Reply> {
-        let mut guard = self.lock_state();
-        let lease = guard.find_lease_mut(lease_id)?;
-        let ttl = ttl_seconds
-            .map(|seconds| Duration::from_secs(clamp_ttl(seconds)))
-            .unwrap_or(lease.ttl);
-        lease.ttl = ttl;
-        lease.expires_at = now + ttl;
-        let info = lease.to_info(now);
-        let machine = info.machine.clone();
-        let owner = info.owner.clone();
-        guard
-            .audit
-            .record("renew", Some(machine), Some(owner), "ok");
-        Ok(Reply::Renewed { lease: info })
-    }
-
-    fn release(&self, lease_id: &LeaseId) -> Result<Reply> {
-        let target_machine = self.lock_state().lookup_machine(lease_id)?;
-        let (machine, owner, delete_clone) = {
-            let _gate = self.acquire_machine_gate(&target_machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
-            let mut guard = self.lock_state();
-            if let Some(reason) = guard.lookup_preempted(lease_id) {
-                return Err(Error::Preempted(reason.to_owned()));
-            }
-            let locator = guard.by_id.remove(lease_id).ok_or(Error::LeaseExpired)?;
-            match locator.role {
-                LeaseRole::Driver => {
-                    let lease = guard
-                        .drivers
-                        .remove(&locator.machine)
-                        .ok_or(Error::LeaseExpired)?;
-                    let delete = lease.disposable;
-                    if delete {
-                        // Reserve in `pending_deletes` BEFORE releasing the lock so
-                        // no other client can claim this clone while cleanup runs.
-                        guard.pending_deletes.insert(locator.machine.clone());
-                    }
-                    guard.audit.record(
-                        "release",
-                        Some(locator.machine.clone()),
-                        Some(lease.owner.clone()),
-                        if delete {
-                            "released_and_deleting"
-                        } else {
-                            "ok"
-                        },
-                    );
-                    (locator.machine, lease.owner, delete)
-                }
-                LeaseRole::Watcher => {
-                    let mut owner = None;
-                    if let Some(list) = guard.watchers.get_mut(&locator.machine) {
-                        if let Some(pos) = list.iter().position(|item| item.id == *lease_id) {
-                            owner = Some(list.remove(pos).owner);
-                        }
-                        if list.is_empty() {
-                            guard.watchers.remove(&locator.machine);
-                        }
-                    }
-                    let owner = owner.ok_or(Error::LeaseExpired)?;
-                    guard.audit.record(
-                        "unwatch",
-                        Some(locator.machine.clone()),
-                        Some(owner.clone()),
-                        "ok",
-                    );
-                    (locator.machine, owner, false)
-                }
-            }
-        };
-
-        let mut deleted = false;
-        if delete_clone {
-            deleted = self.delete_pending_clone(&machine, Some(owner))?;
-        }
-        self.notify.notify_all();
-        Ok(Reply::Released { machine, deleted })
-    }
-
-    fn take_over(
-        &self,
-        raw_machine: &str,
-        owner: Owner,
-        ttl_seconds: Option<u64>,
-        keep_machine: bool,
-        clock: Clock,
-    ) -> Result<Reply> {
-        owner.validate()?;
-        if owner.kind != OwnerKind::Human {
-            return Err(Error::Unauthorized(
-                "only human callers may take_over a machine".into(),
-            ));
-        }
-        let name = parse_name(raw_machine)?;
-        let canonical = name.as_str().to_owned();
-        if !self.machine_exists(&canonical)? {
-            return Err(Error::NotFound(format!("machine {canonical}")));
-        }
-
-        let _gate = self.acquire_machine_gate(&canonical, Some(OWNERSHIP_WAIT_TIMEOUT))?;
-        // Sample time AFTER acquiring the gate so waiting never consumes the
-        // new lease's lifetime.
-        let grant_now = clock.now();
-        let ttl = Duration::from_secs(
-            ttl_seconds
-                .map(clamp_ttl)
-                .unwrap_or_else(|| LeasePolicy::default().clamped_ttl()),
-        );
-        let lease_id = new_lease_id()?;
-        let mut guard = self.lock_state();
-        if guard.pending_deletes.contains(&canonical) {
-            return Err(Error::NotFound(format!("machine {canonical}")));
-        }
-        if guard.pending_clones.contains(&canonical) {
-            return Err(Error::Busy(format!("{canonical} is being created")));
-        }
-
-        let (prev_disposable, prev_source_image, network) =
-            if let Some(previous) = guard.drivers.remove(&canonical) {
-                guard.by_id.remove(&previous.id);
-                let reason = format!("taken over by {}", owner.label);
-                guard.record_preempted(previous.id, reason);
-                guard.audit.record(
-                    "preempted",
-                    Some(canonical.clone()),
-                    Some(previous.owner),
-                    format!("preempted by {}", owner.label),
-                );
-                (previous.disposable, previous.source_image, previous.network)
-            } else {
-                let disposable = guard.disposable_machines.contains_key(&canonical);
-                let source_image = guard
-                    .disposable_machines
-                    .get(&canonical)
-                    .and_then(Clone::clone);
-                (disposable, source_image, NetworkPolicy::HostNat)
-            };
-
-        // When the human caller explicitly preserves the machine (for example
-        // Sheprd.app interacting with, suspending, or deleting a VM), promote
-        // any disposable clone to persistent so lease expiry or release can
-        // never delete its disk or saved state behind the user's back.
-        let (disposable, source_image, outcome) = if keep_machine && prev_disposable {
-            guard.disposable_machines.remove(&canonical);
-            (false, None, "ok (preserved)")
-        } else if keep_machine {
-            guard.disposable_machines.remove(&canonical);
-            (false, prev_source_image, "ok")
-        } else {
-            (prev_disposable, prev_source_image, "ok")
-        };
-
-        let lease = ActiveLease {
-            id: lease_id.clone(),
-            machine: canonical.clone(),
-            owner: owner.clone(),
-            role: LeaseRole::Driver,
-            disposable,
-            source_image,
-            network,
-            ttl,
-            expires_at: grant_now + ttl,
-            paused_for_human: None,
-        };
-        let info = lease.to_info(grant_now);
-        guard.by_id.insert(
-            lease_id,
-            LeaseLocator {
-                machine: canonical.clone(),
-                role: LeaseRole::Driver,
-            },
-        );
-        guard.drivers.insert(canonical.clone(), lease);
-        guard
-            .audit
-            .record("take_over", Some(canonical), Some(owner), outcome);
-        self.notify.notify_all();
-        Ok(Reply::Claimed { lease: info })
-    }
-
-    fn pause_for_human(&self, lease_id: &LeaseId, reason: String, now: Instant) -> Result<Reply> {
-        let trimmed = reason.trim();
-        if trimmed.is_empty()
-            || reason.len() > MAX_REASON_BYTES
-            || reason.chars().any(char::is_control)
-        {
-            return Err(Error::InvalidRequest(
-                "pause_for_human reason must be 1..=512 printable characters".into(),
-            ));
-        }
-        let mut guard = self.lock_state();
-        let lease = guard.find_lease_mut(lease_id)?;
-        if lease.role != LeaseRole::Driver {
-            return Err(Error::Unauthorized(
-                "only the active driver may call pause_for_human".into(),
-            ));
-        }
-        lease.paused_for_human = Some(trimmed.to_owned());
-        lease.expires_at = now + lease.ttl;
-        let info = lease.to_info(now);
-        let machine = info.machine.clone();
-        let owner = info.owner.clone();
-        guard
-            .audit
-            .record("pause_for_human", Some(machine), Some(owner), trimmed);
-        Ok(Reply::PausedForHuman { lease: info })
-    }
-
-    fn handoff(
-        &self,
-        lease_id: &LeaseId,
-        to: Owner,
-        ttl_seconds: Option<u64>,
-        clock: Clock,
-    ) -> Result<Reply> {
-        to.validate()?;
-        let machine = self.lock_state().lookup_machine(lease_id)?;
-        let _gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
-        let grant_now = clock.now();
-        let new_id = new_lease_id()?;
-        let mut guard = self.lock_state();
-        if let Some(reason) = guard.lookup_preempted(lease_id) {
-            return Err(Error::Preempted(reason.to_owned()));
-        }
-        let locator = guard
-            .by_id
-            .get(lease_id)
-            .cloned()
-            .ok_or(Error::LeaseExpired)?;
-        if locator.role != LeaseRole::Driver {
-            return Err(Error::Unauthorized(
-                "only a driver lease can be handed off".into(),
-            ));
-        }
-        let old = guard
-            .drivers
-            .remove(&locator.machine)
-            .ok_or(Error::LeaseExpired)?;
-        guard.by_id.remove(lease_id);
-
-        let ttl = ttl_seconds
-            .map(|seconds| Duration::from_secs(clamp_ttl(seconds)))
-            .unwrap_or(old.ttl);
-        let new_lease = ActiveLease {
-            id: new_id.clone(),
-            machine: old.machine.clone(),
-            owner: to.clone(),
-            role: LeaseRole::Driver,
-            disposable: old.disposable,
-            source_image: old.source_image,
-            network: old.network,
-            ttl,
-            expires_at: grant_now + ttl,
-            paused_for_human: None,
-        };
-        let info = new_lease.to_info(grant_now);
-        guard.by_id.insert(
-            new_id,
-            LeaseLocator {
-                machine: old.machine.clone(),
-                role: LeaseRole::Driver,
-            },
-        );
-        guard.drivers.insert(old.machine.clone(), new_lease);
-        guard.audit.record(
-            "handoff",
-            Some(old.machine),
-            Some(old.owner),
-            format!("handed off to {}", to.label),
-        );
-        Ok(Reply::Claimed { lease: info })
     }
 
     fn watch(
@@ -695,6 +499,7 @@ impl<B: Backend> BrokerEngine<B> {
         );
         let lease_id = new_lease_id()?;
         let mut guard = self.lock_state();
+        let ttl = guard.ttl_for(owner.kind, ttl);
         if guard.pending_deletes.contains(&canonical) {
             return Err(Error::NotFound(format!("machine {canonical}")));
         }
@@ -795,4 +600,4 @@ fn random_hex(bytes: usize) -> Result<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

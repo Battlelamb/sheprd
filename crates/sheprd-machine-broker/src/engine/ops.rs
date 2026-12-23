@@ -2,7 +2,10 @@
 //! per-machine operation gates, capacity reservations, and in-flight shields.
 
 use super::{
-    BrokerEngine, Clock, OWNERSHIP_WAIT_TIMEOUT, new_lease_id, parse_name,
+    BrokerEngine, Clock, OWNERSHIP_WAIT_TIMEOUT,
+    claim::KEPT_SLOT,
+    new_lease_id, parse_name,
+    rules::Doing,
     state::{ActiveLease, LeaseLocator},
 };
 use crate::{Error, Result, backend::Backend};
@@ -12,6 +15,17 @@ use sheprd_machine_broker_client::protocol::{
 };
 use sheprd_machine_protocol::{MAX_MACHINE_TYPE_CHARS, Request as AgentRequest};
 use std::time::Duration;
+
+/// Turning a machine on or off, or changing it.
+fn power(lease: &ActiveLease) -> Option<Doing> {
+    Some(Doing::Power {
+        temporary: lease.disposable,
+    })
+}
+
+fn making(_: &ActiveLease) -> Option<Doing> {
+    Some(Doing::MakeMachines)
+}
 
 /// RAII guard that keeps a lease alive while a backend operation is in flight
 /// and extends its TTL on completion.
@@ -55,6 +69,7 @@ impl<B: Backend> BrokerEngine<B> {
         &'a self,
         lease_id: &LeaseId,
         expected_machine: &str,
+        doing: impl FnOnce(&ActiveLease) -> Option<Doing>,
         clock: Clock,
     ) -> Result<(Owner, NetworkPolicy, InFlightGuard<'a, B>)> {
         let now = clock.now();
@@ -66,7 +81,7 @@ impl<B: Backend> BrokerEngine<B> {
             ));
         }
         if lease.paused_for_human.is_some() {
-            return Err(Error::Unauthorized("VM is paused for human control".into()));
+            return Err(Error::PausedOnRequest);
         }
         if lease.machine != expected_machine {
             return Err(Error::LeaseExpired);
@@ -74,6 +89,10 @@ impl<B: Backend> BrokerEngine<B> {
         lease.expires_at = lease.expires_at.max(now + lease.ttl);
         let owner = lease.owner.clone();
         let network = lease.network.clone();
+        let doing = doing(lease);
+        if let Some(doing) = doing {
+            guard.may(&owner, doing)?;
+        }
         guard.begin_in_flight(lease_id, expected_machine);
         drop(guard);
         Ok((
@@ -89,11 +108,11 @@ impl<B: Backend> BrokerEngine<B> {
     }
 
     pub(super) fn start_machine(&self, lease_id: &LeaseId, clock: Clock) -> Result<Reply> {
-        let machine = self.lock_state().lookup_machine(lease_id)?;
+        let machine = self.lock_state().lookup_machine(lease_id, clock.now())?;
         let name = parse_name(&machine)?;
         let _gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
         let (owner, _network, _in_flight) =
-            self.verify_driver_under_gate(lease_id, name.as_str(), clock)?;
+            self.verify_driver_under_gate(lease_id, name.as_str(), power, clock)?;
 
         let current = self.find_machine(name.as_str())?;
         if !current.state.is_live() {
@@ -101,7 +120,11 @@ impl<B: Backend> BrokerEngine<B> {
             let mut slot_guard = {
                 let _cap_guard = self.lock_capacity();
                 let cap = self.backend.capacity()?;
+                let machines = self.backend.list_machines()?;
                 let mut state = self.lock_state();
+                if state.kept_for_person(owner.kind, Some(&machine), &cap, &machines) {
+                    return Err(Error::CapacityFull(KEPT_SLOT.into()));
+                }
                 let in_flight_starts =
                     u32::try_from(state.starting_machines.len()).unwrap_or(u32::MAX);
                 if cap.available <= in_flight_starts {
@@ -111,6 +134,11 @@ impl<B: Backend> BrokerEngine<B> {
                     )));
                 }
                 state.starting_machines.insert(machine.clone());
+                if owner.kind == OwnerKind::Human {
+                    state.started_by_agents.remove(&machine);
+                } else {
+                    state.started_by_agents.insert(machine.clone());
+                }
                 StartSlotGuard {
                     engine: self,
                     machine: machine.clone(),
@@ -128,19 +156,19 @@ impl<B: Backend> BrokerEngine<B> {
     }
 
     pub(super) fn suspend_machine(&self, lease_id: &LeaseId, clock: Clock) -> Result<Reply> {
-        let machine = self.lock_state().lookup_machine(lease_id)?;
+        let machine = self.lock_state().lookup_machine(lease_id, clock.now())?;
         let name = parse_name(&machine)?;
         let _gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
         let (owner, _network, _in_flight) =
-            self.verify_driver_under_gate(lease_id, name.as_str(), clock)?;
+            self.verify_driver_under_gate(lease_id, name.as_str(), power, clock)?;
 
         self.backend.suspend(&name)?;
-        self.lock_state().audit.record(
-            "suspend",
-            Some(name.as_str().to_owned()),
-            Some(owner),
-            "ok",
-        );
+        let mut state = self.lock_state();
+        state.started_by_agents.remove(name.as_str());
+        state
+            .audit
+            .record("suspend", Some(name.as_str().to_owned()), Some(owner), "ok");
+        drop(state);
         self.notify.notify_all();
         let machine = self.machine_info(name.as_str(), clock.now())?;
         Ok(Reply::Machine { machine })
@@ -152,19 +180,22 @@ impl<B: Backend> BrokerEngine<B> {
         force: bool,
         clock: Clock,
     ) -> Result<Reply> {
-        let machine = self.lock_state().lookup_machine(lease_id)?;
+        let machine = self.lock_state().lookup_machine(lease_id, clock.now())?;
         let name = parse_name(&machine)?;
         let _gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
         let (owner, _network, _in_flight) =
-            self.verify_driver_under_gate(lease_id, name.as_str(), clock)?;
+            self.verify_driver_under_gate(lease_id, name.as_str(), power, clock)?;
 
         self.backend.stop(&name, force)?;
-        self.lock_state().audit.record(
+        let mut state = self.lock_state();
+        state.started_by_agents.remove(name.as_str());
+        state.audit.record(
             if force { "stop_force" } else { "stop" },
             Some(name.as_str().to_owned()),
             Some(owner),
             "ok",
         );
+        drop(state);
         self.notify.notify_all();
         let machine = self.machine_info(name.as_str(), clock.now())?;
         Ok(Reply::Machine { machine })
@@ -176,12 +207,12 @@ impl<B: Backend> BrokerEngine<B> {
         raw_image: &str,
         clock: Clock,
     ) -> Result<Reply> {
-        let machine = self.lock_state().lookup_machine(lease_id)?;
+        let machine = self.lock_state().lookup_machine(lease_id, clock.now())?;
         let name = parse_name(&machine)?;
         let image = parse_name(raw_image)?;
         let _gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
         let (owner, _network, _in_flight) =
-            self.verify_driver_under_gate(lease_id, name.as_str(), clock)?;
+            self.verify_driver_under_gate(lease_id, name.as_str(), making, clock)?;
 
         let current = self.find_machine(name.as_str())?;
         if current.state.is_live() {
@@ -206,7 +237,7 @@ impl<B: Backend> BrokerEngine<B> {
         clock: Clock,
     ) -> Result<Reply> {
         owner.validate()?;
-        let machine = self.lock_state().lookup_machine(lease_id)?;
+        let machine = self.lock_state().lookup_machine(lease_id, clock.now())?;
         let source = parse_name(&machine)?;
         let new_name = parse_name(raw_new_name)?;
         let new_str = new_name.as_str().to_owned();
@@ -216,7 +247,7 @@ impl<B: Backend> BrokerEngine<B> {
 
         let _gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
         let (caller, network, _in_flight) =
-            self.verify_driver_under_gate(lease_id, source.as_str(), clock)?;
+            self.verify_driver_under_gate(lease_id, source.as_str(), making, clock)?;
 
         let current = self.find_machine(source.as_str())?;
         if current.state.is_live() {
@@ -258,6 +289,7 @@ impl<B: Backend> BrokerEngine<B> {
         // Start the new lease clock after copying finishes.
         let grant_now = clock.now();
         let mut guard = self.lock_state();
+        let ttl = guard.ttl_for(owner.kind, ttl);
         guard.pending_clones.remove(&new_str);
         if (caller.kind != OwnerKind::Human || owner.kind != OwnerKind::Human)
             && guard.disconnect_epoch != start_epoch
@@ -324,12 +356,15 @@ impl<B: Backend> BrokerEngine<B> {
         patch: sheprd_machine_host::Patch,
         clock: Clock,
     ) -> Result<Reply> {
-        let machine = self.lock_state().lookup_machine(lease_id)?;
+        let machine = self.lock_state().lookup_machine(lease_id, clock.now())?;
         let name = parse_name(&machine)?;
         let _gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
-        let (owner, _, _flight) = self.verify_driver_under_gate(lease_id, &machine, clock)?;
+        let reading = patch == sheprd_machine_host::Patch::default();
+        let doing = |lease: &ActiveLease| (!reading).then(|| power(lease)).flatten();
+        let (owner, _, _flight) =
+            self.verify_driver_under_gate(lease_id, &machine, doing, clock)?;
         let settings = self.backend.configure(&name, patch)?;
-        if patch != sheprd_machine_host::Patch::default() {
+        if !reading {
             self.lock_state()
                 .audit
                 .record("configure", Some(machine), Some(owner), "ok");
@@ -364,7 +399,7 @@ impl<B: Backend> BrokerEngine<B> {
             // Watching the screen must not hold up the driver's input.
             _ => read_only,
         };
-        let machine = self.lock_state().lookup_machine(lease_id)?;
+        let machine = self.lock_state().lookup_machine(lease_id, clock.now())?;
         let name = parse_name(&machine)?;
         let gate = self.acquire_machine_gate(&machine, Some(OWNERSHIP_WAIT_TIMEOUT))?;
 
@@ -381,7 +416,9 @@ impl<B: Backend> BrokerEngine<B> {
             }
             let lease = guard.find_lease_mut(lease_id)?;
             if lease.paused_for_human.is_some() {
-                return Err(Error::Unauthorized("VM is paused for human control".into()));
+                // Asking again shows the agent still waits.
+                lease.expires_at = lease.expires_at.max(now + lease.ttl);
+                return Err(Error::PausedOnRequest);
             }
             if lease.machine != name.as_str() {
                 return Err(Error::LeaseExpired);
@@ -394,6 +431,9 @@ impl<B: Backend> BrokerEngine<B> {
             }
             lease.expires_at = lease.expires_at.max(now + lease.ttl);
             let owner = lease.owner.clone();
+            if matches!(request, AgentRequest::Exec { .. }) {
+                guard.may(&owner, Doing::RunCommands)?;
+            }
             guard.begin_in_flight(lease_id, name.as_str());
             (
                 owner,
@@ -475,12 +515,26 @@ impl<B: Backend> BrokerEngine<B> {
             if let Some(lease) = guard.drivers.remove(&machine) {
                 guard.by_id.remove(&lease.id);
                 guard.record_preempted(lease.id, reason_text.clone());
+                guard.audit.record(
+                    "disconnected",
+                    Some(machine.clone()),
+                    Some(lease.owner),
+                    "ok",
+                );
                 // Defense in depth: only broker-created disposable clones are
                 // ever deleted on EmergencyDisconnect, never user VMs or images.
                 if lease.disposable && guard.disposable_machines.contains_key(&machine) {
                     guard.pending_deletes.insert(machine.clone());
                     queued_deletes = true;
                 }
+                preempted.push(machine);
+            }
+        }
+        // Agents waiting behind a person go too. The person keeps the machine,
+        // and their lease deletes a clone when it ends.
+        let waiting: Vec<String> = guard.parked.keys().cloned().collect();
+        for machine in waiting {
+            if guard.end_parked(&machine, &reason_text) {
                 preempted.push(machine);
             }
         }

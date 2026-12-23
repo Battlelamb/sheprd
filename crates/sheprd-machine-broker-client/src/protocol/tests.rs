@@ -29,6 +29,39 @@ mod suite {
     }
 
     #[test]
+    fn owner_context_is_optional_on_the_wire_and_holds_names_only() {
+        let old = r#"{"id":"cursor-1","label":"Cursor","kind":"agent"}"#;
+        let plain: Owner = serde_json::from_str(old).expect("owner without context");
+        assert_eq!(plain.context, None);
+        assert_eq!(serde_json::to_string(&plain).expect("json"), old);
+        assert_eq!(plain.display_name(), "Cursor");
+
+        let context = OwnerContext::new("forecast", Some("feat/week-view".into())).expect("valid");
+        let owner = plain.with_context(Some(context));
+        owner.validate().expect("valid owner");
+        assert_eq!(owner.display_name(), "Cursor (forecast / feat/week-view)");
+        let json = serde_json::to_string(&owner).expect("json");
+        assert_eq!(
+            serde_json::from_str::<Owner>(&json).expect("round trip"),
+            owner
+        );
+
+        let long = "a".repeat(MAX_OWNER_BYTES + 1);
+        for project in ["", " ", "a\nb", "/Users/me/forecast", "me\\forecast", &long] {
+            assert!(OwnerContext::new(project, None).is_err(), "{project:?}");
+        }
+        for worktree in ["", "a\nb", "/tmp/wt", "~/wt", &long] {
+            let context = OwnerContext {
+                project: "forecast".into(),
+                worktree: Some(worktree.to_owned()),
+            };
+            // What arrives on the wire skips the constructor.
+            let owner = owner.clone().with_context(Some(context));
+            assert!(owner.validate().is_err(), "{worktree:?}");
+        }
+    }
+
+    #[test]
     fn request_and_response_frame_round_trip() {
         let request = Request::Claim {
             target: ClaimTarget::Image {
@@ -127,8 +160,16 @@ mod suite {
                 done_bytes: 5,
                 total_bytes: 10,
             },
+            percent: None,
         };
         assert!(install.running());
+        assert!(!install.is_macos());
+        // The percentage came later, so older brokers leave it out.
+        assert!(
+            !serde_json::to_string(&install)
+                .expect("encode")
+                .contains("percent")
+        );
         let reply = WireResponse::ok(Reply::Install {
             install: Some(install.clone()),
         });
@@ -161,5 +202,34 @@ mod suite {
             panic!("expected status");
         };
         assert!(install.is_none());
+    }
+
+    #[test]
+    fn settings_read_with_fields_missing_and_change_one_at_a_time() {
+        let partly: BrokerSettings =
+            serde_json::from_value(serde_json::json!({ "agents": { "power": false } }))
+                .expect("decode");
+        assert!(!partly.agents.power && partly.agents.run_commands);
+        assert_eq!(partly.on_quit, OnQuit::LeaveRunning);
+
+        let request = Request::UpdateSettings {
+            owner: Owner::new("ui", "UI", OwnerKind::Human).expect("owner"),
+            change: SettingsChange::KeepSlot { kept: true },
+        };
+        let json = serde_json::to_value(&request).expect("encode");
+        assert_eq!(json["change"]["setting"], "keep_slot");
+        assert_eq!(
+            serde_json::from_value::<Request>(json).expect("decode"),
+            request
+        );
+        let reply = WireResponse::ok(Reply::BrokerSettings {
+            settings: partly.changed(SettingsChange::KeepSlot { kept: true }),
+            problem: None,
+        });
+        let text = serde_json::to_string(&reply).expect("encode reply");
+        assert_eq!(
+            serde_json::from_str::<WireResponse>(&text).expect("decode reply"),
+            reply
+        );
     }
 }

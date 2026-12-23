@@ -17,7 +17,7 @@ pub(crate) use sheprd_machine_host::install::linux;
 pub(crate) use sheprd_machine_host::install::{custom, windows};
 use sheprd_machine_host::install::{download, downloads};
 #[cfg(target_os = "macos")]
-use sheprd_machine_host::install::{finish, prepare};
+use sheprd_machine_host::install::{finish, lock_macos, prepare};
 
 pub use sheprd_machine_host::install::Error;
 
@@ -328,12 +328,17 @@ async fn run(name: &Name, counter: &Arc<Counter>, cx: &mut AsyncApp) -> Result<(
     let asked = apple::latest();
     let release = loop {
         if let Some(answer) = apple::take(&asked) {
-            break answer?;
+            break answer.map_err(Error::from)?;
         }
         cancelled(counter)?;
         cx.background_executor().timer(TICK).await;
     };
     cancelled(counter)?;
+    // The VM app's broker shares the download.
+    let _lock = cx
+        .background_executor()
+        .spawn(async { lock_macos() })
+        .await?;
     let image = downloads()?.join(format!("{}.ipsw", release.build)); // i18n: data
     let fetched: Slot<std::result::Result<(), Error>> = Arc::default();
     {
@@ -426,7 +431,7 @@ async fn run(name: &Name, counter: &Arc<Counter>, cx: &mut AsyncApp) -> Result<(
     .await
     .map_err(|error| match counter.cancel.load(Ordering::Relaxed) {
         true => Error::Cancelled,
-        false => error,
+        false => error.into(),
     })?;
     cx.update(|_| set(|current| current.installing = None));
     let name = name.clone();

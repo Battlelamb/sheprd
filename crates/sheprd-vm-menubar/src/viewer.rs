@@ -1,12 +1,8 @@
-//! The "View" window's logic: streaming a VM's screen and, while the menu bar
-//! holds that VM's human lease, sending it the person's mouse and keyboard.
-//!
-//! Everything goes through the broker: frames through a read-only watcher
-//! lease, input through the human lease, so an agent driving the VM is never
-//! interrupted by a viewer and a viewer can never post input on its own.
+//! Small pictures of the machines that run, through a read-only watcher lease
+//! at the broker, and what the large one of [`crate::guest_view`] needs to
+//! know: whose lease lets the person type, and what to say over it.
 
-pub mod control;
-pub mod input;
+pub mod gate;
 pub mod picture;
 pub mod session;
 
@@ -14,16 +10,18 @@ use sheprd_machine_broker_client::protocol::LeaseId;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub use session::{ViewerSession, ViewerState, ViewerStatus};
 
-/// How long the title explains that input needs the human lease.
+/// How long a machine that runs may take to show itself.
+const SLOW: Duration = Duration::from_secs(8);
+/// How long a note explains that input needs the human lease.
 const VIEW_ONLY_HINT: Duration = Duration::from_secs(4);
 
 /// The human leases the menu bar's worker holds, by machine name, published
-/// for viewer windows to post input with.
+/// so that its screen knows whether to send input.
 #[derive(Clone, Debug, Default)]
 pub struct HumanLeases(Arc<Mutex<HashMap<String, LeaseId>>>);
 
@@ -36,6 +34,14 @@ impl HumanLeases {
             .cloned()
     }
 
+    /// Forgets a lease the broker no longer honours, before the worker hears.
+    pub fn forget(&self, machine: &str, lease: &LeaseId) {
+        let mut published = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if published.get(machine) == Some(lease) {
+            published.remove(machine);
+        }
+    }
+
     /// Replaces the published leases with the worker's current ones.
     pub fn publish(&self, leases: &HashMap<String, LeaseId>) {
         let mut published = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -45,40 +51,23 @@ impl HumanLeases {
     }
 }
 
-/// The viewer window's title: the machine, then what the person can do.
-/// `stalled` says a Take Over or Release request did not happen in time.
-pub fn window_title(
-    machine: &str,
-    state: &ViewerState,
-    controlling: bool,
-    stalled: bool,
-    now: Instant,
-) -> String {
-    let detail = match &state.status {
-        ViewerStatus::Connecting => "Connecting…".to_owned(),
-        ViewerStatus::Failed(reason) => reason.clone(),
-        ViewerStatus::Live => {
-            let hinted = state
-                .view_only_hint_at
-                .is_some_and(|at| now.saturating_duration_since(at) < VIEW_ONLY_HINT);
-            if controlling {
-                match &state.input_error {
-                    Some(error) => format!("Controlling · {error}"),
-                    None => "Controlling".to_owned(),
-                }
-            } else if hinted {
-                "View only · click Take Over to use mouse and keyboard".to_owned()
-            } else {
-                "View only".to_owned()
-            }
-        }
-    };
-    if stalled {
-        // The worker's reason is in the menu bar menu's Error line.
-        format!("{machine} — {detail} · control did not change, see the menu bar")
-    } else {
-        format!("{machine} — {detail}")
+/// What to say over a machine's screen: that it has shown nothing for
+/// `waited`, or that the person, who is not `driving`, has to take over to
+/// type, as they tried to `hinted` ago.
+pub fn status_line(
+    driving: bool,
+    waited: Option<Duration>,
+    hinted: Option<Duration>,
+) -> Option<&'static str> {
+    if !driving && hinted.is_some_and(|ago| ago < VIEW_ONLY_HINT) {
+        return Some("Take over to use the mouse and keyboard");
     }
+    // A guest that turned its display off draws nothing to show.
+    Some(match waited? {
+        waited if waited < SLOW => "Connecting…",
+        _ if driving => "No picture yet. Click here and press a key to wake its display",
+        _ => "No picture yet. Its display may be asleep: take over to wake it",
+    })
 }
 
 #[cfg(test)]

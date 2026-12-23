@@ -50,6 +50,30 @@ pub fn downloads() -> Result<PathBuf> {
     Ok(state.join("machine-downloads"))
 }
 
+/// The file whose lock one macOS install holds, in the downloads folder.
+#[cfg(target_os = "macos")]
+const MACOS_LOCK: &str = ".macos-install.lock";
+
+/// Takes the lock for making a Mac, held until the file is dropped. Sheprd
+/// and the broker share the download, so only one of them makes one at a time.
+#[cfg(target_os = "macos")]
+pub fn lock_macos() -> Result<fs::File> {
+    lock(&downloads()?, MACOS_LOCK)
+}
+
+/// Takes the install lock `file` in `downloads`, held until the file is
+/// dropped; the system releases it if the process dies.
+fn lock(downloads: &Path, file: &str) -> Result<fs::File> {
+    fs::create_dir_all(downloads).map_err(|source| download::file_error(downloads, source))?;
+    let path = downloads.join(file);
+    let file = fs::File::create(&path).map_err(|source| download::file_error(&path, source))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(fs::TryLockError::WouldBlock) => Err(Error::AnotherInstall.into()),
+        Err(fs::TryLockError::Error(source)) => Err(download::file_error(&path, source).into()),
+    }
+}
+
 /// Deletes downloads of other builds sharing `image`'s format (`.ipsw` vs
 /// `.img`), so macOS and Linux downloads do not delete each other.
 pub fn forget_other_downloads(image: &Path) {

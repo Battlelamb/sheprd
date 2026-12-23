@@ -1,11 +1,11 @@
 //! A terminal a phone started on a saved SSH host, whose core this window
 //! only reads, lands in a tab of that host's workspace.
 
-use super::{FOLDER, listed, tabs_of, window};
+use super::{listed, tabs_of, window};
 use crate::{
     SheprdWindow,
     browser::{Scope, Store},
-    core_terminals::{Error, Host, Hub},
+    core_terminals::{Error, Host, Hub, spaces::Shared},
     sidebar::layout_tests::snapshot,
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -104,24 +104,33 @@ fn a_saved_hosts_new_workspace_waits_for_its_daemon_to_share_it(cx: &mut TestApp
     let mut new = listed("t5", None);
     new.labels.insert(
         sheprd_session::NEW_WORKSPACE_LABEL.to_owned(),
-        FOLDER.to_owned(),
+        // The host's own kind of path, also on a Windows desktop.
+        "/code/api".to_owned(),
     );
-    let adopt = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| view.update(cx, |view, cx| view.adopt_labelled_terminals(true, cx)));
+    // A pass over what is known, with the last read of the host's document
+    // sent `asked` after the terminal was first seen.
+    let started = Instant::now();
+    let adopt = |asked: u64, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let asked = started + Duration::from_secs(asked);
+            Shared::confirm_for_test(cx, host(), Scope::endpoint(REMOTE), asked);
+            view.update(cx, |view, cx| view.adopt_labelled_terminals(true, cx));
+        });
     };
     view.update(cx, |view, _| report(view, new));
-    adopt(cx);
-    adopt(cx);
+    adopt(0, cx);
+    // However long the read takes, one sent early proves nothing.
+    view.update(cx, |view, _| {
+        for seen in view.core_terminals.unsettled.values_mut() {
+            *seen = started;
+        }
+    });
+    adopt(1, cx);
     assert!(
         tabs_of(cx, "t5").is_empty(),
         "the daemon may still share it"
     );
-    view.update(cx, |view, _| {
-        for seen in view.core_terminals.unsettled.values_mut() {
-            *seen = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
-        }
-    });
-    adopt(cx);
+    adopt(60, cx);
     assert_eq!(tabs_of(cx, "t5").len(), 1);
 }
 

@@ -14,7 +14,7 @@
 //! workspaces is in no document, so the labels are all that tells a phone,
 //! or another computer, which workspace the terminal is in.
 
-use super::hosts::Host;
+use super::{hosts::Host, spaces::Shared};
 use crate::{
     SheprdWindow,
     browser::{Location, Scope, Store, scope},
@@ -32,10 +32,10 @@ use std::{
 /// may become known, or a tab may close to make room, while the terminal
 /// itself stays the same.
 const EVERY: Duration = Duration::from_secs(1);
-/// How long a saved host's terminal asking for a new workspace waits first:
-/// the phone's daemon there writes the workspace to the shared document just
-/// after it starts the terminal, and this window must read that document
-/// before it may tell that none did.
+/// How long after a saved host's terminal asking for a new workspace is
+/// first seen its shared document must have been read without it: the phone's
+/// daemon there writes the workspace to it just after starting the terminal,
+/// and a slow read may answer with what the document held before.
 const SETTLE: Duration = Duration::from_secs(6);
 /// How many adopted terminals are remembered; past it the list starts over,
 /// and a terminal no tab holds by then may be adopted again.
@@ -104,6 +104,10 @@ impl SheprdWindow {
                 .labelled_endpoint(host, None)
                 .map(|index| scope(&self.endpoints[index])),
         };
+        let new_workspace = match host {
+            Host::Local => sheprd_session::new_workspace,
+            Host::Remote(_) => sheprd_session::remote_new_workspace,
+        };
         let mut unsettled = HashMap::new();
         let wanted = infos
             .all()
@@ -114,20 +118,17 @@ impl SheprdWindow {
                         .adopted
                         .contains(&(host.clone(), info.id.clone()))
                     && !retired.contains_key(&info.id)
-                    && (info.id.is_tmux()
-                        || !crate::core_terminals::spaces::Shared::blocks_adoption(
-                            cx, host, &info.id,
-                        ))
+                    && (info.id.is_tmux() || !Shared::blocks_adoption(cx, host, &info.id))
             })
             .filter_map(|info| {
                 // A phone's new workspace: kept in its folder, once a tab
                 // can open there.
-                if let Some(cwd) = sheprd_session::new_workspace(&info.labels) {
+                if let Some(cwd) = new_workspace(&info.labels) {
                     let scope = new_scope.clone()?;
                     if *host != Host::Local {
                         let key = (host.clone(), info.id.clone());
                         let seen = *self.core_terminals.unsettled.get(&key).unwrap_or(&now);
-                        if now.saturating_duration_since(seen) < SETTLE {
+                        if !Shared::read_since(cx, host, &info.id, seen + SETTLE) {
                             unsettled.insert(key, seen);
                             return None;
                         }

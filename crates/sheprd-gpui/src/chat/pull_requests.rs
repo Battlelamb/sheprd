@@ -81,6 +81,41 @@ pub(crate) fn add(chat: &Path, url: &str) -> Result<PullRequest> {
     Ok(pull)
 }
 
+/// The pull requests the chat watches for its agent ([`sheprd_chat_protocol::watch`]).
+pub(crate) fn watches(chat: &Path) -> Result<Vec<sheprd_chat_protocol::watch::Listed>> {
+    let (mut reader, _writer) = connect(chat)?;
+    let (_, transcript) = read_snapshot(&mut reader)?;
+    Ok(sheprd_chat_protocol::watch::listed(&transcript.rail_panels))
+}
+
+/// Has the chat watch the pull request at `url`; the one it watches.
+pub(crate) fn watch(chat: &Path, url: &str, each: bool) -> Result<PullRequest> {
+    let pull = PullRequest::parse(url.trim()).ok_or(Error::InvalidUrl)?;
+    let url = pull.url.clone();
+    send(chat, Command::WatchPullRequest { url, each })?;
+    Ok(pull)
+}
+
+/// Has the chat stop watching the pull request at `url`, or every one.
+pub(crate) fn unwatch(chat: &Path, url: Option<&str>) -> Result<Option<PullRequest>> {
+    let pull = match url {
+        Some(url) => Some(PullRequest::parse(url.trim()).ok_or(Error::InvalidUrl)?),
+        None => None,
+    };
+    let url = pull.as_ref().map(|pull| pull.url.clone());
+    send(chat, Command::UnwatchPullRequest { url })?;
+    Ok(pull)
+}
+
+/// Sends `command` and waits for the chat to take it.
+fn send(chat: &Path, command: Command) -> Result<()> {
+    let (mut reader, mut writer) = connect(chat)?;
+    let id = CommandId::random();
+    write_frame(&mut writer, &ClientMessage::Command { command, id })?;
+    writer.flush()?;
+    acked(&mut reader, id)
+}
+
 /// Waits for the chat to acknowledge the command `id`: `Ok` once it took
 /// it, or the rejection it gave.
 pub(super) fn acked(reader: &mut impl Read, id: CommandId) -> Result<()> {

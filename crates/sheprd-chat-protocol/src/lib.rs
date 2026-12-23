@@ -43,6 +43,7 @@ pub mod sharing;
 pub mod shortcut_hint;
 pub mod state_layout;
 pub mod thread;
+pub mod watch;
 mod wire;
 mod worker;
 pub mod worktree_rail;

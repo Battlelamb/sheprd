@@ -109,6 +109,9 @@ pub(crate) fn pull_requests_guide(sheprd: &Path) -> String {
         "Pull requests you create, push to, comment on, review, merge, or close show in \
          this chat's side rail, and so do those you only read. `gh pr` commands are picked \
          up on their own; for one you changed another way, run `{sheprd} chat pr add URL`.\n\
+         Sheprd watches the ones you create or push to and prompts you when a check fails, \
+         every check is done, or a review or comment comes, so do not poll or wait on CI; \
+         `{sheprd} chat watch pr URL` watches another.\n\
          When asked to merge a GitHub pull request, use Sheprd's `request_pull_request_merge` \
          tool with its exact URL. Without that tool, run `{sheprd} chat rail add merge-N \
          --title 'OWNER/REPO#N' --button 'Merge=merge:URL'`. Use Sheprd's GitHub sign-in \

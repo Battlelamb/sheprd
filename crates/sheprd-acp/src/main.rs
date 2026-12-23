@@ -51,6 +51,7 @@ mod terminal_ux;
 mod thread_mcp;
 mod traces;
 mod tui;
+mod watch;
 
 use std::{io::IsTerminal, process::ExitCode};
 

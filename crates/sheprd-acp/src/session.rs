@@ -36,6 +36,7 @@ mod sign_in;
 mod steer;
 mod temporary;
 mod thread;
+mod watch;
 mod watchdog;
 mod worktree_rail;
 
@@ -382,6 +383,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// Watches and updates host-side worktree-scoped right-sidebar panels.
     components: component::Shown,
     worktree_rail: worktree_rail::Watcher,
+    watches: crate::watch::Watches,
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -570,6 +572,7 @@ impl<R: FnMut(Update)> Session<R> {
             watchdog: watchdog::Watchdog::default(),
             components: component::Shown::new(),
             worktree_rail,
+            watches: crate::watch::Watches::default(),
         };
         session.restore_turns();
         session
@@ -706,6 +709,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.inbox.next)
             .chain(self.temporary.deadline())
             .chain(self.briefs.worker_deadline())
+            .chain(self.watches.deadline())
             .min()
     }
 
@@ -724,45 +728,8 @@ impl<R: FnMut(Update)> Session<R> {
         {
             self.emit(Change::WorktreeRailPanels { panels });
         }
-        let eligible = self.antigravity_quiet_after_reply();
-        match self.watchdog.poll(now, eligible) {
-            Some(watchdog::Action::Warn(after)) => {
-                let after = watchdog::describe_duration(after);
-                let notice = self.projector.notice(
-                    sheprd_chat_protocol::NoticeLevel::Info,
-                    format!(
-                        "{} has been quiet for {after} since its last reply; a background task \
-                         may be holding this turn open. Press Esc or Stop to cancel it, or wait \
-                         for it to finish.",
-                        self.config.agent
-                    ),
-                );
-                self.emit(notice);
-            }
-            Some(watchdog::Action::Cancel(after)) => {
-                let after = watchdog::describe_duration(after);
-                let notice = self.projector.notice(
-                    sheprd_chat_protocol::NoticeLevel::Warning,
-                    format!(
-                        "{} sent no updates for {after} after its last reply; cancelling the turn \
-                         to release any lingering background task.",
-                        self.config.agent
-                    ),
-                );
-                self.emit(notice);
-                self.recovery.clear();
-                // Cancel the stuck turn without dropping any follow-up prompts
-                // the person queued behind it.
-                if let Some(session) = self.acp_session.clone()
-                    && let Err(error) = self
-                        .outbox
-                        .notify("session/cancel", &wire::CancelNotification::new(session))
-                {
-                    self.fail(&error.to_string());
-                }
-            }
-            None => {}
-        }
+        self.poll_watches(now);
+        self.poll_watchdog(now);
     }
 
     pub(crate) fn cursor(&self) -> Cursor {

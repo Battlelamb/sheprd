@@ -78,6 +78,9 @@ pub enum ChatCommand {
     /// The pull requests the caller's chat lists in its rail, as the agent
     /// of that chat.
     PullRequests(ChatPrCommand),
+    /// What the caller's chat watches to wake its agent, as the agent of
+    /// that chat.
+    Watch(ChatWatchCommand),
     /// Agent-authored panels in the caller's chat right sidebar.
     Rail(ChatRailCommand),
     /// Open voice mode over a pane's chat (`On`), or end it (`Off`).
@@ -121,6 +124,22 @@ fn brief(args: &mut Args) -> Result<Option<BriefSource>, CliError> {
         (None, Some(file)) => Ok(Some(BriefSource::File(file))),
         (None, None) => Ok(None),
     }
+}
+
+/// `chat watch`: what wakes the caller's chat's agent on its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChatWatchCommand {
+    List,
+    /// Watch the pull request at `url`; `each` also wakes the agent for
+    /// every check that passes.
+    PullRequest {
+        url: String,
+        each: bool,
+    },
+    /// Stop watching the pull request at `url`, or every one.
+    Stop {
+        url: Option<String>,
+    },
 }
 
 /// `chat pr`: read or add to the pull requests the caller's chat lists.
@@ -203,6 +222,7 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
             });
         }
         Some("pr") => return pull_requests(args).map(ChatCommand::PullRequests),
+        Some("watch") => return watch(args).map(ChatCommand::Watch),
         Some("rail") => return super::rail::rail(args).map(ChatCommand::Rail),
         Some("new") => {
             let pane = args.text_option("--pane")?;
@@ -344,5 +364,34 @@ fn pull_requests(args: &mut Args) -> Result<ChatPrCommand, CliError> {
             Ok(ChatPrCommand::Add { url })
         }
         _ => Err(unknown("chat pr", verb)),
+    }
+}
+
+fn watch(args: &mut Args) -> Result<ChatWatchCommand, CliError> {
+    let Some(verb) = args.verb() else {
+        return Ok(ChatWatchCommand::List);
+    };
+    // Refused here, before anything reaches the chat.
+    let valid = |url: &str| {
+        sheprd_chat_protocol::PullRequest::parse(url.trim())
+            .map(|_| ())
+            .ok_or(CliError::InvalidValue("URL"))
+    };
+    match verb.to_str() {
+        Some("list") => Ok(ChatWatchCommand::List),
+        Some("pr") => {
+            let each = args.flag("--each");
+            let url = args.required_text("a pull request URL")?;
+            valid(&url)?;
+            Ok(ChatWatchCommand::PullRequest { url, each })
+        }
+        Some("stop") => {
+            let url = args.optional_text()?;
+            if let Some(url) = &url {
+                valid(url)?;
+            }
+            Ok(ChatWatchCommand::Stop { url })
+        }
+        _ => Err(unknown("chat watch", verb)),
     }
 }

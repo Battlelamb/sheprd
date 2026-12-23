@@ -2,7 +2,7 @@
 use super::{Context, Output, unexpected};
 use crate::{
     chat::pull_requests,
-    cli::control::{ChatCommand, ChatPrCommand, ChatRailRun},
+    cli::control::{ChatCommand, ChatPrCommand, ChatRailRun, ChatWatchCommand},
     control::protocol::{
         Request, Response,
         chat::{ChatInfo, ChatOp, Reply, ResumableInfo, ShortcutInfo},
@@ -118,6 +118,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::Voice { switch, pane } => ChatOp::Voice { switch, pane },
         // Answered by the caller's own chat, not the app.
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
+        ChatCommand::Watch(command) => return chat_watch(command),
         ChatCommand::Rail(command) => return super::rail::rail(command, context.json),
     };
     let failover = match &op {
@@ -516,6 +517,57 @@ fn chat_pull_requests(command: ChatPrCommand) -> crate::Result<Output> {
             Output::data(
                 format!("{} shows in this chat's rail", pull.url),
                 &serde_json::json!({ "added": true, "pull_request": pull }),
+            )
+        }
+    }
+}
+
+/// `chat watch`, against the chat the caller is the agent of.
+fn chat_watch(command: ChatWatchCommand) -> crate::Result<Output> {
+    let env = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
+    let chat = pull_requests::address(env.as_deref())?;
+    match command {
+        ChatWatchCommand::List => {
+            let watches = pull_requests::watches(&chat)?;
+            let rows: Vec<_> = watches
+                .iter()
+                .map(|watch| serde_json::json!({ "url": watch.url, "status": watch.status }))
+                .collect();
+            let json = serde_json::json!({ "watching": rows });
+            if watches.is_empty() {
+                return Ok(Output::data("This chat watches nothing", &json)?.nothing());
+            }
+            let lines: Vec<String> = watches
+                .iter()
+                .map(|watch| format!("{}  {}", watch.url, watch.status))
+                .collect();
+            Output::data(lines.join("\n"), &json)
+        }
+        ChatWatchCommand::PullRequest { url, each } => {
+            let pull = pull_requests::watch(&chat, &url, each)?;
+            let what = if each {
+                "each check, a failure, the end of its checks"
+            } else {
+                "a failing check, the end of its checks"
+            };
+            Output::data(
+                format!(
+                    "Watching {}: this chat's agent is woken for {what}, reviews, comments, \
+                     conflicts, and its merge or close",
+                    pull.url
+                ),
+                &serde_json::json!({ "watching": true, "url": pull.url, "each": each }),
+            )
+        }
+        ChatWatchCommand::Stop { url } => {
+            let pull = pull_requests::unwatch(&chat, url.as_deref())?;
+            let text = match &pull {
+                Some(pull) => format!("Stopped watching {}", pull.url),
+                None => "Stopped watching every pull request".to_owned(),
+            };
+            Output::data(
+                text,
+                &serde_json::json!({ "watching": false, "url": pull.map(|pull| pull.url) }),
             )
         }
     }

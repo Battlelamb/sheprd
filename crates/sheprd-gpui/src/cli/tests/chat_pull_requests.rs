@@ -1,6 +1,7 @@
 use super::*;
 use control::{
-    ChatCommand, ChatPrCommand, ChatRailCommand, ChatRailRun, ControlCommand, Invocation,
+    ChatCommand, ChatPrCommand, ChatRailCommand, ChatRailRun, ChatWatchCommand, ControlCommand,
+    Invocation,
 };
 
 fn chat(args: &[&str]) -> Result<Invocation, CliError> {
@@ -43,6 +44,49 @@ fn chat_pr_refuses_what_is_not_a_pull_request_before_running() {
         );
     }
     assert!(chat(&["merge", "7"]).is_err());
+}
+
+fn watch(args: &[&str]) -> Result<ControlCommand, CliError> {
+    let mut all = vec!["chat", "watch"];
+    all.extend_from_slice(args);
+    match LaunchOptions::parse(all)?.mode {
+        LaunchMode::Control(invocation) => Ok(invocation.command),
+        mode => panic!("{mode:?}"),
+    }
+}
+
+#[test]
+fn chat_watch_lists_watches_and_stops_one_or_all() {
+    let of = |command| ControlCommand::Chat(ChatCommand::Watch(command));
+    assert_eq!(watch(&[]).unwrap(), of(ChatWatchCommand::List));
+    assert_eq!(watch(&["list"]).unwrap(), of(ChatWatchCommand::List));
+    let url = "https://github.com/o/r/pull/7";
+    assert_eq!(
+        watch(&["pr", url, "--each"]).unwrap(),
+        of(ChatWatchCommand::PullRequest {
+            url: url.into(),
+            each: true
+        })
+    );
+    assert_eq!(
+        watch(&["stop", url]).unwrap(),
+        of(ChatWatchCommand::Stop {
+            url: Some(url.into())
+        })
+    );
+    assert_eq!(
+        watch(&["stop"]).unwrap(),
+        of(ChatWatchCommand::Stop { url: None })
+    );
+    assert!(matches!(
+        watch(&["pr", "o/r#7"]),
+        Err(CliError::InvalidValue("URL"))
+    ));
+    assert!(matches!(
+        watch(&["pr"]),
+        Err(CliError::MissingArgument { .. })
+    ));
+    assert!(watch(&["ci"]).is_err());
 }
 
 #[test]

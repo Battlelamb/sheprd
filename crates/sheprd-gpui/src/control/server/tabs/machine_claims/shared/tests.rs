@@ -322,6 +322,45 @@ fn a_broker_may_stop_and_start_during_a_claim() {
     }
 }
 
+/// A broker that answers but does not grant the machine may know of someone who
+/// has it, so its error never counts as there being no broker.
+#[test]
+fn a_broker_that_fails_does_not_let_the_agent_drive() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut reservations = Reservations::default();
+    let socket = dir.path().join("broker.sock");
+    // Reserved while none runs, and then one that does not know the machine.
+    reservations.change(&caller("t1"), "gone", false, Instant::now(), Ok(()));
+    let alone = claim_at(&socket, "gone", &chat());
+    assert_eq!(alone, Claimed::NoBroker);
+    assert_eq!(
+        reservations.claimed(&caller("t1"), "gone", chat(), alone),
+        None
+    );
+    let _broker = broker(dir.path());
+    keep(&mut reservations, &socket);
+    let held_up = reservations.check(&caller("t1"), "gone", Instant::now());
+    assert!(
+        matches!(&held_up, Some(Response::Error { code: ErrorCode::Busy, message })
+            if message.contains("did not grant it")),
+        "{held_up:?}"
+    );
+
+    // Claimed anew, it is refused and nothing stays reserved.
+    reservations.change(&caller("t1"), "gone", true, Instant::now(), Ok(()));
+    reservations.change(&caller("t1"), "gone", false, Instant::now(), Ok(()));
+    let failed = claim_at(&socket, "gone", &chat());
+    assert!(matches!(failed, Claimed::Failed(_)), "{failed:?}");
+    assert!(matches!(
+        reservations.claimed(&caller("t1"), "gone", chat(), failed),
+        Some(Response::Error {
+            code: ErrorCode::Failed,
+            ..
+        })
+    ));
+    assert!(reservations.0.is_empty());
+}
+
 #[test]
 fn an_idle_reservation_frees_the_broker_too() {
     let dir = tempfile::tempdir().unwrap();

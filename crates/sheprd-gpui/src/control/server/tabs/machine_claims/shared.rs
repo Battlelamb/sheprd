@@ -143,9 +143,12 @@ fn socket() -> Option<PathBuf> {
 #[derive(Debug, PartialEq, Eq)]
 enum Claimed {
     Held(LeaseId),
-    /// None runs, or it cannot say: the reservation here stands alone.
+    /// None runs: the reservation here stands alone.
     NoBroker,
+    /// Someone else has it.
     Refused(String),
+    /// One runs, but did not grant it. It may know of someone who has it.
+    Failed(String),
 }
 
 fn connect(socket: &Path, owner: &Owner) -> Result<Client, Error> {
@@ -184,9 +187,13 @@ fn claim_at(socket: &Path, machine: &str, owner: &Owner) -> Claimed {
             code: Code::Busy,
             message,
         }) => Claimed::Refused(message),
-        Err(error) => {
+        Err(error @ Error::Unavailable { .. }) => {
             tracing::debug!(machine, %error, "Machine claimed without the broker");
             Claimed::NoBroker
+        }
+        Err(error) => {
+            tracing::warn!(machine, %error, "The broker did not grant the machine");
+            Claimed::Failed(format!("the machine broker did not grant it ({error})")) // i18n: data
         }
     }
 }
@@ -320,6 +327,15 @@ impl Reservations {
                 None
             }
             (Claimed::NoBroker, None) => None,
+            (Claimed::Failed(reason), reservation) => {
+                if reservation.is_some() {
+                    self.remove(machine);
+                }
+                Some(Response::error(
+                    ErrorCode::Failed,
+                    format!("Cannot reserve {machine}: {reason}"),
+                ))
+            }
             (Claimed::Refused(message), reservation) => {
                 if reservation.is_some() {
                     self.remove(machine);
@@ -396,6 +412,10 @@ impl Reservations {
                 shared.lease = Some(Lease { machine, id });
                 shared.state = State::Driving;
             }
+            Kept::Withheld(reason) => {
+                shared.lease = None;
+                shared.state = State::Paused(reason);
+            }
             Kept::Ended(reason) => {
                 shared.lease = None;
                 shared.state = State::Ended(reason);
@@ -442,6 +462,8 @@ enum Kept {
     Driving,
     Paused(String),
     Reclaimed(LeaseId),
+    /// A broker runs but does not grant it, so its owner waits: ask again.
+    Withheld(String),
     Ended(String),
     NoBroker,
     /// It did not answer in time; ask again.
@@ -471,6 +493,7 @@ fn keep_at(socket: &Path, machine: &str, owner: &Owner, lease: Option<&LeaseId>)
     match claim_at(socket, machine, owner) {
         Claimed::Held(id) => Kept::Reclaimed(id),
         Claimed::Refused(message) => Kept::Ended(message),
+        Claimed::Failed(reason) => Kept::Withheld(reason),
         Claimed::NoBroker => Kept::NoBroker,
     }
 }

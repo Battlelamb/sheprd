@@ -14,11 +14,6 @@ use std::{
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum Kind {
-    Message {
-        window: gpui::EntityId,
-        pane: gpui::SharedString,
-        entry: u64,
-    },
     Preview,
     /// Voice mode reading an agent's answer aloud.
     Conversation,
@@ -39,9 +34,6 @@ impl Session {
         let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(previous) = active.take() {
             previous.stop();
-            if matches!(&kind, Kind::Message { .. }) && previous.kind == kind {
-                return None;
-            }
         }
         let next = Arc::new(Playback {
             kind,
@@ -50,14 +42,6 @@ impl Session {
         });
         *active = Some(next.clone());
         Some(Self(next))
-    }
-
-    pub(crate) fn playing(kind: &Kind) -> bool {
-        ACTIVE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .is_some_and(|p| &p.kind == kind && !p.cancelled.load(Ordering::Acquire))
     }
 
     pub(crate) fn stop_preview() {

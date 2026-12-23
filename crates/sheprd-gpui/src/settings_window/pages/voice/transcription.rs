@@ -283,6 +283,7 @@ impl SettingsWindow {
                 this.voice.busy = false;
                 match result {
                     Ok(account) => {
+                        voice::setup::refresh(cx);
                         this.voice.transcription.saved = account;
                         this.dismiss_voice_sheet(cx);
                     }

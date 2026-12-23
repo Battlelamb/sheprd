@@ -248,6 +248,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         });
     }
     crate::endpoint::watch_network();
+    crate::voice::setup::refresh(cx);
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     crate::app_badge::install(cx);
     // A Dock quit can arrive before any virtual machine has started.

@@ -326,6 +326,7 @@ impl SheprdWindow {
             .and_then(super::section::list_of)
             .and(self.activity.section_view);
         self.activity.tasks_listed = views.iter().any(|(_, view)| view.read(cx).has_tasks());
+        self.activity.forge_listed = views.iter().any(|(_, view)| view.read(cx).has_forge());
         let signed_out = self.github_signed_out();
         for (id, view) in views {
             let accounts: Vec<_> = view

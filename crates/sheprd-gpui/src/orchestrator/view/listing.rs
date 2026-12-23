@@ -59,6 +59,12 @@ impl OrchestratorView {
         self.repos.iter().any(Repo::has_beads)
     }
 
+    /// Whether any project's remote is on a forge, so the bar draws Pull
+    /// requests and Issues.
+    pub(crate) fn has_forge(&self) -> bool {
+        self.repos.iter().any(Repo::has_forge)
+    }
+
     /// Tells every repository's worker whether the view is on screen; a
     /// hidden one syncs less often. Cheap, so the tick calls it each time.
     pub(crate) fn set_visible(&self, visible: bool) {

@@ -221,6 +221,16 @@ impl Repo {
         self.snapshot.repo.as_ref().is_some_and(|info| info.beads)
     }
 
+    /// Whether its remote is on a forge (GitHub, GitLab, or Azure DevOps),
+    /// whatever the sign-in: one that holds pull requests and issues.
+    pub(crate) fn has_forge(&self) -> bool {
+        self.snapshot
+            .repo
+            .as_ref()
+            .and_then(|info| info.remote.as_ref())
+            .is_some_and(|remote| remote.source.provider != crate::orchestrator::Provider::Beads)
+    }
+
     /// Whether its folder turned out not to be in a Git repository: a
     /// workspace opened on any folder is no project, so it is left out
     /// rather than reported.

@@ -37,12 +37,27 @@ pub(super) fn install(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, r
     draw(cx);
 }
 
+/// The icon waits for something to show (`sidebar::activity::reveal`): a
+/// read with alerts turned off has none, a report has one.
 #[gpui::test]
-fn the_icon_is_listed_before_any_read(cx: &mut gpui::TestAppContext) {
+fn the_icon_joins_the_bar_with_the_first_report(cx: &mut gpui::TestAppContext) {
     let (view, cx) = window(cx);
     draw(cx);
-    assert!(cx.debug_bounds("activity-security").is_some());
+    assert!(cx.debug_bounds("activity-security").is_none());
     install(&view, cx, vec![repo("a/off", Ok(Alerts::Off))]);
+    assert!(cx.debug_bounds("activity-security").is_none());
+    install(
+        &view,
+        cx,
+        vec![reported(
+            "a/reported",
+            vec![report(
+                "GHSA-aaaa-bbbb-cccc",
+                Some(Severity::High),
+                "2026-10-05T00:00:00Z",
+            )],
+        )],
+    );
     assert!(cx.debug_bounds("activity-security").is_some());
 }
 

@@ -622,11 +622,10 @@ impl SheprdWindow {
             .collect()
     }
 
-    /// Whether the sidebar shows the agents list: agents shown, and listed
-    /// apart rather than under their workspaces.
+    /// Whether the sidebar shows the agents list, as the native sidebar
+    /// decides it (`agents_panel_shown`).
     fn hosted_agents_list(&self) -> bool {
-        self.config.show_agents
-            && self.config.agents_placement == crate::config::AgentsPlacement::Panel
+        self.agents_panel_shown()
     }
 
     /// Serializes the latest explicit native left-sidebar click for 3-Pane
@@ -701,10 +700,11 @@ impl SheprdWindow {
     /// The window's state for a host's layout.
     pub(crate) fn hosted_state(&self, cx: &App) -> HostedState {
         let counts = self.activity_counts(cx);
+        let reveal = self.activity_reveal(cx);
         let panels: Vec<Value> = ActivityPanel::ALL
             .iter()
             .copied()
-            .filter(|panel| self.activity_panel_listed(*panel))
+            .filter(|panel| self.activity_panel_in_bar(*panel, &reveal, cx))
             .map(|panel| {
                 json!({
                     "count": counts.of(panel).filter(|count| *count > 0),

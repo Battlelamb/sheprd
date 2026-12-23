@@ -147,6 +147,8 @@ An icon column at the window's left edge picks what the window shows:
 - **Automations**: every host's automation scripts and runs; see [Automations](automations.md).
 - **Usage**: every host's plan limits; see [Plan usage](usage.md).
 
+A new install starts with **Workspaces** alone. Each other icon appears once its section has something to show: Overview with your first agent, Pull requests and Issues once a repository's remote is on GitHub, GitLab, or Azure DevOps, Ports once you serve one, Usage once a plan reports numbers, and so on. A section you opened keeps its icon. `sheprd ui panel NAME` opens any section, shown or not.
+
 [Mods](mods.md) can add their own icons. A section's icon shows its count in the accent color until you open it. Turn the bar off with **Settings > Sidebar > Show activity bar**, or:
 
 ```toml

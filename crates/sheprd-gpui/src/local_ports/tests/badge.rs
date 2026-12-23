@@ -116,11 +116,12 @@ fn show(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, listing: Option
 #[gpui::test]
 fn the_ports_icon_shows_the_count_and_hides_it_at_zero(cx: &mut gpui::TestAppContext) {
     let (view, cx) = fixture(cx, true);
+    // The icon waits for a server of the user's own
+    // (`sidebar::activity::reveal`).
     show(&view, cx, None);
-    assert!(cx.debug_bounds("activity-ports").is_some());
-    assert!(cx.debug_bounds("activity-ports-bubble").is_none());
+    assert!(cx.debug_bounds("activity-ports").is_none());
     show(&view, cx, Some(vec![system_listener(5000, 100)]));
-    assert!(cx.debug_bounds("activity-ports-bubble").is_none());
+    assert!(cx.debug_bounds("activity-ports").is_none());
     show(
         &view,
         cx,

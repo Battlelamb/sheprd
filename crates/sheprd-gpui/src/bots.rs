@@ -4,6 +4,7 @@
 mod coordinator;
 mod coordinator_ops;
 mod home_chat;
+mod presence;
 mod render;
 mod render_coordinator;
 #[cfg(test)]
@@ -43,6 +44,7 @@ pub(crate) struct State {
     confirm: Option<Action>,
     destination: Option<Destination>,
     inviting: bool,
+    presence: presence::Presence,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -152,6 +154,7 @@ fn format_command_tokens(tokens: &[String]) -> String {
 impl SheprdWindow {
     pub(crate) fn ensure_bots(&mut self, cx: &mut Context<Self>) {
         if self.activity_section() != Some(ActivityPanel::Bots) {
+            self.look_for_bots(cx);
             return;
         }
         self.ensure_coordinator_bots(cx);

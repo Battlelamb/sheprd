@@ -74,3 +74,40 @@ fn no_toggle_without_a_branch(cx: &mut gpui::TestAppContext) {
         })
     });
 }
+
+/// Protecting from a menu opened before the CLI or another window protected
+/// the checkout succeeds quietly rather than reporting a refusal.
+#[gpui::test]
+fn protecting_an_already_protected_checkout_is_no_error(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = sidebar::layout_tests::fixture_window(window, cx);
+        view.live.status = crate::state::ConnectionStatus::Connected;
+        view
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let workspace = view.live.snapshot.as_ref().unwrap().workspaces[4].clone();
+            let branch = workspace.branch.clone().unwrap();
+            let checkout = crate::worktree_notes::Checkout {
+                endpoint: view.endpoints[view.selected_endpoint].id.clone(),
+                repo_key: workspace.worktree.unwrap().key,
+                branch: branch.clone(),
+            };
+            view.open_workspace_menu(&workspace.workspace_id, Default::default(), window, cx);
+            assert!(
+                view.workspace_items()
+                    .contains(&(WorkspaceMenuAction::Protect(true), Label::PROTECT))
+            );
+            Notes::update(cx, |notes| notes.set_protected(checkout, true));
+            view.activate_workspace_menu(WorkspaceMenuAction::Protect(true), window, cx);
+            assert_eq!(
+                view.flash.as_ref().map(|(flash, _)| flash),
+                Some(&crate::window::Flash::success(crate::i18n::fl!(
+                    "worktree-popover-protected",
+                    branch = branch
+                ))),
+                "the checkout is protected, as asked"
+            );
+        })
+    });
+}

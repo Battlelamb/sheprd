@@ -37,6 +37,15 @@ impl SheprdWindow {
         note.into_iter().chain(protect).collect()
     }
 
+    /// Whether the menu's checkout is protected from merged cleanup now.
+    pub(super) fn menu_checkout_protected(&self, cx: &App) -> bool {
+        self.note_checkout().is_some_and(|checkout| {
+            Notes::of(cx).is_some_and(|notes| {
+                notes.is_protected(&checkout.endpoint, &checkout.repo_key, &checkout.branch)
+            })
+        })
+    }
+
     /// Records on the menu's target whether its checkout is protected, so
     /// the menu offers the toggle that undoes the current state.
     pub(super) fn mark_menu_protection(&mut self, cx: &App) {
@@ -64,18 +73,22 @@ impl SheprdWindow {
             return;
         };
         let branch = checkout.branch.clone();
-        let changed = Notes::update(cx, |notes| notes.set_protected(checkout, protected));
+        Notes::update(cx, |notes| notes.set_protected(checkout, protected));
+        // Judged by what is saved, not by whether this click changed it:
+        // another window or the CLI may have set it already.
+        let saved = self.menu_checkout_protected(cx);
         self.dismiss_menu(window, cx);
-        let flash = match (changed || !protected, protected) {
-            (true, true) => fl!("worktree-popover-protected", branch = branch),
-            (true, false) => fl!("worktree-popover-unprotected", branch = branch),
-            (false, _) => {
-                self.show_flash(
-                    crate::window::Flash::warning(fl!("worktree-popover-protect-too-long")),
-                    cx,
-                );
-                return;
-            }
+        if saved != protected {
+            self.show_flash(
+                crate::window::Flash::warning(fl!("worktree-popover-protect-too-long")),
+                cx,
+            );
+            return;
+        }
+        let flash = if protected {
+            fl!("worktree-popover-protected", branch = branch)
+        } else {
+            fl!("worktree-popover-unprotected", branch = branch)
         };
         self.show_flash(crate::window::Flash::success(flash), cx);
         cx.notify();

@@ -184,6 +184,7 @@ impl SheprdWindow {
     ) {
         let font = self.chat_font();
         let theme = self.theme.clone();
+        let draft_count = self.chat_drafts.len();
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
@@ -199,7 +200,9 @@ impl SheprdWindow {
                     matches!(&option.kind, OptionKind::Select { choices, .. }
                         if choices.len() > SEARCHABLE)
                 }),
-            Menu::Shortcuts | Menu::Drafts | Menu::Resume | Menu::Suggestions(_) => true,
+            // One draft or none needs no search.
+            Menu::Drafts => draft_count >= super::drafts::MIN_SEARCHED,
+            Menu::Shortcuts | Menu::Resume | Menu::Suggestions(_) => true,
             Menu::Agent
             | Menu::HomeHosts
             | Menu::HomeModes

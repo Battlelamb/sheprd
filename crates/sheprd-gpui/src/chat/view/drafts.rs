@@ -17,6 +17,30 @@ use gpui::{prelude::*, *};
 const RISE: f32 = 6.;
 /// The popover's width; narrower panes clip it as they clip the menus.
 const WIDTH: f32 = 380.;
+/// The fewest drafts that get a search field: one or none needs no search.
+pub(super) const MIN_SEARCHED: usize = 2;
+
+/// What the drafts popover shows above its rows for `total` drafts while
+/// `query` is typed: nothing but the empty note without drafts, and a search
+/// field from [`MIN_SEARCHED`] drafts on, or while a query still filters
+/// after discarding down to fewer.
+fn popover_chrome(total: usize, query: &str) -> (bool, bool) {
+    (total > 0, total >= MIN_SEARCHED || !query.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::popover_chrome;
+
+    #[test]
+    fn search_and_heading_appear_only_with_enough_drafts() {
+        assert_eq!(popover_chrome(0, ""), (false, false));
+        assert_eq!(popover_chrome(1, ""), (true, false));
+        assert_eq!(popover_chrome(2, ""), (true, true));
+        // A query typed before discarding down to one keeps its field visible.
+        assert_eq!(popover_chrome(1, "fix"), (true, true));
+    }
+}
 
 /// Compact relative age label for a draft's last edit timestamp.
 pub(in crate::chat) fn relative_age(updated_ms: u64, now_ms: u64) -> String {
@@ -39,6 +63,28 @@ pub(in crate::chat) fn badge_label(count: usize) -> String {
     } else {
         count.to_string()
     }
+}
+
+/// The framed search field atop the drafts popover.
+fn search_row(
+    search: Entity<crate::search_input::SearchInput>,
+    theme: &crate::config::Theme,
+) -> AnyElement {
+    div()
+        .debug_selector(|| "chat-drafts-search".into())
+        .mx(px(4.))
+        .mb(px(4.))
+        .px(px(6.))
+        .h(px(30.))
+        .flex()
+        .items_center()
+        .rounded(px(corners::SMALL))
+        .border_1()
+        .border_color(rgb(theme.active))
+        .bg(rgb(theme.background))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(search)
+        .into_any_element()
 }
 
 impl SheprdWindow {
@@ -139,6 +185,7 @@ impl SheprdWindow {
         let total = items.len();
         let small = self.chat_small_text();
         let now_ms = super::super::now_ms();
+        let (show_header, show_search) = popover_chrome(total, &query);
         let header = div()
             .px(px(8.))
             .pt(px(4.))
@@ -159,47 +206,29 @@ impl SheprdWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(fl!("chat-drafts-heading")),
             )
-            .when(total > 0, |row| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .px(px(5.))
-                        .py(px(1.))
-                        .rounded_full()
-                        .bg(rgb(theme.active))
-                        .text_size(px(10.))
-                        .text_color(rgb(theme.subtext()))
-                        .child(total.to_string()),
-                )
-            })
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(5.))
+                    .py(px(1.))
+                    .rounded_full()
+                    .bg(rgb(theme.active))
+                    .text_size(px(10.))
+                    .text_color(rgb(theme.subtext()))
+                    .child(total.to_string()),
+            )
             .child(div().flex_1())
-            .when(total > 0, |row| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .text_size(small)
-                        .text_color(rgb(theme.muted))
-                        .child(fl!("chat-drafts-jump-hint")),
-                )
-            });
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(small)
+                    .text_color(rgb(theme.muted))
+                    .child(fl!("chat-drafts-jump-hint")),
+            );
         let mut rows: Vec<AnyElement> = Vec::new();
-        rows.push(
-            div()
-                .debug_selector(|| "chat-drafts-search".into())
-                .mx(px(4.))
-                .mb(px(4.))
-                .px(px(6.))
-                .h(px(30.))
-                .flex()
-                .items_center()
-                .rounded(px(corners::SMALL))
-                .border_1()
-                .border_color(rgb(theme.active))
-                .bg(rgb(theme.background))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .children(search)
-                .into_any_element(),
-        );
+        if let Some(search) = search.filter(|_| show_search) {
+            rows.push(search_row(search, theme));
+        }
         let mut any = false;
         let discard_hint = SharedString::from(fl!("chat-drafts-discard"));
         let (foreground, surface) = (theme.foreground, theme.surface);
@@ -414,7 +443,7 @@ impl SheprdWindow {
                         .border_color(rgb(theme.active))
                         .bg(rgb(theme.surface))
                         .shadow_md()
-                        .child(header.flex_none())
+                        .when(show_header, |popover| popover.child(header.flex_none()))
                         .child(
                             div()
                                 .id("chat-drafts-rows")

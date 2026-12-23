@@ -77,3 +77,23 @@ fn install_takes_the_scope_from_the_loaded_config(cx: &mut gpui::TestAppContext)
         assert_eq!(scope(cx), AwakeScope::System);
     });
 }
+
+#[gpui::test]
+fn dimming_stays_adjustable_while_the_active_hold_keeps_the_display_on(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (log, reports) = (Log::default(), Reports::default());
+    cx.update(|cx| {
+        assert!(!may_dim(AwakeScope::System, cx));
+        toggle_with(cx, holder(&log), reports.sink());
+    });
+    cx.run_until_parked();
+    // The next hold will be system only; this one still dims.
+    cx.update(|cx| {
+        set_scope(AwakeScope::System, cx);
+        assert!(may_dim(AwakeScope::System, cx));
+        toggle_with(cx, holder(&log), reports.sink());
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert!(!may_dim(AwakeScope::System, cx)));
+}

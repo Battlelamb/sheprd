@@ -41,6 +41,18 @@ fn choices<T: Copy>(choices: &[(T, &str)]) -> Vec<(T, String)> {
         .collect()
 }
 
+/// The offered delays, and the current one when the config file set another.
+fn dim_choices(current: u16) -> Vec<(u16, String)> {
+    let mut minutes = DIM_MINUTES.to_vec();
+    if let Err(index) = minutes.binary_search(&current) {
+        minutes.insert(index, current);
+    }
+    minutes
+        .into_iter()
+        .map(|minutes| (minutes, dim_label(minutes)))
+        .collect()
+}
+
 fn dim_label(minutes: u16) -> String {
     match minutes {
         0 => fl!("settings-status-bar-dim-never"),
@@ -264,7 +276,8 @@ impl SettingsWindow {
             )
             // Only macOS dims.
             .children(cfg!(target_os = "macos").then(|| {
-                let shown = items.keep_awake_scope == AwakeScope::Display;
+                let minutes = items.keep_awake_dim_minutes;
+                let shown = crate::caffeine::may_dim(items.keep_awake_scope, cx);
                 ui::row(
                     theme,
                     "status-keep-awake-dim",
@@ -274,8 +287,8 @@ impl SettingsWindow {
                 .control(ui::segmented(
                     theme,
                     "status-keep-awake-dim-minutes",
-                    &DIM_MINUTES.map(|minutes| (minutes, dim_label(minutes))),
-                    shown.then_some(items.keep_awake_dim_minutes),
+                    &dim_choices(minutes),
+                    shown.then_some(minutes),
                     shown,
                     on_value(cx, |this, minutes, _, cx| {
                         this.save_preference(

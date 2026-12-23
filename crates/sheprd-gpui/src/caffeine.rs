@@ -133,6 +133,12 @@ pub(crate) fn scope(cx: &App) -> AwakeScope {
         })
 }
 
+/// Whether an idle display may dim: the active hold keeps displays on, or
+/// the next one would.
+pub(crate) fn may_dim(configured: AwakeScope, cx: &App) -> bool {
+    configured == AwakeScope::Display || (cup(cx) != Cup::Off && scope(cx) == AwakeScope::Display)
+}
+
 /// How many holds and releases have settled so far.
 pub(crate) fn changes(cx: &App) -> u64 {
     cx.try_global::<Caffeine>()

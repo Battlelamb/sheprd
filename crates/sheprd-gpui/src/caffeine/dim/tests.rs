@@ -70,3 +70,19 @@ fn the_system_answers_idle_time_and_assertions() {
     let _ = idle();
     let _ = watched();
 }
+
+#[test]
+fn dimming_keeps_a_tinted_curve_in_proportion() {
+    // A warm tint, as a color temperature tool sets.
+    let warm = Curve {
+        red: vec![0., 0.5, 1.],
+        green: vec![0., 0.4, 0.8],
+        blue: vec![0., 0.25, 0.5],
+    };
+    let dim = warm.dimmed();
+    assert_eq!(dim.red, [0., 0.5 * DIMMED, DIMMED]);
+    assert_eq!(dim.blue, [0., 0.25 * DIMMED, 0.5 * DIMMED]);
+    // What another Sheprd dimmed is never taken for the curve to restore.
+    assert!(dim.is_dark());
+    assert!(!warm.is_dark());
+}

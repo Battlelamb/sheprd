@@ -10,8 +10,9 @@
 
 use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
 use objc2_core_graphics::{
-    CGDisplayRestoreColorSyncSettings, CGError, CGEventSource, CGEventSourceStateID, CGEventType,
-    CGGetOnlineDisplayList, CGSetDisplayTransferByFormula,
+    CGDirectDisplayID, CGDisplayGammaTableCapacity, CGDisplayRestoreColorSyncSettings, CGError,
+    CGEventSource, CGEventSourceStateID, CGEventType, CGGetDisplayTransferByTable,
+    CGGetOnlineDisplayList, CGSetDisplayTransferByTable,
 };
 use objc2_io_kit::IOPMCopyAssertionsByProcess;
 use std::{
@@ -24,8 +25,7 @@ use std::{
     time::Duration,
 };
 
-/// The brightest a dimmed pixel gets, as a share of full scale before the
-/// display's own curve: about 1% of its light, still legible in a dark room.
+/// How much of its curve a dimmed display keeps: about 1% of its light, still legible in a dark room.
 const DIMMED: f32 = 0.12;
 /// How often a dimmed display checks for input: a touch lights it at once.
 const DIMMED_POLL: Duration = Duration::from_millis(100);
@@ -61,7 +61,10 @@ impl Dimmer {
         let (stop, stopped) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("sheprd-dimmer".into())
-            .spawn(move || run(&stopped, after, idle, watched, set_dimmed))?;
+            .spawn(move || {
+                let mut dimmed = Dimmed::default();
+                run(&stopped, after, idle, watched, |dim| dimmed.set(dim));
+            })?;
         Ok(Self {
             stop: Some(stop),
             thread: Some(thread),
@@ -135,26 +138,128 @@ fn idle() -> Duration {
     Duration::try_from_secs_f64(seconds).unwrap_or_default()
 }
 
-fn set_dimmed(dimmed: bool) {
-    if !dimmed {
-        CGDisplayRestoreColorSyncSettings();
-        return;
+/// The displays this process dimmed, with the curves to give back: a color
+/// temperature or calibration tool may have set its own.
+#[derive(Default)]
+struct Dimmed(Vec<(CGDirectDisplayID, Curve)>);
+
+impl Dimmed {
+    fn set(&mut self, dim: bool) {
+        let online = online_displays();
+        if !dim {
+            // One unplugged since starts from its own profile when it returns.
+            let restored = self
+                .0
+                .drain(..)
+                .filter(|(display, _)| online.contains(display))
+                .fold(true, |all, (display, curve)| curve.apply(display) && all);
+            if !restored {
+                // Losing another tool's colors beats staying dark.
+                CGDisplayRestoreColorSyncSettings();
+            }
+            return;
+        }
+        for display in online {
+            if let Some((_, curve)) = self.0.iter().find(|(known, _)| *known == display) {
+                curve.dimmed().apply(display);
+                continue;
+            }
+            // One already dark was dimmed by another Sheprd, which lights it
+            // again; keeping that curve would bring the dark back.
+            if let Some(curve) = Curve::read(display).filter(|curve| !curve.is_dark())
+                && curve.dimmed().apply(display)
+            {
+                self.0.push((display, curve));
+            }
+        }
     }
-    let mut displays = [0; MAX_DISPLAYS];
+}
+
+/// A display's gamma table: how much of each channel to show per input level.
+#[derive(Clone, Debug, PartialEq)]
+struct Curve {
+    red: Vec<f32>,
+    green: Vec<f32>,
+    blue: Vec<f32>,
+}
+
+impl Curve {
+    fn read(display: CGDirectDisplayID) -> Option<Self> {
+        let capacity = CGDisplayGammaTableCapacity(display);
+        let table = || vec![0.; capacity as usize];
+        let (mut red, mut green, mut blue) = (table(), table(), table());
+        let mut count = 0;
+        // SAFETY: each table holds `capacity` samples and every pointer is
+        // valid for the call.
+        let read = unsafe {
+            CGGetDisplayTransferByTable(
+                display,
+                capacity,
+                red.as_mut_ptr(),
+                green.as_mut_ptr(),
+                blue.as_mut_ptr(),
+                &raw mut count,
+            )
+        };
+        if read != CGError::Success || count == 0 {
+            return None;
+        }
+        for table in [&mut red, &mut green, &mut blue] {
+            table.truncate(count as usize);
+        }
+        Some(Self { red, green, blue })
+    }
+
+    /// Whether the display took it; one just unplugged does not.
+    fn apply(&self, display: CGDirectDisplayID) -> bool {
+        let count = self.red.len().min(self.green.len()).min(self.blue.len());
+        // SAFETY: each table holds at least `count` samples, and the call only
+        // reads them.
+        let applied = unsafe {
+            CGSetDisplayTransferByTable(
+                display,
+                count as u32,
+                self.red.as_ptr(),
+                self.green.as_ptr(),
+                self.blue.as_ptr(),
+            )
+        };
+        applied == CGError::Success
+    }
+
+    fn dimmed(&self) -> Self {
+        let scale = |table: &[f32]| table.iter().map(|level| level * DIMMED).collect();
+        Self {
+            red: scale(&self.red),
+            green: scale(&self.green),
+            blue: scale(&self.blue),
+        }
+    }
+
+    /// Whether nothing shows brighter than a dimmed display would.
+    fn is_dark(&self) -> bool {
+        // Displays round what they store, hence the margin.
+        [&self.red, &self.green, &self.blue]
+            .into_iter()
+            .flatten()
+            .all(|level| *level <= DIMMED * 1.1)
+    }
+}
+
+fn online_displays() -> Vec<CGDirectDisplayID> {
+    let mut displays = vec![0; MAX_DISPLAYS];
     let mut count = 0;
     // SAFETY: `displays` holds `MAX_DISPLAYS` IDs and both pointers are valid
     // for the call.
     let listed = unsafe {
         CGGetOnlineDisplayList(MAX_DISPLAYS as u32, displays.as_mut_ptr(), &raw mut count)
     };
-    if listed != CGError::Success {
-        return;
-    }
-    for &display in displays.iter().take(count as usize) {
-        // A display that refuses, such as one just unplugged, stays as it is.
-        let _ =
-            CGSetDisplayTransferByFormula(display, 0., DIMMED, 1., 0., DIMMED, 1., 0., DIMMED, 1.);
-    }
+    displays.truncate(if listed == CGError::Success {
+        count as usize
+    } else {
+        0
+    });
+    displays
 }
 
 /// Whether another app keeps the display on, as video players and calls do:

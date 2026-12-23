@@ -260,3 +260,5 @@ fn an_adopted_terminal_keeps_its_labels_until_its_tab_is_saved() {
     );
     assert!(!saved_holds(b"{", "s", &id("t1")), "a damaged file");
 }
+
+mod remote;

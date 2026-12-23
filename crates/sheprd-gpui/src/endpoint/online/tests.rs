@@ -126,7 +126,7 @@ fn closing_the_last_remote_tmux_tab_clears_stale_tmux_online_status(cx: &mut Tes
             // does not remain green indefinitely.
             assert!(
                 view.core_terminals
-                    .poll_infos_for_test(Instant::now(), false, false)
+                    .poll_infos_for_test(Instant::now(), false)
             );
             assert!(!view.endpoint_online(1));
             assert_ne!(view.control_hosts(cx)[1].status, "online");

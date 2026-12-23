@@ -421,7 +421,9 @@ pub(crate) struct CoreTerminals {
     adopt_checked: Option<std::time::Instant>,
     /// Terminals labelled for a workspace that were put in a tab, so each
     /// is put in one only once.
-    adopted: std::collections::HashSet<TerminalId>,
+    adopted: std::collections::HashSet<(Host, TerminalId)>,
+    /// When a saved host's terminal asking for a new workspace was first seen.
+    unsettled: HashMap<(Host, TerminalId), std::time::Instant>,
     /// When the linked worktrees of this computer's repositories were made.
     births: births::Poller,
     /// The Git checkout of each kept workspace's folder and of the shown
@@ -894,10 +896,8 @@ impl SheprdWindow {
         let fallback = self.core_fallback_view();
         self.answer_phone_split(cx);
         self.answer_phone_show(window, cx);
-        let dispatching = self.dispatch_sampling();
         let listed = self.core_terminals.poll_infos(
             std::time::Instant::now(),
-            dispatching,
             self.config.terminal_backend == TerminalBackend::Tmux
                 || fallback
                     .as_ref()

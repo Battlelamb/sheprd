@@ -17,6 +17,7 @@ impl SheprdWindow {
     pub(crate) fn details_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("toggle-details")
+            .map(super::in_bar)
             .debug_selector(|| "toggle-details".into())
             .role(Role::Button)
             .aria_label(fl!("titlebar-details"))

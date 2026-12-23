@@ -212,6 +212,7 @@ fn render_controls(
     let button = |id: &'static str, icon: &'static str, label: String| {
         div()
             .id(id)
+            .map(super::in_bar)
             .debug_selector(move || id.into())
             .role(Role::Button)
             .aria_label(label)

@@ -134,6 +134,24 @@ fn a_saved_hosts_new_workspace_waits_for_its_daemon_to_share_it(cx: &mut TestApp
     assert_eq!(tabs_of(cx, "t5").len(), 1);
 }
 
+#[gpui::test]
+fn a_saved_hosts_new_tmux_workspace_waits_for_no_document(cx: &mut TestAppContext) {
+    const TMUX: &str = "tmux-0123abcd-0123-4567-89ab-0123456789ab";
+    let (view, cx) = remote_window("default", cx);
+    let mut new = listed(TMUX, None);
+    new.labels.insert(
+        sheprd_session::NEW_WORKSPACE_LABEL.to_owned(),
+        "/code/api".to_owned(),
+    );
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            report(view, new);
+            view.adopt_labelled_terminals(true, cx);
+        })
+    });
+    assert_eq!(tabs_of(cx, TMUX).len(), 1);
+}
+
 /// A phone's first Herdr 2 chat there comes before any tab here holds one of
 /// that core's terminals, so the core is listed without one.
 #[cfg(unix)]

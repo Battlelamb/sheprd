@@ -125,7 +125,9 @@ impl SheprdWindow {
                 // can open there.
                 if let Some(cwd) = new_workspace(&info.labels) {
                     let scope = new_scope.clone()?;
-                    if *host != Host::Local {
+                    // No document holds a tmux terminal: the phone leaves those
+                    // to the desktop, so there is nothing to wait for.
+                    if *host != Host::Local && !info.id.is_tmux() {
                         let key = (host.clone(), info.id.clone());
                         let seen = *self.core_terminals.unsettled.get(&key).unwrap_or(&now);
                         if !Shared::read_since(cx, host, &info.id, seen + SETTLE) {

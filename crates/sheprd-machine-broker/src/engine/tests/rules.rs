@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use super::suite::FakeBackend;
-use crate::{BrokerEngine, Error, Result};
+use crate::{BrokerEngine, Error, Result, engine::state::WaitTarget};
 use sheprd_machine_broker_client::protocol::{
     BrokerSettings, ClaimTarget, LeaseId, LeaseInfo, LeasePolicy, MachineState, OnQuit, Owner,
     OwnerKind, Reply, Request, SettingsChange,
@@ -115,6 +115,54 @@ fn agents_make_no_machines_or_images_when_told_not_to() {
         ttl_seconds: None,
     }));
     claim(&engine, person(), image()).expect("a person still may");
+}
+
+/// The person changes the rules while agents wait their turn.
+#[test]
+fn a_waiting_agent_gets_the_rules_as_they_are_now() {
+    let engine = BrokerEngine::new(
+        FakeBackend::default()
+            .with_machine("one", MachineState::Stopped)
+            .with_image("base")
+            .with_limit(2, 2),
+    );
+    let held = drive(&engine, person(), "one");
+    let wait = |target| {
+        engine.handle(Request::Claim {
+            target,
+            owner: agent(),
+            policy: LeasePolicy {
+                wait_seconds: 30,
+                ttl_seconds: 600,
+                ..LeasePolicy::default()
+            },
+        })
+    };
+    std::thread::scope(|scope| {
+        let clone = scope.spawn(|| wait(image()));
+        let named = scope.spawn(|| wait(machine("one")));
+        for target in [WaitTarget::Capacity, WaitTarget::Machine("one".into())] {
+            let waits = || {
+                engine
+                    .lock_state()
+                    .has_waiter_with_at_least_priority(OwnerKind::Agent.priority(), &target)
+            };
+            while !waits() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        change(&engine, SettingsChange::MakeMachines { allowed: false });
+        change(&engine, SettingsChange::LongestLease { seconds: 60 });
+        refused(clone.join().expect("join"));
+
+        engine
+            .handle(Request::Release { lease_id: held })
+            .expect("release");
+        match named.join().expect("join").expect("claimed") {
+            Reply::Claimed { lease } => assert!(lease.expires_in_seconds <= 60),
+            other => panic!("expected claimed, got {other:?}"),
+        }
+    });
 }
 
 #[test]

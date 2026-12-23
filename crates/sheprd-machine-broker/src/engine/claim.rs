@@ -64,13 +64,10 @@ impl<B: Backend> BrokerEngine<B> {
                 policy.network
             )));
         }
-        let ttl = {
-            let state = self.lock_state();
-            if matches!(target, ClaimTarget::Image { .. }) {
-                state.may(&owner, Doing::MakeMachines)?;
-            }
-            state.ttl_for(owner.kind, Duration::from_secs(policy.clamped_ttl()))
-        };
+        if matches!(target, ClaimTarget::Image { .. }) {
+            self.lock_state().may(&owner, Doing::MakeMachines)?;
+        }
+        let ttl = Duration::from_secs(policy.clamped_ttl());
         let wait = Duration::from_secs(policy.clamped_wait());
         match target {
             ClaimTarget::Machine { name } => {
@@ -155,6 +152,8 @@ impl<B: Backend> BrokerEngine<B> {
                         Ok(id) => id,
                         Err(error) => break Err(error),
                     };
+                    // The rules as they are now: it may have waited a while.
+                    let ttl = guard.ttl_for(owner.kind, ttl);
                     let disposable = guard.disposable_machines.contains_key(&canonical);
                     let source_image = guard
                         .disposable_machines
@@ -272,6 +271,10 @@ impl<B: Backend> BrokerEngine<B> {
                 && let Some(reason) = guard.waiter_preempted(waiter.seq())
             {
                 break Err(Error::Preempted(reason.to_owned()));
+            }
+            // The person may have changed the rules while this waited.
+            if let Err(refused) = guard.may(&owner, Doing::MakeMachines) {
+                break Err(refused);
             }
             let our_turn = match waiter.as_ref() {
                 Some(waiter) => guard.is_front_waiter(waiter.seq(), &WaitTarget::Capacity),
@@ -427,6 +430,7 @@ impl<B: Backend> BrokerEngine<B> {
             return Err(Error::Busy("too many active driver leases".into()));
         }
 
+        let ttl = guard.ttl_for(owner.kind, ttl);
         let source_image = Some(image.as_str().to_owned());
         if disposable {
             guard

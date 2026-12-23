@@ -612,7 +612,10 @@ impl Render for CoreTerminalView {
         let find_bar = self.render_find(cx);
         let copy_badge = self.render_copy_mode(cx);
         let uploads = self.render_uploads(cx);
-        let composition = self.render_composition(cx);
+        // One moment for both, so the composition stays on the cursor's row
+        // while the cells slide.
+        let now = crate::motion::now();
+        let composition = self.render_composition(now, cx);
         let link_rows = self.link_rows();
         let on_link = !link_rows.is_empty();
         let pane = self.pane;
@@ -620,7 +623,7 @@ impl Render for CoreTerminalView {
         let focus = self.focus.clone();
         let status = self.status();
         let selecting = self.press == Some(pointer::Press::Selecting);
-        let sliding = self.sliding(crate::motion::now());
+        let sliding = self.sliding(now);
         if sliding.is_some() {
             window.request_animation_frame();
         }
@@ -873,7 +876,7 @@ impl EntityInputHandler for CoreTerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        self.composition_range(range, window, cx)
+        self.composition_range(range, crate::motion::now(), window, cx)
     }
 
     fn character_index_for_point(

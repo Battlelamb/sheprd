@@ -441,8 +441,8 @@ jobs:
       # beside it, which overran the self-hosted Linux VMs (8 GB and 8 GB swap)
       # until the runner was shut down mid-build. A warm runner compiles little
       # else, so one job at a time costs little there.
-      - name: Limit build jobs on self-hosted Linux default tests
-        if: runner.environment == 'self-hosted' && runner.os == 'Linux' && matrix.features == 'default'
+      - name: Limit build jobs on self-hosted Linux tests
+        if: runner.environment == 'self-hosted' && runner.os == 'Linux'
         run: echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
       - name: Test default features and executable CLI
         if: matrix.features == 'default' && env.SCOPE != ''

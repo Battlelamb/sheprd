@@ -149,3 +149,41 @@ fn the_agent_watches_and_stops_by_command() {
     tick(&mut harness, Instant::now());
     assert!(watch::listed(&harness.transcript().rail_panels).is_empty());
 }
+
+#[test]
+fn a_watch_the_rail_has_no_room_to_list_is_refused() {
+    let outcome = Arc::new(Mutex::new(CheckOutcome::Pending));
+    let mut harness = watching(&outcome);
+    for index in 0..sheprd_chat_protocol::MAX_RAIL_PANELS {
+        let panel = sheprd_chat_protocol::RailPanel {
+            id: format!("p{index}"),
+            title: "Panel".to_owned(),
+            icon: None,
+            badge: None,
+            pinned: false,
+            below_header: None,
+            body: Vec::new(),
+        };
+        harness.command(
+            1,
+            Command::UpsertRailPanel {
+                panel: Box::new(panel),
+            },
+        );
+        assert_eq!(harness.session.handled.back().unwrap().1, None);
+    }
+    harness.command(
+        1,
+        Command::WatchPullRequest {
+            url: "https://github.com/o/r/pull/3".to_owned(),
+            each: false,
+        },
+    );
+    assert_eq!(
+        harness.session.handled.back().unwrap().1,
+        Some(Rejection::TooManyRailPanels)
+    );
+    create_call(&mut harness);
+    tick(&mut harness, Instant::now());
+    assert!(harness.session.watches.listed().is_empty(), "not hidden");
+}

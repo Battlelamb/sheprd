@@ -731,10 +731,14 @@ one of the watched repository's runs, made of numbers (`watch/inert.rs`). The
 agent reads the rest with `gh`. The update reaches the agent the way workers'
 reports do: marked as not the person's, gathered into one queued prompt while
 the agent works, and held when the person stopped the chat; held news of a
-watch that is then stopped is dropped. One update holds at most 8 KiB and 12
-lines a pull request; the rest follows in the next.
+watch that is then stopped is dropped. An update lists at most 12 checks a pull
+request and counts the others, but always tells its reviews, comments,
+conflicts, merge, and close; it holds at most 8 KiB, and pull requests past it
+follow in the next.
 
-The rail lists each watch under **Watching** with where its checks stand. A
+The rail lists each watch under **Watching** with where its checks stand; a
+chat whose rail has no room for that panel watches nothing, and
+`sheprd chat watch pr` says so. A
 watch ends at a merge or close, when `sheprd chat watch stop` stops it, or a
 day after it was last pushed to or asked for; a stopped one is not watched
 again on a push until asked. A chat watches at most 16, and its program keeps

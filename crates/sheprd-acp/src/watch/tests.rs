@@ -397,7 +397,7 @@ fn a_big_wave_of_news_goes_in_updates_that_fit() {
     let mut told = Vec::new();
     let mut now = later + GATHER;
     let first = watches.poll(now, Path::new(".")).unwrap();
-    assert!(first.text.contains("more; `gh pr checks"), "{}", first.text);
+    assert!(first.text.contains("more checks failed"), "{}", first.text);
     assert!(!first.text.contains("o/r#16 ("), "split in several updates");
     let mut next = Some(first);
     while let Some(update) = next {
@@ -471,4 +471,46 @@ fn failing_looks_back_off_and_show_why() {
     assert_eq!(*asked.lock().unwrap(), 1, "backed off");
     let deadline = watches.deadline().unwrap();
     assert!(deadline >= now + Duration::from_secs(40));
+}
+
+#[test]
+fn a_status_that_fails_again_on_a_new_commit_is_told_again() {
+    // A commit status keeps its context's id on every commit.
+    let mut tracker = Tracker::default();
+    tracker.observe(snapshot(
+        "a",
+        vec![check("status:deploy", Outcome::Pending)],
+    ));
+    let failed = tracker.observe(snapshot("a", vec![check("status:deploy", FAILED)]));
+    assert!(matches!(&failed[..], [Event::CheckFailed { .. }]));
+    let again = tracker.observe(snapshot("b", vec![check("status:deploy", FAILED)]));
+    assert!(
+        matches!(&again[..], [Event::CheckFailed { .. }]),
+        "{again:?}"
+    );
+}
+
+#[test]
+fn many_failing_checks_never_hide_a_merge_or_a_review() {
+    let mut events: Vec<(String, Event)> = (0..20)
+        .map(|_| {
+            let failed = Event::CheckFailed {
+                how: "failed",
+                url: None,
+            };
+            ("https://github.com/o/r/pull/1".to_owned(), failed)
+        })
+        .collect();
+    events.push((
+        "https://github.com/o/r/pull/1".to_owned(),
+        Event::CheckPassed { url: None },
+    ));
+    for event in [Event::Reviews(vec!["a person"]), Event::Merged] {
+        events.push(("https://github.com/o/r/pull/1".to_owned(), event));
+    }
+    let text = super::block("https://github.com/o/r/pull/1", &events);
+    assert_eq!(text.matches("A check failed.").count(), 12);
+    assert!(text.contains("8 more checks failed and 1 passed"), "{text}");
+    assert!(text.contains("New review from a person."), "{text}");
+    assert!(text.contains("It was merged"), "{text}");
 }

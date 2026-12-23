@@ -193,6 +193,16 @@ impl Watches {
         self.entries.len() != before
     }
 
+    /// Stops every watch without marking any as stopped, so a push watches
+    /// it again; whether any was.
+    pub(crate) fn clear(&mut self) -> bool {
+        let any = !self.entries.is_empty();
+        self.entries.clear();
+        self.pending.clear();
+        self.due = None;
+        any
+    }
+
     fn find(&mut self, url: &str) -> Option<&mut Watch> {
         self.entries.iter_mut().find(|watch| watch.pull.url == url)
     }
@@ -390,21 +400,33 @@ fn look(fetch: &Fetch, sender: &Sender<Answer>, watch: &Watch, cwd: PathBuf) {
     }
 }
 
-/// What the agent reads of one pull request's `events`.
+/// What the agent reads of one pull request's `events`: every one, but
+/// past [`MAX_LINES`] checks' news only counted.
 fn block(url: &str, events: &[(String, Event)]) -> String {
     let name = PullRequest::parse(url)
         .map(|pull| format!("{}#{}", pull.repo, pull.number))
         .unwrap_or_default();
     let mut text = format!("{name} ({url}):");
-    for (_, event) in events.iter().take(MAX_LINES) {
+    let checks = events.iter().filter(|(_, event)| event.of_a_check());
+    let (mut failed, mut passed) = (0, 0);
+    for (index, (_, event)) in checks.enumerate() {
+        if index < MAX_LINES {
+            text.push_str("\n- ");
+            text.push_str(&event.line());
+        } else if matches!(event, Event::CheckPassed { .. }) {
+            passed += 1;
+        } else {
+            failed += 1;
+        }
+    }
+    if failed + passed > 0 {
+        text.push_str(&format!(
+            "\n- {failed} more checks failed and {passed} passed; `gh pr checks {url}` lists them."
+        ));
+    }
+    for (_, event) in events.iter().filter(|(_, event)| !event.of_a_check()) {
         text.push_str("\n- ");
         text.push_str(&event.line());
-    }
-    if events.len() > MAX_LINES {
-        text.push_str(&format!(
-            "\n- {} more; `gh pr checks {url}` lists the checks.",
-            events.len() - MAX_LINES
-        ));
     }
     text
 }

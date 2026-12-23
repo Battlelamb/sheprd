@@ -15,6 +15,10 @@ impl<R: FnMut(Update)> Session<R> {
     /// Watches the pull request at `url`, as `sheprd chat watch pr` asks.
     pub(super) fn watch_pull_request(&mut self, url: &str, each: bool) -> Result<(), Rejection> {
         let pull = PullRequest::parse(url.trim()).ok_or(Rejection::InvalidPullRequest)?;
+        // A watch nobody can see listed is not started.
+        if !self.watch_panel_fits() {
+            return Err(Rejection::TooManyRailPanels);
+        }
         let now = Instant::now();
         self.watches.watch(&pull, each, now)?;
         self.poll_watches(now);
@@ -44,7 +48,7 @@ impl<R: FnMut(Update)> Session<R> {
                 PullRequestAction::Created | PullRequestAction::Pushed
             )
         });
-        if touched {
+        if touched && self.watch_panel_fits() {
             self.watches.arm(pull, Instant::now());
         }
     }
@@ -70,7 +74,16 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
-    /// Lists the watches in the rail, or removes the panel once none is left.
+    /// Whether the rail lists the watches or has room to.
+    fn watch_panel_fits(&self) -> bool {
+        let panels = &self.transcript.rail_panels;
+        panels.len() < sheprd_chat_protocol::MAX_RAIL_PANELS
+            || panels.iter().any(|known| known.id == PANEL_ID)
+    }
+
+    /// Lists the watches in the rail, or removes the panel once none is
+    /// left. Watches the rail has no more room to list, as when its panel
+    /// was removed and others took its place, stop, with a notice.
     fn show_watches(&mut self) {
         let listed = self.watches.listed();
         let old = self
@@ -82,9 +95,17 @@ impl<R: FnMut(Update)> Session<R> {
         if old == new.as_ref() {
             return;
         }
-        let _ = match new {
+        let shown = match new {
             Some(new) => self.upsert_rail_panel(new),
             None => self.remove_rail_panel(PANEL_ID),
         };
+        if shown.is_err() && self.watches.clear() {
+            self.notice(
+                sheprd_chat_protocol::NoticeLevel::Warning,
+                "Sheprd stopped watching this chat's pull requests: the side rail has no room \
+                 to list them. Remove a panel, then run `sheprd chat watch pr URL`."
+                    .to_owned(),
+            );
+        }
     }
 }

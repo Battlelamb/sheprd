@@ -106,6 +106,11 @@ pub(crate) enum Event {
 }
 
 impl Event {
+    /// Whether it is one check's news, which an update may sum up.
+    pub(crate) fn of_a_check(&self) -> bool {
+        matches!(self, Self::CheckFailed { .. } | Self::CheckPassed { .. })
+    }
+
     /// Whether it wakes the agent by itself; a passing check only counts
     /// toward the summary unless the watch asked for each.
     pub(crate) fn wakes(&self, each: bool) -> bool {
@@ -194,10 +199,14 @@ impl Tracker {
             return Vec::new();
         };
         let mut events = Vec::new();
+        // A status keeps its context's id on every commit: a new head's
+        // checks are all news.
+        let same_head = old.head == new.head;
         for check in &new.checks {
             let before = old
                 .checks
                 .iter()
+                .filter(|_| same_head)
                 .find(|known| known.id == check.id)
                 .map(|known| &known.outcome);
             match &check.outcome {

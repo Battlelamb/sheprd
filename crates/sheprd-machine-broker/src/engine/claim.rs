@@ -261,10 +261,10 @@ impl<B: Backend> BrokerEngine<B> {
             } else {
                 Instant::now()
             };
+            let _cap_guard = self.lock_capacity();
             let machines = self.backend.list_machines()?;
             let existing: BTreeSet<String> =
                 machines.iter().map(|item| item.name.clone()).collect();
-            let _cap_guard = self.lock_capacity();
             let cap = self.backend.capacity()?;
             let mut guard = self.lock_state();
             if let Some(waiter) = waiter.as_ref()

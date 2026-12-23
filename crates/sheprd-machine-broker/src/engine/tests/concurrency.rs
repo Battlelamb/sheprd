@@ -29,6 +29,11 @@ mod suite {
         inner: Arc<Mutex<RaceState>>,
         fail_delete_once: Arc<AtomicBool>,
         slow_start_barrier: Option<Arc<Barrier>>,
+        /// While set, a start waits before its machine runs.
+        hold_start: Arc<AtomicBool>,
+        /// Set, the next capacity read ends `hold_start` and answers with what
+        /// it read before the held machine ran.
+        stale_capacity_once: Arc<AtomicBool>,
         slow_agent_delay: Option<Duration>,
         slow_fork_delay: Option<Duration>,
     }
@@ -117,7 +122,22 @@ mod suite {
                 .values()
                 .filter(|machine| machine.state.is_live())
                 .count() as u32;
-            Ok(CapacityInfo::new(in_use, 0, state.limit))
+            let read = CapacityInfo::new(in_use, 0, state.limit);
+            drop(state);
+            if self.stale_capacity_once.swap(false, Ordering::SeqCst) {
+                self.hold_start.store(false, Ordering::SeqCst);
+                while !self
+                    .list_machines()?
+                    .iter()
+                    .any(|machine| machine.state.is_live())
+                {
+                    thread::yield_now();
+                }
+                // Long enough for the started machine's slot to be given up,
+                // were it not kept until this check is over.
+                thread::sleep(Duration::from_millis(100));
+            }
+            Ok(read)
         }
 
         fn create_from_image(&self, name: &Name, _image: &Name) -> Result<()> {
@@ -176,6 +196,9 @@ mod suite {
         fn start(&self, name: &Name) -> Result<MachineState> {
             if let Some(barrier) = &self.slow_start_barrier {
                 barrier.wait();
+            }
+            while self.hold_start.load(Ordering::SeqCst) {
+                thread::yield_now();
             }
             let mut state = self.inner.lock().expect("lock");
             state.starts += 1;
@@ -403,6 +426,46 @@ mod suite {
         assert_eq!(ok_count, 1, "at most one VM may start when limit is 1");
         let err = r1.err().or_else(|| r2.err()).expect("one must fail");
         assert_eq!(err.to_wire().0, ErrorCode::CapacityFull);
+    }
+
+    #[test]
+    fn a_start_ending_while_capacity_is_read_still_counts() {
+        let backend = RaceBackend::default()
+            .with_machine("vm1", MachineState::Stopped)
+            .with_machine("vm2", MachineState::Stopped)
+            .with_limit(1);
+        backend.hold_start.store(true, Ordering::SeqCst);
+        let engine = Arc::new(BrokerEngine::new(backend));
+        let claim = |name: &str| {
+            let Reply::Claimed { lease } = engine
+                .handle(Request::Claim {
+                    target: ClaimTarget::Machine { name: name.into() },
+                    owner: owner(name, OwnerKind::Agent),
+                    policy: LeasePolicy::default(),
+                })
+                .expect("claim")
+            else {
+                panic!("expected claimed");
+            };
+            lease.lease_id
+        };
+        let (first, second) = (claim("vm1"), claim("vm2"));
+
+        let starting = Arc::clone(&engine);
+        let worker = thread::spawn(move || starting.handle(Request::Start { lease_id: first }));
+        while !engine.lock_state().starting_machines.contains("vm1") {
+            thread::yield_now();
+        }
+        // The second start reads a free slot just before the first one runs.
+        engine
+            .backend()
+            .stale_capacity_once
+            .store(true, Ordering::SeqCst);
+        let refused = engine
+            .handle(Request::Start { lease_id: second })
+            .expect_err("the first machine holds the only slot");
+        assert_eq!(refused.to_wire().0, ErrorCode::CapacityFull);
+        worker.join().expect("join").expect("the first start");
     }
 
     #[test]

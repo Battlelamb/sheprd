@@ -46,6 +46,9 @@ impl<B: Backend> Drop for InFlightGuard<'_, B> {
 }
 
 /// RAII guard that releases a reserved start slot when `backend.start()` ends.
+/// It waits for a capacity check under way, which may have read the machine as
+/// not running yet and must still find its slot reserved. Never dropped with
+/// the capacity or state lock held.
 struct StartSlotGuard<'a, B: Backend> {
     engine: &'a BrokerEngine<B>,
     machine: String,
@@ -54,10 +57,13 @@ struct StartSlotGuard<'a, B: Backend> {
 
 impl<B: Backend> Drop for StartSlotGuard<'_, B> {
     fn drop(&mut self) {
-        self.engine
-            .lock_state()
-            .starting_machines
-            .remove(&self.machine);
+        {
+            let _capacity = self.engine.lock_capacity();
+            self.engine
+                .lock_state()
+                .starting_machines
+                .remove(&self.machine);
+        }
         if !self.succeeded {
             self.engine.notify.notify_all();
         }

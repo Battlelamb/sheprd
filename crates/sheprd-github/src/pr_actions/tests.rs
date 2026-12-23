@@ -367,3 +367,26 @@ fn a_closed_pull_request_can_be_read_but_never_written() {
     let open = Target::for_reading(&fixture().unwrap()).unwrap();
     assert_eq!(Some(&open), Some(&target()));
 }
+
+#[test]
+fn asking_for_a_review_names_the_person_and_keeps_the_others_asked() {
+    let mut sent = Vec::new();
+    let outcome = perform(
+        &target(),
+        Action::RequestReview("U_maya".into()),
+        |context, query, variables| {
+            sent.push((context, query.to_owned(), variables));
+            Ok(json!({}))
+        },
+        |_| panic!("no landing"),
+    )
+    .unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "pr_request_review");
+    assert!(sent[0].1.contains("union: true"));
+    assert_eq!(
+        sent[0].2,
+        json!({"id": "PR_kwDOfixture8", "user": "U_maya"})
+    );
+    assert!(outcome.merged_urls.is_empty());
+}

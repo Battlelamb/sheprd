@@ -428,21 +428,15 @@ fn the_branchs_ready_pull_request_offers_merge_now(cx: &mut TestAppContext) {
         poll(&view, &program, cx);
     };
 
-    // A check failed: Merge now is disabled, says why, and offers to merge
-    // when ready.
+    // A check failed: the verdict says so, and it offers to merge when ready
+    // in place of Merge now.
     let mut pr = crate::pull_request::fixture().unwrap();
     pr.url = OWN.into();
     seed(pr, cx);
     assert!(cx.debug_bounds("chat-rail-pull-request-0").is_some());
-    let disabled = cx.debug_bounds(MERGE_NOW).expect("disabled merge now");
-    assert!(cx.debug_bounds("chat-rail-merge-why").is_some());
+    assert!(cx.debug_bounds(MERGE_NOW).is_none());
+    assert!(cx.debug_bounds("chat-rail-verdict").is_some());
     assert!(cx.debug_bounds(AUTO_MERGE).is_some());
-    cx.simulate_click(disabled.center(), Modifiers::default());
-    poll(&view, &program, cx);
-    assert!(
-        !view.read_with(cx, |window, _| window.rail_merge.auto(OWN).is_some()),
-        "a disabled click turns nothing on"
-    );
 
     // Green and clean, it offers the merge; the first click only arms it.
     let mut pr = crate::pull_request::green_fixture().unwrap();

@@ -296,6 +296,13 @@ pub(super) const CORE: &[Entry] = &[
         "settings-status-keep-awake",
         "settings-status-keep-awake-description",
     ),
+    #[cfg(target_os = "macos")]
+    entry(
+        Section::StatusBar,
+        "status-keep-awake-dim",
+        "settings-status-keep-awake-dim",
+        "settings-status-keep-awake-dim-description",
+    ),
     entry(
         Section::StatusBar,
         "status-keep-awake-on-launch",

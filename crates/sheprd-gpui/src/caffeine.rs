@@ -6,25 +6,34 @@
 //! thread execution state on Windows, and ScreenSaver plus logind inhibitors
 //! over D-Bus on Linux. The unsafe FFI stays inside that crate. Each platform
 //! drops the hold when the process exits, so a crash or quit releases it
-//! without cleanup here. The state is app-wide, so every window's status bar
+//! without cleanup here. On macOS a display hold also dims the displays while
+//! nobody uses the machine (`dim`). The state is app-wide, so every window's status bar
 //! shows the same cup.
 //!
 //! One dedicated thread owns the guard. Windows ties the execution state to
 //! the thread that set it and restores it on drop from that same thread, and
 //! Linux makes blocking D-Bus calls that must stay off the UI thread.
 
-use crate::{Result, config::status_bar::AwakeScope};
+use crate::{
+    Result,
+    config::status_bar::{AwakeScope, StatusBar},
+};
 use gpui::{App, Global, WindowId};
 use std::{
     collections::HashSet,
     sync::mpsc::{Receiver, SyncSender},
 };
 
+#[cfg(target_os = "macos")]
+mod dim;
 mod error;
 mod work;
 
 pub(crate) use error::Error;
 pub(crate) use work::Work;
+
+/// Names a hold of the display to the system.
+const DISPLAY_REASON: &str = "Sheprd keeps the display awake"; // i18n: data
 
 /// How long a hold lasts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,9 +109,17 @@ pub(crate) fn cup(cx: &App) -> Cup {
         .map_or(Cup::Off, |caffeine| caffeine.cup)
 }
 
-/// Chooses what the next hold keeps awake. Called when the config loads and
-/// reloads, so a click right after a Settings change uses the new scope.
-pub(crate) fn set_scope(scope: AwakeScope, cx: &mut App) {
+/// Follows the config when it loads and reloads, so a click right after a
+/// Settings change uses the new scope. When to dim applies to a hold already
+/// on, too.
+pub(crate) fn configure(status_bar: &StatusBar, cx: &mut App) {
+    set_scope(status_bar.keep_awake_scope, cx);
+    #[cfg(target_os = "macos")]
+    dim::set_after_minutes(status_bar.keep_awake_dim_minutes);
+}
+
+/// Chooses what the next hold keeps awake.
+fn set_scope(scope: AwakeScope, cx: &mut App) {
     cx.default_global::<Caffeine>().scope = scope;
 }
 
@@ -116,6 +133,12 @@ pub(crate) fn scope(cx: &App) -> AwakeScope {
         })
 }
 
+/// Whether an idle display may dim: the active hold keeps displays on, or
+/// the next one would.
+pub(crate) fn may_dim(configured: AwakeScope, cx: &App) -> bool {
+    configured == AwakeScope::Display || (cup(cx) != Cup::Off && scope(cx) == AwakeScope::Display)
+}
+
 /// How many holds and releases have settled so far.
 pub(crate) fn changes(cx: &App) -> u64 {
     cx.try_global::<Caffeine>()
@@ -125,8 +148,8 @@ pub(crate) fn changes(cx: &App) -> u64 {
 /// Forgets closed windows, so their last working agents keep nothing awake.
 pub(crate) fn install(cx: &mut App) {
     if let Some(appearance) = cx.try_global::<crate::app::InitialAppearance>() {
-        let scope = appearance.config.status_bar.keep_awake_scope;
-        set_scope(scope, cx);
+        let status_bar = appearance.config.status_bar;
+        configure(&status_bar, cx);
     }
     cx.on_window_closed(|cx, _| {
         let open = cx.windows();
@@ -373,20 +396,43 @@ fn run<G>(requests: &Receiver<Request>, mut start: impl FnMut(AwakeScope) -> kee
     }
 }
 
-fn hold(scope: AwakeScope) -> keepawake::Result<keepawake::KeepAwake> {
+/// What the worker keeps while the cup is on. Fields drop in order, so the
+/// displays light up again before they may sleep.
+struct Hold {
+    #[cfg(target_os = "macos")]
+    _dimmer: Option<dim::Dimmer>,
+    _awake: keepawake::KeepAwake,
+}
+
+fn hold(scope: AwakeScope) -> keepawake::Result<Hold> {
     // Idle, not `sleep`: that one needs AC power and does nothing under
     // Windows Modern Standby, and the lid closing should still sleep. The
     // display is held too unless the scope lets it sleep and lock.
-    keepawake::Builder::default()
+    let awake = keepawake::Builder::default()
         .display(scope == AwakeScope::Display)
         .idle(true)
         .reason(match scope {
-            AwakeScope::Display => "Sheprd keeps the display awake",
+            AwakeScope::Display => DISPLAY_REASON,
             AwakeScope::System => "Sheprd keeps the system awake",
         })
         .app_name("Sheprd")
         .app_reverse_domain(crate::constants::LINUX_APP_ID)
-        .create()
+        .create()?;
+    Ok(Hold {
+        // Staying awake matters more than dimming, so that may fail alone. A
+        // display free to sleep needs no dimming.
+        #[cfg(target_os = "macos")]
+        _dimmer: (scope == AwakeScope::Display)
+            .then(dim::Dimmer::start)
+            .and_then(|dimmer| {
+                dimmer
+                    .inspect_err(|error| {
+                        tracing::warn!(category = "caffeine", %error, "could not start the display dimmer");
+                    })
+                    .ok()
+            }),
+        _awake: awake,
+    })
 }
 
 #[cfg(test)]

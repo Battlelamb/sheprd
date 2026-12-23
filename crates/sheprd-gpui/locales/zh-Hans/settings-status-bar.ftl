@@ -8,5 +8,7 @@ settings-status-bar-detailed = 详细
 settings-status-bar-compact = 紧凑
 settings-status-bar-awake-display = 屏幕和系统
 settings-status-bar-awake-system = 仅系统
+settings-status-bar-dim-never = 从不
+settings-status-bar-dim-minutes = { $minutes } 分钟
 settings-status-bar-with-label = 显示文字
 settings-status-bar-icon-only = 仅显示图标

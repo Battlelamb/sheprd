@@ -977,6 +977,11 @@ message_effects = true
 # lets the display sleep and lock. A cup already on keeps its scope until it is
 # turned off and on again.
 # keep_awake_scope = "display"
+# macOS: after this many minutes without keyboard, mouse or trackpad input, a
+# cup keeping the display on dims every display, external ones too, until the
+# next input. Not while another app keeps the display on, such as a video.
+# 0 never dims.
+# keep_awake_dim_minutes = 10
 # Start an indefinite keep-awake hold automatically when Sheprd launches.
 # keep_awake_on_launch = false
 # Buttons: "label" for icon and name, "icon" for the icon alone, or "hidden".

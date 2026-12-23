@@ -182,7 +182,7 @@ impl SheprdWindow {
                             theme: theme.clone(),
                             error: None,
                         });
-                        crate::caffeine::set_scope(config.status_bar.keep_awake_scope, cx);
+                        crate::caffeine::configure(&config.status_bar, cx);
                         crate::motion::set_power_policy(config.power.still_motion, cx);
                         crate::i18n::follow_config(&config.language, cx);
                         let menus_changed = crate::menus::changed(&this.config, &config);

@@ -22,6 +22,8 @@ const SCOPES: [(AwakeScope, &str); 2] = [
     (AwakeScope::Display, "settings-status-bar-awake-display"),
     (AwakeScope::System, "settings-status-bar-awake-system"),
 ];
+/// Idle minutes before the displays dim; 0 never dims.
+const DIM_MINUTES: [u16; 4] = [0, 5, 10, 30];
 const OVERFLOWS: [(Overflow, &str); 2] = [
     (Overflow::Shelf, "settings-status-bar-overflow-shelf"),
     (Overflow::Shrink, "settings-status-bar-overflow-shrink"),
@@ -37,6 +39,25 @@ fn choices<T: Copy>(choices: &[(T, &str)]) -> Vec<(T, String)> {
         .iter()
         .map(|&(value, message)| (value, i18n::message(message, &[])))
         .collect()
+}
+
+/// The offered delays, and the current one when the config file set another.
+fn dim_choices(current: u16) -> Vec<(u16, String)> {
+    let mut minutes = DIM_MINUTES.to_vec();
+    if let Err(index) = minutes.binary_search(&current) {
+        minutes.insert(index, current);
+    }
+    minutes
+        .into_iter()
+        .map(|minutes| (minutes, dim_label(minutes)))
+        .collect()
+}
+
+fn dim_label(minutes: u16) -> String {
+    match minutes {
+        0 => fl!("settings-status-bar-dim-never"),
+        minutes => fl!("settings-status-bar-dim-minutes", minutes = minutes),
+    }
 }
 
 /// A status bar button row: its id, the message titling it, current value
@@ -253,6 +274,30 @@ impl SettingsWindow {
                     cx,
                 )),
             )
+            // Only macOS dims.
+            .children(cfg!(target_os = "macos").then(|| {
+                let minutes = items.keep_awake_dim_minutes;
+                let shown = crate::caffeine::may_dim(items.keep_awake_scope, cx);
+                ui::row(
+                    theme,
+                    "status-keep-awake-dim",
+                    fl!("settings-status-keep-awake-dim"),
+                )
+                .description(fl!("settings-status-keep-awake-dim-description"))
+                .control(ui::segmented(
+                    theme,
+                    "status-keep-awake-dim-minutes",
+                    &dim_choices(minutes),
+                    shown.then_some(minutes),
+                    shown,
+                    on_value(cx, |this, minutes, _, cx| {
+                        this.save_preference(
+                            Preference::StatusBar(Edit::KeepAwakeDimMinutes(minutes)),
+                            cx,
+                        )
+                    }),
+                ))
+            }))
             .child(
                 ui::row(
                     theme,

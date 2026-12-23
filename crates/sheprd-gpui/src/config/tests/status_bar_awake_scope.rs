@@ -27,3 +27,18 @@ fn keep_awake_scope_edit_round_trips_through_the_overrides_file() -> anyhow::Res
     }
     Ok(())
 }
+
+#[test]
+fn keep_awake_dim_minutes_default_to_ten_and_round_trip() -> anyhow::Result<()> {
+    assert_eq!(Config::parse("")?.status_bar.keep_awake_dim_minutes, 10);
+    assert!(Config::parse("[status_bar]\nkeep_awake_dim_minutes = -1\n").is_err());
+    let temp = TempDirectory::new()?;
+    let path = temp.0.join("local.toml");
+    for minutes in [0, 30] {
+        let edit = Edit::KeepAwakeDimMinutes(minutes);
+        Config::save_preference_path(Preference::StatusBar(edit), &path)?;
+        let config = Config::parse(&fs::read_to_string(&path)?)?;
+        assert_eq!(config.status_bar.keep_awake_dim_minutes, minutes);
+    }
+    Ok(())
+}

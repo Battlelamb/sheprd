@@ -123,3 +123,16 @@ fn choices_name_messages() {
         assert_eq!(i18n::takes(message), Some(none), "{message}");
     }
 }
+
+#[test]
+fn a_custom_dim_delay_is_offered_in_order() {
+    let minutes = |current| -> Vec<u16> {
+        dim_choices(current)
+            .into_iter()
+            .map(|(minutes, _)| minutes)
+            .collect()
+    };
+    assert_eq!(minutes(10), [0, 5, 10, 30]);
+    assert_eq!(minutes(15), [0, 5, 10, 15, 30]);
+    assert_eq!(minutes(90), [0, 5, 10, 30, 90]);
+}

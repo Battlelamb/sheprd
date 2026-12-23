@@ -100,6 +100,9 @@ impl SettingsWindow {
                 c.status_bar.keep_awake != d.status_bar.keep_awake
                     || c.status_bar.keep_awake_scope != d.status_bar.keep_awake_scope
             }
+            "status-keep-awake-dim" => {
+                c.status_bar.keep_awake_dim_minutes != d.status_bar.keep_awake_dim_minutes
+            }
             "status-keep-awake-on-launch" => {
                 c.status_bar.keep_awake_on_launch != d.status_bar.keep_awake_on_launch
             }

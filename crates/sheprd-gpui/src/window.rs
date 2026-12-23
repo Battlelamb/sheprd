@@ -435,6 +435,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) rail_merge: crate::chat::rail_merge::RailMerge,
     /// Pull requests chat rails name that no checkout's lookup follows.
     pub(crate) rail_pulls: crate::chat::rail_pulls::RailPulls,
+    /// Who reviews the pull requests chat rails lead with.
+    pub(crate) rail_reviewers: crate::chat::rail_reviewers::RailReviewers,
     /// Ctrl-Tab's order: the panes focused on any endpoint, most recent first.
     pub(crate) recent_panes: recent_panes::RecentPanes,
     /// The terminal grid's cached regions; see `host_regions`.
@@ -917,7 +919,7 @@ impl SheprdWindow {
         self.sync_remote_hosts(window, cx);
         self.reach_device_tags(cx);
         self.report_agent_focus(window, cx);
-        if self.update_git() | self.update_rail_merge(cx) {
+        if self.update_git() | self.update_rail_merge(cx) | self.update_rail_reviewers(cx) {
             cx.notify();
         }
         self.update_merged_cleanup(window, cx);

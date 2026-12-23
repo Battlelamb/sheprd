@@ -284,7 +284,7 @@ pub(super) fn current<T>(
 }
 
 /// GitHub node IDs are short base64url-like tokens.
-pub(super) fn node_id(id: &str) -> bool {
+pub(crate) fn node_id(id: &str) -> bool {
     (1..=128).contains(&id.len())
         && id
             .bytes()

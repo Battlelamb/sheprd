@@ -1,9 +1,9 @@
 //! The merge controls under the branch's own pull request in the rail's
-//! Pull requests section. While it is open, Merge now shows: clickable once
-//! it is ready (the first click arms it, the second merges), else disabled
-//! with the reason, beside Merge when ready, which merges it once it can and
-//! asks the chat's agent to fix what stands in the way
-//! ([`crate::chat::rail_merge::Auto`]).
+//! Pull requests section. While it is open and ready, Merge now shows: the
+//! first click arms it, the second merges. Until then Merge when ready takes
+//! its place, which merges it once it can and asks the chat's agent to fix
+//! what stands in the way ([`crate::chat::rail_merge::Auto`]). The verdict
+//! above says why it cannot merge yet.
 
 use crate::{
     SheprdWindow,
@@ -13,8 +13,7 @@ use crate::{
     },
     config::corners,
     i18n::fl,
-    notifications::safe_text,
-    pull_request::{MergeState, Outcome, PullRequest, State},
+    pull_request::{PullRequest, State},
 };
 use gpui::{prelude::*, *};
 
@@ -23,37 +22,8 @@ use gpui::{prelude::*, *};
 enum Look {
     Neutral,
     Outline,
-    Disabled,
+    Primary,
     Warning,
-}
-
-/// Why `pr`, open, cannot be merged now.
-pub(crate) fn why_not_ready(pr: &PullRequest) -> String {
-    let base = safe_text(&pr.base_ref_name, 64);
-    let count = |wanted| {
-        pr.check_details()
-            .filter(|check| check.outcome == wanted)
-            .count()
-    };
-    if pr.is_draft {
-        return fl!("chat-rail-merge-why-draft");
-    }
-    match pr.merge_state_status {
-        MergeState::Dirty => return fl!("chat-rail-merge-why-conflicts", base = base),
-        MergeState::Behind => return fl!("chat-rail-merge-why-behind", base = base),
-        _ => {}
-    }
-    match pr.checks_outcome() {
-        Some(Outcome::Failed) => fl!("chat-rail-merge-why-failed", count = count(Outcome::Failed)),
-        Some(Outcome::Pending) => {
-            fl!(
-                "chat-rail-merge-why-pending",
-                count = count(Outcome::Pending)
-            )
-        }
-        _ if pr.merge_state_status == MergeState::Blocked => fl!("chat-rail-merge-why-blocked"),
-        _ => fl!("chat-rail-merge-why-unknown"),
-    }
 }
 
 /// What merging `pr` is called: adding it to its base's merge queue when
@@ -90,13 +60,12 @@ impl SheprdWindow {
         let (state, label) = self.rail_merge_button(&pane, MERGE_NOW, &pr.url, &label);
         let merge = |id, label: String, look| {
             let (pane, url) = (pane.clone(), pr.url.clone());
-            self.rail_merge_pill(id, label, look)
-                .when(look != Look::Disabled, |button| {
-                    button.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.click_rail_merge(&pane, id, &url, window, cx);
-                    }))
-                })
+            self.rail_merge_pill(id, label, look).on_click(cx.listener(
+                move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.click_rail_merge(&pane, id, &url, window, cx);
+                },
+            ))
         };
         let toggle = |label, look| {
             let (pane, url) = (pane.clone(), pr.url.clone());
@@ -108,26 +77,21 @@ impl SheprdWindow {
                 }))
         };
         let row = div().flex().flex_col().gap(px(6.));
-        let (row, note) = match (auto, state) {
-            (_, MergeButton::Merging) => (row.child(merge(MERGE_NOW, label, Look::Neutral)), None),
+        let row = match (auto, state) {
+            (_, MergeButton::Merging) => row.child(merge(MERGE_NOW, label, Look::Neutral)),
             (Some(auto), _) => {
                 let label = if auto.stopped {
                     fl!("chat-rail-auto-merge-stopped")
                 } else {
                     fl!("chat-rail-auto-merge-on")
                 };
-                let note = (state == MergeButton::Blocked).then(|| why_not_ready(pr));
-                (row.child(toggle(label, Look::Warning)), note)
+                row.child(toggle(label, Look::Warning))
             }
-            (None, MergeButton::Ready) => (row.child(merge(MERGE_NOW, label, Look::Neutral)), None),
-            (None, MergeButton::Confirm) => {
-                (row.child(merge(MERGE_NOW, label, Look::Warning)), None)
+            (None, MergeButton::Ready) => row.child(merge(MERGE_NOW, label, Look::Primary)),
+            (None, MergeButton::Confirm) => row.child(merge(MERGE_NOW, label, Look::Warning)),
+            (None, MergeButton::Blocked) => {
+                row.child(toggle(fl!("chat-rail-auto-merge"), Look::Neutral))
             }
-            (None, MergeButton::Blocked) => (
-                row.child(merge(MERGE_NOW, label, Look::Disabled))
-                    .child(toggle(fl!("chat-rail-auto-merge"), Look::Outline)),
-                Some(why_not_ready(pr)),
-            ),
         };
         let row = if state != MergeButton::Merging && self.rail_merge.offers_cli(pr) {
             let (state, label) =
@@ -150,13 +114,6 @@ impl SheprdWindow {
                 .flex_col()
                 .gap(px(4.))
                 .child(row)
-                .children(note.map(|note| {
-                    div()
-                        .debug_selector(|| "chat-rail-merge-why".into())
-                        .text_size(small * 0.9)
-                        .text_color(rgb(theme.muted))
-                        .child(note)
-                }))
                 .when(!log.is_empty(), |col| {
                     col.child(
                         div()
@@ -182,7 +139,7 @@ impl SheprdWindow {
         let (bg, border, text) = match look {
             Look::Neutral => (rgb(active).opacity(0.), rgb(active), rgb(theme.foreground)),
             Look::Outline => (rgb(fill).opacity(0.), rgb(fill), rgb(fill)),
-            Look::Disabled => (rgb(theme.active), rgb(theme.active), rgb(theme.muted)),
+            Look::Primary => (rgb(fill), rgb(fill), rgb(theme.text_on(fill))),
             Look::Warning => (
                 rgb(hues.yellow).opacity(0.16),
                 rgb(hues.yellow).opacity(0.45),
@@ -209,7 +166,12 @@ impl SheprdWindow {
             .when(look == Look::Neutral, |button| {
                 button.hover(move |style| style.bg(rgb(active)))
             })
-            .when(look != Look::Disabled, |button| button.cursor_pointer())
+            .when(look == Look::Primary, |button| {
+                let hover = crate::config::mix(fill, theme.foreground, 12);
+                button.hover(move |style| style.bg(rgb(hover)))
+            })
+            .cursor_pointer()
+            .role(Role::Button)
             .child(div().truncate().child(label))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }

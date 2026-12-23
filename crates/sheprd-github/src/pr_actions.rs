@@ -26,6 +26,7 @@ use std::{
 
 mod error;
 mod landing;
+pub mod reviewers;
 #[cfg(test)]
 mod tests;
 
@@ -171,6 +172,8 @@ pub enum Action {
     Land(Landing),
     /// Take it out of the merge queue.
     Dequeue,
+    /// Ask the person with this node ID for a review, again or anew.
+    RequestReview(String),
 }
 
 impl Action {
@@ -181,6 +184,7 @@ impl Action {
             Self::Land(Landing::Stack(_)) => "Merging the stack...",
             Self::Land(Landing::Queue) => "Adding to the merge queue...",
             Self::Dequeue => "Removing from the merge queue...",
+            Self::RequestReview(_) => "Asking for a review...",
         }
     }
 }
@@ -425,7 +429,10 @@ impl Actions {
             {
                 return Err(Error::MergeMethod.into());
             }
-            action @ (Action::Merge(_) | Action::Land(_) | Action::Dequeue) => action,
+            action @ (Action::Merge(_)
+            | Action::Land(_)
+            | Action::Dequeue
+            | Action::RequestReview(_)) => action,
         };
         // A queued read yields to the user's action; it can be reopened.
         if matches!(self.waiting, Some((_, Job::Conversation, _))) {
@@ -625,6 +632,18 @@ pub(super) fn perform(
                 url: Some(target.url.clone()),
             })
         }
+        Action::RequestReview(user) => {
+            send(
+                "pr_request_review",
+                reviewers::REQUEST_MUTATION,
+                serde_json::json!({"id": target.id, "user": user}),
+            )?;
+            Ok(Outcome {
+                merged_urls: Vec::new(),
+                message: format!("Asked for another review of #{}", target.number),
+                url: Some(target.url.clone()),
+            })
+        }
     }
 }
 
@@ -729,14 +748,6 @@ fn entry(node: &Value, time: &str, kind: CommentKind) -> Option<Comment> {
         return None;
     }
     let author = bounded(&text(&node["author"]["login"]), AUTHOR_LIMIT);
-    let avatar = node["author"]["avatarUrl"]
-        .as_str()
-        .filter(|url| {
-            url.len() <= 512
-                && url.starts_with("https://avatars.githubusercontent.com/")
-                && url.bytes().all(|byte| byte.is_ascii_graphic())
-        })
-        .map(str::to_owned);
     Some(Comment {
         // A deleted account is GitHub's "ghost".
         author: if author.is_empty() {
@@ -748,9 +759,21 @@ fn entry(node: &Value, time: &str, kind: CommentKind) -> Option<Comment> {
         body: text(&node["body"]),
         created_at: bounded(&text(&node[time]), 32),
         source: bounded(node["body"].as_str().unwrap_or_default(), SOURCE_LIMIT),
-        avatar,
+        avatar: avatar(&node["author"]),
         bot: node["author"]["__typename"] == "Bot",
     })
+}
+
+/// The picture of the account `node` describes, only from GitHub's avatar host.
+fn avatar(node: &Value) -> Option<String> {
+    node["avatarUrl"]
+        .as_str()
+        .filter(|url| {
+            url.len() <= 512
+                && url.starts_with("https://avatars.githubusercontent.com/")
+                && url.bytes().all(|byte| byte.is_ascii_graphic())
+        })
+        .map(str::to_owned)
 }
 
 /// Untrusted remote text, cleaned and bounded, with whitespace collapsed so a

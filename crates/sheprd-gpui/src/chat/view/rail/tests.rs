@@ -6,6 +6,8 @@ mod automations;
 mod merge_now;
 mod order;
 mod pull_requests;
+#[allow(clippy::unwrap_used)]
+mod verdict;
 use sheprd_chat_protocol::{Activity, ActivityKind, ActivityState, Transcript};
 
 #[core::prelude::v1::test]

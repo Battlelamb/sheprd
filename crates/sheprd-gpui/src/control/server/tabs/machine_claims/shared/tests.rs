@@ -219,6 +219,46 @@ fn two_claims_from_one_pane_share_one_answer() {
     ));
 }
 
+/// The broker is asked again for a chat that then lets the machine go. Whoever
+/// reserves it next must not end up with the lease in the first one's name.
+#[test]
+fn a_late_answer_never_goes_to_the_next_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut reservations = Reservations::default();
+    let socket = dir.path().join("broker.sock");
+    assert!(reserve(&mut reservations, &socket).is_none());
+    let broker = broker(dir.path());
+    let errands = reservations.errands(Instant::now());
+    let late = run(&socket, errands);
+    assert_eq!(broker.driver().unwrap().label, "Claude");
+
+    let now = Instant::now();
+    reservations.change(&caller("t1"), "dev", true, now, Ok(()));
+    reservations.change(&caller("t2"), "dev", false, now, Ok(()));
+    assert!(matches!(
+        reservations.begin_claim(&caller("t2"), "dev"),
+        Next::Wait
+    ));
+    for news in late {
+        reservations.settle(news);
+    }
+    // The first one's lease is given back, and the second asks for its own.
+    let Next::Ask(ended) = reservations.begin_claim(&caller("t2"), "dev") else {
+        panic!("the next owner must ask the broker itself");
+    };
+    assert_eq!(ended.len(), 1);
+    run(&socket, ended.into_iter().map(Errand::Release).collect());
+    let codex = Owner::new("sheprd:core:t2", "Codex", OwnerKind::Agent).unwrap();
+    let claimed = claim_at(&socket, "dev", &codex);
+    assert!(matches!(claimed, Claimed::Held(_)));
+    assert_eq!(
+        reservations.claimed(&caller("t2"), "dev", codex, claimed),
+        None
+    );
+    keep(&mut reservations, &socket);
+    assert_eq!(broker.driver().unwrap().label, "Codex");
+}
+
 #[test]
 fn a_person_in_the_vm_app_pauses_the_chat_and_hands_back() {
     let dir = tempfile::tempdir().unwrap();

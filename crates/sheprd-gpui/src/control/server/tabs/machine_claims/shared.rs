@@ -367,6 +367,7 @@ impl Reservations {
     fn settle(&mut self, news: News) {
         let News {
             machine,
+            owner,
             before,
             kept,
         } = news;
@@ -374,7 +375,11 @@ impl Reservations {
             self.2.remove(&machine);
         }
         let current = self.0.get_mut(&machine).filter(|reservation| {
-            reservation.shared.lease.as_ref().map(|lease| &lease.id) == before.as_ref()
+            let shared = &reservation.shared;
+            // The lease alone does not tell: before it has one, a reservation
+            // someone else made meanwhile looks the same.
+            shared.owner.as_ref() == Some(&owner)
+                && shared.lease.as_ref().map(|lease| &lease.id) == before.as_ref()
         });
         let Some(reservation) = current else {
             // It changed hands here while the broker was asked.
@@ -425,6 +430,8 @@ enum Errand {
 
 struct News {
     machine: String,
+    /// In whose name it was asked, and so whose lease a new one is.
+    owner: Owner,
     /// The lease asked about, so an answer that comes late changes nothing.
     before: Option<LeaseId>,
     kept: Kept,
@@ -490,6 +497,7 @@ fn run(socket: &Path, errands: Vec<Errand>) -> Vec<News> {
                 let kept = keep_at(socket, &machine, &owner, lease.as_ref());
                 news.push(News {
                     machine,
+                    owner,
                     before: lease,
                     kept,
                 });

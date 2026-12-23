@@ -9,6 +9,7 @@ fn reviewer(login: &str, verdict: Verdict) -> Reviewer {
         name: login.into(),
         avatar: None,
         bot: false,
+        unresolved: 0,
         verdict,
     }
 }
@@ -67,5 +68,28 @@ fn only_a_known_person_can_be_asked() {
     assert!(
         reviewers.ask(target(), URL, "maya", token()).is_err(),
         "one at a time"
+    );
+}
+
+#[test]
+fn a_read_from_before_the_request_does_not_undo_it() {
+    let now = Instant::now();
+    let mut reviewers = RailReviewers::default();
+    let before = || Some(vec![reviewer("maya", Verdict::ChangesRequested)]);
+    reviewers.finish(URL, before(), now);
+    reviewers.in_flight.insert(key(URL));
+    assert_eq!(reviewers.asked(URL, "maya".into()), "maya");
+    reviewers.finish(URL, before(), now);
+    assert_eq!(reviewers.get(URL)[0].verdict, Verdict::Waiting);
+    assert!(reviewers.due(URL, now + EVERY), "it is read again");
+
+    // One that began after it is the newer answer.
+    reviewers.in_flight.insert(key(URL));
+    reviewers.finish(URL, before(), now + EVERY);
+    assert_eq!(reviewers.get(URL)[0].verdict, Verdict::ChangesRequested);
+    // Dropped from the cache meanwhile, it is still named.
+    assert_eq!(
+        reviewers.asked("https://example.com", "maya".into()),
+        "maya"
     );
 }

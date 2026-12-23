@@ -25,6 +25,7 @@ const QUERY: &str = r#"query($owner: String!, $repo: String!, $number: Int!) {
       } } }
       latestOpinionatedReviews(first: 20) { nodes { state author { __typename login avatarUrl(size: 64) ... on User { id name } } } }
       latestReviews(first: 20) { nodes { state author { __typename login avatarUrl(size: 64) ... on User { id name } } } }
+      reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { nodes { author { __typename login avatarUrl(size: 64) ... on User { id name } } } } } }
     }
   }
 }"#;
@@ -56,6 +57,8 @@ pub struct Reviewer {
     pub avatar: Option<String>,
     /// Whether this is an app rather than a person.
     pub bot: bool,
+    /// Conversations they started that are not resolved, of the first 100.
+    pub unresolved: usize,
     pub verdict: Verdict,
 }
 
@@ -75,7 +78,9 @@ pub fn read(target: &Target, token: &ServerToken) -> crate::Result<Vec<Reviewer>
 
 /// The reviewers in `response`. One asked again waits, whatever they said
 /// before; else an approval or a request for changes outlasts later comments.
-/// The author's own replies, which GitHub also counts as reviews, are not.
+/// Whoever started an unresolved conversation counts too, even once their
+/// review was dismissed. The author's own replies, which GitHub also counts
+/// as reviews, do not.
 pub(super) fn parse(response: &Value, id: &str) -> crate::Result<Vec<Reviewer>> {
     let pr = &response["data"]["repository"]["pullRequest"];
     if pr["id"].as_str() != Some(id) {
@@ -95,15 +100,28 @@ pub(super) fn parse(response: &Value, id: &str) -> crate::Result<Vec<Reviewer>> 
             };
             reviewer(&node["author"], verdict)
         });
+    let unresolved: Vec<&Value> = nodes("reviewThreads")
+        .filter(|thread| thread["isResolved"] == false)
+        .map(|thread| &thread["comments"]["nodes"][0]["author"])
+        .collect();
+    let commented = unresolved
+        .iter()
+        .filter_map(|author| reviewer(author, Verdict::Commented));
     let author = text(&pr["author"]["login"]);
     let mut found: Vec<Reviewer> = Vec::new();
-    for next in requested.chain(reviewed) {
+    for next in requested.chain(reviewed).chain(commented) {
         let known = found
             .iter()
             .any(|reviewer| reviewer.login.eq_ignore_ascii_case(&next.login));
         if found.len() < LIMIT && !known && !next.login.eq_ignore_ascii_case(&author) {
             found.push(next);
         }
+    }
+    for reviewer in &mut found {
+        reviewer.unresolved = unresolved
+            .iter()
+            .filter(|author| text(&author["login"]).eq_ignore_ascii_case(&reviewer.login))
+            .count();
     }
     Ok(found)
 }
@@ -125,6 +143,7 @@ fn reviewer(node: &Value, verdict: Verdict) -> Option<Reviewer> {
         login,
         avatar: avatar(node),
         bot: node["__typename"] == "Bot",
+        unresolved: 0,
         verdict,
     })
 }

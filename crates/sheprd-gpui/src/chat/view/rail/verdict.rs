@@ -4,6 +4,7 @@
 use crate::{
     i18n::fl,
     notifications::safe_text,
+    pr_actions::reviewers::{Reviewer, Verdict as Stand},
     pull_request::{MergeState, Outcome, PullRequest, ReviewDecision, State},
 };
 
@@ -55,7 +56,7 @@ pub(super) enum Verdict {
 }
 
 impl Verdict {
-    pub(super) fn of(pr: &PullRequest) -> Self {
+    pub(super) fn of(pr: &PullRequest, reviewers: &[Reviewer]) -> Self {
         match pr.state {
             State::Merged => return Self::Merged,
             State::Closed => return Self::Closed,
@@ -66,7 +67,7 @@ impl Verdict {
         }
         let checks = Checks::of(pr);
         let fixes = checks.failed
-            + usize::from(changes_requested(pr))
+            + usize::from(changes_requested(pr, reviewers))
             + usize::from(base_trouble(pr).is_some());
         if fixes > 0 {
             return Self::Fix(fixes);
@@ -111,8 +112,13 @@ impl Verdict {
     }
 }
 
-pub(super) fn changes_requested(pr: &PullRequest) -> bool {
+/// Whether someone asks for changes. GitHub gives no overall decision where
+/// reviews are optional, so a reviewer's own word counts too.
+pub(super) fn changes_requested(pr: &PullRequest, reviewers: &[Reviewer]) -> bool {
     pr.review_decision == ReviewDecision::ChangesRequested
+        || reviewers
+            .iter()
+            .any(|reviewer| reviewer.verdict == Stand::ChangesRequested)
 }
 
 /// How the branch stands wrong with its base, in words, if it does.
@@ -125,8 +131,8 @@ pub(super) fn base_trouble(pr: &PullRequest) -> Option<String> {
     }
 }
 
-/// The counts under the headline, with `approvals` people having approved.
-pub(super) fn detail(pr: &PullRequest, verdict: Verdict, approvals: usize) -> Option<String> {
+/// The counts under the headline.
+pub(super) fn detail(pr: &PullRequest, verdict: Verdict, reviewers: &[Reviewer]) -> Option<String> {
     let checks = Checks::of(pr);
     let mut parts = Vec::new();
     match verdict {
@@ -135,7 +141,7 @@ pub(super) fn detail(pr: &PullRequest, verdict: Verdict, approvals: usize) -> Op
             if checks.failed > 0 {
                 parts.push(fl!("chat-rail-merge-why-failed", count = checks.failed));
             }
-            if changes_requested(pr) {
+            if changes_requested(pr, reviewers) {
                 parts.push(fl!("chat-rail-verdict-changes"));
             }
             parts.extend(base_trouble(pr));
@@ -157,6 +163,10 @@ pub(super) fn detail(pr: &PullRequest, verdict: Verdict, approvals: usize) -> Op
             if checks.passed > 0 {
                 parts.push(fl!("chat-rail-verdict-passed", count = checks.passed));
             }
+            let approvals = reviewers
+                .iter()
+                .filter(|reviewer| reviewer.verdict == Stand::Approved)
+                .count();
             if approvals > 0 {
                 parts.push(fl!("chat-rail-verdict-approvals", count = approvals));
             }

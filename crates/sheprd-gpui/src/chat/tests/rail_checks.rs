@@ -119,4 +119,18 @@ fn failed_checks_show_their_steps_and_draft_a_fix(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-rail-awaited").is_some());
     assert!(cx.debug_bounds("chat-rail-review-again-0").is_some());
     assert!(cx.debug_bounds("chat-rail-review-again-1").is_none());
+
+    // Where reviews are optional GitHub decides nothing overall; the person
+    // who requested changes still shows, and those with nothing open do not.
+    view.update(cx, |window, cx| {
+        let mut pr = crate::pull_request::green_fixture().unwrap();
+        pr.url = URL.into();
+        pr.review_decision = crate::pull_request::ReviewDecision::None;
+        pr.review_threads_unresolved = 0;
+        window.seed_chat_own_pull_request("w1:p1", pr);
+        cx.notify();
+    });
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-reviews").is_some());
+    assert!(cx.debug_bounds("chat-rail-review-again-0").is_some());
 }

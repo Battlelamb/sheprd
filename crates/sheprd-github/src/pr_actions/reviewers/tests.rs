@@ -82,3 +82,37 @@ fn an_app_cannot_be_asked_again_and_untrusted_fields_are_dropped() {
 fn another_pull_requests_reviewers_are_refused() {
     assert!(parse(&response(vec![], vec![], vec![]), "PR_2").is_err());
 }
+
+#[test]
+fn unresolved_conversations_belong_to_who_started_them() {
+    let thread = |login: &str, resolved: bool| json!({"isResolved": resolved, "comments": {"nodes": [{"author": user(login)}]}});
+    let mut answer = response(
+        vec![],
+        vec![
+            review("APPROVED", user("bob")),
+            review("DISMISSED", user("cara")),
+        ],
+        vec![review("COMMENTED", user("alice"))],
+    );
+    answer["data"]["repository"]["pullRequest"]["reviewThreads"] = json!({"nodes": [
+        thread("alice", true),
+        thread("bob", false),
+        thread("bob", false),
+        thread("cara", false),
+        thread("author", false),
+        {"isResolved": false, "comments": {"nodes": [{"author": null}]}},
+    ]});
+    let found: Vec<_> = parse(&answer, "PR_1")
+        .unwrap()
+        .into_iter()
+        .map(|reviewer| (reviewer.login, reviewer.verdict, reviewer.unresolved))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("bob".to_owned(), Verdict::Approved, 2),
+            ("alice".to_owned(), Verdict::Commented, 0),
+            ("cara".to_owned(), Verdict::Commented, 1),
+        ]
+    );
+}

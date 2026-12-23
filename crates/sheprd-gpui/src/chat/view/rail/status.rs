@@ -86,11 +86,7 @@ impl SheprdWindow {
         } else {
             &[]
         };
-        let approvals = reviewers
-            .iter()
-            .filter(|reviewer| reviewer.verdict == Stand::Approved)
-            .count();
-        let verdict = Verdict::of(pr);
+        let verdict = Verdict::of(pr, reviewers);
         let checks = Checks::of(pr);
         let headline = div()
             .flex()
@@ -103,7 +99,7 @@ impl SheprdWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(verdict.headline()),
             )
-            .children(detail(pr, verdict, approvals).map(|detail| {
+            .children(detail(pr, verdict, reviewers).map(|detail| {
                 div()
                     .text_size(small * 0.92)
                     .text_color(rgb(theme.subtext()))
@@ -139,8 +135,8 @@ impl SheprdWindow {
             .children(self.render_chat_rail_merge_now(chat, pr, cx))
     }
 
-    /// Reviews that ask for something: requested changes, and comments while
-    /// conversations are unresolved.
+    /// Reviews that ask for something: requested changes, and who started the
+    /// conversations still unresolved.
     fn render_chat_rail_reviews_group(
         &self,
         pr: &PullRequest,
@@ -148,16 +144,15 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let unresolved = pr.review_threads_unresolved;
-        let changes = changes_requested(pr);
+        let changes = changes_requested(pr, reviewers);
         if !changes && unresolved == 0 {
             return None;
         }
         let shown: Vec<_> = reviewers
             .iter()
-            .filter(|reviewer| match reviewer.verdict {
-                Stand::ChangesRequested => true,
-                Stand::Commented => unresolved > 0,
-                Stand::Approved | Stand::Waiting => false,
+            .filter(|reviewer| {
+                reviewer.verdict == Stand::ChangesRequested
+                    || (unresolved > 0 && reviewer.unresolved > 0)
             })
             .collect();
         let word = if changes {
@@ -346,10 +341,9 @@ impl SheprdWindow {
         fine.extend(
             reviewers
                 .iter()
-                .filter(|reviewer| match reviewer.verdict {
-                    Stand::Approved => true,
-                    Stand::Commented => pr.review_threads_unresolved == 0,
-                    Stand::ChangesRequested | Stand::Waiting => false,
+                .filter(|reviewer| {
+                    matches!(reviewer.verdict, Stand::Approved | Stand::Commented)
+                        && (pr.review_threads_unresolved == 0 || reviewer.unresolved == 0)
                 })
                 .map(|reviewer| reviewer.name.clone()),
         );

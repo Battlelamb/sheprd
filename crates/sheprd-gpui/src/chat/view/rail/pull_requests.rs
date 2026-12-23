@@ -137,7 +137,10 @@ impl SheprdWindow {
                     .chat_rail_fold(chat, RailSection::PullRequests)
                     .is_open()
             })
-            .map(|pr| super::verdict::Verdict::of(pr).headline());
+            .map(|pr| {
+                let reviewers = self.rail_reviewers.get(&pr.url);
+                super::verdict::Verdict::of(pr, reviewers).headline()
+            });
         if count == 0 {
             return None;
         }

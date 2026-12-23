@@ -4,17 +4,31 @@ use super::super::{
     status::base_prompt,
     verdict::{Verdict, detail},
 };
+use crate::pr_actions::reviewers::{Reviewer, Verdict as Stand};
 use crate::pull_request::{
     MergeState, PullRequest, ReviewDecision, State, ci_fixture, green_fixture,
 };
 
+fn reviewer(verdict: Stand) -> Reviewer {
+    Reviewer {
+        id: None,
+        login: "maya".into(),
+        name: "Maya".into(),
+        avatar: None,
+        bot: false,
+        unresolved: 0,
+        verdict,
+    }
+}
+
 /// The headline and the counts, without the marks around names.
 fn says(pr: &PullRequest, approvals: usize) -> (String, String) {
-    let verdict = Verdict::of(pr);
+    let reviewers = vec![reviewer(Stand::Approved); approvals];
+    let verdict = Verdict::of(pr, &reviewers);
     let plain = |text: String| text.replace(['\u{2068}', '\u{2069}'], "");
     (
         plain(verdict.headline()),
-        plain(detail(pr, verdict, approvals).unwrap_or_default()),
+        plain(detail(pr, verdict, &reviewers).unwrap_or_default()),
     )
 }
 
@@ -85,4 +99,18 @@ fn the_base_prompt_quotes_the_branch_as_data() {
     let dirty = base_prompt(&pr);
     assert!(dirty.contains("resolve the conflicts"), "{dirty}");
     assert!(dirty.contains("\\\""), "{dirty}");
+}
+
+#[core::prelude::v1::test]
+fn changes_requested_count_where_reviews_are_optional() {
+    let mut pr = green_fixture().unwrap();
+    pr.review_decision = ReviewDecision::None;
+    assert_eq!(Verdict::of(&pr, &[]), Verdict::Ready);
+    let reviewers = [reviewer(Stand::ChangesRequested)];
+    let verdict = Verdict::of(&pr, &reviewers);
+    assert_eq!(verdict, Verdict::Fix(1));
+    assert_eq!(
+        detail(&pr, verdict, &reviewers).as_deref(),
+        Some("Changes requested")
+    );
 }

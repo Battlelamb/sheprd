@@ -39,6 +39,9 @@ const MAX_KEPT: usize = 16;
 pub(crate) struct RailReviewers {
     read: HashMap<String, Read>,
     in_flight: HashSet<String>,
+    /// Reads that began before GitHub accepted a request for review, whose
+    /// answers may still say the reviewer was not asked.
+    outdated: HashSet<String>,
     avatars: ProfileAvatars,
     actions: pr_actions::Actions,
     /// The pull request and login a request for review is running for.
@@ -91,6 +94,9 @@ impl RailReviewers {
     pub(crate) fn finish(&mut self, url: &str, found: Option<Vec<Reviewer>>, now: Instant) {
         let key = key(url);
         self.in_flight.remove(&key);
+        if self.outdated.remove(&key) {
+            return;
+        }
         if !self.read.contains_key(&key)
             && self.read.len() >= MAX_KEPT
             && let Some(oldest) = self
@@ -117,19 +123,20 @@ impl RailReviewers {
     /// approved, and one still asked.
     #[cfg(any(test, all(feature = "mockup", feature = "integration-test")))]
     pub(crate) fn seed_fixture(&mut self, url: &str) {
-        let reviewer = |name: &str, bot: bool, verdict| Reviewer {
+        let reviewer = |name: &str, bot: bool, verdict, unresolved| Reviewer {
             id: (!bot).then(|| "U_fixture".to_owned()),
             login: name.to_lowercase().replace(' ', "-"),
             name: name.to_owned(),
             avatar: None,
             bot,
+            unresolved,
             verdict,
         };
         let found = vec![
-            reviewer("Jonas Weber", false, Verdict::Waiting), // i18n: data
-            reviewer("Maya Chen", false, Verdict::ChangesRequested), // i18n: data
-            reviewer("greptile-apps", true, Verdict::Commented), // i18n: data
-            reviewer("Ines Novak", false, Verdict::Approved), // i18n: data
+            reviewer("Jonas Weber", false, Verdict::Waiting, 0), // i18n: data
+            reviewer("Maya Chen", false, Verdict::ChangesRequested, 0), // i18n: data
+            reviewer("greptile-apps", true, Verdict::Commented, 2), // i18n: data
+            reviewer("Ines Novak", false, Verdict::Approved, 0), // i18n: data
         ];
         self.finish(url, Some(found), Instant::now());
     }
@@ -165,6 +172,26 @@ impl RailReviewers {
         Ok(())
     }
 
+    /// Notes that GitHub asked `login` to review `url`; the name to say it by.
+    fn asked(&mut self, url: &str, login: String) -> String {
+        let key = key(url);
+        if self.in_flight.contains(&key) {
+            self.outdated.insert(key.clone());
+        }
+        let reviewer = self.read.get_mut(&key).and_then(|read| {
+            read.reviewers
+                .iter_mut()
+                .find(|reviewer| reviewer.login == login)
+        });
+        match reviewer {
+            Some(reviewer) => {
+                reviewer.verdict = Verdict::Waiting;
+                reviewer.name.clone()
+            }
+            None => login,
+        }
+    }
+
     /// Takes the finished request. Once GitHub accepted it, the reviewer
     /// waits at once, before the next read says so.
     fn settle(&mut self) -> Option<Result<String, String>> {
@@ -176,13 +203,7 @@ impl RailReviewers {
         if let Some(error) = self.actions.error() {
             return Some(Err(error.localize()));
         }
-        let read = self.read.get_mut(&key(&url))?;
-        let reviewer = read
-            .reviewers
-            .iter_mut()
-            .find(|reviewer| reviewer.login == login)?;
-        reviewer.verdict = Verdict::Waiting;
-        Some(Ok(reviewer.name.clone()))
+        Some(Ok(self.asked(&url, login)))
     }
 }
 

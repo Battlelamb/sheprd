@@ -13,5 +13,7 @@ settings-status-bar-detailed = 詳細
 settings-status-bar-compact = コンパクト
 settings-status-bar-awake-display = ディスプレイとシステム
 settings-status-bar-awake-system = システムのみ
+settings-status-bar-dim-never = しない
+settings-status-bar-dim-minutes = { $minutes }分
 settings-status-bar-with-label = ラベル付き
 settings-status-bar-icon-only = アイコンのみ

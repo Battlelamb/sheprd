@@ -22,6 +22,8 @@ const SCOPES: [(AwakeScope, &str); 2] = [
     (AwakeScope::Display, "settings-status-bar-awake-display"),
     (AwakeScope::System, "settings-status-bar-awake-system"),
 ];
+/// Idle minutes before the displays dim; 0 never dims.
+const DIM_MINUTES: [u16; 4] = [0, 5, 10, 30];
 const OVERFLOWS: [(Overflow, &str); 2] = [
     (Overflow::Shelf, "settings-status-bar-overflow-shelf"),
     (Overflow::Shrink, "settings-status-bar-overflow-shrink"),
@@ -37,6 +39,13 @@ fn choices<T: Copy>(choices: &[(T, &str)]) -> Vec<(T, String)> {
         .iter()
         .map(|&(value, message)| (value, i18n::message(message, &[])))
         .collect()
+}
+
+fn dim_label(minutes: u16) -> String {
+    match minutes {
+        0 => fl!("settings-status-bar-dim-never"),
+        minutes => fl!("settings-status-bar-dim-minutes", minutes = minutes),
+    }
 }
 
 /// A status bar button row: its id, the message titling it, current value
@@ -253,6 +262,29 @@ impl SettingsWindow {
                     cx,
                 )),
             )
+            // Only macOS dims.
+            .children(cfg!(target_os = "macos").then(|| {
+                let shown = items.keep_awake_scope == AwakeScope::Display;
+                ui::row(
+                    theme,
+                    "status-keep-awake-dim",
+                    fl!("settings-status-keep-awake-dim"),
+                )
+                .description(fl!("settings-status-keep-awake-dim-description"))
+                .control(ui::segmented(
+                    theme,
+                    "status-keep-awake-dim-minutes",
+                    &DIM_MINUTES.map(|minutes| (minutes, dim_label(minutes))),
+                    shown.then_some(items.keep_awake_dim_minutes),
+                    shown,
+                    on_value(cx, |this, minutes, _, cx| {
+                        this.save_preference(
+                            Preference::StatusBar(Edit::KeepAwakeDimMinutes(minutes)),
+                            cx,
+                        )
+                    }),
+                ))
+            }))
             .child(
                 ui::row(
                     theme,

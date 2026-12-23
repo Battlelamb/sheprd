@@ -335,7 +335,7 @@ sheprd space closed forget ID... | --gone | --merged | --repo PATH | --all [--dr
             "sheprd keybinds [list]\n    The window's shortcuts.\nsheprd keybinds check\n    Herdr's custom commands this client cannot reach; exits 1 if any."
         }
         "caffeine" => {
-            "sheprd caffeine [status]\nsheprd caffeine on|off|toggle [--for 90s|30m|2h]\n    Keep the display and the machine awake. With --for (at most 24h),\n    caffeine turns off then, unless it was changed in the meantime."
+            "sheprd caffeine [status]\nsheprd caffeine on|off|toggle [--for 90s|30m|2h]\n    Keep the display and the machine awake. With --for (at most 24h),\n    caffeine turns off then, unless it was changed in the meantime.\n    On macOS the displays dim after 10 idle minutes, until the next input;\n    status_bar.keep_awake_dim_minutes changes that, and 0 never dims."
         }
         "sound" => {
             "sheprd sound [list]\n    The notification sounds.\nsheprd sound play [done|request]\n    Preview the selected theme even when agent sounds are muted.\nsheprd ui settings sound\nsheprd config set sound.enabled false\n    Mute automatic agent sounds and chat cues in Sheprd.\nsheprd config set sound.theme classic|orc|duck|arcade\n    Classic uses custom Herdr MP3s when available.\nsheprd config set sound.volume 0..100\n    Zero silences previews too."

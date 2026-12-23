@@ -111,6 +111,9 @@ pub struct StatusBar {
     pub device_tags: bool,
     pub keep_awake: bool,
     pub keep_awake_scope: AwakeScope,
+    /// Idle minutes before the cup's lit displays dim until the next input;
+    /// 0 never dims. macOS only, and not with the `system` scope.
+    pub keep_awake_dim_minutes: u16,
     /// Start an indefinite keep-awake hold when the personal app launches.
     pub keep_awake_on_launch: bool,
     /// Hidden by default to keep the bar short; Settings > Status bar shows it.
@@ -134,6 +137,7 @@ impl Default for StatusBar {
             device_tags: true,
             keep_awake: true,
             keep_awake_scope: AwakeScope::default(),
+            keep_awake_dim_minutes: 10,
             keep_awake_on_launch: false,
             theme: Button::Hidden,
             shortcuts: Button::Hidden,
@@ -155,6 +159,7 @@ pub(crate) enum Edit {
     DeviceTags(bool),
     KeepAwake(bool),
     KeepAwakeScope(AwakeScope),
+    KeepAwakeDimMinutes(u16),
     KeepAwakeOnLaunch(bool),
     Theme(Button),
     Shortcuts(Button),
@@ -174,6 +179,9 @@ impl Edit {
             Self::DeviceTags(shown) => ("device_tags", shown.into()),
             Self::KeepAwake(shown) => ("keep_awake", shown.into()),
             Self::KeepAwakeScope(scope) => ("keep_awake_scope", scope.name().into()),
+            Self::KeepAwakeDimMinutes(minutes) => {
+                ("keep_awake_dim_minutes", i64::from(minutes).into())
+            }
             Self::KeepAwakeOnLaunch(enabled) => ("keep_awake_on_launch", enabled.into()),
             Self::Theme(button) => ("theme", button.name().into()),
             Self::Shortcuts(button) => ("shortcuts", button.name().into()),

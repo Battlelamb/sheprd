@@ -63,7 +63,7 @@ impl ChatPane {
         self.menu = None;
         self.menu_search = None;
         self.shortcuts.set(false, crate::motion::now(), false);
-        self.drafts_menu.set(false, crate::motion::now(), false);
+        self.drafts_menu.set(false, crate::motion::now(), 0);
         if error.permanent()
             || (self.target.existing.is_some()
                 && matches!(error, Error::Bye(sheprd_chat_protocol::ByeReason::Exiting)))

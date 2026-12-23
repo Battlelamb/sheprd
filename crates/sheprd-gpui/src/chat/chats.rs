@@ -174,8 +174,8 @@ pub(crate) struct ChatPane {
     /// closes with [`Menu::Shortcuts`].
     pub(crate) shortcuts: crate::motion::Toggle,
     /// How much of the saved drafts popover shows, as it opens and closes with
-    /// [`Menu::Drafts`].
-    pub(crate) drafts_menu: crate::motion::Toggle,
+    /// [`Menu::Drafts`], and whether its search field stays.
+    pub(crate) drafts_menu: super::view::drafts::DraftsMenu,
     /// Shortcut IDs staged while the palette stays open, recorded
     /// once it closes so MostUsed ordering does not jump rows mid-selection.
     pub(crate) pending_shortcut_uses: Vec<String>,

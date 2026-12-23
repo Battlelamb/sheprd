@@ -15,7 +15,7 @@ mod credit;
 pub(crate) mod diagram;
 mod disclosure;
 mod display;
-mod drafts;
+pub(super) mod drafts;
 mod earlier;
 mod effects;
 mod embeds;
@@ -704,7 +704,7 @@ impl SheprdWindow {
             pane.menu = None;
             pane.menu_search = None;
             pane.shortcuts.set(false, now, false);
-            pane.drafts_menu.set(false, now, false);
+            pane.drafts_menu.set(false, now, 0);
             if closing_shortcuts {
                 self.flush_chat_shortcut_uses(pane_id, cx);
             }

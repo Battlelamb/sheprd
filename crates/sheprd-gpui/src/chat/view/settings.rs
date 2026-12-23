@@ -200,9 +200,7 @@ impl SheprdWindow {
                     matches!(&option.kind, OptionKind::Select { choices, .. }
                         if choices.len() > SEARCHABLE)
                 }),
-            // One draft or none needs no search.
-            Menu::Drafts => draft_count >= super::drafts::MIN_SEARCHED,
-            Menu::Shortcuts | Menu::Resume | Menu::Suggestions(_) => true,
+            Menu::Shortcuts | Menu::Drafts | Menu::Resume | Menu::Suggestions(_) => true,
             Menu::Agent
             | Menu::HomeHosts
             | Menu::HomeModes
@@ -227,7 +225,7 @@ impl SheprdWindow {
         }
         pane.menu = opening.then_some(menu);
         pane.shortcuts.set(shortcuts, now, false);
-        pane.drafts_menu.set(drafts, now, false);
+        pane.drafts_menu.set(drafts, now, draft_count);
         let search = (opening && long).then(|| {
             let input = cx.new(|cx| {
                 let mut input = SearchInput::new(cx);
@@ -267,7 +265,10 @@ impl SheprdWindow {
         let focus = if shortcuts {
             pane.palette.focus.clone()
         } else {
-            match pane.menu_search.as_ref().filter(|_| pane.menu.is_some()) {
+            // A drafts popover opened with one draft or none leaves the
+            // keyboard in the composer: its search field is hidden.
+            let searching = pane.menu.is_some() && (!drafts || pane.drafts_menu.search_shown());
+            match pane.menu_search.as_ref().filter(|_| searching) {
                 Some((input, _)) => Some(input.read(cx).focus.clone()),
                 None => pane
                     .composer

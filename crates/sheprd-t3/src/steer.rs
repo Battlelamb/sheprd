@@ -311,6 +311,8 @@ pub fn dispatch(
         | Command::SwitchAgent { .. }
         | Command::AddPullRequest { .. }
         | Command::ReportWorker { .. }
+        | Command::WatchPullRequest { .. }
+        | Command::UnwatchPullRequest { .. }
         | Command::SetVirtualPods { .. }
         | Command::ShowComponent { .. }
         | Command::WriteRailTab { .. }

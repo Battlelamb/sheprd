@@ -214,6 +214,8 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.switch_agent(agent, model, when_idle),
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::ReportWorker { report } => self.hear_worker(id, &report),
+            Command::WatchPullRequest { url, each } => self.watch_pull_request(&url, each),
+            Command::UnwatchPullRequest { url } => self.unwatch_pull_request(url.as_deref()),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),

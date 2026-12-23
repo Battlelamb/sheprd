@@ -700,6 +700,34 @@ settled is not woken.
 Reports go over the parent's local socket, so a worker on another host does not
 send any, and neither does one whose pane is closed while it works.
 
+### Watched pull requests wake the agent
+
+A chat watches each pull request its agent creates or pushes to, and any it
+names with `sheprd chat watch pr URL`, so nobody has to ask the agent for an
+update (`watch.rs`, `session/watch.rs`). The chat program asks GitHub on
+threads of its own with the agent's `gh` (`gh api graphql`, one query a look,
+30-second deadline, bounded output) in the chat's folder: every 20 seconds
+while checks run or have yet to start, every two minutes once they are done,
+backing off to 15 minutes while GitHub cannot be reached. None of it spends
+the agent's tokens; only the update is a prompt.
+
+- A failing check, a review decision of approved or changes requested, a new
+  review or comment by someone other than the `gh` account, and a new conflict
+  with the base wake the agent after 20 seconds that gather what comes with them.
+- The end of every check on the head commit, seen on two looks in a row, a
+  merge, and a close wake it at once. A passing check only counts toward that
+  summary unless the watch asked for `--each`.
+- The first look only learns where the pull request stands.
+
+The update reaches the agent the way workers' reports do: marked as not the
+person's, gathered into one queued prompt while the agent works, and held when
+the person stopped the chat. Names from GitHub are cut to one line, and only
+`https://` details links are kept. The rail lists each watch under
+**Watching** with where its checks stand. A watch ends at a merge or close,
+when `sheprd chat watch stop` stops it, or a day after it was last pushed to or
+asked for; a stopped one is not watched again on a push until asked. A chat
+watches at most 16, and its program keeps them for as long as it runs.
+
 ## Limits
 
 - Sheprd attaches through `sheprd_client::private_endpoint`: on Unix a

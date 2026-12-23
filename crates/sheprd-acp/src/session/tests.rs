@@ -63,6 +63,7 @@ mod streaming;
 mod switch;
 mod thread_read;
 mod threads;
+mod watch;
 mod watchdog;
 mod workers;
 mod worktree_rail;

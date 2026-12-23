@@ -272,6 +272,21 @@ pub enum Command {
     ReportWorker {
         report: Box<crate::WorkerReport>,
     },
+    /// Watches the pull request at `url` and wakes the agent when its checks
+    /// fail or finish, a review or comment arrives, or it merges or closes
+    /// ([`crate::watch`]); `each` also wakes it for every check that passes.
+    /// Programs before it refuse it as [`Rejection::Unsupported`].
+    WatchPullRequest {
+        url: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        each: bool,
+    },
+    /// Stops watching the pull request at `url`, or every one when `None`.
+    /// A stopped pull request is not watched again when the agent pushes to it.
+    UnwatchPullRequest {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+    },
     /// Keeps what a composer holds and has not sent as the chat's draft,
     /// for every client to show; empty text clears it. Refused with
     /// [`Rejection::PromptTooLong`] beyond [`MAX_PROMPT_SIZE`].

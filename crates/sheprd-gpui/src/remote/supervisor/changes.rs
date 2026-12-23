@@ -59,18 +59,28 @@ impl Supervisor {
         supervisor.voice_polling = true;
         let job = executor.spawn(async move {
             let Ok(Response::VoiceAsks { asks }) = send(&address, &Request::VoiceAsks) else {
-                return;
+                return false;
             };
+            let mut exchanged = false;
             for ask in asks {
                 let answer = crate::voice::accounts()
                     .ok()
                     .and_then(|store| store.exchange(ask.offer).ok());
+                exchanged |= answer.is_some();
                 let _ = send(&address, &Request::VoiceAnswer { id: ask.id, answer });
             }
+            exchanged
         });
         cx.spawn(async move |cx| {
-            job.await;
-            cx.update(|cx| cx.global_mut::<Self>().voice_polling = false);
+            let exchanged = job.await;
+            cx.update(|cx| {
+                cx.global_mut::<Self>().voice_polling = false;
+                // A phone may have given this computer its first voice: the
+                // chat composer offers the microphone once it has one.
+                if exchanged {
+                    crate::voice::setup::refresh(cx);
+                }
+            });
         })
         .detach();
     }

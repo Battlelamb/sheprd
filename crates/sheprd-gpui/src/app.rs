@@ -161,6 +161,9 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     // Only the user's own app answers agents; native test modes stay private.
     if personal {
         crate::control::install(cx);
+        // Nor do they read the user's voice accounts, which can unlock a
+        // keyring: their composers offer no microphone.
+        crate::voice::setup::refresh(cx);
         crate::window::system_notifications::install(cx);
         // Nor do they start VS Code.
         crate::code_server::Launcher::install(cx);
@@ -248,7 +251,6 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         });
     }
     crate::endpoint::watch_network();
-    crate::voice::setup::refresh(cx);
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     crate::app_badge::install(cx);
     // A Dock quit can arrive before any virtual machine has started.

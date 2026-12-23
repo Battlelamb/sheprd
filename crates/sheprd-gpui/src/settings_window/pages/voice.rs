@@ -342,14 +342,15 @@ impl SettingsWindow {
         });
         cx.spawn(async move |this, cx| {
             let result = job.await;
+            // The speaking voice's key may also transcribe: the chat
+            // composer's microphone follows what is saved, even when
+            // Settings closed meanwhile.
+            if result.is_ok() && matches!(action, ActionKind::Save | ActionKind::Disconnect) {
+                cx.update(voice::setup::refresh);
+            }
             let _ = this.update(cx, |this, cx| {
                 this.voice.busy = false;
                 this.voice.previewing = false;
-                // The speaking voice's key may also transcribe: the chat
-                // composer's microphone follows what is saved.
-                if result.is_ok() && matches!(action, ActionKind::Save | ActionKind::Disconnect) {
-                    voice::setup::refresh(cx);
-                }
                 match result {
                     Ok(Some(account)) => {
                         this.voice.verifier = None;

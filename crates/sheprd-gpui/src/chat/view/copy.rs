@@ -67,7 +67,7 @@ impl SheprdWindow {
             .chat_copy_button(
                 ("chat-copy", id),
                 format!("chat-copy-{id}"),
-                text.to_owned(),
+                std::sync::Arc::<str>::from(text),
                 fl!("chat-copy-message-done"),
                 cx,
             )

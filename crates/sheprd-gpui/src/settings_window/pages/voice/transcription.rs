@@ -279,11 +279,15 @@ impl SettingsWindow {
         });
         cx.spawn(async move |this, cx| {
             let result = job.await;
+            // Even when Settings closed meanwhile, the chat composer's
+            // microphone follows what is saved.
+            if result.is_ok() {
+                cx.update(voice::setup::refresh);
+            }
             let _ = this.update(cx, |this, cx| {
                 this.voice.busy = false;
                 match result {
                     Ok(account) => {
-                        voice::setup::refresh(cx);
                         this.voice.transcription.saved = account;
                         this.dismiss_voice_sheet(cx);
                     }

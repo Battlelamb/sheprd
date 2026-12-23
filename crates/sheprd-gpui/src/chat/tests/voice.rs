@@ -74,6 +74,26 @@ fn close(
 }
 
 #[gpui::test]
+fn without_a_voice_provider_the_composer_hides_the_microphone_and_waveform(
+    cx: &mut TestAppContext,
+) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    cx.update(|_, cx| crate::voice::setup::set(false, cx));
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(Vec::new()), cx);
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-send").is_some());
+    assert!(cx.debug_bounds("chat-dictation").is_none());
+    assert!(cx.debug_bounds("chat-voice").is_none());
+
+    // Saving one in Settings > Voice brings both back.
+    cx.update(|_, cx| crate::voice::setup::set(true, cx));
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-dictation").is_some());
+    assert!(cx.debug_bounds("chat-voice").is_some());
+}
+
+#[gpui::test]
 fn the_waveform_opens_voice_mode_over_the_chat_and_escape_ends_it(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();

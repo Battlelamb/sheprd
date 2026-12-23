@@ -24,6 +24,8 @@ pub(super) fn open(
     target: ConnectTarget,
 ) -> (Entity<SheprdWindow>, MockPeer, &mut VisualTestContext) {
     let peer = MockPeer::advertising(&[]);
+    // Chats here may dictate and talk; the composer hides both otherwise.
+    cx.update(|cx| crate::voice::setup::set(true, cx));
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
         view.config.features.acp_chats = true;

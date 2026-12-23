@@ -10,6 +10,7 @@ use crate::{
     prefs::LoginItem,
     viewer::HumanLeases,
 };
+pub(crate) use machine_ops::HUMAN_LEASE_TTL_SECONDS;
 use sheprd_machine_broker::{Backend, HostBackend};
 use sheprd_machine_broker_client::protocol::History;
 use std::{

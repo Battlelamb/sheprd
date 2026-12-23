@@ -2,6 +2,7 @@
 //! at the broker, and what the large one of [`crate::guest_view`] needs to
 //! know: whose lease lets the person type, and what to say over it.
 
+pub mod gate;
 pub mod picture;
 pub mod session;
 
@@ -31,6 +32,14 @@ impl HumanLeases {
             .unwrap_or_else(PoisonError::into_inner)
             .get(machine)
             .cloned()
+    }
+
+    /// Forgets a lease the broker no longer honours, before the worker hears.
+    pub fn forget(&self, machine: &str, lease: &LeaseId) {
+        let mut published = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if published.get(machine) == Some(lease) {
+            published.remove(machine);
+        }
     }
 
     /// Replaces the published leases with the worker's current ones.

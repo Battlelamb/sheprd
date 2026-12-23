@@ -265,6 +265,16 @@ impl Client {
         }
     }
 
+    /// Asks whether `lease_id` may act on its machine right now.
+    pub fn check_lease(&mut self, lease_id: &LeaseId) -> Result<LeaseInfo> {
+        match self.call(&Request::CheckLease {
+            lease_id: lease_id.clone(),
+        })? {
+            Reply::Holds { lease } => Ok(lease),
+            _ => Err(Error::Protocol("expected holds reply")),
+        }
+    }
+
     /// Releases `lease_id`, returning `(machine_name, deleted)`.
     pub fn release(&mut self, lease_id: &LeaseId) -> Result<(String, bool)> {
         match self.call(&Request::Release {

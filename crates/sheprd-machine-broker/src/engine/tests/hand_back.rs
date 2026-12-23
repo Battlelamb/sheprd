@@ -157,6 +157,34 @@ fn the_agent_waits_and_resumes_under_the_same_lease() {
     );
 }
 
+/// What precedes a person's every key: right at once after the machine changes
+/// hands, and neither prolonging the lease nor recorded.
+#[test]
+fn checking_a_lease_tells_who_drives_now_and_changes_nothing() {
+    let (engine, t0) = (engine(), Instant::now());
+    let check = |lease: &LeaseId, now| {
+        let request = Request::CheckLease {
+            lease_id: lease.clone(),
+        };
+        match engine.handle_at(request, now) {
+            Ok(Reply::Holds { lease }) => Ok(lease.machine),
+            Ok(other) => panic!("expected holds, got {other:?}"),
+            Err(error) => Err(error.to_wire().0),
+        }
+    };
+    let agent = claim_dev(&engine, t0);
+    assert_eq!(check(&agent, at(t0, 50)).as_deref(), Ok("dev"));
+    assert_eq!(check(&agent, at(t0, 61)), Err(ErrorCode::LeaseExpired));
+
+    let agent = claim_dev(&engine, at(t0, 62));
+    let first = take_over(&engine, "dev", "alex", true, at(t0, 63));
+    assert_eq!(check(&agent, at(t0, 63)), Err(ErrorCode::Paused));
+    assert_eq!(check(&first, at(t0, 63)).as_deref(), Ok("dev"));
+    let second = take_over(&engine, "dev", "sam", true, at(t0, 64));
+    assert_eq!(check(&first, at(t0, 64)), Err(ErrorCode::Preempted));
+    assert_eq!(check(&second, at(t0, 64)).as_deref(), Ok("dev"));
+}
+
 #[test]
 fn without_keep_driver_the_agent_loses_the_machine_as_before() {
     let (engine, t0) = (engine(), Instant::now());

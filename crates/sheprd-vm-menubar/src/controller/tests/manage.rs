@@ -378,3 +378,41 @@ fn quitting_leaves_machines_running_unless_told_otherwise() {
     bench.controller.shutdown();
     assert_eq!(shelf.disks().machines["dev"], MachineState::Running);
 }
+
+/// The window's input is checked with the broker itself, which knows that
+/// someone else took over before the worker does.
+#[test]
+fn input_stops_as_soon_as_someone_else_takes_over() {
+    use crate::viewer::gate::{Answer, checker};
+    use sheprd_machine_broker_client::{
+        Client,
+        protocol::{Owner, OwnerKind},
+    };
+
+    let bench = Bench::new();
+    bench.create("dev", true);
+    bench.run(MenuAction::TakeOverVm("dev".into()));
+    let socket = bench.controller.socket_path().to_owned();
+    let leases = bench.controller.human_leases();
+    let lease = leases.get("dev").unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    let asks = checker(socket.clone(), "dev".into(), move |lease, answer| {
+        tell.send((lease, answer)).unwrap();
+    })
+    .unwrap();
+    let ask = || {
+        asks.send(lease.clone()).unwrap();
+        let (about, answer) = told.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(about, lease);
+        answer
+    };
+    assert!(matches!(ask(), Answer::Holds { .. }));
+
+    let other = Owner::new("sheprd-ui", "Sheprd", OwnerKind::Human).unwrap();
+    let mut client = Client::connect(&socket).unwrap();
+    client.take_over("dev", other, None).unwrap();
+    assert_eq!(ask(), Answer::Lost);
+
+    leases.forget("dev", &lease);
+    assert_eq!(leases.get("dev"), None);
+}

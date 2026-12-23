@@ -27,10 +27,11 @@ impl LiveScreen {
     pub(crate) fn open(
         machine: &str,
         leases: HumanLeases,
+        broker: std::path::PathBuf,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Self> {
-        let guest = GuestView::open(machine, leases)?;
+        let guest = GuestView::open(machine, leases, broker)?;
         // SAFETY: the pointer is to a live NSView in no view hierarchy, which
         // `guest` keeps alive for longer than the window's handle to it.
         #[allow(unsafe_code)]

@@ -290,7 +290,13 @@ impl AppView {
         let shown = self.live.as_ref().map(LiveScreen::machine);
         if shown != wanted.as_ref().map(|machine| machine.name.as_str()) {
             self.live = wanted.and_then(|machine| {
-                LiveScreen::open(&machine.name, controller.human_leases(), window, cx)
+                LiveScreen::open(
+                    &machine.name,
+                    controller.human_leases(),
+                    controller.socket_path().to_owned(),
+                    window,
+                    cx,
+                )
             });
             cx.notify();
         }

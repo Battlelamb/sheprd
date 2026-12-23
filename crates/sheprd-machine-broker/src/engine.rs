@@ -171,6 +171,11 @@ impl<B: Backend> BrokerEngine<B> {
                 lease_id,
                 ttl_seconds,
             } => self.renew(&lease_id, ttl_seconds, clock.now()),
+            Request::CheckLease { lease_id } => {
+                let now = clock.now();
+                let lease = self.lock_state().find_lease_mut(&lease_id)?.to_info(now);
+                Ok(Reply::Holds { lease })
+            }
             Request::Release { lease_id } => self.release(&lease_id, clock),
             Request::HandBack { lease_id } => self.hand_back(&lease_id, clock),
             Request::TakeOver {

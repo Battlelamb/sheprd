@@ -481,6 +481,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ttl_seconds: Option<u64>,
     },
+    /// Whether a lease may act on its machine right now. Unlike a renewal it
+    /// changes nothing and leaves no trace, so it can precede every key. An
+    /// older broker refuses it as an invalid request.
+    CheckLease { lease_id: LeaseId },
     /// Release an active lease (and delete its clone if disposable).
     Release { lease_id: LeaseId },
     /// Immediately preempt the current driver (human callers only).
@@ -687,6 +691,10 @@ pub enum Reply {
         lease: LeaseInfo,
     },
     Renewed {
+        lease: LeaseInfo,
+    },
+    /// The lease is good.
+    Holds {
         lease: LeaseInfo,
     },
     Released {

@@ -8,7 +8,7 @@ use sheprd_machine_broker_client::{
 };
 use std::{path::PathBuf, sync::Arc};
 
-pub(super) const HUMAN_LEASE_TTL_SECONDS: u64 = 600;
+pub(crate) const HUMAN_LEASE_TTL_SECONDS: u64 = 600;
 /// The lease an operation holds only for itself. Starting a machine may take
 /// 90 seconds; the broker keeps the lease while the operation runs.
 const OPERATION_TTL_SECONDS: u64 = 60;

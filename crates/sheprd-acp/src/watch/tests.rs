@@ -398,7 +398,9 @@ fn a_big_wave_of_news_goes_in_updates_that_fit() {
     let mut now = later + GATHER;
     let first = watches.poll(now, Path::new(".")).unwrap();
     assert!(first.text.contains("more checks failed"), "{}", first.text);
-    assert!(!first.text.contains("o/r#16 ("), "split in several updates");
+    // Looks answer in any order, so any of them may be the ones left out.
+    let all = (1..=16).all(|number| first.text.contains(&format!("o/r#{number} (")));
+    assert!(!all, "split in several updates");
     let mut next = Some(first);
     while let Some(update) = next {
         assert!(

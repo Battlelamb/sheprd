@@ -61,4 +61,48 @@ class ChatHistoryTest {
         assertEquals(ChatHistory.End.LIMIT, loaded.end)
         assertEquals(32, loaded.entries.size)
     }
+
+    @Test fun filterScansPastReplyBudgetAndResumesAfterFailure() = runBlocking {
+        var history = ChatHistory()
+        repeat(32) {
+            history = history.loadPage(100) { page(Entry(it - 1, EntryKind.User("prompt"))) }
+        }
+        assertEquals(ChatHistory.End.LIMIT, history.end)
+        assertNull(history.endFor(true))
+        history = history.loadPage(100) { page(reply(67)) }
+        history = history.loadPage(100) { error("offline") }
+        assertEquals("offline", history.failure)
+        history = history.loadPage(100) {
+            assertEquals(67L, it)
+            page(Entry(5, EntryKind.User("older")), reply(6))
+        }
+        assertNull(history.failure)
+        history = history.loadPage(100) {
+            assertEquals(5L, it)
+            page(Entry(1, EntryKind.User("first")), reply(2)).copy(hasMore = false)
+        }
+        assertEquals(ChatHistory.End.COMPLETE, history.endFor(true))
+        assertEquals(ChatHistory.End.LIMIT, history.endFor(false))
+        assertEquals(listOf(1L, 5L), history.olderPrompts.map { it.id })
+        assertEquals(68L, history.entries.first().id)
+        assertNull(history.aligned(listOf(reply(100)), 150))
+    }
+
+    @Test fun streamingKeepsTheOldestPromptAndScanCursorAtCapacity() = runBlocking {
+        var history = ChatHistory()
+        repeat(32) {
+            history = history.loadPage(3301) { before ->
+                ChatHistoryPage((before - 100 until before).map { Entry(it, EntryKind.User("prompt")) }, true, false)
+            }
+        }
+        val moved = requireNotNull(history.aligned(listOf(reply(3301), reply(3302)), 3302))
+        val loaded = moved.loadPage(3302) {
+            assertEquals(101L, it)
+            page(Entry(1, EntryKind.User("first"))).copy(hasMore = false)
+        }
+        assertEquals(listOf(1L, 101L), loaded.olderPrompts.map { it.id })
+        assertEquals(102L, loaded.entries.first().id)
+        assertEquals(3301L, loaded.entries.last().id)
+        assertEquals(ChatHistory.End.COMPLETE, loaded.endFor(true))
+    }
 }

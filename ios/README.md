@@ -92,6 +92,10 @@ when promoting a build.
 
 ## Chat continuity
 
+Turn on **Prompts only** to see sent prompts from the whole available
+conversation. Older prompts appear automatically as the phone reads back
+from the computer. **Try again** resumes an interrupted load.
+
 [Hold a completed response to continue in a new chat](../docs/rich-chat.md#fork-from-this-response-on-a-phone).
 Open Agent history from the workspace or session menu, or type `/resume`.
 These actions need a connected, updated host. Existing chats and queued sends

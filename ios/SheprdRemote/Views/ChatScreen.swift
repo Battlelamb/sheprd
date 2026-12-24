@@ -365,7 +365,7 @@ struct ChatScreen: View {
                         filter.toggleFilter()
                     }
                 }
-                .disabled(observer.promptCount == 0 && !filter.promptsOnly)
+                .disabled(observer.promptCount == 0 && !observer.hasEarlierMessages && !filter.promptsOnly)
                 AgentPanelButton(running: observer.runningActivities) { showingPanel = true }
                     .disabled(!observer.hasTranscript)
                 Button { showingSession = true } label: {
@@ -527,6 +527,11 @@ struct ChatDocument: View {
             actions: tableActions
         )
         .equatable()
+        .task(id: filter.promptsOnly && !observer.stale && scenePhase == .active ? observer.promptBoundary : nil) {
+            guard filter.promptsOnly, !observer.stale, scenePhase == .active, !Task.isCancelled,
+                  observer.promptBoundary != nil, store.history.promptState == .available else { return }
+            store.loadHistory(using: model.fleet)
+        }
         .task(id: jumps?.request(for: key)?.id) {
             guard let jumps, let request = jumps.request(for: key) else { return }
             filter.clear()

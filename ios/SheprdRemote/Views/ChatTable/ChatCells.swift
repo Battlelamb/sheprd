@@ -385,6 +385,7 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
         spoken: Bool,
         promptsOnly: Bool,
         peeked: Bool,
+        canPeek: Bool = true,
         collapsedMeta: String?,
         bottomPadding: CGFloat,
         style: ChatRowStyle
@@ -443,7 +444,7 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
             metaLabel.text = collapsedMeta
         }
 
-        chevronLayer.isHidden = !promptsOnly
+        chevronLayer.isHidden = !promptsOnly || !canPeek
         if promptsOnly {
             chevronLayer.contents = (peeked ? style.chevronDown : style.chevronRight)?.cgImage
         }

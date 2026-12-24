@@ -27,6 +27,29 @@ public struct ChatHistory: Sendable {
 
     public private(set) var state = State.available
     public private(set) var entries: [Entry] = []
+    // Past the contiguous reply budget, retain only prompts. Never join
+    // these sparse entries to a reply or use them for "Show full chat".
+    public private(set) var olderPrompts: [Entry] = []
+    private var scannedBefore: EntryId?
+    private static let maxOlderPrompts = 5_000
+    private static let maxPromptBytes = 16 * 1024 * 1024
+    private var promptBytes = 0
+    private var promptPages = 0
+    private var scanState = State.available
+    public var promptState: State { state == .limit ? scanState : state }
+
+    public struct PromptBoundary: Equatable, Sendable {
+        let epoch: UUID
+        let before: EntryId
+        let sparse: Bool
+    }
+
+    public func promptBoundary(_ live: Transcript, epoch: UUID) -> PromptBoundary? {
+        guard live.truncated, promptState == .available,
+              let before = scannedBefore ?? entries.first?.id ?? live.entries.first?.id else { return nil }
+        return PromptBoundary(epoch: epoch, before: before, sparse: state == .limit)
+    }
+
     private var pending: Request?
     private var pages = 0
     private var imageBytes = 0
@@ -50,26 +73,26 @@ public struct ChatHistory: Sendable {
 
     public init() {}
 
-    public mutating func begin(_ live: Transcript, epoch: UUID) -> Request? {
-        switch state {
+    public mutating func begin(_ live: Transcript, epoch: UUID, promptsOnly: Bool = false) -> Request? {
+        switch promptsOnly ? promptState : state {
         case .available, .failed: break
         default: return nil
         }
-        guard live.truncated, let before = entries.first?.id ?? live.entries.first?.id else { return nil }
+        guard live.truncated, let before = scannedBefore ?? entries.first?.id ?? live.entries.first?.id else { return nil }
         return start(epoch: epoch, before: before)
     }
 
     private mutating func start(epoch: UUID, before: EntryId) -> Request {
         let request = Request(epoch: epoch, before: before)
         pending = request
-        state = .loading
+        if state == .limit { scanState = .loading } else { state = .loading }
         return request
     }
 
     public mutating func fail(_ request: Request, message: String) {
         guard pending == request else { return }
         pending = nil
-        state = .failed(message)
+        if state == .limit { scanState = .failed(message) } else { state = .failed(message) }
     }
 
     /// A single tap can span several pages of steps in one long reply.
@@ -97,6 +120,10 @@ public struct ChatHistory: Sendable {
             return false
         }
         pending = nil
+        if state == .limit {
+            receivePrompts(page)
+            return true
+        }
         // Keep the newest entries that fit. Skipping just the oversized
         // entry would leave a gap between the page and the live window.
         var kept = 0
@@ -120,6 +147,29 @@ public struct ChatHistory: Sendable {
         return kept > 0
     }
 
+    private mutating func receivePrompts(_ page: Page) {
+        var prompts: [Entry] = []
+        for entry in page.entries.reversed() {
+            guard case let .user(text, _) = entry.kind else { continue }
+            guard olderPrompts.count + prompts.count < Self.maxOlderPrompts,
+                  text.utf8.count <= Self.maxPromptBytes - promptBytes else {
+                scanState = .limit
+                break
+            }
+            prompts.append(entry)
+            promptBytes += text.utf8.count
+        }
+        olderPrompts.insert(contentsOf: prompts.reversed(), at: 0)
+        scannedBefore = page.entries.first?.id
+        promptPages += 1
+        guard scanState != .limit else { return }
+        if !page.hasMore {
+            scanState = page.trimmed ? .trimmed : .complete
+        } else {
+            scanState = promptPages >= 512 ? .limit : .available
+        }
+    }
+
     /// Keep the join contiguous as the live window slides forward or a
     /// reconnect replaces it. A new run may reuse all the same entry IDs.
     public mutating func update(from old: Transcript?, epoch: UUID?, to live: Transcript, epoch next: UUID?) {
@@ -132,11 +182,29 @@ public struct ChatHistory: Sendable {
         if let index = old.entries.firstIndex(where: { $0.id == first }) {
             let slid = old.entries.prefix(index)
             imageBytes += slid.reduce(0) { $0 + Self.imageSize($1) }
-            guard entries.count + index <= Self.maxEntries, imageBytes <= Self.maxImageBytes else {
-                self = Self()
-                return
-            }
             entries.append(contentsOf: slid)
+            if entries.count > Self.maxEntries || imageBytes > Self.maxImageBytes {
+                guard state == .limit else { self = Self(); return }
+                // Streaming must not restart a long scan on every new entry.
+                // Move evicted prompts to the text list, preserving its cursor.
+                scannedBefore = scannedBefore ?? entries.first?.id
+                var drop = 0
+                while entries.count - drop > Self.maxEntries || imageBytes > Self.maxImageBytes {
+                    let entry = entries[drop]
+                    drop += 1
+                    imageBytes -= Self.imageSize(entry)
+                    guard case let .user(text, _) = entry.kind else { continue }
+                    guard olderPrompts.count < Self.maxOlderPrompts,
+                          text.utf8.count <= Self.maxPromptBytes - promptBytes else {
+                        scanState = .limit
+                        pending = nil
+                        continue
+                    }
+                    olderPrompts.append(entry)
+                    promptBytes += text.utf8.count
+                }
+                entries.removeFirst(drop)
+            }
         } else if let index = entries.firstIndex(where: { $0.id == first }) {
             imageBytes -= entries[index...].reduce(0) { $0 + Self.imageSize($1) }
             entries.removeSubrange(index...)

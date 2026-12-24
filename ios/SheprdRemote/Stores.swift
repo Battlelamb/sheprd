@@ -86,9 +86,11 @@ final class ChatStore {
         #endif
     }
 
-    func loadHistory(using fleet: Fleet, reveal: @escaping () -> Void) {
+    // The filter requests one page per observed boundary. Leaving the
+    // filter stops the scan after any request already in flight.
+    func loadHistory(using fleet: Fleet, reveal: (() -> Void)? = nil) {
         guard let transcript, let epoch = cursor?.epoch,
-              let first = history.begin(transcript, epoch: epoch) else { return }
+              let first = history.begin(transcript, epoch: epoch, promptsOnly: reveal == nil) else { return }
         Task { [key] in
             var next: ChatHistory.Request? = first
             while let request = next {
@@ -99,6 +101,10 @@ final class ChatStore {
                             "GET", path + "?epoch=\(request.epoch.uuidString)&before=\(request.before.value)",
                             bearer: token, timeout: 30
                         )
+                    }
+                    guard let reveal else {
+                        history.receive(page, for: request)
+                        return
                     }
                     let result = history.receiveUntilPrompt(page, for: request)
                     if result.accepted && request == first { reveal() }

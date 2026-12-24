@@ -41,6 +41,12 @@ pages until you reach an earlier prompt, the available history ends or a
 loading limit is reached. The phone keeps older messages only while you
 have the chat open.
 
+On iOS and Android, **Prompts only** automatically reads back through
+available history, even if the recent messages are all replies. Switch the
+filter off to stop reading back. Beyond the phone’s full message limit,
+older prompts appear as text without their replies. A notice at the top
+indicates when history was trimmed or a [phone limit](ios-app-plan.md) was reached.
+
 Pick one from **View > Agent Layout**, or select a layout directly with:
 
 ```sh

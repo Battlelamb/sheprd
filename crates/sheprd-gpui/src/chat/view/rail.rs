@@ -672,7 +672,7 @@ impl SheprdWindow {
                     .into_any_element(),
             );
         } else if visible_count == 0 {
-            body_children.push(self.render_chat_rail_empty().into_any_element());
+            body_children.push(self.render_chat_rail_empty(chat, cx).into_any_element());
         }
 
         let moving = chat.rail_folds.moving(motion::now());

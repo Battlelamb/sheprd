@@ -28,8 +28,7 @@ chat-rail-source-worktree = worktree
 chat-rail-source-automation = automation
 chat-rail-drag-hint = Drag titles to reorder
 chat-rail-reset-order = Reset order
-chat-rail-empty-title = Waiting for context
-chat-rail-empty-body = Pull requests, automations, worktree panels, agent panels, TODOs, shells, and changed files appear here. Drag section titles to reorder.
+chat-rail-empty-title = Nothing here yet
 chat-rail-copied = Copied to clipboard
 chat-rail-copied-text = Copied: { $text }
 chat-rail-merge-cli = Merge with GitHub CLI
@@ -134,15 +133,14 @@ chat-rail-main-ci-partial = { $verdict ->
 
 # What was sent in this chat: pictures, files, pages, and links.
 chat-rail-shared = Shared here
-# The agent's tabs in the rail. `+` asks the agent ($agent, such as Claude)
-# for a tab; the prompt it sends is chat-rail-tabs-ask.
-chat-rail-tabs-add = Ask { $agent } for a tab here
-chat-rail-tabs-ask = Show me this as UI in a tab of the right pane.
+# The agent's tabs in the rail. `+` opens an empty tab (chat-rail-tabs-new);
+# $agent, such as Claude, fills it when the person asks in the chat.
+chat-rail-tabs-add = New tab
 chat-rail-tabs-new = New tab
-chat-rail-tabs-building = { $agent } is building this tab…
+chat-rail-tabs-blank = Ask { $agent } to fill this tab
 chat-rail-tabs-loading = Loading this tab…
 chat-rail-tabs-missing = This tab’s file could not be read.
-chat-rail-tabs-mode = { $agent } shows results in tabs here
+chat-rail-tabs-mode = { $agent } shows what you ask for in tabs here
 chat-rail-tabs-off = Turn off
 chat-rail-tabs-close = Close { $title }
 chat-rail-tabs-closed = Closed { $title }

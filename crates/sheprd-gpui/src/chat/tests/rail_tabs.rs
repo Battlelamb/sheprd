@@ -1,6 +1,6 @@
 //! The agent's tabs in the rail: Context comes first, a tab runs its
 //! component when brought to the front, ✕ closes it with an undo, and +
-//! turns the tabs on and asks the agent for one.
+//! opens an empty tab without asking the agent anything.
 
 use super::{
     luau::until,
@@ -51,20 +51,6 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
         panic!("{selector} is not drawn");
     };
     cx.simulate_click(bounds.center(), Modifiers::default());
-}
-
-/// The commands the chat got, skipping the attach's own.
-fn commands(stream: &mut Peer) -> Vec<Command> {
-    let mut commands = Vec::new();
-    while let Some(message) = read(stream) {
-        if let ClientMessage::Command { command, .. } = message {
-            commands.push(command);
-        }
-        if commands.len() >= 2 {
-            break;
-        }
-    }
-    commands
 }
 
 #[gpui::test]
@@ -134,25 +120,129 @@ fn a_tab_runs_its_component_in_front_and_closes_with_an_undo(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn plus_turns_the_tabs_on_and_asks_the_agent(cx: &mut TestAppContext) {
+fn plus_opens_an_empty_tab_and_asks_nothing(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let mut stream = attach_with(&view, &program, with_tab(), cx);
     click("chat-rail-tab-add", cx);
     poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-tab-blank").is_some());
+    assert!(cx.debug_bounds("chat-rail-tab-blank-empty").is_some());
+
+    click("chat-rail-tab-close-blank", cx);
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-tab-blank").is_none());
     assert!(
-        cx.debug_bounds("chat-rail-tab-asked").is_some(),
-        "the tab to fill shows at once"
+        cx.debug_bounds("chat-rail-customize").is_some(),
+        "back on Context"
     );
-    let sent = commands(&mut stream);
+    // Turning the tabs off marks the end of what + could have sent.
+    click("chat-rail-tabs-off", cx);
+    poll(&view, &program, cx);
+    let mut sent = Vec::new();
+    while !matches!(sent.last(), Some(Command::SetRailTabs { on: false })) {
+        if let Some(ClientMessage::Command { command, .. }) = read(&mut stream) {
+            sent.push(command);
+        }
+    }
     assert!(
         matches!(sent.first(), Some(Command::SetRailTabs { on: true })),
         "{sent:?}"
     );
     assert!(
-        matches!(sent.get(1), Some(Command::Prompt { text, .. }) if text.contains("tab")),
+        !sent
+            .iter()
+            .any(|command| matches!(command, Command::Prompt { .. })),
         "{sent:?}"
     );
+}
+
+/// The next `count` commands that turn tabs on or off or close one.
+fn tab_commands(stream: &mut Peer, count: usize) -> Vec<Command> {
+    let mut sent = Vec::new();
+    while sent.len() < count {
+        if let Some(ClientMessage::Command { command, .. }) = read(stream)
+            && matches!(
+                command,
+                Command::SetRailTabs { .. } | Command::CloseRailTab { .. }
+            )
+        {
+            sent.push(command);
+        }
+    }
+    sent
+}
+
+#[gpui::test]
+fn the_empty_tab_keeps_the_tabs_on(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = with_tab()
+    else {
+        panic!("with_tab is a snapshot");
+    };
+    // As after another client turned the tabs off.
+    transcript.rail_tabs.on = false;
+    let mut stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+    click("chat-rail-tab-add", cx);
+    poll(&view, &program, cx);
+    click("chat-rail-tab-blank", cx);
+    poll(&view, &program, cx);
+    click("chat-rail-tab-bench", cx);
+    poll(&view, &program, cx);
+    click("chat-rail-tab-close-bench", cx);
+    poll(&view, &program, cx);
+    // Closed too before the program answers, the empty tab turns them off.
+    click("chat-rail-tab-blank", cx);
+    poll(&view, &program, cx);
+    click("chat-rail-tab-close-blank", cx);
+    poll(&view, &program, cx);
+    let sent = tab_commands(&mut stream, 6);
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [
+                Command::SetRailTabs { on: true },
+                Command::SetRailTabs { on: true },
+                Command::CloseRailTab { .. },
+                Command::SetRailTabs { on: true },
+                Command::SetRailTabs { on: true },
+                Command::SetRailTabs { on: false },
+            ]
+        ),
+        "{sent:?}"
+    );
+}
+
+#[gpui::test]
+fn a_rail_with_no_tabs_offers_one(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.entries = vec![agent(1, "Hello.")];
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(transcript),
+        },
+        cx,
+    );
+    click("chat-rail-toggle", cx);
+    poll(&view, &program, cx);
+    click("chat-rail-empty-add-tab", cx);
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-tab-blank-empty").is_some());
 }
 
 #[gpui::test]

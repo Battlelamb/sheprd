@@ -32,11 +32,29 @@ fn the_tab_the_agent_writes_after_plus_comes_to_the_front() {
         Front::Context,
         "a tab alone never steals the front"
     );
-    ui.front = Front::Asked;
+    ui.show_blank();
     ui.sync(&open(&[tab("logo", 1)]));
-    assert_eq!(ui.front, Front::Asked, "nothing new was written yet");
+    assert_eq!(ui.front, Front::Blank, "nothing new was written yet");
     ui.sync(&open(&[tab("logo", 1), tab("bench", 1)]));
     assert_eq!(ui.front, Front::Tab("bench".to_owned()));
+    assert!(!ui.blank, "the written tab took the empty one's place");
+}
+
+#[test]
+fn an_empty_tab_left_behind_stays_until_a_new_tab_fills_it() {
+    let mut ui = TabsUi::default();
+    ui.sync(&open(&[tab("logo", 1)]));
+    ui.show_blank();
+    ui.front = Front::Context;
+    ui.sync(&open(&[tab("logo", 2)]));
+    assert!(ui.blank, "an update to another tab leaves it");
+    ui.sync(&open(&[tab("logo", 2), tab("bench", 1)]));
+    assert!(!ui.blank);
+    assert_eq!(ui.front, Front::Context, "the front is not stolen");
+    ui.show_blank();
+    ui.close_blank();
+    assert!(!ui.blank);
+    assert_eq!(ui.front, Front::Context);
 }
 
 #[test]
@@ -103,16 +121,17 @@ fn a_reopened_tab_stays_in_front_until_the_program_reopens_it() {
 }
 
 #[test]
-fn a_refused_plus_drops_its_placeholder() {
+fn a_refused_plus_drops_its_empty_tab() {
     let mut ui = TabsUi::default();
     let command = sheprd_chat_protocol::CommandId::random();
-    ui.asked(command);
+    ui.add_blank(command);
     assert_eq!(ui.asking(), Some(command));
     ui.answered(None);
-    assert_eq!(ui.front, Front::Asked, "accepted: the agent is building it");
-    ui.asked(command);
+    assert_eq!(ui.front, Front::Blank, "accepted: the tab stays");
+    ui.add_blank(command);
     ui.answered(Some(Rejection::NotReady));
     assert_eq!(ui.front, Front::Context);
+    assert!(!ui.blank);
     assert_eq!(ui.asking(), None);
 }
 
@@ -209,14 +228,41 @@ fn a_load_lost_with_its_connection_is_asked_again() {
 }
 
 #[test]
-fn an_unchanged_publish_still_replaces_the_placeholder() {
+fn an_unchanged_publish_still_fills_the_empty_tab() {
     let mut ui = TabsUi::default();
     let logo = tab("logo", 1);
     let tabs = open(std::slice::from_ref(&logo));
     ui.sync(&tabs);
-    ui.asked(sheprd_chat_protocol::CommandId::random());
+    ui.add_blank(sheprd_chat_protocol::CommandId::random());
     ui.sync(&tabs);
-    assert_eq!(ui.front, Front::Asked, "no new version");
+    assert_eq!(ui.front, Front::Blank, "no new version");
     ui.written("logo", &tabs);
     assert_eq!(ui.front, Front::Tab("logo".to_owned()));
+}
+
+#[test]
+fn reopening_a_closed_tab_keeps_the_empty_one() {
+    let mut ui = TabsUi::default();
+    let logo = tab("logo", 1);
+    let closed = with_closed(&[], std::slice::from_ref(&logo));
+    ui.sync(&closed);
+    ui.show_blank();
+    ui.reopening("logo");
+    ui.sync(&open(std::slice::from_ref(&logo)));
+    assert!(ui.blank, "the agent wrote nothing");
+    ui.sync(&open(&[logo, tab("bench", 1)]));
+    assert!(!ui.blank, "a new tab fills it");
+}
+
+#[test]
+fn a_tab_asked_to_close_is_not_open_until_it_is_reopened() {
+    let mut ui = TabsUi::default();
+    let tabs = open(&[tab("logo", 1)]);
+    ui.sync(&tabs);
+    assert!(ui.any_open(&tabs));
+    ui.close_sent("logo");
+    ui.sync(&tabs);
+    assert!(!ui.any_open(&tabs), "the program has yet to close it");
+    ui.reopening("logo");
+    assert!(ui.any_open(&tabs));
 }

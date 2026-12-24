@@ -1,15 +1,17 @@
 //! What one chat's rail shows of the agent's tabs: which tab is in front,
-//! the tab **+** asked for until the agent writes one, which versions the
+//! the empty tab **+** opened until the agent writes one, which versions the
 //! person has seen, and the last close they may undo. The tabs themselves
 //! are in the transcript ([`RailTabs`]).
 
 use std::{
-    collections::HashMap,
+    cell::Cell,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use gpui::ScrollHandle;
 use sheprd_chat_protocol::{
     ClientMessage, Command, CommandId, EntryId, RailTab, RailTabs, Rejection, sha256_hex,
 };
@@ -44,40 +46,55 @@ pub(crate) enum Front {
     Context,
     /// The agent's tab of this id.
     Tab(String),
-    /// The tab **+** asked for, until the agent writes one.
-    Asked,
+    /// The empty tab **+** opened.
+    Blank,
 }
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TabsUi {
     pub(crate) front: Front,
+    /// Whether the empty tab is in the row, until the agent writes one.
+    pub(crate) blank: bool,
     /// Whether the list of closed tabs is open.
     pub(crate) closed_open: bool,
     /// The tab just closed and when, while it may be undone.
     undo: Option<(String, Instant)>,
     /// The version of each tab the person last had in front.
     seen: HashMap<String, u32>,
-    /// Each open tab's version at the last sync, to tell what the agent wrote.
+    /// Each tab's version at the last sync, open or closed, to tell what the
+    /// agent wrote from what the person reopened.
     known: HashMap<String, u32>,
     /// The command turning the tabs on for **+**, until it is answered.
     asking: Option<CommandId>,
     /// The closed tab brought to the front, until the program reopens it.
     reopening: Option<String>,
+    /// The tabs asked to close, until the program closes them.
+    closing: HashSet<String>,
+    /// How far the row of tabs is scrolled.
+    pub(crate) scroll: ScrollHandle,
+    /// The place in the row last scrolled to.
+    followed: Cell<Option<usize>>,
 }
 
 impl TabsUi {
-    /// Follows the transcript's tabs: a tab the agent writes while **+**
-    /// waits comes to the front, a tab in front that closed gives way to
+    /// Follows the transcript's tabs: a tab the agent writes fills the empty
+    /// one, taking its place in front, a tab in front that closed gives way to
     /// the Context, and what the person had in front counts as seen.
     pub(crate) fn sync(&mut self, tabs: &RailTabs) {
-        let written = tabs
-            .open
-            .iter()
-            .find(|tab| self.known.get(&tab.id) != Some(&tab.version));
-        if self.front == Front::Asked
-            && let Some(tab) = written
+        // A new tab fills the empty one wherever the person is; a new
+        // version of an old one only does while the empty one is in front.
+        // A closed tab the person reopens is neither.
+        let filled = tabs.open.iter().find(|tab| match self.known.get(&tab.id) {
+            None => true,
+            Some(version) => self.front == Front::Blank && *version != tab.version,
+        });
+        if self.blank
+            && let Some(tab) = filled
         {
-            self.front = Front::Tab(tab.id.clone());
+            self.blank = false;
+            if self.front == Front::Blank {
+                self.front = Front::Tab(tab.id.clone());
+            }
         }
         if let Some(id) = &self.reopening
             && tabs.open.iter().any(|tab| tab.id == *id)
@@ -98,8 +115,11 @@ impl TabsUi {
         self.known = tabs
             .open
             .iter()
+            .chain(&tabs.closed)
             .map(|tab| (tab.id.clone(), tab.version))
             .collect();
+        self.closing
+            .retain(|id| tabs.open.iter().any(|tab| tab.id == *id));
         self.seen.retain(|id, _| tabs.get(id).is_some());
         if let Front::Tab(id) = &self.front
             && let Some(version) = self.known.get(id)
@@ -108,10 +128,11 @@ impl TabsUi {
         }
     }
 
-    /// Takes the agent publishing `id`, changed or not: the tab **+**
-    /// asked for gives way to it once it is open.
+    /// Takes the agent publishing `id`, changed or not: the empty tab in
+    /// front gives way to it once it is open.
     pub(crate) fn written(&mut self, id: &str, tabs: &RailTabs) {
-        if self.front == Front::Asked && tabs.open.iter().any(|tab| tab.id == id) {
+        if self.front == Front::Blank && tabs.open.iter().any(|tab| tab.id == id) {
+            self.blank = false;
             self.front = Front::Tab(id.to_owned());
             if let Some(version) = self.known.get(id) {
                 self.seen.insert(id.to_owned(), *version);
@@ -131,10 +152,40 @@ impl TabsUi {
         self.front != Front::Tab(tab.id.clone()) && self.seen.get(&tab.id) != Some(&tab.version)
     }
 
-    /// Shows the tab **+** asks for while `command` turns the tabs on.
-    pub(crate) fn asked(&mut self, command: CommandId) {
-        self.front = Front::Asked;
+    /// Opens the empty tab while `command` turns the tabs on.
+    pub(crate) fn add_blank(&mut self, command: CommandId) {
+        self.show_blank();
         self.asking = Some(command);
+    }
+
+    /// Brings the empty tab to the front, opening it if needed.
+    pub(crate) fn show_blank(&mut self) {
+        self.blank = true;
+        self.front = Front::Blank;
+        self.closed_open = false;
+    }
+
+    /// Closes the empty tab.
+    pub(crate) fn close_blank(&mut self) {
+        self.blank = false;
+        if self.front == Front::Blank {
+            self.front = Front::Context;
+        }
+    }
+
+    /// Scrolls the row to the tab in front, once each time it changes, so its
+    /// title and ✕ are in reach in a narrow rail.
+    pub(crate) fn follow(&self, tabs: &RailTabs) {
+        let place = match &self.front {
+            Front::Context => None,
+            Front::Tab(id) => tabs.open.iter().position(|tab| tab.id == *id),
+            Front::Blank => Some(tabs.open.len()),
+        };
+        if self.followed.replace(place) != place
+            && let Some(place) = place
+        {
+            self.scroll.scroll_to_item(place);
+        }
     }
 
     /// The command turning the tabs on for **+**, while unanswered.
@@ -142,16 +193,17 @@ impl TabsUi {
         self.asking
     }
 
-    /// Takes the answer to [`Self::asking`]: a refusal drops the placeholder.
+    /// Takes the answer to [`Self::asking`]: a refusal drops the empty tab.
     pub(crate) fn answered(&mut self, rejected: Option<Rejection>) {
         self.asking = None;
-        if rejected.is_some() && self.front == Front::Asked {
-            self.front = Front::Context;
+        if rejected.is_some() {
+            self.close_blank();
         }
     }
 
     /// Brings the closed tab `id` to the front ahead of its reopen.
     pub(crate) fn reopening(&mut self, id: &str) {
+        self.closing.remove(id);
         // Reopening undoes the close on offer.
         self.undo = None;
         self.closed_open = false;
@@ -165,6 +217,16 @@ impl TabsUi {
             self.front = Front::Context;
         }
         self.undo = Some((id.to_owned(), now));
+    }
+
+    /// Records that the program was asked to close `id`.
+    pub(crate) fn close_sent(&mut self, id: &str) {
+        self.closing.insert(id.to_owned());
+    }
+
+    /// Whether an agent tab is open that was not asked to close.
+    pub(crate) fn any_open(&self, tabs: &RailTabs) -> bool {
+        tabs.open.iter().any(|tab| !self.closing.contains(&tab.id))
     }
 
     /// The tab whose close may still be undone at `now`.

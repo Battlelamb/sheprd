@@ -170,6 +170,7 @@ impl SheprdWindow {
                             .is_some_and(|menu| compact || menu.heading == index);
                         div()
                             .id(SharedString::from(selector.clone()))
+                            .map(crate::titlebar::in_bar)
                             .debug_selector(move || selector.clone())
                             .when(measure, |button| {
                                 let heading = button.role(Role::MenuItem).aria_label(name.clone());

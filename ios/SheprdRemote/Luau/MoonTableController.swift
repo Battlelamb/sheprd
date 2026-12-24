@@ -323,11 +323,12 @@ final class MoonTableController: UIViewController, UITableViewDelegate {
         }
         provider?.isScrolling = { [weak self] in self?.follower.isScrolling() ?? false }
 
-        registerForTraitChanges([
-            UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self, UITraitDisplayScale.self,
-        ]) { (controller: MoonTableController, _) in
-            controller.syncContext()
-            controller.restyle()
+        table.registerForTraitChanges([
+            UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self,
+            UITraitAccessibilityContrast.self, UITraitDisplayScale.self,
+        ]) { [weak self] (_: UITableView, _) in
+            self?.syncContext()
+            self?.restyle()
         }
     }
 
@@ -370,7 +371,7 @@ final class MoonTableController: UIViewController, UITableViewDelegate {
 
     private func syncContext() {
         var ctx = workspace.context
-        let dark = traitCollection.userInterfaceStyle == .dark
+        let dark = table.traitCollection.userInterfaceStyle == .dark
         if ctx.dark != dark { ctx.dark = dark }
         if view.bounds.width > 0 {
             let w = Double(view.bounds.width.rounded())

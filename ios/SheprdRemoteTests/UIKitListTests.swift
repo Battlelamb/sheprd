@@ -149,6 +149,20 @@ final class UIKitListTests: XCTestCase {
         XCTAssertNil(cell.contextMenuInteraction(menu, configurationForMenuAtLocation: .zero))
     }
 
+    func testCachedChatTextFollowsTheDisplayingAppearance() throws {
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let style = ChatRowStyle(traits: dark)
+        let prompt = style.attributedPlainSized("Review this")
+        let reply = style.attributedMarkdown("**Done**")
+        for text in [prompt, reply] {
+            let ink = try XCTUnwrap(text.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor)
+            for traits in [dark, light] {
+                XCTAssertEqual(ink.resolvedColor(with: traits), UIColor.label.resolvedColor(with: traits))
+            }
+        }
+    }
+
     func testChatRowStyleCachesMarkdownAndMeasuresPositiveHeights() {
         let traits = UITraitCollection(preferredContentSizeCategory: .large)
         let style = ChatRowStyle(traits: traits)
@@ -373,6 +387,23 @@ final class UIKitListTests: XCTestCase {
         XCTAssertEqual(observer.activeQuestion?.id, pushed.id)
         XCTAssertFalse(observer.hasTranscript)
         observer.detach()
+    }
+
+    func testMoonRowRepaintsUnchangedTextWhenAppearanceSwitches() throws {
+        let row = Node(.fields(["type": .string("text"), "text": .string("Review requested")]))
+        let canvas = MoonNodeCanvasView(frame: CGRect(x: 0, y: 0, width: 320, height: 64))
+        let renderer = UIGraphicsImageRenderer(size: canvas.bounds.size)
+        func render(_ appearance: UIUserInterfaceStyle) throws -> Data {
+            let traits = UITraitCollection(userInterfaceStyle: appearance)
+            let style = MoonNodeStyle(traits: traits, stylesheet: Stylesheet())
+            canvas.show(style.layout(for: row, width: canvas.bounds.width))
+            let image = renderer.image { _ in canvas.draw(canvas.bounds) }
+            return try XCTUnwrap(image.pngData())
+        }
+
+        let dark = try render(.dark)
+        XCTAssertNotEqual(try render(.light), dark)
+        XCTAssertEqual(try render(.dark), dark)
     }
 
     func testMoonNodeLayoutWrapsTwoLineTitleAndCachesByDigest() {

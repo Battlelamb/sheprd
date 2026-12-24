@@ -93,10 +93,11 @@ final class PullRequestsTableController: UIViewController, UITableViewDelegate {
         follower.follow(table)
         follower.read = { [weak self] in self?.readModel() }
 
-        registerForTraitChanges([
-            UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self, UITraitDisplayScale.self,
-        ]) { (controller: PullRequestsTableController, _) in
-            controller.restyle()
+        table.registerForTraitChanges([
+            UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self,
+            UITraitAccessibilityContrast.self, UITraitDisplayScale.self,
+        ]) { [weak self] (_: UITableView, _) in
+            self?.restyle()
         }
     }
 
@@ -473,10 +474,11 @@ final class IssuesTableController: UIViewController, UITableViewDelegate {
         follower.follow(table)
         follower.read = { [weak self] in self?.readModel() }
 
-        registerForTraitChanges([
-            UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self, UITraitDisplayScale.self,
-        ]) { (controller: IssuesTableController, _) in
-            controller.restyle()
+        table.registerForTraitChanges([
+            UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self,
+            UITraitAccessibilityContrast.self, UITraitDisplayScale.self,
+        ]) { [weak self] (_: UITableView, _) in
+            self?.restyle()
         }
     }
 

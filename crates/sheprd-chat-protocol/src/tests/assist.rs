@@ -108,7 +108,10 @@ fn history_recalls_prompts_from_every_client_and_the_queue() {
 #[test]
 fn history_skips_what_the_person_did_not_send() {
     let bob = Guest::new("Bob", "tma");
-    let update = format!("{}\n\nnews", Automatic::PullRequests.header());
+    let update = format!(
+        "{}\n\nWorker \"Docs\" finished.",
+        Automatic::PullRequests.header()
+    );
     let queued = |guest, text: &str| Queued {
         edit_token: None,
         guest,

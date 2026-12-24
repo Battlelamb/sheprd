@@ -2,16 +2,21 @@
 //! chat watches, and reports from the chats it delegated work to.
 //!
 //! The person typed none of them, so clients draw them apart from the
-//! person's words and Up never recalls them. They are told by how their text
-//! opens, which also holds for chats kept from before clients knew this and
-//! needs no mark that could fall out of a long transcript.
+//! person's words and Up never recalls them. They are told by their text,
+//! which also holds for chats kept from before clients knew this and needs
+//! no mark that could fall out of a long transcript. Only text made up of
+//! what Sheprd writes counts: a prompt that opens as an update and then
+//! says anything else shows in full, as the prompt it is.
 
-use crate::excerpt::one_line;
+use crate::{PullRequest, excerpt::one_line};
 
-/// Bytes of an update read for its summary, however long the update is.
-const MAX_READ: usize = 8 * 1024;
-/// Subjects and items a summary keeps.
-const MAX_ROWS: usize = 12;
+/// The longest text read as an update, in bytes, past what Sheprd gathers in
+/// one.
+const MAX_TEXT: usize = 64 * 1024;
+/// Pull requests and workers a summary keeps: past what a chat may watch.
+const MAX_SUBJECTS: usize = 32;
+/// Items a summary keeps of each.
+const MAX_ROWS: usize = 16;
 /// Characters of one summary row.
 const MAX_ROW: usize = 160;
 
@@ -40,7 +45,7 @@ impl Automatic {
     pub fn of(text: &str) -> Option<Self> {
         [Self::PullRequests, Self::Workers]
             .into_iter()
-            .find(|kind| text.starts_with(kind.opening()))
+            .find(|kind| text.starts_with(kind.opening()) && read(text).is_some())
     }
 
     /// How its text opens.
@@ -74,54 +79,16 @@ impl Automatic {
         }
     }
 
-    /// What `text`, an update of this kind, tells, without what is there for
-    /// the agent alone.
-    pub fn news(self, text: &str) -> Vec<News> {
-        let text = &text[..text.floor_char_boundary(MAX_READ)];
-        let mut news: Vec<News> = Vec::new();
-        for line in text.lines().skip(1) {
-            match self {
-                Self::PullRequests => {
-                    if let Some(item) = line.strip_prefix("- ") {
-                        if let Some(last) = news.last_mut()
-                            && last.items.len() < MAX_ROWS
-                        {
-                            last.items.push(item_row(item));
-                        }
-                    } else if let Some((name, url)) = line
-                        .strip_suffix("):")
-                        .and_then(|line| line.split_once(" ("))
-                        && url.starts_with("https://")
-                    {
-                        news.push(News {
-                            subject: one_line(name, MAX_ROW),
-                            url: Some(url.to_owned()),
-                            items: Vec::new(),
-                        });
-                    }
-                }
-                Self::Workers => {
-                    if let Some(subject) = worker_row(line) {
-                        news.push(News {
-                            subject,
-                            url: None,
-                            items: Vec::new(),
-                        });
-                    }
-                }
-            }
-            if news.len() == MAX_ROWS {
-                break;
-            }
-        }
-        news
+    /// What the update `text` tells, without what is there for the agent
+    /// alone. One can hold news of both kinds: what comes while the agent
+    /// works gathers under the first one's header.
+    pub fn news(text: &str) -> Vec<News> {
+        read(text).unwrap_or_default()
     }
 
-    /// `text`'s news on one line, or `None` when it holds none a client can
-    /// tell, as an update from a newer Sheprd may.
-    pub fn headline(self, text: &str) -> Option<String> {
-        let rows: Vec<String> = self
-            .news(text)
+    /// The update `text`'s news on one line, or `None` when it is not one.
+    pub fn headline(text: &str) -> Option<String> {
+        let rows: Vec<String> = Self::news(text)
             .into_iter()
             .map(|news| {
                 if news.items.is_empty() {
@@ -137,6 +104,65 @@ impl Automatic {
             .collect();
         (!rows.is_empty()).then(|| one_line(&rows.join(" \u{b7} "), 2 * MAX_ROW))
     }
+}
+
+/// The news in `text` after its header, or `None` when a line of it is not
+/// one Sheprd writes, or it tells nothing.
+fn read(text: &str) -> Option<Vec<News>> {
+    if text.len() > MAX_TEXT {
+        return None;
+    }
+    let mut news: Vec<News> = Vec::new();
+    // Whether the lines after the last subject may be its items, or the
+    // worker's quoted words.
+    let (mut listing, mut quoting) = (false, false);
+    for line in text.lines().skip(1).filter(|line| !line.trim().is_empty()) {
+        if let Some(item) = line.strip_prefix("- ").filter(|_| listing) {
+            let last = news.last_mut()?;
+            if last.items.len() < MAX_ROWS {
+                last.items.push(item_row(item));
+            } else if last.items.len() == MAX_ROWS {
+                last.items.push("\u{2026}".into());
+            }
+        } else if line.starts_with('>') && quoting {
+            // The worker's words, which open with the whole text.
+        } else if line.starts_with(FOOTER_OPENING) {
+            (listing, quoting) = (false, false);
+        } else if let Some(pull) = pull_of(line) {
+            // Named from its address, so the two cannot differ.
+            news.push(News {
+                subject: format!("{}#{}", pull.repo, pull.number),
+                url: Some(pull.url),
+                items: Vec::new(),
+            });
+            (listing, quoting) = (true, false);
+        } else {
+            news.push(News {
+                subject: worker_row(line)?,
+                url: None,
+                items: Vec::new(),
+            });
+            (listing, quoting) = (false, true);
+        }
+    }
+    if news.len() > MAX_SUBJECTS {
+        news.truncate(MAX_SUBJECTS);
+        news.push(News {
+            subject: "\u{2026}".into(),
+            url: None,
+            items: Vec::new(),
+        });
+    }
+    (!news.is_empty()).then_some(news)
+}
+
+/// How the line for the agent that ends pull request news opens.
+const FOOTER_OPENING: &str = "Look closer with `gh pr checks`";
+
+/// The pull request whose news the line `owner/repo#N (address):` heads.
+fn pull_of(line: &str) -> Option<PullRequest> {
+    let (_, url) = line.strip_suffix("):")?.split_once(" (")?;
+    PullRequest::parse(url)
 }
 
 /// An item without its log's address or the sentence's full stop.

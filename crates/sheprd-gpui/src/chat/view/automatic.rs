@@ -17,7 +17,7 @@ const MAX_SHOWN: usize = 320;
 /// `text`'s news on one line, or what kind of update it is when it tells
 /// none this version can read.
 pub(super) fn headline(kind: Automatic, text: &str) -> String {
-    match kind.headline(text) {
+    match Automatic::headline(text) {
         Some(line) => safe_text(&line, MAX_SHOWN),
         None => name(kind),
     }
@@ -86,9 +86,9 @@ impl SheprdWindow {
                 let news = if expanded {
                     Vec::new()
                 } else {
-                    kind.news(text)
+                    Automatic::news(text)
                 };
-                let url = kind.news(text).into_iter().find_map(|news| news.url);
+                let url = Automatic::news(text).into_iter().find_map(|news| news.url);
                 let label = if expanded {
                     fl!("chat-automatic-hide")
                 } else {

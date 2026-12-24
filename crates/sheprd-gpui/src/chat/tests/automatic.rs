@@ -23,8 +23,14 @@ fn user(id: u64, text: &str) -> Entry {
 }
 
 fn updated() -> ServerMessage {
+    updated_with(1)
+}
+
+/// The conversation with an update telling of `checks` failures.
+fn updated_with(checks: usize) -> ServerMessage {
+    let news = "\n- A check failed.".repeat(checks);
     let update = format!(
-        "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):\n- A check failed.\n\nLook closer.",
+        "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):{news}\n\nLook closer with `gh pr checks`.",
         Automatic::PullRequests.header()
     );
     let mut transcript = Transcript::new("Claude");
@@ -91,4 +97,20 @@ fn layouts_with_bubbles_keep_the_right_for_the_person(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds("chat-sender-3").is_some(), "{mode:?}");
         assert!(cx.debug_bounds("chat-delivered").is_none(), "{mode:?}");
     }
+}
+
+#[gpui::test]
+fn a_long_update_opens_to_its_whole_text_not_a_file_card(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, updated_with(200), cx);
+    poll(&view, &program, cx);
+    view.read_with(cx, |view, _| {
+        let pane = view.chats.all_panes().next().unwrap();
+        let body = pane.prepared.body(EntryId(3));
+        assert!(matches!(
+            body.as_deref(),
+            Some(crate::chat::prepared::Body::Message(_))
+        ));
+    });
 }

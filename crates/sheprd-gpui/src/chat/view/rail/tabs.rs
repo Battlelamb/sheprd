@@ -163,7 +163,6 @@ impl SheprdWindow {
                 .child(text)
                 .into_any_element()
         };
-        let agent = chat.session.transcript().agent.clone();
         match &chat.rail_state.tabs.front {
             Front::Context => None,
             Front::Blank => Some(self.render_rail_blank_body(chat).into_any_element()),

@@ -6,6 +6,7 @@ pub mod agent_manage;
 mod agents;
 pub mod assist;
 pub mod auth;
+mod automatic;
 pub mod automation;
 pub mod brief;
 mod change;
@@ -54,6 +55,7 @@ pub use agent_manage::{
 };
 pub use agents::{Agent, PI_PROGRAM_ENV, PiProgram, UnknownAgent};
 pub use auth::{AuthMethodKind, AuthOption, AuthPrompt, AuthState};
+pub use automatic::{Automatic, News};
 pub use brief::{Brief, MAX_BRIEFS};
 pub use change::Change;
 pub use delta::{DeltaSnapshot, TranscriptMeta};

@@ -4,7 +4,8 @@
 //! a few lines. Clicking it goes back to the prompt.
 
 use super::{
-    layout::{Row, Side, layout_for},
+    automatic,
+    layout::{Row, Sender, Side, layout_for, sender_of},
     *,
 };
 use crate::notifications::safe_text;
@@ -63,12 +64,15 @@ impl SheprdWindow {
             .text_size(px(layout.prompt_text(&look)))
             .when(!layout.mono_prose(), |text| text.text_font(&self.config.ui))
             .line_clamp(LINES)
-            .child(preview(typed(text, *files)));
+            .child(match sender_of(&entry.kind) {
+                Some(Sender::Sheprd(kind)) => automatic::headline(kind, text),
+                _ => preview(typed(text, *files)),
+            });
         let row = layout.row(
             Row {
                 entry,
                 previous: None,
-                previous_guest: None,
+                previous_sender: None,
                 next: Some(Side::Agent),
                 agent: chat.session.agent(),
                 live: false,

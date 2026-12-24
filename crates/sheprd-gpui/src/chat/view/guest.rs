@@ -20,10 +20,12 @@ impl SheprdWindow {
         else {
             return row;
         };
-        // Layouts that name who speaks name the guest there instead.
-        if matches!(
+        // The other layouts name who speaks in the row itself.
+        if !matches!(
             self.config.chat.layout,
-            crate::config::ChatLayoutMode::Document | crate::config::ChatLayoutMode::Timeline
+            crate::config::ChatLayoutMode::IA
+                | crate::config::ChatLayoutMode::OpenCode
+                | crate::config::ChatLayoutMode::Terminal
         ) {
             return row;
         }
@@ -34,18 +36,11 @@ impl SheprdWindow {
             name = safe_text(&guest.name, MAX_GUEST_NAME),
             tool = safe_text(&guest.tool, MAX_GUEST_TOOL)
         );
-        // Over the prompt: at the right where the person's words are in
-        // bubbles on the right, else at the column's start.
-        let right = matches!(
-            self.config.chat.layout,
-            crate::config::ChatLayoutMode::Bubbles | crate::config::ChatLayoutMode::IMessage
-        );
         let line = div()
             .debug_selector(move || format!("chat-guest-{id}"))
             .px(px(16.))
             .pt(px(8.))
             .flex()
-            .when(right, |line| line.justify_end())
             .items_center()
             .gap(px(4.))
             .text_size(self.chat_small_text())

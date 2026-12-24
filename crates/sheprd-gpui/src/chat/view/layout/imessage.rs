@@ -6,7 +6,7 @@
 //! works on a turn. The composer is a round field with the attach button
 //! before it and send inside it.
 
-use super::{ChatLayout, ComposerParts, CopyPlacement, Look, Row, Side, summary_row};
+use super::{ChatLayout, ComposerParts, CopyPlacement, Look, Row, Side, UpdateFold, summary_row};
 use crate::config::mix;
 use crate::i18n::fl;
 use gpui::{prelude::*, *};
@@ -37,8 +37,14 @@ impl ChatLayout for IMessage {
         };
         let theme = look.theme;
         let id = row.entry.id.0;
-        let tail = (row.next != Some(side)).then_some(side);
-        let delivered = side == Side::User && row.next.is_none();
+        let sender = row.sender();
+        // The right is the person's alone, as in a group conversation.
+        let place = if sender.is_some() { Side::Agent } else { side };
+        let tail = (row.next != Some(side)).then_some(place);
+        let delivered = place == Side::User && row.next.is_none();
+        let heading = sender
+            .filter(|_| row.speaker())
+            .map(|sender| sender.heading(id, look).pl(px(12.)).pb(px(3.)));
         let above = if row.speaker() { GAP } else { RUN_GAP };
         let small = px((look.text - 2.).max(10.));
         let body = match &row.entry.kind {
@@ -54,6 +60,10 @@ impl ChatLayout for IMessage {
                 .child(row.content.max_w_full()),
             kind => {
                 let (fill, text) = match side {
+                    _ if let Some(sender) = sender => {
+                        let fill = sender.wash(theme, theme.background);
+                        (fill, theme.text_on(fill))
+                    }
                     Side::User => (user_blue(look), WHITE),
                     Side::Agent => {
                         let share = if matches!(kind, EntryKind::Thought { .. }) {
@@ -86,8 +96,9 @@ impl ChatLayout for IMessage {
                     // Rich blocks need the available cross-axis width;
                     // horizontal auto flex sizing collapses their percentages.
                     .flex_col()
-                    .when(side == Side::User, |row| row.items_end())
-                    .when(side == Side::Agent, |row| row.items_start())
+                    .when(place == Side::User, |row| row.items_end())
+                    .when(place == Side::Agent, |row| row.items_start())
+                    .children(heading)
                     .child(bubble)
             }
         };
@@ -133,6 +144,10 @@ impl ChatLayout for IMessage {
                 .pt(px(4.))
                 .child(button),
         }
+    }
+
+    fn update_fold(&self) -> UpdateFold {
+        UpdateFold::List
     }
 
     /// Prose takes the bubble's own text color.

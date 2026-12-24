@@ -32,7 +32,7 @@ fn document_prompt_body_keeps_normal_text_below_its_speaker_label(cx: &mut TestA
                 Row {
                     entry: &entry,
                     previous: None,
-                    previous_guest: None,
+                    previous_sender: None,
                     next: Some(Side::Agent),
                     agent: "Codex",
                     live: false,
@@ -65,10 +65,10 @@ fn a_guest_speaks_anew_under_its_own_name() {
             note: None,
         },
     };
-    let row = |previous_guest| Row {
+    let row = |previous_sender| Row {
         entry: &entry,
         previous: Some(Side::User),
-        previous_guest,
+        previous_sender,
         next: None,
         agent: "Codex",
         live: false,
@@ -80,7 +80,7 @@ fn a_guest_speaks_anew_under_its_own_name() {
     // After the person's own words, the guest starts a new speaker; after
     // the same guest, it goes on.
     assert!(row(None).speaker());
-    assert!(!row(Some(&bob)).speaker());
+    assert!(!row(Some(super::super::Sender::Guest(&bob))).speaker());
     // Fluent isolates each name it places.
     let name = row(None).user_name().replace(['\u{2068}', '\u{2069}'], "");
     assert_eq!(name, "Bob via tma · guest");

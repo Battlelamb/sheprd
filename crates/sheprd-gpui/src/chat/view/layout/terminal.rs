@@ -3,7 +3,7 @@
 //! and tool calls after `⏺` colored by state, how a turn ended after `✻`,
 //! and the session's settings in a status line under the prompt box.
 
-use super::{super::Hues, ChatLayout, ComposerParts, Look, Row, Side, summary_row};
+use super::{super::Hues, ChatLayout, ComposerParts, Look, Row, Sender, Side, summary_row};
 use crate::chat::code_block::scroll_sideways;
 use crate::{
     config::{corners, mix},
@@ -70,12 +70,25 @@ impl ChatLayout for Terminal {
             (EntryKind::Thought { .. } | EntryKind::Image { .. }, _) => ("\u{23fa}", theme.muted),
             _ => ("\u{23fa}", theme.foreground),
         };
+        let sender = row.sender();
+        // An event rather than a prompt, so no shaded line.
+        let update = matches!(sender, Some(Sender::Sheprd(_)));
         let marker = div()
             .debug_selector(move || format!("chat-mark-{id}"))
             .flex_none()
             .w(gutter(look))
             .text_color(rgb(color))
-            .child(mark);
+            .map(|marker| match sender {
+                // A guest is named with an icon over the row already.
+                Some(sender @ Sender::Sheprd(_)) => marker.child(
+                    svg()
+                        .path(sender.icon())
+                        .size(px(look.mono.size))
+                        .mt(px(look.mono.size * 0.2))
+                        .text_color(rgb(sender.color(theme))),
+                ),
+                _ => marker.child(mark),
+            });
         let line = div()
             .flex()
             .min_w_0()
@@ -86,7 +99,7 @@ impl ChatLayout for Terminal {
                 .mt(px(if speaker { 14. } else { 2. }))
                 .px(px(8.))
                 .py(px(4.))
-                .bg(rgb(prompt_fill(look)))
+                .when(!update, |line| line.bg(rgb(prompt_fill(look))))
                 .text_color(rgb(theme.subtext())),
             Side::Agent => line.mt(px(if speaker { 10. } else { 6. })),
         };

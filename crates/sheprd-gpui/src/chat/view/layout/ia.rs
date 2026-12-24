@@ -3,7 +3,9 @@
 //! the agent's prose in full ink, and everything before the current turn
 //! muted. Pointing at an earlier entry brings it back to full ink.
 
-use super::{super::entries::ToolState, ChatLayout, ComposerParts, Look, Row, Side, ToolFold};
+use super::{
+    super::entries::ToolState, ChatLayout, ComposerParts, Look, Row, Sender, Side, ToolFold,
+};
 use crate::config::mix;
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Author, EntryKind};
@@ -65,6 +67,18 @@ impl ChatLayout for IA {
             Place::Prose => theme.foreground,
         };
         let gutter = px(em * GUTTER);
+        let sender = row.sender();
+        let update = matches!(sender, Some(Sender::Sheprd(_)));
+        let mark = match sender {
+            // A guest is named with an icon over the row already.
+            Some(sender @ Sender::Sheprd(_)) => svg()
+                .path(sender.icon())
+                .size(px(note_text(look)))
+                .mt(px(note_text(look) * 0.25))
+                .text_color(rgb(sender.color(theme)))
+                .into_any_element(),
+            _ => "\u{203a}".into_any_element(),
+        };
         let body = div()
             .relative()
             .pl(gutter)
@@ -80,7 +94,7 @@ impl ChatLayout for IA {
                         .flex()
                         .justify_end()
                         .text_color(rgb(theme.muted))
-                        .child("\u{203a}"),
+                        .child(mark),
                 )
             })
             .child(
@@ -91,7 +105,7 @@ impl ChatLayout for IA {
                         note.text_size(px(note_text(look)))
                             .line_height(relative(1.45))
                     })
-                    .when(prompt, |note| note.italic())
+                    .when(prompt && !update, |note| note.italic())
                     .child(row.content),
             );
         look.column(

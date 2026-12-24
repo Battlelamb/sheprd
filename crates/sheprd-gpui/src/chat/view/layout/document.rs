@@ -3,7 +3,7 @@
 //! and a quiet rule under how the turn ended closes it. The composer is
 //! one plain box with its settings along the foot.
 
-use super::{ChatLayout, ComposerParts, Look, Row, Side, guest_of, summary_row};
+use super::{ChatLayout, ComposerParts, Look, Row, Side, UpdateFold, summary_row};
 use crate::config::{corners, mix};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::EntryKind;
@@ -24,22 +24,19 @@ impl ChatLayout for Document {
                 .mt(px(18.))
                 .pl(px(10.))
                 .border_l_2()
-                .border_color(rgb(theme.primary()))
+                .border_color(rgb(row
+                    .sender()
+                    .map_or_else(|| theme.primary(), |sender| sender.color(theme))))
                 .font_weight(FontWeight::NORMAL)
                 .text_size(px(look.text))
-                .child(
-                    div()
-                        .debug_selector({
-                            let selector = match guest_of(&row.entry.kind) {
-                                Some(_) => format!("chat-guest-{id}"),
-                                None => "chat-user-label".into(),
-                            };
-                            move || selector.clone()
-                        })
+                .child(match row.sender() {
+                    Some(sender) => sender.heading(id, look).mb(px(6.)),
+                    None => div()
+                        .debug_selector(|| "chat-user-label".into())
                         .font_weight(FontWeight::SEMIBOLD)
                         .mb(px(6.))
                         .child(row.user_name()),
-                )
+                })
                 .child(row.content),
             (Side::User, _) => div()
                 .mt(px(4.))
@@ -70,6 +67,10 @@ impl ChatLayout for Document {
                 .child(body),
         )
         .into_any_element()
+    }
+
+    fn update_fold(&self) -> UpdateFold {
+        UpdateFold::List
     }
 
     fn turn(&self, text: AnyElement, look: &Look<'_>) -> Div {

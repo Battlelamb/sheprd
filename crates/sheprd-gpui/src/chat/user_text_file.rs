@@ -62,7 +62,8 @@ impl UserTextFile {
     /// The prompt `shown` as a file, when what was typed of it meets `rule`.
     pub(super) fn from_prompt(shown: &str, files: usize, rule: LongText) -> Option<Self> {
         let text = typed(shown, files);
-        if !rule.matches(text) {
+        // An update Sheprd sent folds to its news, and opens to its whole text.
+        if !rule.matches(text) || sheprd_chat_protocol::Automatic::of(text).is_some() {
             return None;
         }
         let trimmed = text.trim_start();

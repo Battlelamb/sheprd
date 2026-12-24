@@ -6,7 +6,7 @@
 
 use super::{
     super::{Hues, agent_icon},
-    ChatLayout, ComposerParts, Look, Row, Side, side, summary_row,
+    ChatLayout, ComposerParts, Look, Row, Sender, Side, sender_of, side, summary_row,
 };
 use crate::{config::corners, notifications::safe_text};
 use gpui::{prelude::*, *};
@@ -47,7 +47,10 @@ impl ChatLayout for Timeline {
                     .when(row.next.is_some(), |segment| segment.bg(line)),
             );
         let selector = row.speaker_selector();
-        let label = speaker.then(|| {
+        // An update's own line says who sent it.
+        let update = matches!(row.sender(), Some(Sender::Sheprd(_)));
+        let color = row.sender().map(|sender| sender.color(theme));
+        let label = (speaker && !update).then(|| {
             let name = match this_side {
                 Side::User => row.user_name(),
                 Side::Agent => safe_text(row.agent, 80),
@@ -55,6 +58,7 @@ impl ChatLayout for Timeline {
             div()
                 .debug_selector(move || selector.clone())
                 .font_weight(FontWeight::SEMIBOLD)
+                .when_some(color, |name, color| name.text_color(rgb(color)))
                 .child(name)
         });
         look.column(
@@ -113,10 +117,23 @@ impl ChatLayout for Timeline {
 fn mark(entry: &Entry, speaker: bool, agent: &str, look: &Look<'_>) -> Div {
     let theme = look.theme;
     let hues = Hues::of(theme);
-    if speaker {
-        let (icon, fill) = match side(&entry.kind) {
-            Some(Side::User) => ("icons/user.svg", theme.active),
-            _ => (agent_icon(agent), theme.surface),
+    let sender = sender_of(&entry.kind);
+    // Each update keeps its mark, which is all that tells its kind.
+    if speaker || matches!(sender, Some(Sender::Sheprd(_))) {
+        let (icon, fill, ink) = match (sender, side(&entry.kind)) {
+            (Some(sender), _) => (
+                sender.icon(),
+                sender.wash(theme, theme.background),
+                sender.color(theme),
+            ),
+            (None, Some(Side::User)) => {
+                ("icons/user.svg", theme.active, theme.text_on(theme.active))
+            }
+            _ => (
+                agent_icon(agent),
+                theme.surface,
+                theme.text_on(theme.surface),
+            ),
         };
         let id = entry.id.0;
         return div()
@@ -130,12 +147,7 @@ fn mark(entry: &Entry, speaker: bool, agent: &str, look: &Look<'_>) -> Div {
             .border_1()
             .border_color(rgb(theme.active))
             .bg(rgb(fill))
-            .child(
-                svg()
-                    .path(icon)
-                    .size(px(12.))
-                    .text_color(rgb(theme.text_on(fill))),
-            );
+            .child(svg().path(icon).size(px(12.)).text_color(rgb(ink)));
     }
     let (color, filled) = match &entry.kind {
         EntryKind::Tool(tool) => match tool.status {

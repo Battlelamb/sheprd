@@ -4,7 +4,7 @@
 //! it, the rows inside carry its sides, and the turn's summary closes it,
 //! so the rows abut with no space between them.
 
-use super::{super::agent_icon, ChatLayout, ComposerParts, Look, Row, Side};
+use super::{super::agent_icon, ChatLayout, ComposerParts, Look, Row, Side, UpdateFold};
 use crate::config::{corners, mix};
 use gpui::{prelude::*, *};
 
@@ -34,7 +34,22 @@ impl ChatLayout for Cards {
         };
         let closes = side.is_none();
         let speaker = row.speaker();
+        let sender = row.sender();
         let inner = match side {
+            // Its source heads the card, on its own color.
+            Some(Side::User) if let Some(sender) = sender.filter(|_| speaker) => div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .px(px(12.))
+                        .py(px(6.))
+                        .rounded_t(px(corners::PANEL - 1.))
+                        .bg(rgb(sender.wash(theme, fill(look))))
+                        .child(sender.heading(id, look)),
+                )
+                .child(div().px(px(12.)).py(px(8.)).min_w_0().child(row.content)),
+            Some(Side::User) if sender.is_some() => div().px(px(12.)).pb(px(8.)).child(row.content),
             Some(Side::User) if speaker => div()
                 .flex()
                 .gap(px(8.))
@@ -95,6 +110,10 @@ impl ChatLayout for Cards {
                 .child(piece),
         )
         .into_any_element()
+    }
+
+    fn update_fold(&self) -> UpdateFold {
+        UpdateFold::List
     }
 
     fn turn(&self, text: AnyElement, look: &Look<'_>) -> Div {

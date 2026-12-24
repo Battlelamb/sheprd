@@ -420,6 +420,15 @@ jobs:
                 ;;
             esac
           } >> "$GITHUB_ENV"
+      # sheprd-gpui's lib test target alone takes 13-14 GB to compile. A change
+      # to a crate most others use, such as sheprd-chat-protocol, rebuilds them
+      # beside it, which overran the self-hosted Linux VMs (8 GB and 8 GB swap)
+      # until the runner was shut down mid-build, in Clippy as in the tests, so
+      # this comes before both. A warm runner compiles little
+      # else, so one job at a time costs little there.
+      - name: Limit build jobs on self-hosted Linux
+        if: runner.environment == 'self-hosted' && runner.os == 'Linux'
+        run: echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
       # Only a release builds the static host binaries, so check before merge
       # that nothing they depend on needs the C++ compiler musl lacks.
       - name: Check the static host builds' dependencies
@@ -436,14 +445,6 @@ jobs:
       - name: Lint without default features
         if: matrix.features == 'default' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo clippy --locked "${scope[@]}" --all-targets --no-default-features -- -D warnings
-      # sheprd-gpui's lib test target alone takes 13-14 GB to compile. A change
-      # to a crate most others use, such as sheprd-chat-protocol, rebuilds them
-      # beside it, which overran the self-hosted Linux VMs (8 GB and 8 GB swap)
-      # until the runner was shut down mid-build. A warm runner compiles little
-      # else, so one job at a time costs little there.
-      - name: Limit build jobs on self-hosted Linux default tests
-        if: runner.environment == 'self-hosted' && runner.os == 'Linux' && matrix.features == 'default'
-        run: echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
       - name: Test default features and executable CLI
         if: matrix.features == 'default' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo test --locked "${scope[@]}"

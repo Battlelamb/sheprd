@@ -77,10 +77,9 @@ impl CoreTerminals {
     pub(crate) fn poll_infos_for_test(
         &mut self,
         now: std::time::Instant,
-        dispatching: bool,
         tmux_preferred: bool,
     ) -> bool {
-        self.poll_infos(now, dispatching, tmux_preferred)
+        self.poll_infos(now, tmux_preferred)
     }
 }
 

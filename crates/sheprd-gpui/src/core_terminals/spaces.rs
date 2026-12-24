@@ -118,6 +118,10 @@ pub(crate) struct CoreSync {
     /// read of the same document tries them again.
     incomplete: bool,
     sent: Option<Sent>,
+    /// When the job on its way was sent, and when the last one the daemon
+    /// answered was.
+    asked: Option<Instant>,
+    confirmed: Option<Instant>,
     version: u64,
     /// Why this version may not write the document, when it may not.
     newer: Option<String>,
@@ -147,6 +151,8 @@ impl CoreSync {
             revert: None,
             incomplete: false,
             sent: None,
+            asked: None,
+            confirmed: None,
             version: 0,
             newer: None,
             writable: true,
@@ -217,6 +223,7 @@ impl CoreSync {
         if !self.due(now) {
             return None;
         }
+        self.asked = Some(now);
         let Some(base) = &self.base else {
             let view = self.scope_view(store, primary, pending_sheprd, None);
             let synced = store
@@ -269,6 +276,7 @@ impl CoreSync {
                 .as_ref()
                 .is_ok_and(|answer| answer.version == self.version);
         if quiet {
+            self.confirmed = self.asked;
             self.sent = None;
             self.failed = None;
         }
@@ -344,6 +352,7 @@ impl CoreSync {
             }
         };
         self.failed = None;
+        self.confirmed = self.asked;
         if self.base.is_some() && answer.version < self.version {
             // A new document, as when the core's state was wiped: what the
             // app holds is offered to it as at first.
@@ -644,6 +653,26 @@ pub(crate) struct Shared {
 impl Global for Shared {}
 
 impl Shared {
+    /// Whether the document that would hold `terminal` was read by a job sent
+    /// at `at` or later, so what it does not hold then was not in it.
+    pub(crate) fn read_since(cx: &App, host: &Host, terminal: &TerminalId, at: Instant) -> bool {
+        cx.try_global::<Self>()
+            .and_then(|shared| shared.hosts.get(&(host.clone(), SpacesKind::of(terminal))))
+            .is_some_and(|(sync, _)| sync.confirmed.is_some_and(|asked| asked >= at))
+    }
+
+    /// Records a finished read of `host`'s document sent at `asked`.
+    #[cfg(test)]
+    pub(crate) fn confirm_for_test(cx: &mut App, host: Host, scope: Scope, asked: Instant) {
+        let shared = cx.default_global::<Self>();
+        let (sync, _) = shared
+            .hosts
+            .entry((host, SpacesKind::Core))
+            .or_insert_with(|| (CoreSync::new(scope), None));
+        sync.answered = true;
+        sync.confirmed = Some(asked);
+    }
+
     /// Leave shared terminals to their owning daemon's document, even after
     /// their tabs close.
     pub(crate) fn blocks_adoption(cx: &App, host: &Host, terminal: &TerminalId) -> bool {

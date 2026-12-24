@@ -8,18 +8,23 @@
 //! the terminal runs on is not opened again after a restart. A terminal a
 //! tab of the core's shared document holds is never adopted: that tab
 //! shows it, and a workspace adoption keeps is written to the document.
+//!
+//! A saved host's core is read the same way while the window is joined to
+//! it, but its terminals keep their labels: a tab in one of its Herdr 1
+//! workspaces is in no document, so the labels are all that tells a phone,
+//! or another computer, which workspace the terminal is in.
 
-use super::hosts::Host;
+use super::{hosts::Host, spaces::Shared};
 use crate::{
     SheprdWindow,
-    browser::{Location, Store, scope},
+    browser::{Location, Scope, Store, scope},
 };
 use gpui::Context;
 use sheprd_backend::TerminalId;
 use sheprd_client::ConnectTarget;
 use sheprd_session::panes::Panes;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -27,6 +32,11 @@ use std::{
 /// may become known, or a tab may close to make room, while the terminal
 /// itself stays the same.
 const EVERY: Duration = Duration::from_secs(1);
+/// How long after a saved host's terminal asking for a new workspace is
+/// first seen its shared document must have been read without it: the phone's
+/// daemon there writes the workspace to it just after starting the terminal,
+/// and a slow read may answer with what the document held before.
+const SETTLE: Duration = Duration::from_secs(6);
 /// How many adopted terminals are remembered; past it the list starts over,
 /// and a terminal no tab holds by then may be adopted again.
 const MAX_ADOPTED: usize = 1024;
@@ -45,9 +55,9 @@ enum Workspace {
 }
 
 impl SheprdWindow {
-    /// Puts each terminal labelled for one of this computer's workspaces,
-    /// and in no tab here yet, in a new tab of that workspace. At most once
-    /// a second, unless `changed` says the core's list just changed.
+    /// Puts each terminal labelled for a workspace of this computer or of a
+    /// saved host, and in no tab here yet, in a new tab of that workspace. At
+    /// most once a second, unless `changed` says a core's list just changed.
     pub(super) fn adopt_labelled_terminals(&mut self, changed: bool, cx: &mut Context<Self>) {
         let now = Instant::now();
         let due = self
@@ -58,37 +68,72 @@ impl SheprdWindow {
             return;
         }
         self.core_terminals.adopt_checked = Some(now);
-        let Some(store) = cx.try_global::<Store>() else {
-            return;
+        let mut opened = false;
+        for host in self.core_terminals.hosts() {
+            for (terminal, scope, workspace) in self.terminals_to_adopt(&host, now, cx) {
+                opened |= self.adopt_terminal(&host, terminal, &scope, workspace, cx);
+            }
+        }
+        if opened {
+            self.sync_core_views(cx);
+        }
+    }
+
+    /// `host`'s labelled terminals no tab holds, with where each goes.
+    fn terminals_to_adopt(
+        &mut self,
+        host: &Host,
+        now: Instant,
+        cx: &Context<Self>,
+    ) -> Vec<(TerminalId, Scope, Workspace)> {
+        let (Some(store), Some(infos)) =
+            (cx.try_global::<Store>(), self.core_terminals.infos_of(host))
+        else {
+            return Vec::new();
         };
-        let held = held_terminals(store);
+        let held = held_terminals(store, host);
         let retired = sheprd_core_client::chat_recovery::mapping(
-            self.core_terminals
-                .infos
+            infos
                 .core_terminals()
                 .map(|info| (info.id.as_str(), &info.labels)),
         );
-        let local = self.core_host().map(|index| scope(&self.endpoints[index]));
-        let wanted: Vec<_> = self
-            .core_terminals
-            .infos
+        // Where the app keeps `host`'s workspaces, which belong to no Herdr 1
+        // session, whichever one the host is saved with.
+        let kept_scope = match host {
+            Host::Local => self.core_host().map(|index| scope(&self.endpoints[index])),
+            Host::Remote(saved) => Some(saved.clone()),
+        };
+        let new_workspace = match host {
+            Host::Local => sheprd_session::new_workspace,
+            Host::Remote(_) => sheprd_session::remote_new_workspace,
+        };
+        let mut unsettled = HashMap::new();
+        let wanted = infos
             .all()
             .filter(|info| {
                 !held.contains(&info.id)
-                    && !self.core_terminals.adopted.contains(&info.id)
+                    && !self
+                        .core_terminals
+                        .adopted
+                        .contains(&(host.clone(), info.id.clone()))
                     && !retired.contains_key(&info.id)
-                    && (info.id.is_tmux()
-                        || !crate::core_terminals::spaces::Shared::blocks_adoption(
-                            cx,
-                            &Host::Local,
-                            &info.id,
-                        ))
+                    && (info.id.is_tmux() || !Shared::blocks_adoption(cx, host, &info.id))
             })
             .filter_map(|info| {
                 // A phone's new workspace: kept in its folder, once a tab
                 // can open there.
-                if let Some(cwd) = sheprd_session::new_workspace(&info.labels) {
-                    let scope = local.clone()?;
+                if let Some(cwd) = new_workspace(&info.labels) {
+                    let scope = kept_scope.clone()?;
+                    // No document holds a tmux terminal: the phone leaves those
+                    // to the desktop, so there is nothing to wait for.
+                    if *host != Host::Local && !info.id.is_tmux() {
+                        let key = (host.clone(), info.id.clone());
+                        let seen = *self.core_terminals.unsettled.get(&key).unwrap_or(&now);
+                        if !Shared::read_since(cx, host, &info.id, seen + SETTLE) {
+                            unsettled.insert(key, seen);
+                            return None;
+                        }
+                    }
                     let workspace = Workspace::New {
                         cwd: cwd.to_owned(),
                         title: sheprd_session::new_workspace_title(&info.labels).map(str::to_owned),
@@ -96,7 +141,14 @@ impl SheprdWindow {
                     return Some((info.id.clone(), scope, workspace));
                 }
                 let labelled = sheprd_session::labelled_workspace(&info.labels)?;
-                let index = self.endpoint_of_session(labelled.session)?;
+                if let Host::Remote(saved) = host
+                    && labelled.session.is_none()
+                    && store.kept_workspace(saved, labelled.id).is_some()
+                {
+                    let workspace = Workspace::Known(labelled.id.to_owned());
+                    return Some((info.id.clone(), saved.clone(), workspace));
+                }
+                let index = self.labelled_endpoint(host, labelled.session)?;
                 let scope = scope(&self.endpoints[index]);
                 let known = store.kept_workspace(&scope, labelled.id).is_some()
                     || self
@@ -115,35 +167,45 @@ impl SheprdWindow {
                 })
             })
             .collect();
-        let mut opened = false;
-        for (terminal, scope, workspace) in wanted {
-            let Some(workspace) = self.workspace_for(&scope, workspace, cx) else {
-                // Tried again once a workspace can be kept.
-                continue;
-            };
-            let location = Location::core_terminal(Panes::single(terminal.clone()), false);
-            let tab = Store::update(cx, |store| {
-                store.open(scope.clone(), &workspace, Some(location), None)
-            });
-            if tab.is_none() {
-                // Tried again once a tab closes to make room.
-                tracing::warn!(%workspace, "No room for a tab a phone started");
-                continue;
-            }
-            opened = true;
-            // Once: one moved elsewhere stays there, and one closed is not
-            // opened again, here or after a restart.
-            if self.core_terminals.adopted.len() >= MAX_ADOPTED {
-                self.core_terminals.adopted.clear();
-            }
-            if !terminal.is_tmux() {
-                self.release_labels(&scope, terminal.clone());
-            }
-            self.core_terminals.adopted.insert(terminal);
+        self.core_terminals
+            .unsettled
+            .retain(|(waiting, _), _| waiting != host);
+        self.core_terminals.unsettled.extend(unsettled);
+        wanted
+    }
+
+    /// Opens a tab for `terminal` of `host`'s core. Whether one opened.
+    fn adopt_terminal(
+        &mut self,
+        host: &Host,
+        terminal: TerminalId,
+        scope: &Scope,
+        workspace: Workspace,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(workspace) = self.workspace_for(scope, workspace, cx) else {
+            // Tried again once a workspace can be kept.
+            return false;
+        };
+        let location = Location::core_terminal(Panes::single(terminal.clone()), false);
+        let tab = Store::update(cx, |store| {
+            store.open(scope.clone(), &workspace, Some(location), None)
+        });
+        if tab.is_none() {
+            // Tried again once a tab closes to make room.
+            tracing::warn!(%workspace, "No room for a tab a phone started");
+            return false;
         }
-        if opened {
-            self.sync_core_views(cx);
+        // Once: one moved elsewhere stays there, and one closed is not
+        // opened again, here or, on this computer, after a restart.
+        if self.core_terminals.adopted.len() >= MAX_ADOPTED {
+            self.core_terminals.adopted.clear();
         }
+        if *host == Host::Local && !terminal.is_tmux() {
+            self.release_labels(scope, terminal.clone());
+        }
+        self.core_terminals.adopted.insert((host.clone(), terminal));
+        true
     }
 
     /// The id of the workspace a terminal goes in: the one named, or the one
@@ -151,7 +213,7 @@ impl SheprdWindow {
     /// keeps the most it does.
     fn workspace_for(
         &mut self,
-        scope: &crate::browser::Scope,
+        scope: &Scope,
         workspace: Workspace,
         cx: &mut Context<Self>,
     ) -> Option<String> {
@@ -194,6 +256,20 @@ impl SheprdWindow {
         id
     }
 
+    /// The endpoint whose workspaces a label on one of `host`'s terminals
+    /// names. A saved host follows one session, so a label for another, whose
+    /// workspace ids mean others, names none.
+    fn labelled_endpoint(&self, host: &Host, session: Option<&str>) -> Option<usize> {
+        let Host::Remote(saved) = host else {
+            return self.endpoint_of_session(session);
+        };
+        self.endpoints.iter().position(|endpoint| {
+            scope(endpoint) == *saved
+                && remote_session(&endpoint.connection.target)
+                    .is_some_and(|followed| followed == session.unwrap_or(PRIMARY_SESSION))
+        })
+    }
+
     /// This computer's endpoint for the Herdr 1 session `name`, or for the
     /// remote control daemon's primary session when `None`: work there has
     /// no session label, whichever session the window shows.
@@ -214,7 +290,7 @@ impl SheprdWindow {
     /// herdr-core's answer is awaited on the UI thread. Until the tab is
     /// saved the labels stay, so a failed save leaves it to be adopted
     /// again after a restart.
-    fn release_labels(&self, scope: &crate::browser::Scope, terminal: TerminalId) {
+    fn release_labels(&self, scope: &Scope, terminal: TerminalId) {
         let Some(backend) = self.core_terminals.backend_of(&Host::Local).cloned() else {
             return;
         };
@@ -287,12 +363,29 @@ pub(super) fn released_labels() -> std::collections::BTreeMap<&'static str, &'st
     .collect()
 }
 
-/// Every terminal some tab on this computer holds, mirrors included. A tab
-/// of another host holds that host's terminals, whose IDs mean others here.
-fn held_terminals(store: &Store) -> HashSet<TerminalId> {
+/// The session a host's remote control daemon follows as its primary, whose
+/// work carries no session label.
+const PRIMARY_SESSION: &str = "default";
+
+/// The Herdr 1 session a saved host's connection follows.
+fn remote_session(target: &ConnectTarget) -> Option<&str> {
+    match target {
+        ConnectTarget::Ssh { session, .. } | ConnectTarget::Wsl { session, .. } => Some(session),
+        #[cfg(feature = "cloud")]
+        ConnectTarget::Cloud { session, .. } => Some(session),
+        _ => None,
+    }
+}
+
+/// Every terminal of `host` some tab here holds, mirrors included. A tab of
+/// another host holds that host's terminals, whose IDs mean others here.
+fn held_terminals(store: &Store, host: &Host) -> HashSet<TerminalId> {
     store
         .tabs()
-        .filter(|tab| tab.scope.is_local())
+        .filter(|tab| match host {
+            Host::Local => tab.scope.is_local(),
+            Host::Remote(scope) => tab.scope == *scope,
+        })
         .filter_map(|tab| match tab.location.as_ref()? {
             Location::CoreTerminal { panes, .. } => Some(panes.terminals()),
             _ => None,

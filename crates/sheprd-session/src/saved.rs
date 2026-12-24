@@ -119,6 +119,16 @@ pub fn new_workspace(labels: &BTreeMap<String, String>) -> Option<&str> {
         .filter(|cwd| cwd.len() <= MAX_CWD_BYTES && std::path::Path::new(cwd).is_absolute())
 }
 
+/// [`new_workspace`] for a terminal of another host, whose folders follow
+/// that host's rules: a POSIX path is absolute there whatever this computer
+/// runs.
+pub fn remote_new_workspace(labels: &BTreeMap<String, String>) -> Option<&str> {
+    labels
+        .get(NEW_WORKSPACE_LABEL)
+        .map(String::as_str)
+        .filter(|cwd| cwd.len() <= MAX_CWD_BYTES && cwd.starts_with('/'))
+}
+
 /// The name a terminal's labels give the new workspace, when one is set,
 /// not blank, and within a workspace name's bounds.
 pub fn new_workspace_title(labels: &BTreeMap<String, String>) -> Option<&str> {

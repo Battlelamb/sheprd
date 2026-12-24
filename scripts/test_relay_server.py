@@ -12,15 +12,20 @@ import tempfile
 import time
 
 
+# A relay that exits is told at once; a slow one only means a busy runner.
+START_TIMEOUT = 30
+
+
 def ready(server, address):
-    for _ in range(60):
+    deadline = time.monotonic() + START_TIMEOUT
+    while time.monotonic() < deadline:
         if server.poll() is not None:
             raise RuntimeError('Relay exited before startup')
         conn = http.client.HTTPConnection(address, timeout=1)
         try:
             conn.request('GET', '/v1/info')
             return json.load(conn.getresponse())
-        except ConnectionRefusedError:
+        except (ConnectionRefusedError, TimeoutError):
             time.sleep(0.05)
         finally:
             conn.close()

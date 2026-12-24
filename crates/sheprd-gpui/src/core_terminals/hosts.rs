@@ -482,14 +482,9 @@ impl CoreTerminals {
         self.starting.is_some()
     }
 
-    /// Reads what each core reports while any of its tabs is known, for
-    /// split chrome and the sidebar's rows. True when what is known changed.
-    pub(super) fn poll_infos(
-        &mut self,
-        now: Instant,
-        dispatching: bool,
-        tmux_preferred: bool,
-    ) -> bool {
+    /// Reads what each connected core reports, for split chrome, the
+    /// sidebar's rows, and terminals a phone started. True when what is known changed.
+    pub(super) fn poll_infos(&mut self, now: Instant, tmux_preferred: bool) -> bool {
         let mut changed = false;
         for host in self.hosts() {
             let poll_tmux = cfg!(feature = "tmux")
@@ -507,23 +502,16 @@ impl CoreTerminals {
             {
                 continue;
             }
-            // This computer's core is read while it answers, tabs or not:
-            // a phone may start a terminal there for one of its workspaces
-            // (`adopt`), and its stand-in shell runs agents too.
-            // So is a demo host's, whose agents the demo shows from the start.
-            let listed = dispatching
-                || host == Host::Local
-                || self.tabs.values().any(|shown| shown.host == host)
-                || matches!(&host, Host::Remote(scope) if self.remote.get(scope).is_some_and(|remote| {
-                    matches!(remote.target, ConnectTarget::Demo { .. })
-                }));
-            let core = listed
-                .then(|| self.backend_of(&host).cloned())
-                .flatten()
+            // A core is read while it answers, tabs or not: a phone may start
+            // a terminal there for one of its workspaces (`adopt`), and this
+            // computer's stand-in shell runs agents too.
+            let core = self
+                .backend_of(&host)
+                .cloned()
                 .map(super::provider::Provider::Core);
-            let sheprd = listed
-                .then(|| self.sheprd_backend_of(&host).cloned())
-                .flatten()
+            let sheprd = self
+                .sheprd_backend_of(&host)
+                .cloned()
                 .map(super::provider::Provider::Sheprd);
             let tmux = poll_tmux.then(|| self.tmux_on(&host, 0)).flatten();
             let has_tmux = tmux.is_some();
@@ -552,6 +540,8 @@ impl CoreTerminals {
         self.views
             .retain(|(tab, _), _| tabs.get(tab).is_none_or(|shown| shown.host != *host));
         self.wanted.retain(|wanted| &wanted.host != host);
+        self.adopted.retain(|(adopted, _)| adopted != host);
+        self.unsettled.retain(|(waiting, _), _| waiting != host);
         if self
             .starting
             .as_ref()

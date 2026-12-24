@@ -299,6 +299,12 @@ impl Infos {
                 .is_none_or(|last| now.duration_since(last) >= EVERY)
     }
 
+    /// Whether a list is on its way.
+    #[cfg(all(test, unix))]
+    pub(super) fn is_reading(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Takes a finished read and starts the next when one is due. True when
     /// what is known changed.
     pub(super) fn poll(

@@ -70,13 +70,14 @@ impl ChatLayout for IA {
         let sender = row.sender();
         let update = matches!(sender, Some(Sender::Sheprd(_)));
         let mark = match sender {
-            Some(sender) => svg()
+            // A guest is named with an icon over the row already.
+            Some(sender @ Sender::Sheprd(_)) => svg()
                 .path(sender.icon())
                 .size(px(note_text(look)))
                 .mt(px(note_text(look) * 0.25))
                 .text_color(rgb(sender.color(theme)))
                 .into_any_element(),
-            None => "\u{203a}".into_any_element(),
+            _ => "\u{203a}".into_any_element(),
         };
         let body = div()
             .relative()

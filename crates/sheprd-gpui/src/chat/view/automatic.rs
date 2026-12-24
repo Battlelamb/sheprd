@@ -52,7 +52,10 @@ impl SheprdWindow {
             .flex()
             .items_center()
             .min_w_0();
-        let fold = layout_for(self.config.chat.layout).update_fold();
+        let layout = layout_for(self.config.chat.layout);
+        let fold = layout.update_fold();
+        // Never larger than the news, which a layout may set small.
+        let small = small.min(px(layout.prompt_text(&self.chat_look())));
         let content = match fold {
             UpdateFold::Line => {
                 let header = header

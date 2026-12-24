@@ -79,14 +79,15 @@ impl ChatLayout for Terminal {
             .w(gutter(look))
             .text_color(rgb(color))
             .map(|marker| match sender {
-                Some(sender) => marker.child(
+                // A guest is named with an icon over the row already.
+                Some(sender @ Sender::Sheprd(_)) => marker.child(
                     svg()
                         .path(sender.icon())
                         .size(px(look.mono.size))
                         .mt(px(look.mono.size * 0.2))
                         .text_color(rgb(sender.color(theme))),
                 ),
-                None => marker.child(mark),
+                _ => marker.child(mark),
             });
         let line = div()
             .flex()

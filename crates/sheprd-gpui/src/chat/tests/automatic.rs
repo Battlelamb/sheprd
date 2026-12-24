@@ -66,6 +66,18 @@ fn an_update_folds_to_its_news_and_opens_in_every_layout(cx: &mut TestAppContext
         cx.simulate_click(header.center(), Modifiers::default());
         poll(&view, &program, cx);
         assert!(expanded(cx), "{mode:?}: opens");
+        // The open text can scroll its header under the pinned prompt, whose
+        // click brings the update back into view and leaves it open.
+        let header = cx.debug_bounds("chat-automatic-3").unwrap();
+        if cx
+            .debug_bounds("chat-pinned")
+            .is_some_and(|pinned| pinned.contains(&header.center()))
+        {
+            cx.simulate_click(header.center(), Modifiers::default());
+            poll(&view, &program, cx);
+            assert!(expanded(cx), "{mode:?}: the pin only scrolls");
+            assert!(cx.debug_bounds("chat-pinned").is_none(), "{mode:?}");
+        }
         let header = cx.debug_bounds("chat-automatic-3").unwrap();
         cx.simulate_click(header.center(), Modifiers::default());
         poll(&view, &program, cx);

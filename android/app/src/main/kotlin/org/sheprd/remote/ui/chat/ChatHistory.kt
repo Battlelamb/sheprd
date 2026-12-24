@@ -32,7 +32,7 @@ import org.sheprd.remote.ui.design.SheprdButton
 
 internal class EarlierMessages(initial: ChatHistory = ChatHistory(), resume: Boolean = false) {
     var history by mutableStateOf(initial)
-    var loading by mutableStateOf(resume)
+    var manualLoading by mutableStateOf(resume)
 }
 
 private class HistoryWindow {
@@ -55,33 +55,32 @@ internal fun rememberEarlierMessages(
     val window = remember(key, epoch) { HistoryWindow() }
     val earlier = remember(window, first) {
         val prior = window.earlier
-        if (prior == null || (!prior.loading && prior.history == ChatHistory())) {
+        if (prior == null || (!prior.manualLoading && prior.history == ChatHistory())) {
             EarlierMessages()
         } else {
-            prior.history.aligned(window.live, first)?.let { EarlierMessages(it, prior.loading) }
+            prior.history.aligned(window.live, first)?.let { EarlierMessages(it, prior.manualLoading) }
                 ?: EarlierMessages()
         }
     }
     SideEffect {
         window.live = live.entries
         window.earlier = earlier
+        if (promptsOnly) earlier.manualLoading = false
     }
-    if (promptsOnly && enabled) {
+    if (promptsOnly && enabled && earlier.history.failure == null) {
         // Toggling off, disconnecting or replacing the window cancels the scan.
-        LaunchedEffect(earlier, earlier.loading) {
-            if (!earlier.loading && earlier.history.failure != null) return@LaunchedEffect
+        LaunchedEffect(earlier) {
             while (earlier.history.endFor(true) == null) {
                 earlier.history = earlier.history.loadPage(first) { before -> fetch(epoch, before) }
                 if (earlier.history.failure != null) break
             }
-            earlier.loading = false
         }
-    } else if (!promptsOnly && earlier.loading) {
+    } else if (!promptsOnly && earlier.manualLoading) {
         LaunchedEffect(earlier) {
             earlier.history = earlier.history.loadToPrompt(first) { before ->
                 fetch(epoch, before)
             }
-            earlier.loading = false
+            earlier.manualLoading = false
         }
     }
     return earlier
@@ -105,21 +104,25 @@ internal fun EarlierMessages.Header(enabled: Boolean, promptsOnly: Boolean = fal
             ChatHistory.End.TRIMMED -> Text("Older messages are no longer available.", style = MaterialTheme.typography.bodySmall)
             ChatHistory.End.LIMIT -> Text("Open this chat on the computer to read further back.", style = MaterialTheme.typography.bodySmall)
             null -> {
-                if (promptsOnly && (loading || history.failure == null)) {
+                if (promptsOnly && history.failure == null) {
                     if (enabled) LinearProgressIndicator()
                     Text(if (enabled) "Loading older prompts…" else "Reconnect to load older prompts.")
                     return@Column
                 }
-                if (loading) LinearProgressIndicator()
+                if (manualLoading) LinearProgressIndicator()
                 else history.failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 SheprdButton(
                     text = when {
-                        loading -> "Loading earlier messages…"
+                        manualLoading -> "Loading earlier messages…"
                         history.failure != null -> "Try again"
                         else -> "Load earlier messages"
                     },
-                    onClick = { loading = true },
-                    enabled = enabled && !loading,
+                    onClick = {
+                        // Clearing a failure re-enables the automatic scan only while filtered.
+                        history = history.copy(failure = null)
+                        manualLoading = !promptsOnly
+                    },
+                    enabled = enabled && !manualLoading,
                     role = ButtonRole.SECONDARY,
                     icon = Icons.Rounded.ArrowUpward,
                 )

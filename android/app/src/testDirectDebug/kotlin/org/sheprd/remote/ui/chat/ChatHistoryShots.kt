@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -85,5 +87,37 @@ class ChatHistoryShots {
         }
         compose.onNodeWithText("1, 2, 3").assertExists()
         assertEquals(listOf(4L, 3L, 2L), requests)
+    }
+
+    @Test fun turningOffFilterDuringRetryCancelsWithoutStartingAManualLoad() {
+        val live = Transcript(agent = "Claude", truncated = true,
+            entries = listOf(Entry(3, EntryKind.Agent("working"))))
+        val filtered = mutableStateOf(true)
+        val requests = mutableListOf<Long>()
+        var cancelled = false
+        compose.setContent {
+            SheprdTheme(appearance = AppAppearance.LIGHT) {
+                val earlier = rememberEarlierMessages(PaneKey("device", "chat"), "epoch", live, filtered.value) { _, before ->
+                    requests += before
+                    if (requests.size == 1) error("offline")
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled = true
+                    }
+                }!!
+                earlier.Header(enabled = true, promptsOnly = filtered.value)
+            }
+        }
+        compose.onNodeWithText("Try again").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(3L, 3L), requests)
+            filtered.value = false
+        }
+        compose.runOnIdle {
+            assertEquals(true, cancelled)
+            assertEquals(listOf(3L, 3L), requests)
+        }
+        compose.onNodeWithText("Load earlier messages").assertExists()
     }
 }

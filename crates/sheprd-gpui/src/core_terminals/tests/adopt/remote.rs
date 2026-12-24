@@ -99,6 +99,24 @@ fn work_for_another_session_of_a_saved_host_is_left_alone(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_kept_workspace_gets_its_chat_whichever_session_its_host_follows(cx: &mut TestAppContext) {
+    let (view, cx) = remote_window("dev", cx);
+    let kept = cx.update(|_, cx| {
+        let kept = Store::update(cx, |store| {
+            store
+                .keep_workspace(&Scope::endpoint(REMOTE), "api", "/code/api", false)
+                .unwrap()
+        });
+        view.update(cx, |view, cx| {
+            report(view, listed("t5", Some(&kept)));
+            view.adopt_labelled_terminals(true, cx);
+        });
+        kept
+    });
+    assert_eq!(tabs_of(cx, "t5"), [kept]);
+}
+
+#[gpui::test]
 fn a_saved_hosts_new_workspace_waits_for_its_daemon_to_share_it(cx: &mut TestAppContext) {
     let (view, cx) = remote_window("default", cx);
     let mut new = listed("t5", None);
@@ -137,7 +155,8 @@ fn a_saved_hosts_new_workspace_waits_for_its_daemon_to_share_it(cx: &mut TestApp
 #[gpui::test]
 fn a_saved_hosts_new_tmux_workspace_waits_for_no_document(cx: &mut TestAppContext) {
     const TMUX: &str = "tmux-0123abcd-0123-4567-89ab-0123456789ab";
-    let (view, cx) = remote_window("default", cx);
+    // A new workspace is in no session, so one saved with another gets it too.
+    let (view, cx) = remote_window("dev", cx);
     let mut new = listed(TMUX, None);
     new.labels.insert(
         sheprd_session::NEW_WORKSPACE_LABEL.to_owned(),

@@ -97,12 +97,11 @@ impl SheprdWindow {
                 .core_terminals()
                 .map(|info| (info.id.as_str(), &info.labels)),
         );
-        // Where a new workspace is kept.
-        let new_scope = match host {
+        // Where the app keeps `host`'s workspaces, which belong to no Herdr 1
+        // session, whichever one the host is saved with.
+        let kept_scope = match host {
             Host::Local => self.core_host().map(|index| scope(&self.endpoints[index])),
-            Host::Remote(_) => self
-                .labelled_endpoint(host, None)
-                .map(|index| scope(&self.endpoints[index])),
+            Host::Remote(saved) => Some(saved.clone()),
         };
         let new_workspace = match host {
             Host::Local => sheprd_session::new_workspace,
@@ -124,7 +123,7 @@ impl SheprdWindow {
                 // A phone's new workspace: kept in its folder, once a tab
                 // can open there.
                 if let Some(cwd) = new_workspace(&info.labels) {
-                    let scope = new_scope.clone()?;
+                    let scope = kept_scope.clone()?;
                     // No document holds a tmux terminal: the phone leaves those
                     // to the desktop, so there is nothing to wait for.
                     if *host != Host::Local && !info.id.is_tmux() {
@@ -142,6 +141,13 @@ impl SheprdWindow {
                     return Some((info.id.clone(), scope, workspace));
                 }
                 let labelled = sheprd_session::labelled_workspace(&info.labels)?;
+                if let Host::Remote(saved) = host
+                    && labelled.session.is_none()
+                    && store.kept_workspace(saved, labelled.id).is_some()
+                {
+                    let workspace = Workspace::Known(labelled.id.to_owned());
+                    return Some((info.id.clone(), saved.clone(), workspace));
+                }
                 let index = self.labelled_endpoint(host, labelled.session)?;
                 let scope = scope(&self.endpoints[index]);
                 let known = store.kept_workspace(&scope, labelled.id).is_some()

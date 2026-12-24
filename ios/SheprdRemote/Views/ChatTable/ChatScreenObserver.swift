@@ -32,6 +32,8 @@ final class ChatScreenObserver {
     private(set) var name: String
     private(set) var subtitle = ""
     private(set) var promptCount = 0
+    private(set) var promptBoundary: ChatHistory.PromptBoundary?
+    private(set) var hasEarlierMessages = false
     private(set) var runningActivities = 0
     private(set) var usagePercent: Int?
     private(set) var isWorking = false
@@ -117,6 +119,7 @@ final class ChatScreenObserver {
         var problem: String?
         var stale: Bool
         var olderPrompts: Int
+        var promptBoundary: ChatHistory.PromptBoundary?
         var raw: Transcript?
         var live: Transcript?
         var pushedQuestion: Permission?
@@ -175,7 +178,10 @@ final class ChatScreenObserver {
                 backendName: item?.chat.backendName,
                 problem: store.problem,
                 stale: store.stale,
-                olderPrompts: ChatTurns.promptCount(in: store.history.entries),
+                olderPrompts: store.history.olderPrompts.count + ChatTurns.promptCount(in: store.history.entries),
+                promptBoundary: raw.flatMap { chat in
+                    store.cursor.flatMap { store.history.promptBoundary(chat, epoch: $0.epoch) }
+                },
                 raw: raw,
                 live: live,
                 pushedQuestion: pushed,
@@ -194,6 +200,9 @@ final class ChatScreenObserver {
             }
         }
 
+        if promptBoundary != snap.promptBoundary { promptBoundary = snap.promptBoundary }
+        let earlier = snap.raw?.truncated == true && snap.raw?.entries.isEmpty == false
+        if hasEarlierMessages != earlier { hasEarlierMessages = earlier }
         if workspacePill != snap.workspacePill { workspacePill = snap.workspacePill }
         if recommendations != snap.recommendations { recommendations = snap.recommendations }
         if branchPullRequest != snap.branchPullRequest { branchPullRequest = snap.branchPullRequest }

@@ -274,8 +274,15 @@ pages until the phone finds an earlier user prompt or runs out of available
 history. If a request fails, retry resumes from the oldest loaded entry.
 Only the requesting phone sees the pages. It keeps them apart from the
 live cursor and cache, drops them on a new epoch or when leaving the chat,
-and stops requesting more after 32 pages or 24 MiB of image data. Older
-daemons return 404.
+and retains up to 32 pages or 24 MiB of image data for the full chat.
+Older daemons return 404.
+
+On both phones **Prompts only** continues through prompt-bearing pages
+automatically. Past the full chat limit the phone keeps just user entries,
+advancing `before` from the oldest scanned entry even on reply-only pages.
+The additional scan stops after 512 pages, 5,000 prompts or 16 MiB of
+prompt text. These older prompts never enter the full conversation or
+participate in inline reply expansion.
 
 `GET /api/v2/search?q=TEXT` searches what was said in every chat the
 daemon follows: user and agent messages, ignoring case and runs of

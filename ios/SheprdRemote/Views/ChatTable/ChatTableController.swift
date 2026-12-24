@@ -313,17 +313,32 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             nextRows[id] = RowModel(id: id, kind: kind, signature: signature)
         }
 
+        let historyState = config.filter.promptsOnly ? store.history.promptState : store.history.state
         if snapshot.hidden > 0 {
             var h = Hasher()
             h.combine(snapshot.hidden)
             append("banner/loadMore", .loadMore(nextCount: min(snapshot.hidden, 10), hidden: snapshot.hidden), signature: h.finalize())
-        } else if transcript.truncated, !transcript.entries.isEmpty, store.history.state != .complete {
+        } else if transcript.truncated, !transcript.entries.isEmpty, historyState != .complete {
             var h = Hasher()
-            h.combine(store.history.state)
+            h.combine(historyState)
+            h.combine(store.history.olderPrompts.count)
             h.combine(store.history.entries.count)
             h.combine(config.filter.promptsOnly)
             h.combine(store.cursor != nil)
             append("banner/truncated", .truncated, signature: h.finalize())
+        }
+
+        // These earlier prompts have no local reply to expand. Keep them
+        // outside the turn cache so they cannot inherit a partial reply.
+        if config.filter.promptsOnly {
+            for entry in store.history.olderPrompts {
+                guard case let .user(text, _) = entry.kind else { continue }
+                append("archive/\(entry.id)", .prompt(
+                    turnId: entry.id, text: text, isLatest: false, collapsedMeta: nil,
+                    spoken: entry.spoken, brief: nil, peeked: false
+                ), signature: text.hashValue)
+                append("archive-divider/\(entry.id)", .divider, signature: 1)
+            }
         }
 
         var hasReview = false
@@ -554,6 +569,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 spoken: spoken,
                 promptsOnly: config.filter.promptsOnly,
                 peeked: peeked,
+                canPeek: !id.hasPrefix("archive/"),
                 collapsedMeta: collapsedMeta,
                 bottomPadding: gap,
                 style: style
@@ -857,7 +873,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         guard let id = dataSource?.itemIdentifier(for: indexPath), let row = rowsByID[id] else { return }
         switch row.kind {
-        case let .prompt(turnId, _, _, _, _, brief, _) where config.filter.promptsOnly && brief == nil:
+        case let .prompt(turnId, _, _, _, _, brief, _) where config.filter.promptsOnly && brief == nil && !id.hasPrefix("archive/"):
             actions.togglePeek(turnId)
         case let .steps(turnId, _, _):
             toggleSteps(turnId)

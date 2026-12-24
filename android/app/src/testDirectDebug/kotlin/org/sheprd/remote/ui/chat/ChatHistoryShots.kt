@@ -70,4 +70,20 @@ class ChatHistoryShots {
         assertEquals(listOf(3L, 2L), requests)
         compose.shoot("android-history-loaded")
     }
+
+    @Test fun filterLoadsEveryPromptWithoutTappingFromAReplyOnlyTail() {
+        val live = Transcript(agent = "Claude", truncated = true,
+            entries = listOf(Entry(4, EntryKind.Agent("working"))))
+        val requests = mutableListOf<Long>()
+        compose.setContent {
+            val earlier = rememberEarlierMessages(PaneKey("device", "chat"), "epoch", live, promptsOnly = true) { _, before ->
+                requests += before
+                val kind = if (before == 3L) EntryKind.Agent("reply") else EntryKind.User("prompt")
+                ChatHistoryPage(listOf(Entry(before - 1, kind)), hasMore = before > 2, trimmed = false)
+            }!!
+            Text(earlier.history.entries.map { it.id }.joinToString())
+        }
+        compose.onNodeWithText("1, 2, 3").assertExists()
+        assertEquals(listOf(4L, 3L, 2L), requests)
+    }
 }

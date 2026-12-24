@@ -25,8 +25,9 @@ use sheprd_client::protocol::AgentStatus;
 use std::time::{Duration, Instant};
 
 /// How long a request that just came up under a row takes no answer: a press
-/// already on its way was meant for what the row showed before.
-const ARRIVING: Duration = Duration::from_millis(600);
+/// already on its way was meant for what the row showed before. Tests end it with
+/// `Answers::settle`, so a slow machine can't let it run out under them.
+const ARRIVING: Duration = Duration::from_millis(if cfg!(test) { 3_600_000 } else { 600 });
 /// The answers number keys reach.
 const NUMBERED: usize = 9;
 

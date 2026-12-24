@@ -103,6 +103,8 @@ mod settling;
 #[cfg(unix)]
 mod shared_records;
 #[cfg(unix)]
+mod split;
+#[cfg(unix)]
 mod spread;
 #[cfg(unix)]
 mod startup;

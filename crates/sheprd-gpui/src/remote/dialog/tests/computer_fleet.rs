@@ -37,6 +37,8 @@ fn member_view(fleet: &str) -> View {
         followers: Vec::new(),
         active_relays: Default::default(),
         full: None,
+        split: None,
+        stuck_since_ms: None,
         heads: Vec::new(),
         locators: Vec::new(),
         hosted: None,

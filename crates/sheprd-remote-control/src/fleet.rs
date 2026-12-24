@@ -37,6 +37,7 @@ mod me;
 mod plain;
 pub(crate) mod removals;
 pub(crate) mod scrub;
+mod split;
 pub(crate) mod spread;
 mod store;
 mod store_retained;
@@ -156,6 +157,8 @@ pub(crate) struct Fleet {
     on_disk: Mutex<Suspensions>,
     /// Whether the log refuses changes for being full.
     full: full::Tracker,
+    /// The checkpoints the log refuses, and what waits for its history.
+    split: split::Tracker,
 }
 
 /// What removals are passed to: a member's daemon, or a plain host's
@@ -328,6 +331,7 @@ impl Fleet {
             unsaved: AtomicBool::new(false),
             on_disk,
             full: full::Tracker::default(),
+            split: split::Tracker::default(),
         })
     }
 
@@ -693,6 +697,12 @@ impl Fleet {
             || kept != Suspensions::of(&inner);
         let held = inner.log.as_ref().map(Log::fleet);
         self.full.received(held, full, changed, now_ms);
+        if after_root != before_root {
+            self.split.moved();
+        }
+        if let Some(log) = &inner.log {
+            self.split.waiting(log, now_ms);
+        }
         if changed || !inner.unconfirmed.is_empty() || !inner.folded.is_empty() || self.is_unsaved()
         {
             // What changed takes effect even if the write fails, which the
@@ -804,6 +814,7 @@ impl Fleet {
             return Ok(());
         };
         let _ = log.insert_all(Vec::new(), now_ms);
+        self.split.waiting(log, now_ms);
         let kept = Suspensions::of(&inner);
         suspensions::settle(&mut inner, now_ms, BTreeSet::new());
         let pruned = self.maybe_proactive_checkpoint(&mut inner, now_ms);

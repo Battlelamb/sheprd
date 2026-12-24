@@ -1053,7 +1053,7 @@ command line.
 
 | Command | What it does |
 | --- | --- |
-| `fleet [status]` | The fleet as this computer's daemon keeps it: its id, the members (computers and phones, who admitted each, which is this computer), the hosts (who added each, how many computers may reach each, and the `ssh` target this computer reaches it by when it may), members cut off by a removal whose history has not arrived, members that signed in two places, and whether this computer's fleet log is full, refusing changes, which a restart of its remote control daemon trims. Exits 4 when this computer is in no fleet, and 1, with the reason, when its daemon cannot be read |
+| `fleet [status]` | The fleet as this computer's daemon keeps it: its id, the members (computers and phones, who admitted each, which is this computer), the hosts (who added each, how many computers may reach each, and the `ssh` target this computer reaches it by when it may), members cut off by a removal whose history has not arrived, members that signed in two places, and whether this computer's fleet log is full, refusing changes, which a restart of its remote control daemon trims. When the fleet split, because computers trimmed different histories, it says since when, why this one refuses the others' logs, and which checkpoint each side starts from; and it says since when changes have waited for earlier ones that never arrived. Both show once they last 30 minutes. Exits 4 when this computer is in no fleet, and 1, with the reason, when its daemon cannot be read |
 | `fleet members`, `fleet hosts` | One of those lists. JSON is `{"members": [...]}` or `{"hosts": [...]}` |
 | `fleet open` | Show Settings > Fleet, where a fleet is created or, from a computer in none, joined through a member this Sheprd reaches; computers this Sheprd reaches are invited, one by one or all at once; and hosts are shared with the computers ticked |
 | `fleet remove MEMBER` | Ask in Settings > Fleet to remove a member, named by its ID from `fleet status` or its name (a name two members share is refused). The user picks why there: a compromised member takes the members and hosts it added with it |
@@ -1066,7 +1066,9 @@ command line.
 `--json` for `status` gives the daemon's view: `fleet`, `me`, `members`,
 `hosts` (each with `grants` and an optional `target`), `removed`,
 `suspended`, `equivocating`, `pending`, `heads`, and, while the log refuses
-changes for being full, `full` (`since_ms`, `last_ms`, `refusals`). `remove`,
+changes for being full, `full` (`since_ms`, `last_ms`, `refusals`); while the
+fleet is split, `split` (`since_ms`, `last_ms`, `root`, `others`, `reason`);
+and while changes wait for earlier ones, `stuck_since_ms`. `remove`,
 `remove-host`, `scrub`, `invite`, and `join` exit 5 when nothing of that
 name is there, and `invite --all` and `join` when there is nothing to
 invite or join.

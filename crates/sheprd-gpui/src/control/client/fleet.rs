@@ -71,6 +71,19 @@ pub(super) fn output(reply: &Reply, part: Part) -> crate::Result<Output> {
     Output::data(text(view, part), &json)
 }
 
+/// Unix milliseconds as a date and time.
+fn time(ms: u64) -> String {
+    i64::try_from(ms)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map_or_else(|| ms.to_string(), |at| at.to_rfc3339())
+}
+
+/// The start of an id, enough to tell checkpoints apart.
+fn short(id: &str) -> &str {
+    id.get(..16).unwrap_or(id)
+}
+
 fn text(view: &View, part: Part) -> String {
     let name = |id: &str| {
         view.members
@@ -99,14 +112,35 @@ fn text(view: &View, part: Part) -> String {
         for id in &view.equivocating {
             lines.push(format!("Signed in two places: {}", name(id)));
         }
+        if let Some(split) = &view.split {
+            lines.push(format!(
+                "The fleet split: this computer has refused other computers' logs since {}: {}",
+                time(split.since_ms),
+                split.reason
+            ));
+            lines.push(format!(
+                "This log starts from {}, theirs from {}",
+                split.root.as_deref().map_or("its founding", short),
+                split
+                    .others
+                    .iter()
+                    .map(|root| short(root))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if let Some(since) = view.stuck_since_ms {
+            lines.push(format!(
+                "{} changes have waited since {} for earlier ones that never arrived",
+                view.pending,
+                time(since)
+            ));
+        }
         if let Some(full) = &view.full {
             lines.push(format!(
                 "This computer's fleet log is full: {} changes refused since {}. Restart its remote control daemon to trim it",
                 full.refusals,
-                i64::try_from(full.since_ms)
-                    .ok()
-                    .and_then(chrono::DateTime::from_timestamp_millis)
-                    .map_or_else(|| full.since_ms.to_string(), |at| at.to_rfc3339())
+                time(full.since_ms)
             ));
         }
     }

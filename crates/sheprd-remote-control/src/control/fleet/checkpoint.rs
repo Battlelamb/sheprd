@@ -10,6 +10,7 @@ use super::{
     },
     fold::fold,
     graph::Bits,
+    refusal::Refusal,
     sha256,
 };
 use p256::ecdsa::VerifyingKey;
@@ -78,6 +79,14 @@ impl Log {
             .saturating_add(rank.saturating_mul(STAGGER_MEMBERSHIP_STEP))
             .min(MAX_PROACTIVE_MEMBERSHIP);
         ops >= ops_threshold || membership >= membership_threshold
+    }
+
+    /// Whether the log still has room to put a proactive checkpoint off,
+    /// as while peers hold operations it lacks.
+    #[must_use]
+    pub fn can_wait_to_checkpoint(&self) -> bool {
+        let (ops, membership) = self.counted_ops();
+        ops < MAX_PROACTIVE_OPS && membership < MAX_PROACTIVE_MEMBERSHIP
     }
 
     /// Whether adding `bodies` would exceed [`MAX_OPS`] or
@@ -323,7 +332,7 @@ impl Log {
     /// - `Ok(Some((next, own_unseen_ops)))` with `rebase_signer`'s unseen
     ///   non-checkpoint operations in topological order ready to re-sign, or
     /// - `Err(_)` when the checkpoint is invalid, untrusted, or would drop
-    ///   unreconcilable state.
+    ///   unreconcilable state, saying which.
     pub fn plan_checkpoint_adoption(
         &self,
         checkpoint: Op,
@@ -331,7 +340,7 @@ impl Log {
         proofs: CheckpointProofs<'_>,
         rebase_signer: Option<MemberId>,
         now_ms: u64,
-    ) -> Result<Option<(Log, Vec<Op>)>> {
+    ) -> Result<Option<(Log, Vec<Op>)>, Refusal> {
         self.validate_checkpoint_adoption(checkpoint, state, proofs, rebase_signer, now_ms)
     }
 
@@ -342,20 +351,20 @@ impl Log {
         proofs: CheckpointProofs<'_>,
         rebase_signer: Option<MemberId>,
         now_ms: u64,
-    ) -> Result<Option<(Log, Vec<Op>)>> {
+    ) -> Result<Option<(Log, Vec<Op>)>, Refusal> {
         let id = checkpoint.id();
         if self.root.as_ref().is_some_and(|root| root.id() == id) {
             return Ok(None);
         }
         if checkpoint.unsigned().issued_ms > now_ms.saturating_add(MAX_SKEW_MS) {
-            return Err(Error::Future);
+            return Err(Error::Future.into());
         }
         let mut next = Self::from_checkpoint(checkpoint, state)?;
         if next.fleet != self.fleet {
-            return Err(Error::Fleet);
+            return Err(Error::Fleet.into());
         }
         let Some(root) = next.root.as_ref() else {
-            return Err(Error::Checkpoint);
+            return Err(Error::Checkpoint.into());
         };
         let next_pre = next.state_at(&root.id())?;
         let our_signer = self
@@ -364,7 +373,7 @@ impl Log {
             .get(&root.signer())
             .ok_or(Error::Signer)?;
         if our_signer.bundle.kind != Kind::Computer {
-            return Err(Error::Permission);
+            return Err(Error::Permission.into());
         }
         root.verify(&our_signer.bundle.verifying_key()?)?;
         if root.unsigned().seq <= our_signer.seq {
@@ -385,33 +394,39 @@ impl Log {
             None => self.base.clone(),
         };
         // Never resurrect any tombstoned member.
-        if self.state.tombstones.iter().any(|tombstone| {
+        if let Some(tombstone) = self.state.tombstones.iter().find(|tombstone| {
             !next.state.tombstones.contains(tombstone) || next.state.members.contains_key(tombstone)
         }) {
-            return Err(Error::Checkpoint);
+            return Err(Refusal::Removed(*tombstone));
         }
         // Never clear an equivocation flag.
-        if !self.state.equivocating.is_subset(&next.state.equivocating) {
-            return Err(Error::Checkpoint);
+        if let Some(member) = self
+            .state
+            .equivocating
+            .difference(&next.state.equivocating)
+            .next()
+        {
+            return Err(Refusal::Flag(*member));
         }
         // Never drop an in-log or verified-pending removal signed by a member
         // that is live in our current state.
         for op in self.ops.values() {
             if let Body::Remove(remove) = op.body()
                 && self.state.members.contains_key(&op.signer())
-                && remove
+                && let Some(target) = remove
                     .targets()
-                    .any(|target| next.state.members.contains_key(target))
+                    .find(|target| next.state.members.contains_key(target))
             {
-                return Err(Error::Checkpoint);
+                return Err(Refusal::Removed(*target));
             }
         }
-        if self.pending_removals().iter().any(|(_, targets)| {
-            targets
-                .iter()
-                .any(|target| next.state.members.contains_key(target))
-        }) {
-            return Err(Error::Checkpoint);
+        if let Some(target) = self
+            .pending_removals()
+            .into_iter()
+            .flat_map(|(_, targets)| targets)
+            .find(|target| next.state.members.contains_key(target))
+        {
+            return Err(Refusal::Removed(target));
         }
         // Never drop any non-checkpoint operation baked into our pre-root
         // base (which is no longer in `self.ops` and cannot be rebased) or any
@@ -425,10 +440,14 @@ impl Log {
                 continue;
             }
             let Some(next_member) = next.state.members.get(member_id) else {
-                return Err(Error::Checkpoint);
+                return Err(Refusal::Missing(*member_id));
             };
             if next_member.seq < base_member.seq {
-                return Err(Error::Checkpoint);
+                return Err(Refusal::Behind {
+                    member: *member_id,
+                    held: base_member.seq,
+                    offered: next_member.seq,
+                });
             }
         }
         for (member_id, our_member) in &self.state.members {
@@ -446,7 +465,7 @@ impl Log {
                 if rebasable_admit {
                     continue;
                 }
-                return Err(Error::Checkpoint);
+                return Err(Refusal::Missing(*member_id));
             };
             let required_seq = if Some(*member_id) == current_root_signer
                 && Some(our_member.seq) == current_root_seq
@@ -456,7 +475,11 @@ impl Log {
                 our_member.seq
             };
             if Some(*member_id) != rebase_signer && next_member.seq < required_seq {
-                return Err(Error::Checkpoint);
+                return Err(Refusal::Behind {
+                    member: *member_id,
+                    held: required_seq,
+                    offered: next_member.seq,
+                });
             }
         }
         // Check `access_rev` floor across `our_pre_root` and every non-rebased
@@ -471,12 +494,19 @@ impl Log {
             }
         }
         if next.state.access_rev < required_access_rev {
-            return Err(Error::Checkpoint);
+            return Err(Refusal::AccessBehind {
+                held: required_access_rev,
+                offered: next.state.access_rev,
+            });
         }
         // Verify principal-owned state invariants in `next.state` so a
         // compromised checkpoint signer cannot forge phone links, member
         // bundle rotations, CA-signed host records, or invalid access/routes.
-        self.verify_adopted_state(&next, &our_pre_root, proofs, rebase_signer)?;
+        self.verify_adopted_state(&next, &our_pre_root, proofs, rebase_signer)
+            .map_err(|error| match error {
+                Error::Checkpoint => Refusal::Unproven,
+                error => error.into(),
+            })?;
         // Collect every held operation not yet covered by `next`: any unseen
         // operation from a live member other than `rebase_signer` refuses
         // adoption; `rebase_signer`'s own unseen non-checkpoint operations are
@@ -491,7 +521,7 @@ impl Log {
             }
             let Some(next_member) = next.state.members.get(&signer) else {
                 if self.state.members.contains_key(&signer) {
-                    return Err(Error::Checkpoint);
+                    return Err(Refusal::Missing(signer));
                 }
                 continue;
             };
@@ -499,7 +529,11 @@ impl Log {
                 continue;
             }
             if Some(signer) != rebase_signer {
-                return Err(Error::Checkpoint);
+                return Err(Refusal::Behind {
+                    member: signer,
+                    held: op.unsigned().seq,
+                    offered: next_member.seq,
+                });
             }
             if !matches!(op.body(), Body::Checkpoint(_)) {
                 own_unseen.push((*op).clone());

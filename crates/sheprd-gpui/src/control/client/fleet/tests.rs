@@ -10,6 +10,8 @@ fn view() -> View {
         followers: Vec::new(),
         active_relays: Default::default(),
         full: None,
+        split: None,
+        stuck_since_ms: None,
         fleet: "ab".repeat(32),
         me: "a1".into(),
         members: vec![
@@ -83,6 +85,32 @@ fn status_says_when_the_log_is_full() {
         all.contains("fleet log is full: 12 changes refused"),
         "{all}"
     );
+}
+
+#[test]
+fn status_says_when_the_fleet_split_or_changes_wait() {
+    let mut view = view();
+    let all = text(&view, Part::All);
+    assert!(!all.contains("split") && !all.contains("waited"), "{all}");
+    view.pending = 3;
+    view.stuck_since_ms = Some(0);
+    view.split = Some(sheprd_remote_control::control::fleet::SplitView {
+        since_ms: 0,
+        last_ms: 1,
+        root: None,
+        others: vec!["cd".repeat(32)],
+        reason: "it lacks member 0011223344556677".into(),
+    });
+    let all = text(&view, Part::All);
+    assert!(
+        all.contains("since 1970-01-01T00:00:00+00:00: it lacks member 0011223344556677"),
+        "{all}"
+    );
+    assert!(
+        all.contains("starts from its founding, theirs from cdcdcdcdcdcdcdcd"),
+        "{all}"
+    );
+    assert!(all.contains("3 changes have waited since 1970"), "{all}");
 }
 
 #[test]

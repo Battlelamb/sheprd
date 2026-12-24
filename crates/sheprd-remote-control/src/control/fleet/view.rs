@@ -66,6 +66,33 @@ pub struct View {
     /// daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full: Option<FullView>,
+    /// Other members' logs start from checkpoints this one keeps refusing,
+    /// as its daemon saw since it started: the fleet split, and neither
+    /// side takes the other's changes. Absent when it has not, and on
+    /// older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<SplitView>,
+    /// Since when, in Unix milliseconds, operations have waited here for
+    /// parents that never came. Absent until they waited long, and on
+    /// older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck_since_ms: Option<u64>,
+}
+
+/// The checkpoints a log keeps refusing.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SplitView {
+    /// The first refusal, in Unix milliseconds.
+    pub since_ms: u64,
+    /// The latest refusal, in Unix milliseconds.
+    pub last_ms: u64,
+    /// The checkpoint this log starts from, hex; none for a whole log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+    /// The latest checkpoints refused, hex, at most eight.
+    pub others: Vec<String>,
+    /// Why the latest was refused.
+    pub reason: String,
 }
 
 /// Since when a log has refused changes for being full, and how often.
@@ -191,6 +218,8 @@ impl View {
             followers: Vec::new(),
             active_relays: std::collections::BTreeMap::new(),
             full: None,
+            split: None,
+            stuck_since_ms: None,
         }
     }
 }

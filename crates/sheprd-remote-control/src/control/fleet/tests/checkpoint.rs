@@ -323,7 +323,11 @@ fn adopt_checkpoint_refuses_dropping_unseen_access_rotate_and_host_ops() {
                 NOW,
             )
             .unwrap_err(),
-        Error::Checkpoint
+        Refusal::Behind {
+            member: b.id(),
+            held: with_deny.state().members[&b.id()].seq,
+            offered: with_deny.state().members[&b.id()].seq - 1,
+        }
     );
 
     // 2. Unseen `Rotate` from `b`: refused by `adopt_checkpoint`.

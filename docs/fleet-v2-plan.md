@@ -65,6 +65,15 @@ A session opens as a removal exchange does, with the purpose byte `sync`
 Both sides remember the digest each peer confirmed, so a peer already
 holding a change is not dialed for it.
 
+**Checkpoints wait for level logs.** Two members that trim different
+histories each refuse the other's checkpoint, and the fleet splits. So a
+computer with a session open (Phase 2) to a member whose log differs puts its
+automatic checkpoint off until the two are level or its own log is nearly
+full. A split can still happen between computers that do not reach each
+other. The daemon logs each refusal with its reason, and `sheprd fleet
+status` and Settings > Fleet show a split that lasts. Merging one is not
+built: a merge must keep every verified removal and denial.
+
 **Who dials whom.** Each daemon ranks the live computer members that have a
 host record. Its anchor is the first one not backing off after failures.
 

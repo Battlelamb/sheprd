@@ -322,6 +322,7 @@ pub(crate) fn view(fleet: &Fleet) -> Option<View> {
     let followers = fleet.peers.follower_ids();
     let active_relays = fleet.peers.active_relays(2 * super::spread::REFRESH);
     inner.log.as_ref().map(|log| {
+        let (split, stuck_since_ms) = fleet.split(log, crate::web::now_ms());
         let host_id = |member: &super::MemberId| {
             log.state()
                 .members
@@ -363,6 +364,8 @@ pub(crate) fn view(fleet: &Fleet) -> Option<View> {
                 .filter_map(|(member, relay)| Some((host_id(member)?.to_string(), relay.clone())))
                 .collect(),
             full: fleet.full(log.fleet()),
+            split,
+            stuck_since_ms,
             ..View::of(log, &fleet.me(), &suspended)
         }
     })

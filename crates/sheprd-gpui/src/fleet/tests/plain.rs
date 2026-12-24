@@ -102,6 +102,8 @@ fn an_agent_of_a_host_removed_everywhere_is_told_to_forget_the_fleet() {
         followers: Vec::new(),
         active_relays: Default::default(),
         full: None,
+        split: None,
+        stuck_since_ms: None,
         fleet: "f".repeat(64),
         me: "a".into(),
         members: Vec::new(),

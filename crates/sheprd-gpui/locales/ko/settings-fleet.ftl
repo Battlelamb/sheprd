@@ -127,6 +127,9 @@ settings-fleet-stuck-title = { $count ->
 settings-fleet-stuck-full-here = 이 컴퓨터의 플릿 로그가 가득 찼습니다.
 settings-fleet-stuck-full = { $machine }의 플릿 로그가 가득 찼습니다.
 settings-fleet-stuck-behind = { $machine }이(가) { $duration } 동안 플릿 변경 사항을 받지 않았습니다.
+settings-fleet-stuck-split-here = 플릿이 나뉘었습니다. 이 컴퓨터와 다른 컴퓨터가 플릿 로그를 따로 정리하여 서로의 변경 사항을 거부합니다.
+settings-fleet-stuck-split-description = 다른 쪽 컴퓨터가 이 컴퓨터의 연결을 거부할 수 있으며, 그쪽에서 변경한 접근 권한이나 제거가 이 컴퓨터에 전달되지 않습니다. 각 컴퓨터에서 “sheprd fleet status”를 실행하여 어떤 로그가 다른지 확인하세요.
+settings-fleet-stuck-waiting-here = 도착하지 않은 이전 변경 사항을 기다리는 플릿 변경 사항이 이 컴퓨터에 { $count }개 있습니다.
 settings-fleet-stuck-description = 따라잡을 때까지 새 컴퓨터를 알지 못하고 그 연결을 거부합니다. 데몬을 다시 시작하면 현재 빌드를 불러와 가득 찬 로그를 정리하며, 터미널과 에이전트는 계속 실행됩니다.
 settings-fleet-stuck-restart = { $count ->
     [1] 다시 시작

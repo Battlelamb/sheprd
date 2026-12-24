@@ -5,7 +5,7 @@
 
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
     time::{Duration, Instant},
@@ -68,6 +68,8 @@ pub(crate) struct TabsUi {
     asking: Option<CommandId>,
     /// The closed tab brought to the front, until the program reopens it.
     reopening: Option<String>,
+    /// The tabs asked to close, until the program closes them.
+    closing: HashSet<String>,
     /// How far the row of tabs is scrolled.
     pub(crate) scroll: ScrollHandle,
     /// The place in the row last scrolled to.
@@ -116,6 +118,8 @@ impl TabsUi {
             .chain(&tabs.closed)
             .map(|tab| (tab.id.clone(), tab.version))
             .collect();
+        self.closing
+            .retain(|id| tabs.open.iter().any(|tab| tab.id == *id));
         self.seen.retain(|id, _| tabs.get(id).is_some());
         if let Front::Tab(id) = &self.front
             && let Some(version) = self.known.get(id)
@@ -199,6 +203,7 @@ impl TabsUi {
 
     /// Brings the closed tab `id` to the front ahead of its reopen.
     pub(crate) fn reopening(&mut self, id: &str) {
+        self.closing.remove(id);
         // Reopening undoes the close on offer.
         self.undo = None;
         self.closed_open = false;
@@ -212,6 +217,16 @@ impl TabsUi {
             self.front = Front::Context;
         }
         self.undo = Some((id.to_owned(), now));
+    }
+
+    /// Records that the program was asked to close `id`.
+    pub(crate) fn close_sent(&mut self, id: &str) {
+        self.closing.insert(id.to_owned());
+    }
+
+    /// Whether an agent tab is open that was not asked to close.
+    pub(crate) fn any_open(&self, tabs: &RailTabs) -> bool {
+        tabs.open.iter().any(|tab| !self.closing.contains(&tab.id))
     }
 
     /// The tab whose close may still be undone at `now`.

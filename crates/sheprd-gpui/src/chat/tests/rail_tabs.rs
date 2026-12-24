@@ -200,7 +200,12 @@ fn the_empty_tab_keeps_the_tabs_on(cx: &mut TestAppContext) {
     poll(&view, &program, cx);
     click("chat-rail-tab-close-bench", cx);
     poll(&view, &program, cx);
-    let sent = tab_commands(&mut stream, 4);
+    // Closed too before the program answers, the empty tab turns them off.
+    click("chat-rail-tab-blank", cx);
+    poll(&view, &program, cx);
+    click("chat-rail-tab-close-blank", cx);
+    poll(&view, &program, cx);
+    let sent = tab_commands(&mut stream, 6);
     assert!(
         matches!(
             sent.as_slice(),
@@ -209,6 +214,8 @@ fn the_empty_tab_keeps_the_tabs_on(cx: &mut TestAppContext) {
                 Command::SetRailTabs { on: true },
                 Command::CloseRailTab { .. },
                 Command::SetRailTabs { on: true },
+                Command::SetRailTabs { on: true },
+                Command::SetRailTabs { on: false },
             ]
         ),
         "{sent:?}"

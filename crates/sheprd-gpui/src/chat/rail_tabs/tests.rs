@@ -253,3 +253,16 @@ fn reopening_a_closed_tab_keeps_the_empty_one() {
     ui.sync(&open(&[logo, tab("bench", 1)]));
     assert!(!ui.blank, "a new tab fills it");
 }
+
+#[test]
+fn a_tab_asked_to_close_is_not_open_until_it_is_reopened() {
+    let mut ui = TabsUi::default();
+    let tabs = open(&[tab("logo", 1)]);
+    ui.sync(&tabs);
+    assert!(ui.any_open(&tabs));
+    ui.close_sent("logo");
+    ui.sync(&tabs);
+    assert!(!ui.any_open(&tabs), "the program has yet to close it");
+    ui.reopening("logo");
+    assert!(ui.any_open(&tabs));
+}

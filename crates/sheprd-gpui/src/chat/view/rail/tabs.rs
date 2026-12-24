@@ -261,33 +261,14 @@ impl SheprdWindow {
 
     /// What the empty tab says: the person asks the agent for its content.
     fn render_rail_blank_body(&self, chat: &ChatPane) -> Div {
-        let theme = &self.theme;
-        let small = self.chat_small_text();
         let agent = chat.session.transcript().agent.clone();
         div()
             .debug_selector(|| "chat-rail-tab-blank-empty".into())
-            .mt(px(8.))
-            .p(px(14.))
-            .rounded(px(corners::CONTROL))
-            .border_1()
-            .border_color(rgb(theme.active))
-            .bg(rgb(theme.surface))
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(
-                div()
-                    .text_size(small)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme.foreground))
-                    .child(fl!("chat-rail-tabs-blank-title")),
-            )
-            .child(
-                div()
-                    .text_size(small * 0.95)
-                    .text_color(rgb(theme.muted))
-                    .child(fl!("chat-rail-tabs-blank-body", agent = agent)),
-            )
+            .py(px(24.))
+            .text_center()
+            .text_size(self.chat_small_text())
+            .text_color(rgb(self.theme.muted))
+            .child(fl!("chat-rail-tabs-blank", agent = agent))
     }
 
     fn render_rail_tab_close(
@@ -534,7 +515,8 @@ impl SheprdWindow {
             return;
         };
         chat.rail_state.tabs.close_blank();
-        if chat.session.transcript().rail_tabs.open.is_empty() {
+        let tabs = &chat.session.transcript().rail_tabs;
+        if !chat.rail_state.tabs.any_open(tabs) {
             self.chat_send(pane_id, Command::SetRailTabs { on: false }, cx);
         }
         cx.notify();
@@ -548,6 +530,11 @@ impl SheprdWindow {
             blank = chat.rail_state.tabs.blank;
         }
         self.chat_send(pane_id, Command::CloseRailTab { id: id.to_owned() }, cx);
+        if let Some(chat) = self.chats.pane_mut(pane_id)
+            && chat.error.is_none()
+        {
+            chat.rail_state.tabs.close_sent(id);
+        }
         // Closing the last agent tab turns the tabs off, but the empty one
         // still waits for what the person asks.
         if blank {

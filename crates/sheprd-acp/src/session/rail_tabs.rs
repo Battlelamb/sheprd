@@ -91,7 +91,7 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::TooManyRailPanels);
         }
         // An unchanged tab is still announced: the agent finished it, and
-        // the tab **+** asked for comes to the front.
+        // it takes the place of the empty tab **+** opened.
         if known.is_none_or(|known| known.version != version) {
             keep_version(&rail_tab::version_file(&dir, &tab.id, version), &source)
                 .map_err(|_| Rejection::Other)?;
@@ -193,9 +193,11 @@ pub(crate) fn note(tabs: &RailTabs, dir: Option<&Path>) -> Option<String> {
     };
     let mut text = if tabs.on {
         String::from(
-            "The person pressed + in the chat's right pane, which opens an empty tab. Wait for \
-             them to ask what goes there; then show it as a tab with the `rail_tab_write` tool, \
-             updating a tab by its id rather than opening a new one for the same thing.",
+            "The person pressed + in the chat's right pane and got an empty tab; what goes there \
+             is theirs to choose. When they ask for something to see or use, such as a chart, a \
+             view, or a tool, show it there with the `rail_tab_write` tool, updating a tab by its \
+             id rather than opening a new one for the same thing. Do not write a tab they did \
+             not ask for.",
         )
     } else {
         String::from(crate::context::RAIL_TABS_OFF)

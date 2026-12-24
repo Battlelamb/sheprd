@@ -22,7 +22,8 @@ impl SheprdWindow {
         let active = theme.active;
         let pane_cust = chat.target.pane_id.clone();
         let customize_open = chat.rail_state.customize_open;
-        let has_tabs = !chat.session.transcript().rail_tabs.open.is_empty();
+        let has_tabs =
+            chat.rail_state.tabs.blank || !chat.session.transcript().rail_tabs.open.is_empty();
         let on_context = chat.rail_state.tabs.front == crate::chat::rail_tabs::Front::Context;
 
         div()
@@ -58,7 +59,7 @@ impl SheprdWindow {
                                 .text_color(rgb(theme.subtext()))
                                 .role(Role::Button)
                                 .aria_label(fl!("chat-rail-sections"))
-                                // Beside the agent's tabs, a gear leaves them room.
+                                // Beside other tabs, a gear leaves them room.
                                 .map(|button| {
                                     if has_tabs {
                                         button.child(

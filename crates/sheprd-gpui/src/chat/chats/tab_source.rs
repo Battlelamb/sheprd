@@ -5,16 +5,16 @@ use super::ChatPane;
 use crate::chat::rail_tabs::Front;
 
 impl ChatPane {
-    /// Drops the tab **+** asked for when the program refused to turn the
+    /// Drops the empty tab **+** opened when the program refused to turn the
     /// tabs on. Returns whether it did.
     pub(crate) fn follow_tab_ask(&mut self) -> bool {
         let tabs = &mut self.rail_state.tabs;
         let Some(rejected) = tabs.asking().and_then(|id| self.session.take_ack(id)) else {
             return false;
         };
-        let before = tabs.front.clone();
+        let before = (tabs.front.clone(), tabs.blank);
         tabs.answered(rejected);
-        tabs.front != before
+        (tabs.front.clone(), tabs.blank) != before
     }
 
     /// Asks for the front tab's source once per version, when it is not held.

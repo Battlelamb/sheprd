@@ -239,3 +239,17 @@ fn an_unchanged_publish_still_fills_the_empty_tab() {
     ui.written("logo", &tabs);
     assert_eq!(ui.front, Front::Tab("logo".to_owned()));
 }
+
+#[test]
+fn reopening_a_closed_tab_keeps_the_empty_one() {
+    let mut ui = TabsUi::default();
+    let logo = tab("logo", 1);
+    let closed = with_closed(&[], std::slice::from_ref(&logo));
+    ui.sync(&closed);
+    ui.show_blank();
+    ui.reopening("logo");
+    ui.sync(&open(std::slice::from_ref(&logo)));
+    assert!(ui.blank, "the agent wrote nothing");
+    ui.sync(&open(&[logo, tab("bench", 1)]));
+    assert!(!ui.blank, "a new tab fills it");
+}

@@ -157,6 +157,64 @@ fn plus_opens_an_empty_tab_and_asks_nothing(cx: &mut TestAppContext) {
     );
 }
 
+/// The next `count` commands that turn tabs on or off or close one.
+fn tab_commands(stream: &mut Peer, count: usize) -> Vec<Command> {
+    let mut sent = Vec::new();
+    while sent.len() < count {
+        if let Some(ClientMessage::Command { command, .. }) = read(stream)
+            && matches!(
+                command,
+                Command::SetRailTabs { .. } | Command::CloseRailTab { .. }
+            )
+        {
+            sent.push(command);
+        }
+    }
+    sent
+}
+
+#[gpui::test]
+fn the_empty_tab_keeps_the_tabs_on(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = with_tab()
+    else {
+        panic!("with_tab is a snapshot");
+    };
+    // As after another client turned the tabs off.
+    transcript.rail_tabs.on = false;
+    let mut stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+    click("chat-rail-tab-add", cx);
+    poll(&view, &program, cx);
+    click("chat-rail-tab-blank", cx);
+    poll(&view, &program, cx);
+    click("chat-rail-tab-bench", cx);
+    poll(&view, &program, cx);
+    click("chat-rail-tab-close-bench", cx);
+    poll(&view, &program, cx);
+    let sent = tab_commands(&mut stream, 4);
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [
+                Command::SetRailTabs { on: true },
+                Command::SetRailTabs { on: true },
+                Command::CloseRailTab { .. },
+                Command::SetRailTabs { on: true },
+            ]
+        ),
+        "{sent:?}"
+    );
+}
+
 #[gpui::test]
 fn a_rail_with_no_tabs_offers_one(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);

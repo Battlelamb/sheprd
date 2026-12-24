@@ -9,7 +9,7 @@
 //! its own ([`version_file`]). The person closes tabs; a closed tab is kept
 //! so it can be reopened, and the agent is told not to open it again unless
 //! asked. The person turns the tabs on for a chat with the rail's **+**
-//! button: while on, the agent is told to show results in tabs.
+//! button: while on, the agent is told to show what they ask for in tabs.
 
 use std::path::{Path, PathBuf};
 
@@ -76,7 +76,7 @@ pub fn valid_title(title: &str) -> bool {
 /// A chat's tabs, open and closed, and whether the person asked for them.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RailTabs {
-    /// The person pressed **+**: the agent shows results in tabs.
+    /// The person pressed **+**: the agent shows what they ask for in tabs.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub on: bool,
     /// Open tabs, in the order they opened.

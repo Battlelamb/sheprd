@@ -69,7 +69,7 @@ impl Handler for RailHandler {
             "Use `show` to show the person an interactive view in the chat itself: a table to \
              pick from, a chart, a comparison, a diagram, or a form, drawn natively. Use \
              `rail_tab_write` to keep such a view open in a tab of the right pane instead, when \
-             the person pressed + there or asks for a tab. For a requested GitHub PR merge, use \
+             the person asks for a tab, or asks for a view after pressing + there. For a requested GitHub PR merge, use \
              `request_pull_request_merge` for confirmation in Sheprd. The other \
              tools manage structured panels in the chat right sidebar, which the user \
              may call the context pane or right pane (beside Pull requests, TODO, Shells, and \

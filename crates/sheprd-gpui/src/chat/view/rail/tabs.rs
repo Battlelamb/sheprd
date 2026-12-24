@@ -1,6 +1,6 @@
 //! The agent's tabs in the rail (`crate::chat::rail_tabs`): the tab row at
 //! the top, with Context first and **+** last, the bar saying the agent shows
-//! results here, the closed tabs to reopen, the close to undo, and the body
+//! what the person asks for here, the closed tabs to reopen, the close to undo, and the body
 //! of the tab in front.
 
 use std::time::Instant;
@@ -22,6 +22,8 @@ use sheprd_chat_protocol::{Command, RailTab};
 const MAX_TAB: f32 = 112.;
 /// The narrowest an agent tab gets when the row is full.
 const MIN_TAB: f32 = 56.;
+/// The side of a tab's **✕**.
+const CLOSE: f32 = 16.;
 
 impl SheprdWindow {
     /// Context, the agent's tabs, the empty tab, and **+**.
@@ -66,26 +68,19 @@ impl SheprdWindow {
             .service
             .is_none()
             .then(|| self.render_rail_tab_add(chat, cx).flex_none());
-        // The agent's tabs scroll between Context and +, so both stay in
-        // reach however narrow the rail is. The empty tab stays outside the
-        // scroller: the person just opened it, so it is never scrolled away.
+        // The tabs scroll between Context and +, so both stay in reach
+        // however narrow the rail is, and follow the one in front.
+        ui.follow(tabs);
         let scroller = div()
             .id("chat-rail-tabs-scroll")
-            .flex()
-            .flex_shrink(1.)
-            .min_w_0()
-            .items_center()
-            .gap(px(2.))
-            .overflow_x_scroll()
-            .children(agent_tabs);
-        let middle = div()
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
             .gap(px(2.))
-            .overflow_hidden()
-            .child(scroller)
+            .overflow_x_scroll()
+            .track_scroll(&ui.scroll)
+            .children(agent_tabs)
             .children(blank);
         div()
             .flex()
@@ -95,7 +90,7 @@ impl SheprdWindow {
             .gap(px(2.))
             .overflow_hidden()
             .child(context.flex_none())
-            .child(middle)
+            .child(scroller)
             .children(add)
     }
 
@@ -226,7 +221,7 @@ impl SheprdWindow {
         div()
             .flex()
             .flex_shrink(1.)
-            .min_w(px(MIN_TAB))
+            .min_w(px(if front { MIN_TAB + CLOSE } else { MIN_TAB }))
             .items_center()
             .child(chip)
             .when(front, |row| {
@@ -243,10 +238,7 @@ impl SheprdWindow {
             .child(div().truncate().child(fl!("chat-rail-tabs-new")))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                if let Some(chat) = this.chats.pane_mut(&pane) {
-                    chat.rail_state.tabs.show_blank();
-                }
-                cx.notify();
+                this.add_rail_tab(&pane, cx);
             }));
         let close = front.then(|| {
             let pane = chat.target.pane_id.clone();
@@ -325,7 +317,7 @@ impl SheprdWindow {
             .role(Role::Button)
             .aria_label(label)
             .flex_none()
-            .size(px(16.))
+            .size(px(CLOSE))
             .flex()
             .items_center()
             .justify_center()
@@ -369,7 +361,7 @@ impl SheprdWindow {
             .child(fl!("chat-rail-tabs-off"))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.chat_send(&pane, Command::SetRailTabs { on: false }, cx);
+                this.turn_rail_tabs_off(&pane, cx);
             }));
         div()
             .flex_none()
@@ -511,9 +503,12 @@ impl SheprdWindow {
             return;
         };
         chat.rail_state.pinned_open = true;
-        if chat.rail_state.tabs.blank {
+        let open = chat.rail_state.tabs.blank;
+        if open {
             chat.rail_state.tabs.show_blank();
-        } else {
+        }
+        // Another client may have turned the tabs off under the empty one.
+        if !open || !chat.session.transcript().rail_tabs.on {
             match chat.send(Command::SetRailTabs { on: true }) {
                 Ok(id) => chat.rail_state.tabs.add_blank(id),
                 Err(error) => {
@@ -521,6 +516,15 @@ impl SheprdWindow {
                 }
             }
         }
+        cx.notify();
+    }
+
+    /// Turns the tabs off, which closes the empty tab too.
+    fn turn_rail_tabs_off(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        if let Some(chat) = self.chats.pane_mut(pane_id) {
+            chat.rail_state.tabs.close_blank();
+        }
+        self.chat_send(pane_id, Command::SetRailTabs { on: false }, cx);
         cx.notify();
     }
 
@@ -538,10 +542,17 @@ impl SheprdWindow {
 
     /// Closes `id` and offers to undo it for a few seconds.
     pub(crate) fn close_rail_tab(&mut self, pane_id: &str, id: &str, cx: &mut Context<Self>) {
+        let mut blank = false;
         if let Some(chat) = self.chats.pane_mut(pane_id) {
             chat.rail_state.tabs.closed(id, Instant::now());
+            blank = chat.rail_state.tabs.blank;
         }
         self.chat_send(pane_id, Command::CloseRailTab { id: id.to_owned() }, cx);
+        // Closing the last agent tab turns the tabs off, but the empty one
+        // still waits for what the person asks.
+        if blank {
+            self.chat_send(pane_id, Command::SetRailTabs { on: true }, cx);
+        }
         // Draw again once the undo has run out.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(UNDO).await;

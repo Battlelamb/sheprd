@@ -4,12 +4,14 @@
 //! are in the transcript ([`RailTabs`]).
 
 use std::{
+    cell::Cell,
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use gpui::ScrollHandle;
 use sheprd_chat_protocol::{
     ClientMessage, Command, CommandId, EntryId, RailTab, RailTabs, Rejection, sha256_hex,
 };
@@ -59,12 +61,17 @@ pub(crate) struct TabsUi {
     undo: Option<(String, Instant)>,
     /// The version of each tab the person last had in front.
     seen: HashMap<String, u32>,
-    /// Each open tab's version at the last sync, to tell what the agent wrote.
+    /// Each tab's version at the last sync, open or closed, to tell what the
+    /// agent wrote from what the person reopened.
     known: HashMap<String, u32>,
     /// The command turning the tabs on for **+**, until it is answered.
     asking: Option<CommandId>,
     /// The closed tab brought to the front, until the program reopens it.
     reopening: Option<String>,
+    /// How far the row of tabs is scrolled.
+    pub(crate) scroll: ScrollHandle,
+    /// The place in the row last scrolled to.
+    followed: Cell<Option<usize>>,
 }
 
 impl TabsUi {
@@ -74,6 +81,7 @@ impl TabsUi {
     pub(crate) fn sync(&mut self, tabs: &RailTabs) {
         // A new tab fills the empty one wherever the person is; a new
         // version of an old one only does while the empty one is in front.
+        // A closed tab the person reopens is neither.
         let filled = tabs.open.iter().find(|tab| match self.known.get(&tab.id) {
             None => true,
             Some(version) => self.front == Front::Blank && *version != tab.version,
@@ -105,6 +113,7 @@ impl TabsUi {
         self.known = tabs
             .open
             .iter()
+            .chain(&tabs.closed)
             .map(|tab| (tab.id.clone(), tab.version))
             .collect();
         self.seen.retain(|id, _| tabs.get(id).is_some());
@@ -157,6 +166,21 @@ impl TabsUi {
         self.blank = false;
         if self.front == Front::Blank {
             self.front = Front::Context;
+        }
+    }
+
+    /// Scrolls the row to the tab in front, once each time it changes, so its
+    /// title and ✕ are in reach in a narrow rail.
+    pub(crate) fn follow(&self, tabs: &RailTabs) {
+        let place = match &self.front {
+            Front::Context => None,
+            Front::Tab(id) => tabs.open.iter().position(|tab| tab.id == *id),
+            Front::Blank => Some(tabs.open.len()),
+        };
+        if self.followed.replace(place) != place
+            && let Some(place) = place
+        {
+            self.scroll.scroll_to_item(place);
         }
     }
 

@@ -27,8 +27,8 @@ pub(super) fn tool(dir: Option<&Path>) -> Tool {
              file tools: a component written exactly as for `show` (read its description), \
              with `view`, `update`, and `sheprd.send`. Then call this with the `id` and a \
              `title`. To change the tab, edit the file and call again: each change is a new \
-             version. Use it when the person pressed + in the right pane (the note says so) or \
-             asks for a tab; otherwise prefer `show`. The person may close a tab: do not \
+             version. Use it when the person asks for a tab, or asks for something to see or use \
+             after pressing + in the right pane (the note says so); otherwise prefer `show`. The person may close a tab: do not \
              write a closed one again unless they ask. At most {} tabs are open at once.",
             rail_tab::MAX_OPEN
         ),

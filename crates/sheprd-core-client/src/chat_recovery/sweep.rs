@@ -110,7 +110,7 @@ fn recover(core: &Core, endpoint: &EndpointId, terminals: &[Terminal]) -> Result
         return Ok(());
     }
     if record.state == State::Live {
-        if !lost(&record, original) {
+        if !lost(&record, original) && !stalled(core, &record, original) {
             if receipts_missing(&record, original, terminals) {
                 publish_mapping(core, &record)?;
             }
@@ -213,15 +213,48 @@ fn lost(record: &Record, terminal: &Terminal) -> bool {
     let Some(front) = terminal.foreground.as_ref() else {
         return false;
     };
-    let shell = front.name.trim_end_matches(".exe");
     // No input is sent to this shell; waiting for a replacement root to be
     // observed ensures core has completed its old process cleanup first.
     terminal.pid == Some(front.pid)
-        && matches!(
-            shell,
-            "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh" | "nu" | "pwsh" | "powershell" | "cmd"
-        )
+        && is_shell(&front.name)
         && (terminal.pid != record.root_pid || terminal.argv != record.root_argv)
+}
+
+/// Whether the shell that replaced a lost chat hangs in its own startup
+/// files, as one waiting on a stuck `gpg-agent` does. Its foreground is then
+/// that startup command, which looks like a program the user runs, and the
+/// chat would never return. A blank screen tells the two apart: a shell
+/// someone used has shown a prompt. Without that proof it is left alone.
+fn stalled(core: &Core, record: &Record, terminal: &Terminal) -> bool {
+    may_be_stalled(record, terminal)
+        && core
+            .read(&terminal.address)
+            .is_ok_and(|screen| screen.text.trim().is_empty())
+}
+
+/// Whether `terminal` is a replacement shell with something else in front.
+fn may_be_stalled(record: &Record, terminal: &Terminal) -> bool {
+    terminal.state == TerminalState::Live
+        && terminal.keep
+        && !chat_program(terminal)
+        && terminal.pid.is_some()
+        && terminal.pid != record.root_pid
+        && terminal.argv != record.root_argv
+        && terminal
+            .argv
+            .first()
+            .is_some_and(|program| is_shell(program.rsplit(['/', '\\']).next().unwrap_or(program)))
+        && terminal
+            .foreground
+            .as_ref()
+            .is_some_and(|front| terminal.pid != Some(front.pid))
+}
+
+fn is_shell(name: &str) -> bool {
+    matches!(
+        name.trim_end_matches(".exe"),
+        "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh" | "nu" | "pwsh" | "powershell" | "cmd"
+    )
 }
 
 #[cfg(test)]

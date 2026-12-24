@@ -22,14 +22,110 @@ use crate::{
     config::{ChatLayoutMode, FontConfig, Theme},
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::{Author, Entry, EntryKind, Guest, MAX_GUEST_NAME, MAX_GUEST_TOOL};
+use sheprd_chat_protocol::{
+    Author, Automatic, Entry, EntryKind, Guest, MAX_GUEST_NAME, MAX_GUEST_TOOL,
+};
 
-/// The guest who wrote `kind`, when it is a prompt a guest wrote.
-pub(super) fn guest_of(kind: &EntryKind) -> Option<&Guest> {
+/// Who sent a prompt the person did not type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Sender<'a> {
+    /// Someone else, through a tool that shares the chat.
+    Guest(&'a Guest),
+    /// Sheprd itself, to tell the agent news.
+    Sheprd(Automatic),
+}
+
+/// Who sent `kind`, when it is a prompt the person did not type.
+pub(super) fn sender_of(kind: &EntryKind) -> Option<Sender<'_>> {
     match kind {
-        EntryKind::User { guest, .. } => guest.as_ref(),
+        EntryKind::User {
+            guest: Some(guest), ..
+        } => Some(Sender::Guest(guest)),
+        EntryKind::User { text, .. } => Automatic::of(text).map(Sender::Sheprd),
         _ => None,
     }
+}
+
+impl Sender<'_> {
+    pub(super) fn icon(self) -> &'static str {
+        match self {
+            Self::Guest(_) => "icons/user.svg",
+            Self::Sheprd(Automatic::PullRequests) => "icons/pull-request.svg",
+            Self::Sheprd(Automatic::Workers) => "icons/fan-out.svg",
+        }
+    }
+
+    /// The color its name and mark take, apart from the person's.
+    pub(super) fn color(self, theme: &Theme) -> u32 {
+        let hues = super::Hues::of(theme);
+        match self {
+            Self::Guest(_) => hues.purple,
+            Self::Sheprd(Automatic::PullRequests) => hues.blue,
+            Self::Sheprd(Automatic::Workers) => hues.green,
+        }
+    }
+
+    /// Its color washed over `ground`, to fill a block of its words.
+    pub(super) fn wash(self, theme: &Theme, ground: u32) -> u32 {
+        crate::config::mix(ground, self.color(theme), 12)
+    }
+
+    pub(super) fn name(self) -> String {
+        match self {
+            Self::Guest(guest) => crate::i18n::fl!(
+                "chat-guest-label",
+                name = crate::notifications::safe_text(&guest.name, MAX_GUEST_NAME),
+                tool = crate::notifications::safe_text(&guest.tool, MAX_GUEST_TOOL)
+            ),
+            Self::Sheprd(kind) => super::automatic::name(kind),
+        }
+    }
+
+    /// Its mark and name on one line, for layouts that set them over its
+    /// words. Tests find it by `id`'s entry.
+    pub(super) fn heading(self, id: u64, look: &Look<'_>) -> Div {
+        let color = self.color(look.theme);
+        div()
+            .debug_selector(move || format!("chat-sender-{id}"))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .min_w_0()
+            .child(
+                svg()
+                    .flex_none()
+                    .path(self.icon())
+                    .size(px(12.))
+                    .text_color(rgb(color)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(color))
+                    .child(self.name()),
+            )
+            .when(matches!(self, Self::Sheprd(_)), |line| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_size(px((look.text - 1.).max(10.)))
+                        .text_color(rgb(look.theme.subtext()))
+                        .child(crate::i18n::fl!("chat-automatic-by")),
+                )
+            })
+    }
+}
+
+/// How much of an update Sheprd sent shows until it is opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UpdateFold {
+    /// Its news on one line, for layouts that keep steps to a line.
+    Line,
+    /// Its news as a list under its name, which the layout draws.
+    List,
 }
 
 /// Who an entry speaks for; a turn's summary speaks for neither.
@@ -64,9 +160,10 @@ pub(super) fn side(kind: &EntryKind) -> Option<Side> {
 pub(super) struct Row<'a> {
     pub(super) entry: &'a Entry,
     pub(super) previous: Option<Side>,
-    /// The guest who wrote the entry before, when a guest did: a guest
-    /// after the person, or the person after a guest, speaks anew.
-    pub(super) previous_guest: Option<&'a Guest>,
+    /// Who sent the entry before, when it is a prompt the person did not
+    /// type: a guest after the person, or the person after a guest, speaks
+    /// anew.
+    pub(super) previous_sender: Option<Sender<'a>>,
     pub(super) next: Option<Side>,
     /// The agent's display name, as the program reports it.
     pub(super) agent: &'a str,
@@ -82,6 +179,10 @@ pub(super) struct Row<'a> {
 }
 
 impl Row<'_> {
+    pub(super) fn sender(&self) -> Option<Sender<'_>> {
+        sender_of(&self.entry.kind)
+    }
+
     pub(super) fn side(&self) -> Option<Side> {
         side(&self.entry.kind)
     }
@@ -89,28 +190,22 @@ impl Row<'_> {
     /// Whether this entry starts what its speaker says.
     pub(super) fn speaker(&self) -> bool {
         self.side().is_some()
-            && (self.previous != self.side() || self.previous_guest != guest_of(&self.entry.kind))
+            && (self.previous != self.side() || self.previous_sender != self.sender())
     }
 
     /// What tests find the speaker's name by: the guest's own for a guest.
     pub(super) fn speaker_selector(&self) -> String {
-        match guest_of(&self.entry.kind) {
-            Some(_) => format!("chat-guest-{}", self.entry.id.0),
-            None => "chat-speaker".into(),
+        match self.sender() {
+            Some(Sender::Guest(_)) => format!("chat-guest-{}", self.entry.id.0),
+            _ => "chat-speaker".into(),
         }
     }
 
     /// Who said the entry, for layouts that name the person's side: the
-    /// person, or the guest who wrote it.
+    /// person, or whoever sent it.
     pub(super) fn user_name(&self) -> String {
-        match guest_of(&self.entry.kind) {
-            Some(guest) => crate::i18n::fl!(
-                "chat-guest-label",
-                name = crate::notifications::safe_text(&guest.name, MAX_GUEST_NAME),
-                tool = crate::notifications::safe_text(&guest.tool, MAX_GUEST_TOOL)
-            ),
-            None => crate::i18n::fl!("chat-you"),
-        }
+        self.sender()
+            .map_or_else(|| crate::i18n::fl!("chat-you"), Sender::name)
     }
 }
 
@@ -246,6 +341,12 @@ pub(super) trait ChatLayout {
     /// default its preview.
     fn tool_fold(&self, _state: ToolState) -> ToolFold {
         ToolFold::Preview
+    }
+
+    /// How much of an update Sheprd sent shows until it is opened: by
+    /// default one line.
+    fn update_fold(&self) -> UpdateFold {
+        UpdateFold::Line
     }
 
     /// Whether messages keep the row's terminal font rather than the
@@ -406,13 +507,27 @@ pub(super) fn bubble_row(row: Row<'_>, look: &Look<'_>, bubble: Bubble) -> AnyEl
         bubble.gap / 3.
     };
     let id = row.entry.id.0;
+    let sender = row.sender();
+    let heading = sender
+        .filter(|_| row.speaker())
+        .map(|sender| sender.heading(id, look).pb(px(4.)));
     let body = match row.side() {
         Some(Side::User) => {
-            let fill = bubble_fill(look);
+            let fill = sender.map_or_else(
+                || bubble_fill(look),
+                |sender| sender.wash(look.theme, look.theme.background),
+            );
             // Measure rich blocks against the available cross-axis width.
             // A horizontal auto flex basis collapses their percentage widths
             // to the Copy button's width before the text is laid out.
-            div().flex().flex_col().items_end().child(
+            let side = div().flex().flex_col();
+            // The right is the person's alone; everyone else is across.
+            let side = if sender.is_some() {
+                side.items_start()
+            } else {
+                side.items_end()
+            };
+            side.children(heading).child(
                 div()
                     .debug_selector(move || format!("chat-bubble-{id}"))
                     .max_w(relative(0.8))

@@ -7,6 +7,7 @@ mod activities;
 mod agents;
 mod assist;
 mod auto_accept;
+mod automatic;
 mod briefs;
 mod change;
 mod delta;

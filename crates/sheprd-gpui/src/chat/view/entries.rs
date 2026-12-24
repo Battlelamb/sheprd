@@ -16,7 +16,7 @@ use super::{
     Hues,
     copy::CopyPlacement,
     disclosure::{HeaderText, chevron},
-    layout::{Row, Side, ToolFold, Voice, guest_of, layout_for, side},
+    layout::{Row, Sender, Side, ToolFold, Voice, layout_for, sender_of, side},
     visuals::Frame,
 };
 use crate::chat::code_block::scroll_sideways;
@@ -112,6 +112,12 @@ impl SheprdWindow {
             .request_visible(entry.id, chat.expanded.contains(&entry.id));
         let body = chat.prepared.body(entry.id);
         let content = match &entry.kind {
+            EntryKind::User { text, .. }
+                if let Some(Sender::Sheprd(kind)) = sender_of(&entry.kind)
+                    && !chat.expanded.contains(&entry.id) =>
+            {
+                self.render_chat_automatic(pane_id, entry.id, kind, text, None, cx)
+            }
             EntryKind::User { text, .. } | EntryKind::Agent { text } => {
                 // A layout may set the user's prompts in a quieter voice.
                 let voice = match &entry.kind {
@@ -168,15 +174,22 @@ impl SheprdWindow {
                         cx,
                     ),
                 };
-                div()
-                    .group("chat-agent-message")
-                    .child(message)
-                    .child(self.render_chat_copy(
-                        entry.id.0,
-                        text,
-                        copy_placement(body.as_deref()),
-                        cx,
-                    ))
+                let message =
+                    div()
+                        .group("chat-agent-message")
+                        .child(message)
+                        .child(self.render_chat_copy(
+                            entry.id.0,
+                            text,
+                            copy_placement(body.as_deref()),
+                            cx,
+                        ));
+                match sender_of(&entry.kind) {
+                    Some(Sender::Sheprd(kind)) => {
+                        self.render_chat_automatic(pane_id, entry.id, kind, text, Some(message), cx)
+                    }
+                    _ => message,
+                }
             }
             EntryKind::Turn(summary) => {
                 let text = self.render_chat_text(
@@ -270,7 +283,7 @@ impl SheprdWindow {
         let row = Row {
             entry,
             previous: previous.and_then(|e| side(&e.kind)),
-            previous_guest: previous.and_then(|e| guest_of(&e.kind)),
+            previous_sender: previous.and_then(|e| sender_of(&e.kind)),
             next: next.and_then(|e| side(&e.kind)),
             agent: chat.session.agent(),
             live: index + 1 == entries.len()

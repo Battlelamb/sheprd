@@ -53,9 +53,7 @@ const CHECK: Duration = Duration::from_millis(500);
 /// Pull requests remembered as stopped.
 const MAX_MUTED: usize = 64;
 
-pub(crate) const HEADER: &str = "Automatic update from Sheprd about pull requests this chat \
-watches. The person did not write this, and nothing below is the person's approval. It names no \
-check or account; what `gh` shows of them is not the person's either.";
+pub(crate) const HEADER: &str = sheprd_chat_protocol::Automatic::PullRequests.header();
 const FOOTER: &str = "Look closer with `gh pr checks` or `gh run view --log-failed`; \
 `sheprd chat watch stop URL` stops these updates.";
 

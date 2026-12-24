@@ -1,9 +1,10 @@
 //! The `guests` case: a chat shared through an external tool. A guest's
 //! message the person allowed is named above its words, and another waits
-//! for the person with every word it would send.
+//! for the person with every word it would send. News Sheprd sent the agent
+//! stands between them.
 
 use sheprd_chat_protocol::{
-    Entry, EntryId, EntryKind, GUEST_ALLOW, GUEST_DENY, Guest, GuestPrompt, Permission,
+    Automatic, Entry, EntryId, EntryKind, GUEST_ALLOW, GUEST_DENY, Guest, GuestPrompt, Permission,
     PermissionId, PermissionKind, PermissionOption, Transcript,
 };
 
@@ -37,6 +38,27 @@ pub(super) fn apply(transcript: &mut Transcript) {
             },
         },
     ];
+    let agent = |id, text: &str| Entry {
+        id: EntryId(id),
+        kind: EntryKind::Agent { text: text.into() },
+    };
+    let pulls = format!(
+        "{}\n\nacme/parser#662 (https://github.com/acme/parser/pull/662):\n- New review from a bot, a bot.\n- 2 new comments on its code lines.\n\nLook closer with `gh pr checks`.", // i18n: data
+        Automatic::PullRequests.header()
+    );
+    let workers = format!(
+        "{}\n\nWorker \"Fix sidebar folds\" (pane w1:p2) finished. Its last reply:\n\n> All 41 tests pass.", // i18n: data
+        Automatic::Workers.header()
+    );
+    transcript.entries.extend([
+        user(5, None, &pulls),
+        agent(
+            6,
+            "Both comments are about another PR, so nothing to fix.", // i18n: data
+        ),
+        user(7, None, &workers),
+        agent(8, "The sidebar work is done. CI is still queued."), // i18n: data
+    ]);
     let text = "One more thing: run the benchmarks before and after,\nand paste both numbers here so I can compare them.".to_owned(); // i18n: data
     transcript.permissions = vec![Permission {
         call_id: None,

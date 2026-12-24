@@ -25,6 +25,7 @@ mod attachments;
 mod auto_accept_config;
 mod auto_convert_typing;
 mod auto_rename_spaces;
+mod automatic;
 mod automations;
 mod carry;
 mod chats;

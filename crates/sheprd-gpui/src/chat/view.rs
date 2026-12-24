@@ -5,6 +5,7 @@
 //! is untrusted and only ever drawn as text.
 
 mod activity;
+mod automatic;
 mod automations;
 mod buttons;
 pub(crate) use automations::chat_cwd;

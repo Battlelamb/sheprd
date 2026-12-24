@@ -81,7 +81,8 @@ impl ChatLayout for OpenCode {
         let body = match (side, tool) {
             (Side::User, _) => block(
                 look,
-                theme.primary(),
+                row.sender()
+                    .map_or_else(|| theme.primary(), |sender| sender.color(theme)),
                 tint(theme, PROMPT_TINT),
                 div().child(row.content),
             ),

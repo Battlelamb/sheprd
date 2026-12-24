@@ -4,8 +4,8 @@
 //! settings in a quiet row under it.
 
 use super::{
-    Bubble, ChatLayout, ComposerParts, Look, Row, Side, ToolIndent, bubble_fill, bubble_row,
-    summary_row,
+    Bubble, ChatLayout, ComposerParts, Look, Row, Side, ToolIndent, UpdateFold, bubble_fill,
+    bubble_row, summary_row,
 };
 use crate::config::{corners, mix};
 use gpui::{prelude::*, *};
@@ -31,6 +31,10 @@ impl ChatLayout for Bubbles {
             Side::User => bubble_fill(look),
             Side::Agent => look.theme.background,
         })
+    }
+
+    fn update_fold(&self) -> UpdateFold {
+        UpdateFold::List
     }
 
     fn tool_indent(&self) -> Option<ToolIndent> {

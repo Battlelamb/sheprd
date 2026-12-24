@@ -150,7 +150,7 @@ impl SheprdWindow {
             Row {
                 entry: &rule,
                 previous: None,
-                previous_guest: None,
+                previous_sender: None,
                 next: Some(Side::User),
                 agent: &agent,
                 live: false,

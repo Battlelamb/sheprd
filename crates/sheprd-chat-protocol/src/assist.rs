@@ -135,14 +135,23 @@ impl History {
     }
 }
 
-/// Every prompt in the session, as the user typed it, oldest first: those
-/// the transcript shows, then those still queued.
+/// Every prompt the person sent in the session, as they typed it, oldest
+/// first: those the transcript shows, then those still queued. What a guest
+/// or Sheprd itself sent is not theirs to send again.
 fn prompts(transcript: &Transcript) -> impl Iterator<Item = &str> {
     let shown = transcript
         .entries
         .iter()
+        .filter(|entry| !matches!(entry.kind, EntryKind::User { guest: Some(_), .. }))
         .filter_map(|entry| typed_entry(&entry.kind));
-    shown.chain(transcript.queued.iter().map(|queued| queued.text.as_str()))
+    let queued = transcript
+        .queued
+        .iter()
+        .filter(|queued| queued.guest.is_none())
+        .map(|queued| queued.text.as_str());
+    shown
+        .chain(queued)
+        .filter(|text| crate::Automatic::of(text).is_none())
 }
 
 fn typed_entry(kind: &EntryKind) -> Option<&str> {

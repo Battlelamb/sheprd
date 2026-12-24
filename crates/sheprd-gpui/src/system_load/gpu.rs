@@ -80,7 +80,8 @@ pub(super) fn parse_line(line: &str) -> Option<Card> {
     if let Some(rest) = line.strip_prefix("gpu-nvidia ") {
         nvidia(rest)
     } else if let Some(rest) = line.strip_prefix("gpu-amd ") {
-        let mut words = rest.split_whitespace();
+        // Split on each space: a failed read leaves its field empty.
+        let mut words = rest.split(' ');
         let busy = percent(words.next()?)?;
         let used = words.next().and_then(|used| used.parse().ok());
         let total = words.next().and_then(|total| total.parse().ok());

@@ -42,6 +42,8 @@ fn amd_and_apple_lines_parse_and_bad_figures_are_dropped() {
         })
     );
     assert_eq!(parse_line("gpu-amd  "), None);
+    // The driver can refuse the busy read; the card's memory is not its load.
+    assert_eq!(parse_line("gpu-amd  536576 2147483648"), None);
     assert_eq!(parse_line("gpu-amd -4 1 2"), None);
     assert_eq!(parse_line("gpu-apple 250").unwrap().busy, Some(100.));
     assert_eq!(parse_line("gpu-apple NaN"), None);

@@ -283,6 +283,16 @@ impl Core {
         self.typed(Method::TerminalRead, &json!({"terminal": terminal}))
     }
 
+    /// Runs `argv` on the core's own host, without a terminal, for at most
+    /// `timeout`: what a client reaching that host only through this core
+    /// can ask of it. Keep `timeout` well under a call's own limit.
+    pub fn exec(&self, argv: &[&str], timeout: Duration) -> Result<wire::Executed> {
+        self.typed(
+            Method::MachineExec,
+            &json!({"argv": argv, "timeout": timeout.as_secs_f64()}),
+        )
+    }
+
     pub fn kill(&self, terminal: &str) -> Result<Terminal> {
         self.typed(Method::TerminalKill, &json!({"terminal": terminal}))
     }

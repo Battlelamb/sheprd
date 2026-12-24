@@ -12562,6 +12562,7 @@ dependencies = [
 name = "sheprd-core-client"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "crossbeam-channel",
  "libproc",
  "rustix",

@@ -14,6 +14,19 @@ fn behind(name: &str) -> Terminal {
     raw
 }
 
+/// Answers the `ps` that asks how long the shell and its foreground ran.
+fn answer_ages(peer: &mut crate::tests::MockCore, output: &str) {
+    use base64::Engine as _;
+    let ps = peer.request();
+    assert_eq!(ps["method"], "machine.exec");
+    assert_eq!(
+        ps["params"]["argv"],
+        json!(["ps", "-o", "pid=,etime=", "-p", "20,21"])
+    );
+    let stdout = base64::engine::general_purpose::STANDARD.encode(output);
+    peer.answer(&ps, json!({"code": 0, "stdout": stdout}));
+}
+
 #[test]
 fn a_shell_hung_in_its_startup_files_with_a_blank_screen_gives_the_chat_back() {
     let (core, mut peer) = connected();
@@ -28,6 +41,7 @@ fn a_shell_hung_in_its_startup_files_with_a_blank_screen_gives_the_chat_back() {
     assert_eq!(read["method"], "terminal.read");
     assert_eq!(read["params"]["terminal"], "t1");
     peer.answer(&read, json!({"text": "\n  \n"}));
+    answer_ages(&mut peer, "   20    01:40\n   21    01:39\n");
     let set = peer.request();
     assert_eq!(set["method"], "doc.set");
     assert_eq!(set["params"]["value"]["state"], "launching");
@@ -57,6 +71,37 @@ fn a_shell_that_has_shown_anything_is_left_to_whoever_uses_it() {
     peer.answer(&read, json!({"text": "~/code main $ vim"}));
     // Nothing was claimed or started: the worker is done.
     worker.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_used_shell_whose_screen_was_cleared_is_left_alone() {
+    // `clear; sleep 600`, typed a while after the shell started; and a host
+    // whose `ps` does not say.
+    for ages in ["   20    01:40\n   21    00:30\n", "   20    01:40\n", ""] {
+        let (core, mut peer) = connected();
+        let id = ID.parse().unwrap();
+        let worker = std::thread::spawn(move || recover(&core, &id, &[behind("sleep")]));
+        let get = peer.request();
+        peer.answer(
+            &get,
+            json!({"value": super::super::super::tests::record(), "version": 7}),
+        );
+        let read = peer.request();
+        peer.answer(&read, json!({"text": ""}));
+        answer_ages(&mut peer, ages);
+        // Nothing was claimed or started: the worker is done.
+        worker.join().unwrap().unwrap();
+    }
+}
+
+#[test]
+fn elapsed_times_read_in_every_form_ps_writes() {
+    assert_eq!(elapsed_seconds("00:07"), Some(7));
+    assert_eq!(elapsed_seconds("03:27:22"), Some(12_442));
+    assert_eq!(elapsed_seconds("12-23:59:18"), Some(1_123_158));
+    for bad in ["", "7", "a:b", "1:2:3:4", "x-00:01"] {
+        assert_eq!(elapsed_seconds(bad), None, "{bad}");
+    }
 }
 
 #[test]

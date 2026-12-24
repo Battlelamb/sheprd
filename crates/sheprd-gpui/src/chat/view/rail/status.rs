@@ -1,5 +1,5 @@
 //! The branch's own pull request in the rail's Pull requests section: its
-//! verdict in one line, the bar of its checks, then only what needs someone,
+//! verdict in one quiet line, the bar of its checks, then only what needs someone,
 //! with what is fine folded into one line of ticks.
 
 use super::{
@@ -88,24 +88,27 @@ impl SheprdWindow {
         };
         let verdict = Verdict::of(pr, reviewers);
         let checks = Checks::of(pr);
+        // One quiet line, so the pull request's title above it stays the lead.
+        // A long detail wraps under the verdict.
         let headline = div()
             .flex()
-            .flex_col()
+            .flex_wrap()
+            .items_baseline()
+            .gap_x(px(6.))
+            .text_size(small * 0.92)
             .child(
                 div()
                     .debug_selector(|| "chat-rail-verdict".into())
-                    .text_size(small * 1.4)
-                    .line_height(relative(1.3))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(verdict.headline()),
             )
             .children(detail(pr, verdict, reviewers).map(|detail| {
                 div()
-                    .text_size(small * 0.92)
+                    .min_w_0()
                     .text_color(rgb(theme.subtext()))
                     .child(detail)
             }));
-        let status = div().flex().flex_col().gap(px(10.)).text_size(small);
+        let status = div().flex().flex_col().gap(px(8.)).text_size(small);
         // A merged or closed one's checks and reviews are history.
         if !open {
             return status.child(headline);

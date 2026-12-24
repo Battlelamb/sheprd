@@ -255,6 +255,14 @@ impl SheprdWindow {
                 || !self.panel_agents().is_empty())
     }
 
+    /// The rows a workspace step lands on: the sidebar's rows less retained
+    /// projects, whose activation reopens a folder as a new space.
+    pub(crate) fn stepping_workspaces(&self, cx: &App) -> Vec<WorkspaceRow> {
+        let mut rows = self.sidebar_workspaces(cx);
+        rows.retain(|(host, id)| !self.is_closed_project_row(&self.endpoints[*host].id, id, cx));
+        rows
+    }
+
     /// The agents the panel paints, by host index, in its order: every
     /// listed host's Herdr 1 and Herdr 2 agents.
     /// Painting and stepping both read it, so a shortcut lands on the row

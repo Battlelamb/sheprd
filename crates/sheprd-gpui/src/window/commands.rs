@@ -869,7 +869,7 @@ impl SheprdWindow {
         if agents {
             return self.step_agents(command, window, cx);
         }
-        let workspaces = self.sidebar_workspaces(cx);
+        let workspaces = self.stepping_workspaces(cx);
         let rows: Vec<(usize, &str)> = workspaces
             .iter()
             .map(|(host, id)| (*host, id.as_str()))

@@ -155,6 +155,8 @@ mod status_bar;
 #[cfg(test)]
 mod status_icons;
 #[cfg(test)]
+mod step_skips_closed;
+#[cfg(test)]
 mod sticky_hosts;
 #[cfg(test)]
 mod superset_badges;

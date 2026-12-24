@@ -166,7 +166,7 @@ impl SheprdWindow {
                     .id(("chat-rail-pull-request", index))
                     .debug_selector(move || format!("chat-rail-pull-request-{index}"))
                     .flex()
-                    .items_center()
+                    .items_start()
                     .gap(px(6.))
                     .mx(px(-4.))
                     .px(px(4.))
@@ -178,6 +178,7 @@ impl SheprdWindow {
                     .child(
                         svg()
                             .flex_none()
+                            .mt(px(3.))
                             .path("icons/pull-request.svg")
                             .size(px(11.))
                             .text_color(rgb(color)),
@@ -186,11 +187,14 @@ impl SheprdWindow {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            // The verdict under it leads, once there is one.
-                            .when(!own, |label| label.text_color(rgb(color)))
-                            .when(cached.is_some(), |label| {
-                                label.text_color(rgb(theme.subtext()))
+                            // The branch's own one leads the section: it
+                            // gets a second line before it cuts off.
+                            .map(|label| match own {
+                                true => label
+                                    .line_clamp(2)
+                                    .text_ellipsis()
+                                    .font_weight(FontWeight::SEMIBOLD),
+                                false => label.truncate().text_color(rgb(color)),
                             })
                             .child(safe_text(&label, 200)),
                     )

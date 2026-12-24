@@ -37,9 +37,13 @@ impl SettingsWindow {
             ));
         }
         let count = usize::from(here || split || waiting) + stuck.len();
-        let restarts = here || !stuck.is_empty();
+        // While the fleet is split, a member stays behind because it refuses
+        // this log: only one that is full gains from a restart.
+        let helped = |why: &Stuck| !split || matches!(why, Stuck::Full);
+        let restarts = here || stuck.iter().any(|(_, _, why)| helped(why));
         let mut targets: Vec<(String, Machine, fleet_restart::Service)> = Vec::new();
         for (id, machine, why) in stuck {
+            let restart = helped(&why);
             let name = crate::notifications::safe_text(&machine.label, 80);
             lines.push(match why {
                 Stuck::Full => fl!("settings-fleet-stuck-full", machine = name),
@@ -49,7 +53,7 @@ impl SettingsWindow {
                     duration = for_how_long(behind)
                 ),
             });
-            if let Some(service) = fleet_restart::service_for(Fleet::standing(cx, &id)) {
+            if restart && let Some(service) = fleet_restart::service_for(Fleet::standing(cx, &id)) {
                 targets.push((id, machine, service));
             }
         }

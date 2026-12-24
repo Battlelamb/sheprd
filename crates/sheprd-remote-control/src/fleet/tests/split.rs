@@ -155,6 +155,29 @@ async fn a_split_that_lasts_shows_on_both_sides_until_the_log_moves_on() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_split_into_more_sides_than_are_remembered_still_shows() {
+    let (a, _b, _c) = idle().await;
+    let checkpoints: Vec<Op> = (50..59)
+        .map(|seed| {
+            add_host(&a, seed);
+            log(&a, |log| log.get(&log.heads()[0]).unwrap().clone())
+        })
+        .collect();
+    // Nine sides, each heard from in turn every ten minutes.
+    let now = now_ms();
+    for round in 0..4 {
+        for (side, checkpoint) in checkpoints.iter().enumerate() {
+            let at = now + round * 10 * 60 * 1000 + side as u64;
+            a.fleet.split.refused(checkpoint, None, &"a reason", at);
+        }
+    }
+    let at = now + SHOWN_AFTER_MS + 8;
+    let split = log(&a, |log| a.fleet.split(log, at).0).expect("the split shows");
+    assert_eq!((split.since_ms, split.last_ms), (now, at));
+    assert_eq!(split.others.len(), 8);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn another_fleets_checkpoint_is_no_split() {
     let (a, _b, _c) = idle().await;
     let (other, _d, _e) = idle().await;

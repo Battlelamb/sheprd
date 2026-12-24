@@ -73,6 +73,19 @@ fn level(heads: &[String], synced: &[String]) -> bool {
 }
 
 impl Fleet {
+    /// Leaves `machine`, a member, behind this computer for [`BEHIND`], or
+    /// refusing its changes for a full log.
+    #[cfg(test)]
+    pub(crate) fn set_stuck(cx: &mut App, machine: &str, full: bool) {
+        Self::set_link(cx, machine, |link| {
+            // Counted back from the last sync, which is all `stuck` reads.
+            let now = Instant::now();
+            link.full = full;
+            link.behind_since = Some(now);
+            link.last = Some(now + BEHIND);
+        });
+    }
+
     /// The machines reached now whose fleet log is stuck, by id.
     pub(crate) fn stuck(cx: &App) -> Vec<(String, Machine, Stuck)> {
         let Some(fleet) = cx.try_global::<Self>() else {

@@ -34,7 +34,6 @@ const LOG_REFILL_MS: u64 = 10 * 60 * 1000;
 
 #[derive(Debug)]
 struct Refused {
-    since_ms: u64,
     last_ms: u64,
     reason: String,
 }
@@ -42,7 +41,12 @@ struct Refused {
 #[derive(Debug)]
 struct Inner {
     fleet: Option<FleetId>,
+    /// The latest checkpoints refused, at most [`MAX_ROOTS`].
     refused: BTreeMap<OpId, Refused>,
+    /// The first and latest refusal without a break, whatever the
+    /// checkpoint: kept apart from `refused`, so a split into more sides
+    /// than it holds still ages.
+    refusing_ms: Option<(u64, u64)>,
     /// Since when operations have waited for their parents without a break.
     waiting_since_ms: Option<u64>,
     each: RateLimiter<OpId>,
@@ -59,6 +63,7 @@ impl Default for Tracker {
         Self(Mutex::new(Inner {
             fleet: None,
             refused: BTreeMap::new(),
+            refusing_ms: None,
             waiting_since_ms: None,
             each: RateLimiter::new(1, LOG_EACH_MS, 64),
             all: RateLimiter::new(LOG_BURST, LOG_REFILL_MS, 1),
@@ -113,16 +118,16 @@ impl Tracker {
         {
             let mut inner = self.inner();
             inner.serve(checkpoint.unsigned().fleet);
+            inner.refusing_ms = Some(match inner.refusing_ms {
+                Some((since, last)) if now_ms.saturating_sub(last) <= FORGOTTEN_AFTER_MS => {
+                    (since, last.max(now_ms))
+                }
+                _ => (now_ms, now_ms),
+            });
             let entry = inner
                 .refused
                 .entry(checkpoint.id())
-                .and_modify(|entry| {
-                    if now_ms.saturating_sub(entry.last_ms) > FORGOTTEN_AFTER_MS {
-                        entry.since_ms = now_ms;
-                    }
-                })
                 .or_insert_with(|| Refused {
-                    since_ms: now_ms,
                     last_ms: now_ms,
                     reason: String::new(),
                 });
@@ -144,7 +149,7 @@ impl Tracker {
     /// The log starts from another checkpoint now: what it refused before
     /// no longer says anything.
     pub(super) fn moved(&self) {
-        self.inner().refused.clear();
+        self.inner().forget_refused();
     }
 
     /// Keeps whether operations wait for their parents in `log`.
@@ -165,27 +170,24 @@ impl Tracker {
         if inner.fleet != Some(log.fleet()) {
             return (None, None);
         }
-        let lasting: Vec<(&OpId, &Refused)> = inner
-            .refused
-            .iter()
-            .filter(|(_, entry)| {
-                entry.last_ms.saturating_sub(entry.since_ms) >= SHOWN_AFTER_MS
-                    && now_ms.saturating_sub(entry.last_ms) <= FORGOTTEN_AFTER_MS
-            })
-            .collect();
-        let split = lasting
-            .iter()
-            .max_by_key(|(_, entry)| entry.last_ms)
-            .map(|(_, latest)| SplitView {
-                since_ms: lasting
-                    .iter()
-                    .map(|(_, entry)| entry.since_ms)
-                    .min()
-                    .unwrap_or(latest.since_ms),
-                last_ms: latest.last_ms,
-                root: log.root().map(|root| root.id().to_string()),
-                others: lasting.iter().map(|(id, _)| id.to_string()).collect(),
-                reason: latest.reason.clone(),
+        let recent = |last_ms: u64| now_ms.saturating_sub(last_ms) <= FORGOTTEN_AFTER_MS;
+        let split = inner
+            .refusing_ms
+            .filter(|(since, last)| last.saturating_sub(*since) >= SHOWN_AFTER_MS && recent(*last))
+            .and_then(|(since_ms, last_ms)| {
+                let latest = inner.refused.values().max_by_key(|entry| entry.last_ms)?;
+                Some(SplitView {
+                    since_ms,
+                    last_ms,
+                    root: log.root().map(|root| root.id().to_string()),
+                    others: inner
+                        .refused
+                        .iter()
+                        .filter(|(_, entry)| recent(entry.last_ms))
+                        .map(|(id, _)| id.to_string())
+                        .collect(),
+                    reason: latest.reason.clone(),
+                })
             });
         let stuck = inner
             .waiting_since_ms
@@ -203,11 +205,16 @@ impl super::Fleet {
 }
 
 impl Inner {
+    fn forget_refused(&mut self) {
+        self.refused.clear();
+        self.refusing_ms = None;
+    }
+
     /// Starts over when what is kept is another fleet's.
     fn serve(&mut self, fleet: FleetId) {
         if self.fleet != Some(fleet) {
             self.fleet = Some(fleet);
-            self.refused.clear();
+            self.forget_refused();
             self.waiting_since_ms = None;
         }
     }

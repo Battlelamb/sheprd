@@ -89,7 +89,7 @@ pub struct SplitView {
     /// The checkpoint this log starts from, hex; none for a whole log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
-    /// The checkpoints refused, hex.
+    /// The latest checkpoints refused, hex, at most eight.
     pub others: Vec<String>,
     /// Why the latest was refused.
     pub reason: String,

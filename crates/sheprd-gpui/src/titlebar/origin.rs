@@ -88,6 +88,7 @@ impl SheprdWindow {
                 .child(
                     div()
                         .id("titlebar-origin")
+                        .map(super::in_bar)
                         .debug_selector(|| "titlebar-origin".into())
                         .role(Role::Button)
                         .aria_label(aria)

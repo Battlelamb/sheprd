@@ -165,6 +165,7 @@ mod presentation;
 mod processes;
 mod progress;
 mod project_activity;
+mod project_size;
 mod pull_request;
 mod px0;
 mod relay_sharing;

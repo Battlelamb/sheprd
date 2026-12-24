@@ -36,6 +36,7 @@ pub use {
 
 pub use fetch::{by_number, local_repository, repository_key};
 pub use model::MergeState;
+pub(crate) use parse::node_id;
 #[cfg(any(test, feature = "test-support"))]
 pub use {
     branch::fixture as branch_fixture,

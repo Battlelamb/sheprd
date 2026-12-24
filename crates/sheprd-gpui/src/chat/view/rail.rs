@@ -13,6 +13,7 @@ mod components;
 mod controls;
 mod live_buttons;
 mod main_ci;
+mod marks;
 mod merge_now;
 pub(super) mod order;
 mod panels;
@@ -20,7 +21,9 @@ pub(super) mod pull_requests;
 #[cfg(feature = "reviews")]
 mod reviews;
 mod shared;
+mod status;
 mod tabs;
+mod verdict;
 
 use self::{
     activity::{Group, running_height},

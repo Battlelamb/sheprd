@@ -302,6 +302,45 @@ impl Config {
         result.map_err(|error| error.at_path(path))
     }
 
+    /// Persist the Details pill's size bands without replacing other overrides.
+    pub(crate) fn save_project_size(scale: super::ProjectSizeScale) -> Result<()> {
+        let (_lock, local) = Self::prepare_files(&Self::path()?)?;
+        Self::save_project_size_path(scale, &local)
+    }
+
+    pub(super) fn save_project_size_path(
+        scale: super::ProjectSizeScale,
+        path: &Path,
+    ) -> Result<()> {
+        let result = (|| -> Result<()> {
+            let text = match fs::read_to_string(path) {
+                Ok(text) => text,
+                Err(error) if error.kind() == ErrorKind::NotFound => LOCAL_CONFIG.into(),
+                Err(error) => return Err(error.into()),
+            };
+            let mut document = text.parse::<toml_edit::DocumentMut>()?;
+            let table = document
+                .entry("project_size")
+                .or_insert(toml_edit::Item::Table(toml_edit::Table::new()))
+                .as_table_like_mut()
+                .ok_or(Error::InvalidProjectSizeTable)?;
+            for (key, value) in [
+                ("green", scale.green),
+                ("yellow", scale.yellow),
+                ("orange", scale.orange),
+                ("red", scale.red),
+            ] {
+                let mut value = toml_edit::Value::from(i64::from(value));
+                if let Some(previous) = table.get(key).and_then(toml_edit::Item::as_value) {
+                    *value.decor_mut() = previous.decor().clone();
+                }
+                table.insert(key, toml_edit::Item::Value(value));
+            }
+            write_config(path, &document.to_string())
+        })();
+        result.map_err(|error| error.at_path(path))
+    }
+
     /// Persist one change to the `[code]` table, keeping the rest of the
     /// local file.
     pub(crate) fn save_code(edit: super::CodeEdit) -> Result<()> {

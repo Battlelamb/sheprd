@@ -31,7 +31,7 @@ use crate::i18n::{self, fl};
 pub(super) use fonts::size_control;
 use gpui::{prelude::*, *};
 pub(super) use language::language_choices;
-pub(super) use sidebar::Spacing;
+pub(super) use sidebar::{SizeBand, Spacing};
 pub(super) use window::padding_ids;
 pub(super) use {
     inbox::{inbox_shortcuts, inbox_undos},

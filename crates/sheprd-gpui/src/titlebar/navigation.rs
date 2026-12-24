@@ -115,6 +115,7 @@ impl SheprdWindow {
             };
             div()
                 .id(id)
+                .map(crate::titlebar::in_bar)
                 .debug_selector(move || id.into())
                 .role(Role::Button)
                 .aria_label(label)

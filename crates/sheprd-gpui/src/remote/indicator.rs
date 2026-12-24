@@ -33,6 +33,7 @@ impl SheprdWindow {
         let painted = bounds.clone();
         let button = div()
             .id("titlebar-remote")
+            .map(crate::titlebar::in_bar)
             .debug_selector(|| "titlebar-remote".into())
             .map(|control| self.chrome_stop(crate::window::chrome_focus::Region::TitleBar, control))
             .role(Role::Button)

@@ -78,6 +78,8 @@ pub(crate) struct RailPanelState {
     pub(crate) tabs: super::rail_tabs::TabsUi,
     /// GitHub job IDs the person expanded, independent of check order.
     open_jobs: BoundedMap<u64, ()>,
+    /// Whether the checks still running are listed, not only counted.
+    pub(crate) running_checks_open: bool,
     /// A panel remembers its initial state even if another chat changes the default.
     panel_open: RefCell<BoundedMap<String, bool>>,
     /// Nested group folds keyed by `(panel_id, group_key)`.

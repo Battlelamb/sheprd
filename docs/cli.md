@@ -1730,10 +1730,17 @@ are under Mentioned until that finds one: when not signed in to GitHub, or for
 a moment after the pull request is opened. Each row shows the number, and the
 title when Sheprd knows it; a click opens it there, else its page on GitHub.
 
-While the branch's pull request is open, its branch, merge state, and CI
-follow it: how many checks passed, then each failed and running check with the
-step it stopped on. Click a failed job to see its steps, log, and
-**Fix in chat**, which adds a prompt about it to the composer. When Sheprd's
+While the branch's pull request is open, one line under it says where it
+stands, such as **3 things to fix**, **Checks are running**, or **Ready to
+merge**, over a bar of its checks: failed, passed, and running. Only what needs
+someone is listed: each failed check, requested changes and unresolved
+comments with who left them, a branch that conflicts with or is behind its
+base, and reviewers still asked. The rest folds into a line of ticks. Click a
+failed job to see its steps and log. **Fix** adds a prompt about a check or
+the branch to the composer, and the arrow beside a person who requested changes
+asks them for another review on GitHub at once. Reviewers are read again every
+minute while the chat is on screen. While the section is folded, its header
+shows the same one line. When Sheprd's
 lookups drop a pull request it keeps showing the last answer, for up to 30
 minutes, until a new one arrives.
 

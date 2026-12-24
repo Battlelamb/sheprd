@@ -104,7 +104,7 @@ pub(super) fn checks_bar(
     let solid = |count: usize, color: u32| (count > 0).then(|| part(count).bg(rgb(color)));
     div()
         .w_full()
-        .h(px(6.))
+        .h(px(4.))
         .flex()
         .gap(px(2.))
         .children(solid(failed, hues.red))

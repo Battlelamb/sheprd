@@ -540,7 +540,7 @@ impl Hub {
 }
 
 /// What a new workspace with a shell is called until Sheprd names it.
-const SHELL_TITLE: &str = "Terminal";
+pub(super) const SHELL_TITLE: &str = "Terminal";
 
 /// A new worktree Herdr 1 makes.
 #[derive(Clone, Copy, Debug)]

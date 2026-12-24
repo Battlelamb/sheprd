@@ -252,8 +252,6 @@ final class MoonNodeLayout {
         case text(CGRect, NSAttributedString, Int, String)
     }
 
-    let digest: Int
-    let width: CGFloat
     let height: CGFloat
     let hasDisclosure: Bool
     let route: LuauValue?
@@ -262,11 +260,9 @@ final class MoonNodeLayout {
     let ops: [DrawOp]
 
     init(
-        digest: Int, width: CGFloat, height: CGFloat, hasDisclosure: Bool,
+        height: CGFloat, hasDisclosure: Bool,
         route: LuauValue?, contextNodes: [Node], swipeNodes: [Node], ops: [DrawOp]
     ) {
-        self.digest = digest
-        self.width = width
         self.height = height
         self.hasDisclosure = hasDisclosure
         self.route = route
@@ -315,8 +311,6 @@ final class MoonNodeLayout {
         let totalHeight = max(44, ceil(measured.height + verticalPad * 2))
 
         return MoonNodeLayout(
-            digest: root.digest,
-            width: width,
             height: totalHeight,
             hasDisclosure: hasDisclosure,
             route: route,
@@ -577,8 +571,8 @@ final class MoonNodeLayout {
 /// Single-layer CoreGraphics canvas view for `MoonNodeCell` (Tweetie-style fast
 /// scrolling: one `UIView`, zero nested subviews, lazy accessibility elements).
 final class MoonNodeCanvasView: UIView {
-    private var ops: [MoonNodeLayout.DrawOp] = []
-    private var layoutDigest: Int = 0
+    private var displayedLayout: MoonNodeLayout?
+    private var ops: [MoonNodeLayout.DrawOp] { displayedLayout?.ops ?? [] }
     private var cachedA11y: [Any]?
 
     override init(frame: CGRect) {
@@ -592,9 +586,9 @@ final class MoonNodeCanvasView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     func show(_ layout: MoonNodeLayout) {
-        guard layoutDigest != layout.digest || bounds.width.rounded() != layout.width.rounded() else { return }
-        layoutDigest = layout.digest
-        ops = layout.ops
+        // The same node and width get a new compiled layout when the appearance changes.
+        guard displayedLayout !== layout else { return }
+        displayedLayout = layout
         cachedA11y = nil
         setNeedsDisplay()
     }

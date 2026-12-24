@@ -111,7 +111,7 @@ final class ChatRowStyle {
         let key = ListCacheKey(ordered: ordered, start: start, items: items)
         if let cached = listCache[key] { return cached }
         let out = NSMutableAttributedString()
-        let secondary = UIColor.secondaryLabel.resolvedColor(with: traits)
+        let secondary = UIColor.secondaryLabel
         let numberFont = UIFont.monospacedDigitSystemFont(ofSize: bodyFont.pointSize, weight: .regular)
         for (index, item) in items.enumerated() {
             if index > 0 { out.append(NSAttributedString(string: "\n")) }
@@ -189,7 +189,7 @@ final class ChatRowStyle {
     ) -> NSAttributedString {
         let baseFont = UIFont.preferredFont(forTextStyle: textStyle, compatibleWith: traits)
         let baseSize = baseFont.pointSize
-        let resolvedColor = color.resolvedColor(with: traits)
+        // Cached runs can outlive a theme switch. Let the displaying label resolve their colors.
         let out = NSMutableAttributedString()
 
         for run in styled.runs {
@@ -220,14 +220,14 @@ final class ChatRowStyle {
 
             var attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: resolvedColor,
+                .foregroundColor: color,
             ]
             if intent.contains(.strikethrough) {
                 attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
             }
             if let link = run.link {
                 attrs[.link] = link
-                attrs[.foregroundColor] = UIColor.tintColor.resolvedColor(with: traits)
+                attrs[.foregroundColor] = UIColor.tintColor
             }
             out.append(NSAttributedString(string: fragment, attributes: attrs))
         }

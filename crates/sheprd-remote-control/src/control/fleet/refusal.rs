@@ -24,19 +24,20 @@ pub enum Refusal {
     Removed(MemberId),
     #[error(transparent)]
     Rule(#[from] Error),
+    #[error("it changes members, hosts, links, or access without the proof this log needs")]
+    Unproven,
     // keep-sorted end
 }
 
 impl Refusal {
-    /// Whether it says the peer's log and this one went separate ways,
-    /// rather than that the checkpoint is malformed, forged, or another
-    /// fleet's.
+    /// Whether it says the peer's log and this one went separate ways.
+    /// Every variant but [`Self::Rule`] is found only once the checkpoint
+    /// proved to be this fleet's, signed by a computer this log lists: one
+    /// that is malformed, forged, another fleet's, or signed by a member
+    /// unknown here says nothing about a split.
     #[must_use]
     pub fn splits(&self) -> bool {
-        match self {
-            Self::Rule(error) => matches!(error, Error::Checkpoint | Error::Signer),
-            _ => true,
-        }
+        !matches!(self, Self::Rule(_))
     }
 }
 

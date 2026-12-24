@@ -502,7 +502,11 @@ impl Log {
         // Verify principal-owned state invariants in `next.state` so a
         // compromised checkpoint signer cannot forge phone links, member
         // bundle rotations, CA-signed host records, or invalid access/routes.
-        self.verify_adopted_state(&next, &our_pre_root, proofs, rebase_signer)?;
+        self.verify_adopted_state(&next, &our_pre_root, proofs, rebase_signer)
+            .map_err(|error| match error {
+                Error::Checkpoint => Refusal::Unproven,
+                error => error.into(),
+            })?;
         // Collect every held operation not yet covered by `next`: any unseen
         // operation from a live member other than `rebase_signer` refuses
         // adoption; `rebase_signer`'s own unseen non-checkpoint operations are

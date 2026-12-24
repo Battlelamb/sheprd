@@ -175,6 +175,50 @@ async fn another_fleets_checkpoint_is_no_split() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_forged_checkpoint_neither_shows_nor_hides_a_split() {
+    let (a, b, _c) = idle().await;
+    let (other, _d, _e) = idle().await;
+    let now = now_ms();
+    let later = now + SHOWN_AFTER_MS;
+    for (node, seed) in [(&a, 60), (&b, 61), (&other, 62)] {
+        add_host(node, seed);
+        node.ask(Ask::Checkpoint);
+    }
+    let snapshot = |node: &Node| {
+        log(node, |log| {
+            let (checkpoint, _) = sync::Checkpoint::encode_from_log(log).unwrap().unwrap();
+            checkpoint.decode_full().unwrap()
+        })
+    };
+    // Refused for its state before its fleet or signature is looked at.
+    let forge = |node: &Node| {
+        let mut forged = snapshot(node);
+        forged.state = snapshot(&a).state;
+        forged
+    };
+    let offer = |checkpoint, at| {
+        let refused = a
+            .fleet
+            .receive_with_checkpoint(Some(checkpoint), Vec::new(), at);
+        assert_eq!(refused.unwrap(), 1);
+    };
+    let split = || log(&a, |log| a.fleet.split(log, later).0);
+    for at in [now, later] {
+        offer(forge(&b), at);
+        offer(forge(&other), at);
+    }
+    assert_eq!(split(), None);
+
+    for at in [now, later] {
+        offer(snapshot(&b), at);
+    }
+    let real = split();
+    assert!(real.is_some());
+    offer(forge(&other), later);
+    assert_eq!(split(), real);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn operations_whose_history_never_comes_show_after_a_while() {
     let (a, b, _c) = idle().await;
     let now = now_ms();

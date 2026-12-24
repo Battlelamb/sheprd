@@ -100,7 +100,9 @@ impl Tracker {
         true
     }
 
-    /// [`Tracker::log`], also keeping the refusal for `fleet status`.
+    /// [`Tracker::log`], also keeping the refusal for `fleet status`. Only
+    /// for a checkpoint proved to be this log's fleet's
+    /// ([`crate::control::fleet::Refusal::splits`]).
     pub(super) fn refused(
         &self,
         checkpoint: &Op,

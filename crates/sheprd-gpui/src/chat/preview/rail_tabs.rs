@@ -1,6 +1,6 @@
-//! The `rail-tabs`, `rail-tabs-asked`, and `rail-tabs-closed` preview
+//! The `rail-tabs`, `rail-tabs-blank`, and `rail-tabs-closed` preview
 //! cases: native screenshots of the agent's tabs in the rail, with a Luau
-//! tab in front, the tab **+** asked for, and the closed tabs listed with the
+//! tab in front, the empty tab **+** opens, and the closed tabs listed with the
 //! last close on offer to undo.
 
 use std::time::Instant;
@@ -80,7 +80,7 @@ pub(super) fn seed(pane: &mut ChatPane, case: &str) {
     let transcript = pane.session.transcript();
     pane.rail_state.tabs.sync(&transcript.rail_tabs);
     match case {
-        "rail-tabs-asked" => pane.rail_state.tabs.front = Front::Asked,
+        "rail-tabs-blank" => pane.rail_state.tabs.show_blank(),
         "rail-tabs-closed" => {
             pane.rail_state.tabs.closed("notes", Instant::now());
             pane.rail_state.tabs.closed_open = true;

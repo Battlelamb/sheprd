@@ -2,8 +2,8 @@
 
 Agents can open their own tabs in a chat's right pane (the rail) and fill them
 with small interactive views: a logo with sliders, a benchmark chart, a diff
-summary. The person asks for this with one click on **+**, and from then on
-the agent shows results there. The idea comes from Pi Roam's HTML widgets
+summary. The person opens an empty tab with **+** and asks in the chat
+for what goes there. The idea comes from Pi Roam's HTML widgets
 (`earendil-works/pi`, `apps/roam/plugins/html-widgets`), where the agent writes
 a whole HTML document that runs beside the chat, keeps every version, and shares
 one JSON state with the person. Read `AGENTS.md` first; its rules apply
@@ -15,8 +15,8 @@ throughout.
 | --- | --- |
 | Layout | Text tabs along the top of the rail (mockup A). **Context** (the rail's existing name, called Session in the mockups) comes first: today's rail (pull requests, TODO, shells, changed files), never closable. Agent tabs follow; past three, the rest go in a `▾` menu that also lists recently closed tabs. |
 | Kinds | Three, marked by a small colored square on the tab: **Luau** (a `sheprd.mod` chunk drawn with `@sheprd/ui`, as chat Luau widgets are), **HTML static** (drawn natively with litehtml, no scripts), **HTML live** (a `wry` web view with scripts). |
-| **+** button | Behavior 3: one click opens a placeholder tab ("Claude is building…") at once and sends the agent "show me this as UI"; the agent picks what to build from the conversation. |
-| Mode | Pressing **+** turns on a per-chat mode, shown as a thin bar under the tabs ("Claude shows results in tabs here") with a switch. While on, each turn's Sheprd note carries a `<rail-tabs mode="on">` section listing open and closed tabs. |
+| **+** button | One click opens an empty tab ("New tab") at once and sends the agent nothing; the person asks in the chat for what goes there. With nothing in the rail yet, its empty state points to **+** too. |
+| Mode | Pressing **+** turns on a per-chat mode, shown as a thin bar under the tabs ("Claude shows what you ask for in tabs here", hidden on the empty tab) with a switch. While on, each turn's Sheprd note carries a `<rail-tabs mode="on">` section listing open and closed tabs. |
 | Closing | ✕ on agent tabs (on hover, always on the front tab). Undo for 4 s, then **Recently closed** in `▾`, with versions and state kept. The note tells the agent which tabs the person closed and not to reopen them unless asked. Closing the last agent tab turns the mode off. |
 | Versions | Every write is a new version; an HTML tab shows a version bar (‹ v3 of 3 ›). A blue dot marks a tab written while it was not in front. |
 | State | One JSON object per tab, shared between the person's controls and the agent (`state` / `change_state`), like Roam's `pi.state`. Sending values into the chat stays explicit (`send`). |
@@ -95,7 +95,7 @@ tabs wait for these crates.
    versions, `rail_tab_write`, the note section, and the rail's
    tab row with Context, agent Luau tabs, close, undo, recently closed, and
    the mode bar.
-2. Done: **+** (behavior 3) with its placeholder tab.
+2. Done: **+** with its empty tab.
    Still owed: a `sheprd chat rail` command for tabs, the phone, and the
    custom Luau rail layout (it shows no tabs yet), and removing a chat's tab
    folder when the chat is deleted.
@@ -107,6 +107,5 @@ tabs wait for these crates.
 
 ## Later
 
-- **+** behaviors 1 (an empty tab with ideas and a prompt box) and 2 (a menu
-  with ideas and a "keep adding tabs" checkbox), if one click proves too blunt.
+- Ideas and a prompt box in the empty tab, or a menu of ideas on **+**.
 - Moving a tab into its own Sheprd tab or window.

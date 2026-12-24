@@ -178,8 +178,8 @@ fn create_private(dir: &Path) -> std::io::Result<()> {
     builder.create(dir)
 }
 
-/// What the agent hears of `tabs` with a prompt: whether the person wants
-/// results in tabs, which are open, and which they closed. `None` when
+/// What the agent hears of `tabs` with a prompt: whether the person turned
+/// tabs on, which are open, and which they closed. `None` when
 /// there is nothing to say.
 pub(crate) fn note(tabs: &RailTabs, dir: Option<&Path>) -> Option<String> {
     if tabs.is_empty() {
@@ -193,8 +193,8 @@ pub(crate) fn note(tabs: &RailTabs, dir: Option<&Path>) -> Option<String> {
     };
     let mut text = if tabs.on {
         String::from(
-            "The person pressed + in the chat's right pane: they want more UI. Show results, \
-             views, and tools there as tabs with the `rail_tab_write` tool when they help, \
+            "The person pressed + in the chat's right pane, which opens an empty tab. Wait for \
+             them to ask what goes there; then show it as a tab with the `rail_tab_write` tool, \
              updating a tab by its id rather than opening a new one for the same thing.",
         )
     } else {

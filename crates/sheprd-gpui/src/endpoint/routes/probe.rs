@@ -179,14 +179,34 @@ fn run_host_probe(
     state_dir: Option<PathBuf>,
 ) -> HostProbeOutcome {
     let mut host_keys = request.host_keys;
-    if host_keys.is_empty()
-        && let Ok(keys) = sheprd_client::known_host_keys(&request.saved_target)
-    {
-        for key in keys {
-            if !host_keys.contains(&key) {
-                host_keys.push(key);
+    let from_profile = host_keys.len();
+    if host_keys.is_empty() {
+        match sheprd_client::known_host_keys(&request.saved_target) {
+            Ok(keys) => {
+                for key in keys {
+                    if !host_keys.contains(&key) {
+                        host_keys.push(key);
+                    }
+                }
             }
+            Err(error) if !request.pending_fleet_targets.is_empty() => tracing::warn!(
+                category = "host_route",
+                id = request.endpoint_id,
+                ?error,
+                "Could not read the saved host's known host keys"
+            ),
+            Err(_) => {}
         }
+    }
+    if !request.pending_fleet_targets.is_empty() {
+        tracing::info!(
+            category = "host_route",
+            id = request.endpoint_id,
+            pending = request.pending_fleet_targets.len(),
+            from_profile,
+            host_keys = host_keys.len(),
+            "Checking fleet routes"
+        );
     }
     let ssh_user = request.ssh_user.or_else(|| {
         sheprd_client::resolve_destination(&request.saved_target)

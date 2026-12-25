@@ -409,6 +409,19 @@ impl SheprdWindow {
                 if outcome.candidates_changed {
                     changed = true;
                 }
+                if outcome.allowed_changed {
+                    tracing::info!(
+                        category = "host_route",
+                        id = endpoint.id,
+                        allowed = allowed.len(),
+                        direct = allowed
+                            .iter()
+                            .filter(|target| sheprd_client::relay_host::is_direct_target(target))
+                            .count(),
+                        pending = routes.pending_fleet_targets.len(),
+                        "Fleet routes for host changed"
+                    );
+                }
                 if outcome.allowed_changed && !routes.pending_fleet_targets.is_empty() {
                     routes.last_probed = None;
                 }

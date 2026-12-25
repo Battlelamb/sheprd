@@ -4,6 +4,7 @@
 
 mod accessibility;
 mod cells;
+mod composition;
 mod copy_mode;
 mod find;
 mod history;
@@ -611,6 +612,10 @@ impl Render for CoreTerminalView {
         let find_bar = self.render_find(cx);
         let copy_badge = self.render_copy_mode(cx);
         let uploads = self.render_uploads(cx);
+        // One moment for both, so the composition stays on the cursor's row
+        // while the cells slide.
+        let now = crate::motion::now();
+        let composition = self.render_composition(now, cx);
         let link_rows = self.link_rows();
         let on_link = !link_rows.is_empty();
         let pane = self.pane;
@@ -618,7 +623,7 @@ impl Render for CoreTerminalView {
         let focus = self.focus.clone();
         let status = self.status();
         let selecting = self.press == Some(pointer::Press::Selecting);
-        let sliding = self.sliding(crate::motion::now());
+        let sliding = self.sliding(now);
         if sliding.is_some() {
             window.request_animation_frame();
         }
@@ -680,6 +685,7 @@ impl Render for CoreTerminalView {
                 )
                 .size_full(),
             )
+            .children(composition)
             .when(self.stale, |body| {
                 body.child(div().absolute().inset_0().bg(background.opacity(STALE_DIM)))
             })
@@ -863,25 +869,14 @@ impl EntityInputHandler for CoreTerminalView {
         cx.notify();
     }
 
-    /// The cursor's cell, so the IME's candidate window opens beside it.
     fn bounds_for_range(
         &mut self,
-        _: Range<usize>,
+        range: Range<usize>,
         _: Bounds<Pixels>,
-        _: &mut Window,
-        _: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let bounds = self.bounds?;
-        let cursor = self.screen.frame.as_ref()?.cursor.as_ref()?;
-        let origin = bounds.origin
-            + point(
-                px(f32::from(cursor.x) * self.look.cell_width),
-                px(f32::from(cursor.y) * self.look.cell_height),
-            );
-        Some(Bounds::new(
-            origin,
-            size(px(self.look.cell_width), px(self.look.cell_height)),
-        ))
+        self.composition_range(range, crate::motion::now(), window, cx)
     }
 
     fn character_index_for_point(

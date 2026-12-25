@@ -328,9 +328,12 @@ fun ChatScreen(
     }
 
     val dismissedNext = NextStepDismissals.of(key)
-    val composerEmpty = draft.isBlank() && pickedImages.isEmpty() && contexts.isEmpty()
+    val textOnly = pickedImages.isEmpty() && contexts.isEmpty()
+    val composerEmpty = draft.isBlank() && textOnly
     val (dictation, dictate) = rememberDictation(key, { draft }, { draft = it }, { sendError = it })
-    val composerIdle = composerEmpty && !dictation.active
+    var nextDraft by remember(key) { mutableStateOf<NextStep.Draft?>(null) }
+    val adding = nextDraft?.takeIf { draft.isNotEmpty() && it.text == draft }
+    val composerIdle = textOnly && !dictation.active && (draft.isBlank() || adding != null)
     val liveSteps = item?.chat?.recommendations.takeIf { online }
     val nextStep = remember(transcript, composerIdle, dismissedNext, liveSteps, settings.shortcuts) {
         NextStep.shown(
@@ -349,9 +352,11 @@ fun ChatScreen(
     }
     LaunchedEffect(creditTrigger, draft) { creditTrigger?.let { creditFeed.offer(it, draft) } }
     // A suggested text shortcut shows as its label and sends its text; one this phone lacks is left out.
-    val nextSuggestions = remember(nextStep, settings.shortcuts) {
+    val offered = remember(nextStep, settings.shortcuts) {
         nextStep?.let { NextSuggestion.resolve(it.suggestions, settings.shortcuts) }.orEmpty()
     }
+
+    val nextSuggestions = if (adding != null && nextStep != null) adding.remaining(nextStep, offered) else offered
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_CHAT_PICTURES),
@@ -761,8 +766,10 @@ fun ChatScreen(
                         }
                         NextStepSuggestions(
                             suggestions = nextSuggestions,
-                            asks = shownNext.asks,
+                            asks = shownNext.asks && nextSuggestions.first() == offered.first(),
+                            adding = adding != null,
                             onSend = { step ->
+                                if (draft.isNotBlank() || sending) return@NextStepSuggestions
                                 if (settings.haptics) {
                                     view.performHapticFeedback(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
@@ -779,8 +786,12 @@ fun ChatScreen(
                                 }
                                 submit(step.text, emptyList()) { dismiss() }
                             },
-                            onEdit = { step ->
-                                draft = step.text
+                            onEdit = { choices ->
+                                val unchanged = adding?.let { it.text == draft } ?: draft.isBlank()
+                                if (sending || !unchanged) return@NextStepSuggestions
+                                val combined = (adding ?: NextStep.Draft(shownNext.entry)).add(choices, liveSteps)
+                                nextDraft = combined
+                                draft = combined.text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },
@@ -803,6 +814,7 @@ fun ChatScreen(
                         onDraftChange = { next ->
                             // Typing takes over from the voice, which would overwrite it.
                             dictation.cancel()
+                            nextDraft = null
                             draft = if (next.endsWith(" ")) {
                                 val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
                                 if (matchedId != null) {
@@ -847,6 +859,11 @@ fun ChatScreen(
                                     val sentImages = pickedImages
                                     submit(if (contexts.isEmpty()) sentDraft.trim() else sentDraft, sentImages, includeContext = contexts.isNotEmpty(), typed = true) {
                                         if (contexts.isNotEmpty()) ChatDrafts.update(key) { it.copy(context = it.context - contexts.toSet()) }
+                                        // Attachments can hide the card before submission.
+                                        if (adding != null) {
+                                            NextStepDismissals.dismiss(key, adding.entry, adding.hintKeys)
+                                        }
+                                        nextDraft = null
                                         draft = draft.removePrefix(sentDraft)
                                         pickedImages = pickedImages - sentImages.toSet()
                                     }

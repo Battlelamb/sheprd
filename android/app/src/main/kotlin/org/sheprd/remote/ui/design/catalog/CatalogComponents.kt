@@ -455,6 +455,10 @@ internal fun ControlsPage() {
             onEdit = {},
             onDismiss = {},
         )
+        NextStepSuggestions(
+            listOf(NextSuggestion.plain("Apply the fix to iOS too")),
+            onSend = {}, onEdit = {}, onDismiss = {}, adding = true,
+        )
         ComposerBarSamples()
         org.sheprd.remote.ui.design.ComposerPaletteSample()
     }

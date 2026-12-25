@@ -229,6 +229,29 @@ public enum NextStep {
         }
     }
 
+    /// Keep the remaining rows available while composing from this reply.
+    public struct Draft: Sendable {
+        public let entry: EntryId
+        public private(set) var hintKeys: Set<String> = []
+        private var picked: [String] = []
+        public private(set) var text = ""
+
+        public init(entry: EntryId) { self.entry = entry }
+
+        public mutating func add(_ choices: [Suggestion], live: Recommendations? = nil) {
+            if let live { hintKeys.formUnion(live.hints.map(\.key)) }
+            for choice in choices where !picked.contains(choice.text) {
+                picked.append(choice.text)
+            }
+            text = picked.joined(separator: "\n")
+        }
+
+        public func remaining(in offer: Offer, shortcuts: [TextShortcut]) -> [Suggestion] {
+            guard entry == offer.entry else { return [] }
+            return offer.suggestions(shortcuts: shortcuts).filter { !picked.contains($0.text) }
+        }
+    }
+
     /// One suggestion as a button offers it: words to send as written, or
     /// one of the person's text shortcuts, shown by its label and sending
     /// its whole text.
@@ -264,7 +287,6 @@ public enum NextStep {
     /// nothing was said after it, the turn is over with nothing waiting on
     /// the person, and it is not the one `dismissed`. A reply that suggests
     /// nothing and ends with a question offers `yes`, ahead of `live`'s.
-    /// The composer offers it only while empty.
     public static func offer(
         in transcript: Transcript, dismissed: EntryId? = nil, live: Recommendations? = nil,
         hidden: Set<String> = [], shortcuts: [TextShortcut] = []

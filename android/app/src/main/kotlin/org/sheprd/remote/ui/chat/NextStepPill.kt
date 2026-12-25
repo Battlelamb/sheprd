@@ -2,6 +2,7 @@ package org.sheprd.remote.ui.chat
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,17 +10,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ThumbUp
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
@@ -32,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.sheprd.model.NextSuggestion
 import org.sheprd.model.PaneKey
+import org.sheprd.remote.ui.design.Tokens
 
 /**
  * The agent message whose suggestion the person dismissed, per chat, for as long as the
@@ -53,7 +57,7 @@ internal object NextStepDismissals {
  * The agent's suggested next messages above the composer row. One shows as [NextStepPill];
  * several show under a "Suggested next" header with one ✕ dismissing them all, the main
  * one filled and the others outlined, each sending its own text on tap and editing it in
- * the composer on long-press. A suggested text shortcut shows its label and sends its text.
+ * the composer on long-press. While [adding], both gestures append to the draft.
  * When [asks], the reply ended with a question and the main suggestion is its answer, Yes,
  * shown with a thumbs-up and without the header text.
  */
@@ -61,18 +65,19 @@ internal object NextStepDismissals {
 internal fun NextStepSuggestions(
     suggestions: List<NextSuggestion>,
     onSend: (NextSuggestion) -> Unit,
-    onEdit: (NextSuggestion) -> Unit,
+    onEdit: (List<NextSuggestion>) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     asks: Boolean = false,
+    adding: Boolean = false,
 ) {
     if (suggestions.isEmpty()) return
-    if (suggestions.size == 1) {
+    if (!adding && suggestions.size == 1) {
         val step = suggestions.first()
         NextStepPill(
             step.label,
             onSend = { onSend(step) },
-            onEdit = { onEdit(step) },
+            onEdit = { onEdit(listOf(step)) },
             onDismiss = onDismiss,
             modifier = modifier,
             answer = asks,
@@ -84,12 +89,19 @@ internal fun NextStepSuggestions(
             // Led by Yes, the answer to the reply's question, the list needs no header text;
             // its ✕ stays.
             Text(
-                if (asks) "" else "Suggested next",
+                when {
+                    adding -> "Add to draft"
+                    asks -> ""
+                    else -> "Next · Hold to combine"
+                },
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f).padding(start = 18.dp),
             )
+            if (suggestions.size > 1) {
+                TextButton(onClick = { onEdit(suggestions) }) { Text("Add all") }
+            }
             IconButton(onClick = onDismiss) {
                 Icon(Icons.Default.Close, contentDescription = "Dismiss suggestions", modifier = Modifier.size(18.dp))
             }
@@ -97,10 +109,11 @@ internal fun NextStepSuggestions(
         suggestions.forEachIndexed { index, step ->
             NextStepRow(
                 step.label,
-                main = index == 0,
+                main = index == 0 && !adding,
+                adding = adding,
                 answer = asks && index == 0,
                 onSend = { onSend(step) },
-                onEdit = { onEdit(step) },
+                onEdit = { onEdit(listOf(step)) },
             )
         }
     }
@@ -109,8 +122,15 @@ internal fun NextStepSuggestions(
 /** One of several suggestions: the main one filled with a filled ↑, another outlined with a plain ↑. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NextStepRow(text: String, main: Boolean, answer: Boolean, onSend: () -> Unit, onEdit: () -> Unit) {
-    val label = "Send suggested next message: $text"
+private fun NextStepRow(
+    text: String,
+    main: Boolean,
+    answer: Boolean,
+    adding: Boolean,
+    onSend: () -> Unit,
+    onEdit: () -> Unit,
+) {
+    val label = if (adding) "Add to draft: $text" else "Send suggested next message: $text"
     val shape = RoundedCornerShape(24.dp)
     Surface(
         shape = shape,
@@ -121,10 +141,10 @@ private fun NextStepRow(text: String, main: Boolean, answer: Boolean, onSend: ()
             .fillMaxWidth()
             .clip(shape)
             .combinedClickable(
-                onClickLabel = "Send",
-                onLongClickLabel = "Edit",
+                onClickLabel = if (adding) "Add to draft" else "Send",
+                onLongClickLabel = "Add to draft",
                 onLongClick = onEdit,
-                onClick = onSend,
+                onClick = if (adding) onEdit else onSend,
             )
             .semantics { contentDescription = label },
     ) {
@@ -140,14 +160,15 @@ private fun NextStepRow(text: String, main: Boolean, answer: Boolean, onSend: ()
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f).clearAndSetSemantics {},
             )
+            // The entire row, including its icon, handles both gestures.
             if (main) {
-                FilledIconButton(onClick = onSend) {
-                    Icon(Icons.Default.ArrowUpward, contentDescription = label)
-                }
+                SendArrow()
             } else {
-                IconButton(onClick = onSend) {
-                    Icon(Icons.Default.ArrowUpward, contentDescription = label)
-                }
+                Icon(
+                    if (adding) Icons.Default.Add else Icons.Default.ArrowUpward,
+                    contentDescription = null,
+                    modifier = Modifier.padding(Tokens.Space.l).size(Tokens.Icon.lg),
+                )
             }
         }
     }
@@ -179,7 +200,7 @@ internal fun NextStepPill(
             .clip(shape)
             .combinedClickable(
                 onClickLabel = "Send",
-                onLongClickLabel = "Edit",
+                onLongClickLabel = "Add to draft",
                 onLongClick = onEdit,
                 onClick = onSend,
             )
@@ -212,11 +233,21 @@ internal fun NextStepPill(
             IconButton(onClick = onDismiss) {
                 Icon(Icons.Default.Close, contentDescription = "Dismiss suggestion", modifier = Modifier.size(18.dp))
             }
-            FilledIconButton(onClick = onSend) {
-                Icon(Icons.Default.ArrowUpward, contentDescription = label)
-            }
+            SendArrow()
         }
     }
+}
+
+/** Leave both tap and hold to the parent, even over the arrow. */
+@Composable
+private fun SendArrow() {
+    Icon(
+        Icons.Default.ArrowUpward,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onPrimary,
+        modifier = Modifier.padding(Tokens.Space.xs).size(Tokens.Size.composerButton)
+            .background(MaterialTheme.colorScheme.primary, CircleShape).padding(Tokens.Space.m),
+    )
 }
 
 /** The thumbs-up beside Yes, the answer to the reply's question; the row's label already says it. */

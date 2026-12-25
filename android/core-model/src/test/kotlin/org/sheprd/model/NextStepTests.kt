@@ -11,6 +11,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NextStepTests {
+    @Test
+    fun suggestionsCombineInPickOrderWithShortcutTextAndNoRepeats() {
+        val offer = NextStep(7, listOf("Test", "Review", "shortcut:ship"))
+        val rows = listOf(NextSuggestion.plain("Test"), NextSuggestion.plain("Review"), NextSuggestion("Ship", "Commit\nPush", "ship"))
+        val first = NextStep.Draft(7).add(listOf(rows.last()))
+        assertEquals(rows.take(2), first.remaining(offer, rows))
+        assertTrue(first.remaining(offer.copy(entry = 8), rows).isEmpty())
+        val pair = first.add(listOf(rows.first()))
+        assertEquals("Commit\nPush\nTest", pair.text)
+        assertEquals(listOf(rows[1]), pair.remaining(offer, rows))
+        assertEquals("Commit\nPush\nTest\nReview", pair.add(rows).text)
+        assertEquals("Test\nReview\nCommit\nPush", NextStep.Draft(7).add(rows).text)
+    }
+
     private fun visibleText(message: AgentMessage): String = message.parts.joinToString("\n") { part ->
         when (part) {
             is AgentMessage.Part.Markdown -> part.blocks.joinToString("\n") { it.toString() }
@@ -126,6 +140,18 @@ class NextStepTests {
         assertEquals("Tests pass.", AgentMessage.rowLine("Tests pass. ::next Commit and open a PR"))
         assertEquals("", AgentMessage.rowLine("::next Commit"))
         assertEquals("Use `::next` lines", AgentMessage.rowLine("Use `::next` lines"))
+    }
+
+    @Test
+    fun submittingWithAPhotoDismissesTheOriginalHints() {
+        val chat = idle(agent(2, "Done."))
+        val live = Recommendations(listOf(Recommendations.Hint("job", "Fix CI")), false)
+        val offer = requireNotNull(NextStep.shown(chat, true, live = live))
+        val draft = NextStep.Draft(offer.entry).add(NextSuggestion.resolve(offer.suggestions, TextShortcuts()), live)
+        assertNull(NextStep.shown(chat, false, live = live))
+        assertNull(NextStep.shown(chat, true, dismissedEntry = draft.entry, live = live, hidden = draft.hintKeys))
+        val fresh = Recommendations(listOf(Recommendations.Hint("new", "Review")), true)
+        assertEquals("Review", NextStep.shown(chat, true, dismissedEntry = draft.entry, live = fresh, hidden = draft.hintKeys)?.text)
     }
 
     @Test

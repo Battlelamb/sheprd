@@ -191,7 +191,7 @@ impl SheprdWindow {
         match sent {
             Ok(_) => {
                 tracing::info!(pane = pane_id, step = %chip.label, "Auto sent the next step");
-                pane.hidden_hints.clear();
+                pane.next.hidden_hints.clear();
             }
             Err(error) => {
                 pane.error = Some(crate::i18n::Localize::localize(&error));

@@ -39,6 +39,7 @@ struct Composer: View {
         get { reviewDraft.text }
         nonmutating set { reviewDraft.text = newValue }
     }
+    @State private var nextDraft: NextStep.Draft?
     @State private var cursor = -1
     @State private var insertion: Int?
     @State private var picker: ContextPicker?
@@ -159,12 +160,35 @@ struct Composer: View {
         model.hiddenHints[key] = Set(liveSteps?.hints.map(\.key) ?? [])
     }
 
+    // Pictures and context hide the card before submission. Keep the offer
+    // that supplied the words, even if live recommendations change meanwhile.
+    private var suggestedDraft: NextStep.Draft? {
+        nextDraft?.text == draft ? nextDraft : nil
+    }
+
+    private func dismissSubmitted(_ submitted: NextStep.Draft?) {
+        if let submitted {
+            model.spentNextSteps[key] = submitted.entry
+            model.hiddenHints[key] = submitted.hintKeys
+        } else if let offer = NextStep.offer(in: transcript) {
+            model.spentNextSteps[key] = offer.entry
+        }
+    }
+
     private var nextStep: NextStep.Offer? {
-        guard destination == .chat, draft.isEmpty, pictures.isEmpty, contexts.isEmpty, !dictation.active else { return nil }
+        guard destination == .chat, draft.isEmpty || suggestedDraft != nil,
+              pictures.isEmpty, contexts.isEmpty, !dictation.active, !composing, !saving else { return nil }
         return NextStep.offer(
             in: transcript, dismissed: model.spentNextSteps[key], live: liveSteps,
             hidden: model.hiddenHints[key] ?? [], shortcuts: model.shortcuts.offered
         )
+    }
+
+    private func remaining(_ offer: NextStep.Offer) -> [NextStep.Suggestion] {
+        if !draft.isEmpty {
+            return nextDraft?.remaining(in: offer, shortcuts: model.shortcuts.offered) ?? []
+        }
+        return offer.suggestions(shortcuts: model.shortcuts.offered)
     }
 
     /// The chat's credit, shown under the field of a chat's composer.
@@ -190,10 +214,11 @@ struct Composer: View {
                 CreditSuggestionLine(suggestion: suggestion) { use(suggestion) }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if let nextStep, case let suggestions = nextStep.suggestions(shortcuts: model.shortcuts.offered), !suggestions.isEmpty {
+            if let nextStep, case let suggestions = remaining(nextStep), !suggestions.isEmpty {
                 NextStepCard(
                     suggestions: suggestions,
-                    asks: nextStep.asks,
+                    asks: nextStep.asks && suggestions.first?.id == NextStep.yes,
+                    adding: !draft.isEmpty,
                     send: { sendNext($0) },
                     edit: { editNext($0, of: nextStep) },
                     dismiss: { dismissNext(nextStep) }
@@ -310,6 +335,7 @@ struct Composer: View {
         .onChange(of: transcript.draft) { observeSharedDraft() }
         .onChange(of: composing) { _, now in if !now { observeSharedDraft() } }
         .onChange(of: draft) {
+            if let nextDraft, nextDraft.text != draft { self.nextDraft = nil }
             ignoredTrigger = nil
             shareDraftSoon()
             credit?.draftChanged(draft)
@@ -627,17 +653,24 @@ struct Composer: View {
     /// would; one naming a shortcut counts as a use of it, as picking it
     /// from the menu does.
     private func sendNext(_ suggestion: NextStep.Suggestion) {
-        guard let offer = nextStep, offer.suggestions(shortcuts: model.shortcuts.offered).contains(suggestion) else { return }
+        // A long press may be followed by the button's release.
+        guard draft.isEmpty, let offer = nextStep, remaining(offer).contains(suggestion) else { return }
         dismissNext(offer)
         if let shortcut = suggestion.shortcut { model.shortcuts.recordUse(shortcut) }
         draft = suggestion.text
         sendPrompt()
     }
 
-    /// Puts one of `offer`'s suggested next messages in the field to change first.
-    private func editNext(_ suggestion: NextStep.Suggestion, of offer: NextStep.Offer) {
-        dismissNext(offer)
-        draft = suggestion.text
+    private func editNext(_ choices: [NextStep.Suggestion], of offer: NextStep.Offer) {
+        guard nextStep == offer else { return }
+        let available = remaining(offer)
+        guard choices.allSatisfy({ available.contains($0) }) else { return }
+        var combined = NextStep.Draft(entry: offer.entry)
+        if !draft.isEmpty, let nextDraft { combined = nextDraft }
+        combined.add(choices, live: liveSteps)
+        nextDraft = combined
+        draft = combined.text
+        insertion = draft.utf16.count
         focused = true
     }
 
@@ -651,6 +684,7 @@ struct Composer: View {
             }
         }
         let sent = contexts
+        let submitted = suggestedDraft
         let words = draft
         let photos = pictures
         let message = DraftContext.message(words, sent)
@@ -683,6 +717,7 @@ struct Composer: View {
                 let failure = await model.fleet.send(.prompt(text: message, attachments: ids, shortcuts: model.shortcuts.hints), to: key, contextEpoch: scope.epoch)
                 store.sent(outgoing, failed: failure != nil)
                 if let failure { problem = failure; return }
+                dismissSubmitted(submitted)
                 sends += 1
                 if draft.hasPrefix(words) { draft.removeFirst(words.count) }
                 pictures.removeAll { picture in photos.contains { $0.id == picture.id } }
@@ -713,9 +748,7 @@ struct Composer: View {
             sendToTerminal(text, pictures: sentPictures)
             return
         }
-        // Answered: the suggestion does not come back while the chat has
-        // yet to show the prompt.
-        if let offer = NextStep.offer(in: transcript) { model.spentNextSteps[key] = offer.entry }
+        let submitted = suggestedDraft
         if !model.fleet.demo, let machine = model.fleet.machines.first(where: { $0.id == key.device }) {
             let outbox = model.fleet.outbox
             let pin = machine.computer.fingerprint
@@ -739,6 +772,7 @@ struct Composer: View {
                 let previousDraft = draftSend
                 Task {
                     guard await outbox.enqueue(item) else { saving = false; return }
+                    dismissSubmitted(submitted)
                     recent = typed && !direct && !waiting ? item.id : nil
                     if draft.hasPrefix(text) { draft.removeFirst(text.count) }
                     pictures.removeAll { picture in sentPictures.contains { $0.id == picture.id } }
@@ -755,6 +789,7 @@ struct Composer: View {
                 return
             }
         }
+        dismissSubmitted(submitted)
         draft = ""
         pictures = []
         dictation.reset()

@@ -14,6 +14,59 @@ use sheprd_chat_protocol::{
 use sheprd_remote_control::control::recommendations::{Hint, Recommendations};
 use sheprd_remote_control::control::shortcuts::TextShortcuts;
 
+#[derive(Default)]
+pub(crate) struct State {
+    pub(crate) dismissed: Option<EntryId>,
+    pub(crate) hidden_hints: Vec<String>,
+    pub(super) draft: Option<Draft>,
+}
+
+/// Only an unchanged draft assembled from this reply keeps the other chips open.
+pub(super) struct Draft {
+    pub(super) entry: EntryId,
+    pub(super) text: String,
+    picked: Vec<String>,
+    hints: Vec<String>,
+}
+
+impl State {
+    /// Hide the answered offer before the submitted prompt reaches the transcript.
+    pub(super) fn submitted(&mut self, text: &str) {
+        if let Some(draft) = self.draft.take().filter(|draft| draft.text == text) {
+            self.dismissed = Some(draft.entry);
+            self.hidden_hints = draft.hints;
+        }
+    }
+}
+
+impl Draft {
+    pub(super) fn remaining(&self, chip: &Chip) -> bool {
+        !self.picked.contains(&chip.text)
+    }
+
+    pub(super) fn add(
+        previous: Option<&Self>,
+        entry: EntryId,
+        chips: &[Chip],
+        hints: Vec<String>,
+    ) -> Self {
+        let mut picked = previous
+            .map(|draft| draft.picked.clone())
+            .unwrap_or_default();
+        for chip in chips {
+            if !picked.contains(&chip.text) {
+                picked.push(chip.text.clone());
+            }
+        }
+        Self {
+            entry,
+            text: picked.join("\n"),
+            picked,
+            hints,
+        }
+    }
+}
+
 /// The suggestions a chat offers, main first, and the agent message they
 /// came with, which dismissing them is remembered by.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -135,8 +188,7 @@ pub(crate) fn asks(text: &str) -> bool {
 /// and has not had a prompt since offers one to continue with, as it is
 /// handed the conversation only with a prompt, and so does a turn the
 /// person stopped, in case they did not mean to. A reply that suggests
-/// nothing and ends with a question offers [`YES`]. The composer offers them
-/// only while empty.
+/// nothing and ends with a question offers [`YES`].
 #[cfg(test)]
 pub(crate) fn offer(transcript: &Transcript, dismissed: Option<EntryId>) -> Option<Offer> {
     eligible(transcript, dismissed, false)

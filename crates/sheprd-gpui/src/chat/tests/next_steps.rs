@@ -347,6 +347,80 @@ mod window {
     }
 
     #[gpui::test]
+    fn holding_then_clicking_combines_suggestions_until_enter(cx: &mut TestAppContext) {
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let mut stream = attach_with(&view, &program, offered(), cx);
+        let run = cx.debug_bounds("chat-next-1").unwrap().center();
+        cx.simulate_mouse_down(run, gpui::MouseButton::Left, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.simulate_mouse_up(run, gpui::MouseButton::Left, Modifiers::default());
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-1").is_none());
+        assert!(cx.debug_bounds("chat-next-all").is_none());
+        let commit = cx.debug_bounds("chat-next-0").unwrap().center();
+        cx.simulate_click(commit, Modifiers::default());
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+        cx.simulate_input(" please");
+        cx.simulate_keystrokes("enter");
+        match read(&mut stream) {
+            Some(ClientMessage::Command {
+                command: Command::Prompt { text, .. },
+                ..
+            }) => assert_eq!(text, "Run it\nCommit please"),
+            other => panic!("expected the combined prompt, got {other:?}"),
+        }
+    }
+
+    #[gpui::test]
+    fn add_all_drafts_three_in_order_with_full_shortcut_text(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::text_shortcuts::Store::hold(cx, ship()));
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let reply = agent(1, "::next Test 🦀\n::next Review\n::next shortcut:ship");
+        let _stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![reply]), cx);
+        let all = cx.debug_bounds("chat-next-all").unwrap().center();
+        cx.simulate_click(all, Modifiers::default());
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+        view.read_with(cx, |view, cx| {
+            let pane = view.chats.pane("w1:p1").unwrap();
+            assert_eq!(
+                pane.composer.as_ref().unwrap().read(cx).text(),
+                "Test 🦀\nReview\nCommit, push, and open a PR"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn alt_click_then_typing_hides_the_other_choices(cx: &mut TestAppContext) {
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let _stream = attach_with(&view, &program, offered(), cx);
+        let chip = cx.debug_bounds("chat-next-0").unwrap().center();
+        cx.simulate_click(
+            chip,
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        );
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-0").is_some());
+        cx.simulate_input(" later");
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+        view.read_with(cx, |view, cx| {
+            let pane = view.chats.pane("w1:p1").unwrap();
+            assert_eq!(
+                pane.composer.as_ref().unwrap().read(cx).text(),
+                "Commit later"
+            );
+        });
+    }
+
+    #[gpui::test]
     fn typing_puts_the_continue_chip_away(cx: &mut TestAppContext) {
         let (view, _peer, cx) = open(cx, ConnectTarget::Local);
         let program = Program::new();

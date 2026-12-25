@@ -30,7 +30,8 @@ struct NextStepPill: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(SuggestionText.accessibilityLabel(text, shortcut: shortcut))
-            .accessibilityAction(named: "Edit", edit)
+            .simultaneousGesture(LongPressGesture().onEnded { _ in edit() })
+            .accessibilityAction(named: "Add to draft", edit)
             .accessibilityAction(named: "Dismiss", dismiss)
             Button(action: dismiss) {
                 Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
@@ -43,38 +44,33 @@ struct NextStepPill: View {
                 Image(systemName: "arrow.up").font(.body.bold()).frame(width: 32, height: 32)
             }
             .buttonStyle(.glassProminent).buttonBorderShape(.circle)
-            // The text's button already says it, with Edit and Dismiss.
+            .simultaneousGesture(LongPressGesture().onEnded { _ in edit() })
+            // The text's button already says it, with Add to draft and Dismiss.
             .accessibilityHidden(true)
         }
         .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
-        .contentShape(.contextMenuPreview, .rect(cornerRadius: 22))
-        .contextMenu {
-            Button("Send", systemImage: "arrow.up", action: send)
-            Button("Edit", systemImage: "pencil", action: edit)
-            Button("Dismiss", systemImage: "xmark", action: dismiss)
-        }
     }
 }
 
 /// The agent's suggested next messages above the composer row: one pill,
-/// exactly as before, for a single suggestion, or for several one card
+/// for a single suggestion, or for several one card
 /// with a "Next" header whose ✕ puts them all away, and a row each, best
-/// first. Tapping a row or its ↑ sends that row's text, a long press
-/// offers it for editing first; only the first row's ↑ is prominent.
+/// first. Hold to start a draft and tap the remaining rows to add them.
 struct NextStepCard: View {
     let suggestions: [NextStep.Suggestion]
     /// The first suggestion answers the reply's question (`Offer.asks`).
     var asks = false
+    var adding = false
     let send: (NextStep.Suggestion) -> Void
-    let edit: (NextStep.Suggestion) -> Void
+    let edit: ([NextStep.Suggestion]) -> Void
     let dismiss: () -> Void
 
     var body: some View {
-        if suggestions.count == 1, let one = suggestions.first {
+        if !adding, suggestions.count == 1, let one = suggestions.first {
             NextStepPill(
                 text: one.label, shortcut: one.shortcut != nil, answer: asks,
-                send: { send(one) }, edit: { edit(one) }, dismiss: dismiss
+                send: { send(one) }, edit: { edit([one]) }, dismiss: dismiss
             )
         } else {
             card
@@ -84,12 +80,15 @@ struct NextStepCard: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                // Led by Yes, the answer to the reply's question, the card
-                // needs no "Next": its ✕ stays.
-                if !asks {
-                    Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                // Yes answers the reply's question and needs no "Next".
+                if adding || !asks {
+                    Text(adding ? "Add to draft" : "Next · Hold to combine")
+                        .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if suggestions.count > 1 {
+                    Button("Add all") { edit(suggestions) }.font(.subheadline.weight(.medium))
+                }
                 Button(action: dismiss) {
                     Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
@@ -101,7 +100,7 @@ struct NextStepCard: View {
             .padding(.leading, 16).padding(.trailing, 8)
             ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
                 if index > 0 { Divider().padding(.leading, 16) }
-                row(suggestion, main: index == 0, answer: asks && index == 0)
+                row(suggestion, main: !adding && index == 0, answer: asks && index == 0)
             }
         }
         .padding(.top, 2).padding(.bottom, 6)
@@ -109,37 +108,34 @@ struct NextStepCard: View {
     }
 
     private func row(_ text: NextStep.Suggestion, main: Bool, answer: Bool) -> some View {
-        HStack(spacing: 8) {
-            Button { send(text) } label: {
+        let activate = { if adding { edit([text]) } else { send(text) } }
+        let hold = LongPressGesture().onEnded { _ in edit([text]) }
+        return HStack(spacing: 8) {
+            Button(action: activate) {
                 SuggestionText(text: text.label, shortcut: text.shortcut != nil, answer: answer)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(SuggestionText.accessibilityLabel(text.label, shortcut: text.shortcut != nil))
-            .accessibilityAction(named: "Edit") { edit(text) }
+            .simultaneousGesture(hold)
+            .accessibilityLabel(adding ? "Add to draft: \(text.label)" : SuggestionText.accessibilityLabel(text.label, shortcut: text.shortcut != nil))
+            .accessibilityAction(named: "Add to draft") { edit([text]) }
             .accessibilityAction(named: "Dismiss suggestions", dismiss)
-            sendButton(text, main: main)
-                // The text's button already says it, with Edit.
+            actionButton(main: main, action: activate)
+                .simultaneousGesture(hold)
                 .accessibilityHidden(true)
         }
         .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 4)
-        .contentShape(.contextMenuPreview, .rect(cornerRadius: 16))
-        .contextMenu {
-            Button("Send", systemImage: "arrow.up") { send(text) }
-            Button("Edit", systemImage: "pencil") { edit(text) }
-            Button("Dismiss All", systemImage: "xmark", action: dismiss)
-        }
     }
 
     @ViewBuilder
-    private func sendButton(_ text: NextStep.Suggestion, main: Bool) -> some View {
-        let arrow = Image(systemName: "arrow.up").font(.body.bold()).frame(width: 32, height: 32)
+    private func actionButton(main: Bool, action: @escaping () -> Void) -> some View {
+        let arrow = Image(systemName: adding ? "plus" : "arrow.up").font(.body.bold()).frame(width: 32, height: 32)
         if main {
-            Button { send(text) } label: { arrow }
+            Button(action: action) { arrow }
                 .buttonStyle(.glassProminent).buttonBorderShape(.circle)
         } else {
-            Button { send(text) } label: {
+            Button(action: action) {
                 arrow.foregroundStyle(.tint).background(.tint.opacity(0.15), in: .circle)
             }
             .buttonStyle(.plain)

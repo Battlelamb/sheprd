@@ -124,7 +124,9 @@ chat-read-only-hint = Continue this conversation in its terminal.
 chat-reply-in-terminal = Reply in terminal
 # The agent's suggested next messages, as chips above the composer.
 chat-next-label = Next
-chat-next-hint = ⌥-click to edit
+chat-next-hint = Hold or Alt-click to add to draft
+chat-next-all = Add all
+chat-next-add = Add to draft
 # Offered after another agent took over the chat, which is handed the
 # conversation only with a prompt, or after the person stopped a turn:
 # sent as that prompt.

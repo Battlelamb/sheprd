@@ -105,6 +105,7 @@ impl SheprdWindow {
                         pane.menu = None;
                     }
                 }
+                pane.next.submitted(input.read(cx).text());
                 pane.error = None;
                 pane.autopilot.person_sent();
                 crate::chat::autopilot::forget(&pane.chat_target);

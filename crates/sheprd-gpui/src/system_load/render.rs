@@ -28,8 +28,6 @@ pub(crate) const CPU_WARN: f32 = 75.;
 pub(crate) const MEMORY_WARN: f32 = 80.;
 pub(crate) const GPU_WARN: f32 = 75.;
 pub(crate) const VRAM_WARN: f32 = 80.;
-/// Glyphs the second label takes when lines align: `VRAM`.
-const LABEL_GLYPHS: f32 = 4.;
 /// A home volume this full is worth a look.
 pub(crate) const DISK_WARN: f32 = 80.;
 const CRITICAL: f32 = 90.;
@@ -151,6 +149,8 @@ pub(crate) fn tooltip(
 #[derive(Clone, Copy)]
 pub(crate) struct SidebarColumns {
     glyph: f32,
+    processor_label: f32,
+    memory_label: f32,
     ratio: Option<CpuRatio>,
     history: bool,
     meter: bool,
@@ -158,16 +158,27 @@ pub(crate) struct SidebarColumns {
 
 impl SidebarColumns {
     pub(crate) fn new(load: Option<&Reading>, glyph: f32, width: f32) -> Self {
-        // CPU, MEM (or VRAM), two percentages, two label gaps and the column gap.
+        let sample = load.and_then(Reading::latest);
+        // RTL host rows align at the right edge. A wider translated VRAM
+        // label would shift the entire GPU line unless both reserve its width.
+        let (processor, memory) = if sample.is_some_and(|s| s.gpu.is_some()) {
+            let longest = |a: String, b: String| a.chars().count().max(b.chars().count()) as f32;
+            (
+                longest(fl!("system-load-cpu"), fl!("system-load-gpu")),
+                longest(fl!("system-load-memory"), fl!("system-load-video-memory")),
+            )
+        } else {
+            (3., 4.)
+        };
         let room =
-            width - (3. + LABEL_GLYPHS + 2. * SHARE_GLYPHS) * glyph - 2. * ITEM_GAP - COLUMN_GAP;
-        let ratio = load
-            .and_then(Reading::latest)
-            .and_then(|sample| CpuRatio::fitting(sample.cpu, sample.cores, glyph, room));
+            width - (processor + memory + 2. * SHARE_GLYPHS) * glyph - 2. * ITEM_GAP - COLUMN_GAP;
+        let ratio = sample.and_then(|s| CpuRatio::fitting(s.cpu, s.cores, glyph, room));
         let remaining = room - ratio.map_or(0., |ratio| ratio.width);
         let spark = HISTORY as f32 * (BAR_WIDTH + BAR_GAP) - BAR_GAP + ITEM_GAP;
         Self {
             glyph,
+            processor_label: processor * glyph,
+            memory_label: memory * glyph,
             ratio,
             history: remaining >= spark,
             meter: remaining >= spark + METER_WIDTH + ITEM_GAP,
@@ -203,19 +214,19 @@ pub(crate) fn line(
     // The numbers are the last good ones while a refresh fails.
     let stale = reading.error().is_some();
     let label = |name: String| div().flex_none().text_color(rgb(theme.muted)).child(name);
-    // MEM takes at least VRAM's width so its meter lines up with the GPU
-    // line's; a longer translation widens it rather than being cut.
-    let wide = |name: String| match glyph.filter(|_| sample.gpu.is_some()) {
-        Some(glyph) => label(name).min_w(px(glyph * LABEL_GLYPHS)),
-        None => label(name),
-    };
     let mut cpu = div()
         .debug_selector(|| "system-load-cpu".into())
         .flex()
         .flex_none()
         .items_center()
         .gap(px(ITEM_GAP))
-        .child(label(fl!("system-load-cpu")).debug_selector(|| "system-load-cpu-label".into()))
+        .child(
+            label(fl!("system-load-cpu"))
+                .when_some(sidebar, |label, columns| {
+                    label.min_w(px(columns.processor_label))
+                })
+                .debug_selector(|| "system-load-cpu-label".into()),
+        )
         .when(graphs && sidebar.is_none_or(|c| c.history), |cpu| {
             cpu.child(sparkline(reading.history(), CPU_WARN, theme))
         });
@@ -238,7 +249,10 @@ pub(crate) fn line(
             .flex_none()
             .items_center()
             .gap(px(ITEM_GAP))
-            .child(wide(fl!("system-load-memory")))
+            .child(label(fl!("system-load-memory")).when_some(
+                sidebar.filter(|_| sample.gpu.is_some()),
+                |label, columns| label.min_w(px(columns.memory_label)),
+            ))
             .when(graphs && sidebar.is_none_or(|c| c.meter), |row| {
                 row.child(meter(memory, MEMORY_WARN, theme))
             })
@@ -272,7 +286,13 @@ pub(crate) fn gpu_line(
             .flex_none()
             .items_center()
             .gap(px(ITEM_GAP))
-            .child(label(fl!("system-load-gpu")).debug_selector(|| "system-load-gpu-label".into()))
+            .child(
+                label(fl!("system-load-gpu"))
+                    .when_some(sidebar, |label, columns| {
+                        label.min_w(px(columns.processor_label))
+                    })
+                    .debug_selector(|| "system-load-gpu-label".into()),
+            )
             .when(graphs && sidebar.is_none_or(|c| c.history), |row| {
                 row.child(sparkline(reading.gpu_history(), GPU_WARN, theme))
             })
@@ -298,12 +318,11 @@ pub(crate) fn gpu_line(
             .flex_none()
             .items_center()
             .gap(px(ITEM_GAP))
-            .child(match glyph {
-                Some(glyph) => {
-                    label(fl!("system-load-video-memory")).min_w(px(glyph * LABEL_GLYPHS))
-                }
-                None => label(fl!("system-load-video-memory")),
-            })
+            .child(
+                label(fl!("system-load-video-memory")).when_some(sidebar, |label, columns| {
+                    label.min_w(px(columns.memory_label))
+                }),
+            )
             .when(graphs && sidebar.is_none_or(|c| c.meter), |row| {
                 row.child(meter(memory, VRAM_WARN, theme))
             })

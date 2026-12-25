@@ -194,6 +194,12 @@ fn cpu_count_keeps_gpu_label_aligned_in_rtl(cx: &mut gpui::TestAppContext) {
     let cpu = cx.debug_bounds("system-load-cpu-label").unwrap();
     let gpu = cx.debug_bounds("system-load-gpu-label").unwrap();
     assert!((cpu.left() - gpu.left()).abs() < px(1.), "{cpu:?}, {gpu:?}");
+    let memory = cx.debug_bounds("system-load-memory").unwrap();
+    let vram = cx.debug_bounds("system-load-vram").unwrap();
+    assert!(
+        (memory.left() - vram.left()).abs() < px(1.),
+        "{memory:?}, {vram:?}"
+    );
 }
 
 /// `nvidia-smi` prints `[N/A]` for utilization on some cards while still

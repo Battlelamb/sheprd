@@ -103,8 +103,8 @@ leave a turn without a dot. A missing dot does not prove that no files changed.
 ## Choosing the agent
 
 The tab strip's **Agent** button (`[chat] launcher = "agent"`, the default)
-starts a chat with the agent you used last, unless plan usage says it is
-short: when its plan has hit a limit, is 80% used, or is half used and on
+normally starts a chat with the agent you used last. By default, when its
+plan has hit a limit, is 80% used, or is half used and on
 pace to run out before it resets, the button starts the installed agent with
 the most room instead, and its tooltip says why. Usage comes from the status
 bar's last reading of the selected host, matched by name (Claude, Codex,
@@ -129,9 +129,16 @@ offers the same choice as the first row of **Ctrl+O**.
 
 Until the first prompt, a line over the composer says why the chat started
 with another agent than the one you used last. Whenever the running agent's
-plan is short and another's is not, the line offers to switch to it in one
-click, which hands that agent the conversation. The
-model stays the agent's own default; pick it from the composer as before.
+plan is short and another agent has room, click **Switch to** beside the
+usage text to hand the conversation to that agent. Clicking the usage text
+itself leaves the agent unchanged. After a switch, the new agent uses its
+default model. You can pick another model in the composer.
+
+Choose **Don’t suggest again** there or turn off **Settings > Chat > Choose
+agents by plan usage** to hide both messages and keep the last agent for
+new chats. If that agent is unavailable, Sheprd uses the first available
+agent. You can still switch manually and see plan usage in the status bar.
+The equivalent command is `sheprd config set chat.usage_suggestions false`.
 
 Chats on an SSH host keep the agent they start with, because the host's own
 `sheprd-acp` may predate switching. So do chats run by an older `sheprd-acp`

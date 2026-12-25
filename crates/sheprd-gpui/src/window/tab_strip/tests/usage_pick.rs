@@ -102,6 +102,36 @@ fn the_reason_names_the_agent_its_use_and_the_reset() {
 }
 
 #[gpui::test]
+fn opting_out_keeps_the_last_agent_and_preserves_usage_readings(cx: &mut TestAppContext) {
+    let (view, cx, mut peer) = strip(cx, ChatLauncher::Agent);
+    view.update(cx, |view, _| {
+        view.config.chat.usage_suggestions = false;
+        view.chats.last_started = Some(Agent::Codex);
+        view.usage = Usage::showing(
+            Host::Local,
+            vec![reading("claude", 10.), reading("codex", 100.)],
+        );
+        let now = SystemTime::now();
+        let agents = [Agent::Claude, Agent::Codex];
+        let rooms = view.chat_agent_rooms(&agents, now);
+        assert!(matches!(rooms[1].1, Room::Spent { .. }));
+        let pick = view.suggested_chat_agent(&agents, now).unwrap();
+        assert_eq!(pick.chosen, Agent::Codex);
+        assert_eq!(pick.instead_of, None);
+        assert!(view.suggested_chat_agent(&[], now).is_none());
+        // Without the preferred agent, use launcher order even if the first plan is spent.
+        view.chats.last_started = Some(Agent::Pi);
+        let fallback = view.suggested_chat_agent(&[Agent::Codex, Agent::Claude], now);
+        assert_eq!(fallback.unwrap().chosen, Agent::Codex);
+        view.chats.last_started = Some(Agent::Codex);
+    });
+    draw(cx);
+    let agent = cx.debug_bounds(AGENT).unwrap().center();
+    cx.simulate_click(agent, Modifiers::none());
+    assert_eq!(peer.request()["params"]["label"], "Codex");
+}
+
+#[gpui::test]
 fn usage_turned_off_keeps_the_agent_last_used(cx: &mut TestAppContext) {
     // The last reading stays in memory, but it is no longer refreshed.
     let (view, cx, mut peer) = strip(cx, ChatLauncher::Agent);

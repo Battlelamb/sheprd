@@ -58,6 +58,8 @@ pub(crate) enum Preference {
     ChatRail(ChatRailMode),
     /// `[chat] render_html`: how an agent's HTML fence starts out.
     ChatRenderHtml(HtmlRender),
+    /// `[chat] usage_suggestions`: let plan usage guide agent selection.
+    ChatUsageSuggestions(bool),
     /// `[chat] wrap_code`: whether code blocks wrap long lines.
     ChatWrapCode(bool),
     /// `[chat] wizz_shake`: how far a wizz shakes the chat, in percent.
@@ -339,6 +341,9 @@ impl Config {
                 Preference::ChatRail(mode) => (Some("chat"), "rail", Some(mode.name().into())),
                 Preference::ChatRenderHtml(mode) => {
                     (Some("chat"), "render_html", Some(mode.name().into()))
+                }
+                Preference::ChatUsageSuggestions(value) => {
+                    (Some("chat"), "usage_suggestions", Some(value.into()))
                 }
                 Preference::ChatWrapCode(value) => (Some("chat"), "wrap_code", Some(value.into())),
                 Preference::ChatWizzShake(value) => {

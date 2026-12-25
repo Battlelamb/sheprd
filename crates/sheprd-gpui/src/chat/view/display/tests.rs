@@ -1,9 +1,10 @@
 use super::{
-    DisplayWatch, PENDING_TRIGGER_TTL, hold_trigger, note_trigger, take_trigger, used_device,
+    DisplayWatch, PENDING_TRIGGER_TTL, auto_target_matches, device_action, hold_trigger,
+    note_trigger, take_trigger, update_trigger, used_device,
 };
-use crate::chat::Route;
+use crate::{chat::Route, config::chat::DeviceView};
 use gpui::TestAppContext;
-use sheprd_chat_protocol::{Entry, EntryId, EntryKind, Tool, ToolKind, ToolStatus};
+use sheprd_chat_protocol::{Entry, EntryId, EntryKind, Tool, ToolKind, ToolStatus, Transcript};
 use std::time::Instant;
 
 fn call(id: u64, title: &str) -> Entry {
@@ -20,6 +21,73 @@ fn call(id: u64, title: &str) -> Entry {
             title: title.to_owned(),
         }),
     }
+}
+
+#[gpui::test]
+fn device_view_button_off_and_auto_handle_new_calls(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        for mode in [DeviceView::default(), DeviceView::Off, DeviceView::Auto] {
+            let pane = mode.name();
+            update_trigger(pane, mode, true, None, cx);
+            for (id, command) in [(1, "adb devices"), (2, "flutter run")] {
+                let mut transcript = Transcript::new("agent");
+                transcript.entries.push(call(id, command));
+                let latest = device_action(mode, &transcript).map(|action| action.entry_seq);
+                assert_eq!(latest, (mode != DeviceView::Off).then_some(id));
+                update_trigger(pane, mode, true, latest, cx);
+                assert_eq!(take_trigger(pane, true, cx), mode == DeviceView::Auto);
+            }
+        }
+    });
+}
+
+#[test]
+fn device_view_auto_never_substitutes_a_different_phone_or_desktop() -> anyhow::Result<()> {
+    use crate::display::{actions::parse_command_text, live::resolve_explicit_descriptor};
+    use anyhow::Context;
+    let device = |id| resolve_explicit_descriptor(&Route::Local, id, &[], false);
+    let one = device("android:one");
+    let two = device("android:two");
+    let host = resolve_explicit_descriptor(&Route::Ssh("remote".into()), "host", &[], false);
+    let both = [one.clone(), two.clone()];
+    let named = parse_command_text(1, "adb -s one shell input tap 1 2").context("named device")?;
+    let unnamed = parse_command_text(2, "adb shell input tap 1 2").context("unnamed device")?;
+    assert!(auto_target_matches(&named, &one, &both));
+    assert!(!auto_target_matches(
+        &named,
+        &two,
+        std::slice::from_ref(&two)
+    ));
+    assert!(!auto_target_matches(&unnamed, &one, &both));
+    assert!(auto_target_matches(
+        &unnamed,
+        &one,
+        std::slice::from_ref(&one)
+    ));
+    assert!(!auto_target_matches(
+        &unnamed,
+        &host,
+        std::slice::from_ref(&host)
+    ));
+    Ok(())
+}
+
+#[gpui::test]
+fn device_view_change_cancels_pending_discovery_without_replaying_history(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        for mode in [DeviceView::Button, DeviceView::Off] {
+            let pane = mode.name();
+            update_trigger(pane, DeviceView::Auto, true, None, cx);
+            update_trigger(pane, DeviceView::Auto, true, Some(1), cx);
+            assert!(!take_trigger(pane, false, cx));
+            update_trigger(pane, mode, true, Some(2), cx);
+            assert!(!take_trigger(pane, true, cx));
+            update_trigger(pane, DeviceView::Auto, true, Some(3), cx);
+            assert!(!take_trigger(pane, true, cx));
+            update_trigger(pane, DeviceView::Auto, true, Some(4), cx);
+            assert!(take_trigger(pane, true, cx));
+        }
+    });
 }
 
 #[gpui::test]

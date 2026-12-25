@@ -6,6 +6,7 @@
 //! auto_accept = false # opt in to allow permission requests in attached chats
 //! auto_convert = false
 //! auto_rename_spaces = false
+//! device_view = "button" # "button", "auto", or "off"
 //! glide = true
 //! launcher = "plus"
 //! layout = "cards"
@@ -81,6 +82,26 @@ pub use look::ComponentLook;
 pub use rail::ChatRailMode;
 pub use sheprd_chat_protocol::PiProgram;
 
+/// How desktop chats offer a live screen after detecting device commands.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceView {
+    #[default]
+    Button,
+    Auto,
+    Off,
+}
+
+impl DeviceView {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Button => "button",
+            Self::Auto => "auto",
+            Self::Off => "off",
+        }
+    }
+}
+
 /// Variables kept, and the bytes their names and values take together, so
 /// a `tab.create` request stays small.
 pub(crate) const MAX_ENV: usize = 64;
@@ -128,6 +149,7 @@ pub struct ChatConfig {
     pub link_previews: bool,
     /// Which look the cards agents draw in messages take.
     pub component_look: ComponentLook,
+    pub device_view: DeviceView,
     pub env: BTreeMap<String, String>,
     pub glide: bool,
     /// Allow urgent agent alerts (such as YubiKey prompts) to float above all apps and Spaces.
@@ -205,6 +227,7 @@ impl Default for ChatConfig {
             code_stripes: false,
             link_previews: true,
             component_look: ComponentLook::default(),
+            device_view: DeviceView::default(),
             env: BTreeMap::new(),
             glide: false,
             global_modals: true,

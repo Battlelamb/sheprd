@@ -59,6 +59,12 @@ pub(super) const TOOLS: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-device-view",
+        "settings-chat-device-view",
+        "settings-chat-device-view-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-glide",
         "settings-chat-glide",
         "settings-chat-glide-description",

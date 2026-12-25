@@ -648,6 +648,15 @@ sheprd display device TARGET --detach [--pane ID]
 
 Attach and status return `id`, `managed` and `phone_controlled`. Input requires an isolated managed target with no pending or active phone claim. Tap and swipe use coordinates from 0 through 9999. Swipe adds `end_x` and `end_y`. Rotate needs only `kind`. Insert takes `text`. Never put secrets on a command line. Wait for handback after a busy response. Detach removes the attachment and ends viewing.
 
+In **Settings > Chat > Device screen**, choose how desktop chats respond to
+device commands such as `adb` or `flutter run`. The default (`chat.device_view = "button"`)
+shows a button in that chat’s header. Click it to start streaming the named
+screen. Choose `"auto"` to open the device named by `adb -s` or the only
+online Android device when no serial is specified. With multiple candidates,
+use the button. Choose `"off"` to disable detection. Closing a viewer prevents
+automatic reopening in that chat. An explicit `sheprd display open` works in
+every mode.
+
 The existing display commands work separately.
 
 - `list` probes the host via `sheprd-acp display list --json` over the shared

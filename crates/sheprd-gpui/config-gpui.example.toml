@@ -678,6 +678,11 @@ message_effects = true
 # ::wizz, in percent of the widest shake (0-100). 0 keeps the chat still.
 # Settings > Chat edits this.
 # wizz_shake = 30
+# When a chat uses Android tools such as adb, show a device button ("button"),
+# open the live screen automatically ("auto"), or skip detection ("off").
+# An explicit sheprd display open works in every mode.
+device_view = "button"
+
 # Opt in to auto-accept permission requests when writable chats attach (default off).
 # Applied once per session in this window; later manual toggles win. Read-only chats are skipped.
 # auto_accept = false

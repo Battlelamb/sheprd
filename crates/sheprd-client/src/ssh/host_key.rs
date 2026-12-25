@@ -310,7 +310,7 @@ const MAX_PROBE_LOG: u64 = 256 * 1024;
 /// closed: a log that does not read, or is too long, proves nothing.
 fn proven(command: &mut std::process::Command, log: &Path) -> Result<bool> {
     command.stderr(Stdio::piped());
-    let (_, _, stderr) = super::run_with_stderr(command, Duration::from_secs(20), || false)?;
+    let (status, _, stderr) = super::run_with_stderr(command, Duration::from_secs(20), || false)?;
     let Ok(file) = std::fs::File::open(log) else {
         return Ok(false);
     };
@@ -319,7 +319,15 @@ fn proven(command: &mut std::process::Command, log: &Path) -> Result<bool> {
     if read.is_err() || logged.len() as u64 > MAX_PROBE_LOG {
         return Ok(false);
     }
-    Ok(!host_key_refused(&logged) && !host_key_refused(&stderr) && key_exchange_completed(&logged))
+    let proven =
+        !host_key_refused(&logged) && !host_key_refused(&stderr) && key_exchange_completed(&logged);
+    if !proven {
+        // `-E` sends `ssh`'s own errors to its log, a proxy's to stderr:
+        // classify both, and log only the kind, never their text.
+        let failure = SshFailure::classify(status.code(), &[stderr, logged].concat());
+        tracing::warn!(category = "host_key", ?failure, "host key not proven");
+    }
+    Ok(proven)
 }
 
 /// Whether `ssh` said the host key check failed: never a confirmation,

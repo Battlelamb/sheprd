@@ -1249,8 +1249,14 @@ A workspace close still asks when its Git check finds uncommitted files or
 unpushed commits, whatever `confirm_close_workspace` says.
 
 **Reopen Closed Tab** (`cmd-shift-t` on macOS, `ctrl-alt-shift-t` elsewhere)
-brings back the focused workspace's most recently closed tab. A terminal tab
-comes back as a new shell in the folder the closed one was in, since Herdr
+brings back the focused workspace's most recently closed tab. A Herdr 1 chat
+reopens with its agent in the same folder. Sheprd resumes a local Claude,
+Codex, Copilot, or OpenCode conversation when the chat has messages and a
+usable session ID and folder. If the session is already open, Sheprd shows
+that chat. Remote chats and chats without a resumable session start fresh
+with the same agent.
+
+A terminal tab comes back as a new shell in its previous folder, since Herdr
 ends a tab's programs as it closes it. Turn on **Settings > Tabs & panes >
 Undo closing a tab**, or set `enabled = true` under `[undo_close_tab]`, to
 bring back the same tab instead: a closed terminal tab then stays open in

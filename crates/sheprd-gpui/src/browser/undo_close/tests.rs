@@ -52,7 +52,7 @@ fn close(view: &gpui::Entity<SheprdWindow>, cx: &mut VisualTestContext, tab: &st
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             let snapshot = view.live.snapshot.clone().unwrap();
-            let closed = ClosedHerdrTab::capture(&snapshot, tab).unwrap();
+            let closed = ClosedHerdrTab::capture(&snapshot, tab, &view.chats).unwrap();
             view.defer_tab_close(&closed, cx)
         })
     })

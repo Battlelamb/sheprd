@@ -16,8 +16,8 @@ pub(crate) use window::{Listed, Picker, Running, traces_pool};
 
 use std::path::{Path, PathBuf};
 
-use sheprd_chat_protocol::{Agent, Transcript, restore};
-use sheprd_client::herdr::AgentKind;
+use sheprd_chat_protocol::{Agent, EndpointId, Transcript, restore};
+use sheprd_client::herdr::{AgentKind, convert::convertible};
 use sheprd_traces::{MAX_LIMIT, Session, StoreReadPool};
 
 /// The built-in slash command that opens the picker.
@@ -37,6 +37,52 @@ pub(crate) struct Resumable {
     pub(crate) messages: i64,
     /// Unix milliseconds.
     pub(crate) updated_at: Option<i64>,
+}
+
+/// A closed Herdr 1 chat. Its old endpoint may still be attached when
+/// Reopen Closed Tab runs ahead of the daemon's close notification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClosedChat {
+    agent: Agent,
+    endpoint: EndpointId,
+    session: Option<String>,
+}
+
+impl ClosedChat {
+    /// A second window may already know the session of the same program.
+    pub(crate) fn adds_session_to(&self, earlier: &Self) -> bool {
+        self.endpoint == earlier.endpoint && self.session.is_some() && earlier.session.is_none()
+    }
+
+    pub(crate) fn capture(
+        pane: &super::chats::ChatPane,
+        reported: &sheprd_client::protocol::ClientShellAgent,
+    ) -> Option<(Self, Option<String>)> {
+        let endpoint = super::discovery::endpoint(&reported.tokens)?;
+        if pane.target.endpoint != endpoint || pane.target.existing.is_some() {
+            return None;
+        }
+        let transcript = pane.session.transcript();
+        let agent = crate::SheprdWindow::home_agent(transcript)?;
+        let info = transcript.session.as_ref();
+        let session = info
+            .filter(|_| {
+                pane.target.is_local() && convertible(agent) && !transcript.entries.is_empty()
+            })
+            .filter(|info| restore::session_id_is_plain(&info.id))
+            .map(|info| info.id.clone());
+        let cwd = info
+            .and_then(|info| info.cwd.clone())
+            .filter(|cwd| !cwd.is_empty());
+        Some((
+            Self {
+                agent,
+                endpoint,
+                session,
+            },
+            cwd,
+        ))
+    }
 }
 
 /// What a chat starts with to continue a session: `--resume` and the

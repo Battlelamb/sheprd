@@ -12,7 +12,7 @@
 
 use crate::{
     NavigationTarget, SheprdWindow,
-    browser::GroupId,
+    browser::{ClosedHerdrTab, GroupId, Scope, Store},
     i18n::{Localize, fl},
     window::Flash,
 };
@@ -273,6 +273,8 @@ pub(crate) struct Starting {
     agent: Agent,
     /// The brief the chat starts with, whose file its line names.
     brief: Option<super::brief::Brief>,
+    /// Return this entry to its original host if the launch line cannot be sent.
+    reopen: Option<(Scope, ClosedHerdrTab)>,
     /// The session the chat continues.
     resume: Option<super::resume::Resume>,
     /// Whether the chat runs on an SSH host, so its line finds the host's
@@ -286,9 +288,10 @@ pub(crate) struct Starting {
     request: String,
 }
 
-enum TabLocation<'a> {
+pub(super) enum TabLocation<'a> {
     Beside(Option<&'a str>),
     Checkout { workspace: &'a str, cwd: &'a str },
+    Reopen(&'a ClosedHerdrTab),
 }
 
 impl SheprdWindow {
@@ -534,7 +537,7 @@ impl SheprdWindow {
         self.start_chat_at(agent, TabLocation::Checkout { workspace, cwd }, None, true)
     }
 
-    fn start_chat_at(
+    pub(super) fn start_chat_at(
         &mut self,
         agent: Agent,
         location: TabLocation<'_>,
@@ -577,8 +580,13 @@ impl SheprdWindow {
             .as_deref()
             .filter(|_| self.live.status.is_connected())
             .ok_or(Error::NotConnected)?;
-        let (workspace, cwd) = match location {
-            TabLocation::Checkout { workspace, cwd } => (workspace, Some(Cow::Borrowed(cwd))),
+        let (workspace, cwd, reopen) = match location {
+            TabLocation::Checkout { workspace, cwd } => (workspace, Some(Cow::Borrowed(cwd)), None),
+            TabLocation::Reopen(tab) => (
+                tab.workspace_id.as_str(),
+                tab.cwd.as_deref().map(Cow::Borrowed),
+                Some(tab),
+            ),
             TabLocation::Beside(beside) => {
                 let pane = beside
                     .or(snapshot.focused_pane_id.as_deref())
@@ -594,11 +602,11 @@ impl SheprdWindow {
                         .and_then(|pane| pane.foreground_cwd.as_deref().or(pane.cwd.as_deref()))
                         .map(Cow::Borrowed),
                 };
-                (workspace, cwd)
+                (workspace, cwd, None)
             }
         };
         let boot = snapshot.boot_id.clone();
-        let params = tab_params(
+        let mut params = tab_params(
             workspace,
             cwd.as_deref(),
             agent,
@@ -606,6 +614,9 @@ impl SheprdWindow {
             &self.chat_env(carry),
             focus,
         );
+        if let Some(label) = reopen.and_then(|tab| tab.label.as_deref()) {
+            params["label"] = json!(label);
+        }
         let endpoint = &self.endpoints[self.selected_endpoint];
         let request = endpoint
             .connection
@@ -615,6 +626,7 @@ impl SheprdWindow {
         self.chats.starting = Some(Starting {
             agent,
             brief: self.chats.brief.clone(),
+            reopen: reopen.map(|tab| (crate::browser::scope(endpoint), tab.clone())),
             resume: self.chats.resume.clone(),
             remote: program.is_none(),
             boot,
@@ -725,7 +737,7 @@ impl SheprdWindow {
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.boot_id == starting.boot);
         if !current {
-            discard_brief(self.chats.starting.take(), cx);
+            failed_start(self.chats.starting.take(), cx);
             return self.show_flash(
                 Flash::warning(fl!(
                     "chat-start-failed",
@@ -735,7 +747,7 @@ impl SheprdWindow {
             );
         }
         if Instant::now() >= starting.deadline {
-            discard_brief(self.chats.starting.take(), cx);
+            failed_start(self.chats.starting.take(), cx);
             return self.show_flash(
                 Flash::warning(fl!("chat-start-failed", error = Error::Timeout.localize())),
                 cx,
@@ -764,7 +776,7 @@ impl SheprdWindow {
         let (tab, pane, terminal_id) = match created {
             Ok(created) => created,
             Err(error) => {
-                discard_brief(Some(starting), cx);
+                failed_start(Some(starting), cx);
                 self.show_flash(
                     Flash::warning(fl!("chat-start-failed", error = error.localize())),
                     cx,
@@ -799,7 +811,7 @@ impl SheprdWindow {
                     cx.notify();
                 }
                 Err(error) => {
-                    discard_brief(Some(starting), cx);
+                    failed_start(Some(starting), cx);
                     self.show_flash(
                         Flash::warning(fl!("chat-start-failed", error = error.localize())),
                         cx,
@@ -857,9 +869,19 @@ impl SheprdWindow {
     }
 }
 
-/// Deletes, off the UI thread, the brief of a chat that did not start.
-fn discard_brief(starting: Option<Starting>, cx: &App) {
-    if let Some(brief) = starting.and_then(|starting| starting.brief) {
+/// No launch line went out, so the user can retry immediately, even
+/// after switching hosts while the request was in flight.
+fn failed_start(starting: Option<Starting>, cx: &mut App) {
+    let Some(starting) = starting else {
+        return;
+    };
+    if let Some(resume) = starting.resume {
+        resume.release_claim(starting.deadline, cx);
+    }
+    if let Some((scope, tab)) = starting.reopen {
+        Store::update(cx, |store| store.restore_closed_herdr_tab(scope, tab));
+    }
+    if let Some(brief) = starting.brief {
         cx.background_executor()
             .spawn(async move { brief.discard() })
             .detach();

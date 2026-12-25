@@ -100,6 +100,7 @@ mod rail_shared;
 mod rail_tabs;
 mod recall;
 mod relocale;
+mod reopen;
 mod restore;
 mod resume_picker;
 mod running;

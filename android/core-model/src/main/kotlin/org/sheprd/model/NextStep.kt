@@ -160,6 +160,12 @@ data class NextStep(
             return question.asks
         }
 
+        /** The most characters (Unicode code points) a suggestion may have; a longer one is dropped, not cut. */
+        const val MAX_CHARS = 200
+
+        /** The most suggestions a reply offers: its first distinct ones. */
+        const val MAX_SUGGESTIONS = 3
+
         /**
          * Adds [suggestion] to [offered] when it is a valid suggestion (1 to [MAX_CHARS]
          * characters once trimmed), not already offered, and there is room left.

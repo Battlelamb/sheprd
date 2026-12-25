@@ -2,24 +2,18 @@
 
 use super::commands::{id, window_with_split};
 use crate::{
-    actions::RunCommand, browser::Store, controls::Command, sidebar::layout_tests::full_draw,
+    SheprdWindow, actions::RunCommand, browser::Store, controls::Command,
+    sidebar::layout_tests::full_draw,
 };
-use gpui::{KeyBinding, TestAppContext};
+use gpui::{Entity, KeyBinding, TestAppContext, VisualTestContext};
 
-#[gpui::test]
-fn close_workspace_shortcut_works_after_the_last_tab_closes(cx: &mut TestAppContext) {
+fn single_tab_workspace(
+    cx: &mut TestAppContext,
+) -> (Entity<SheprdWindow>, &mut VisualTestContext, String) {
     let (view, cx, tab) = window_with_split(cx, &["t1"]);
     cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(700.)));
     let workspace = cx.update(|window, cx| {
-        cx.bind_keys([KeyBinding::new(
-            "cmd-shift-w",
-            RunCommand {
-                command: Command::CloseWorkspace,
-            },
-            None,
-        )]);
         let workspace = view.update(cx, |view, cx| {
-            view.config.confirm_close_workspace = false;
             let scope = crate::browser::scope(&view.endpoints[0]);
             let workspace = Store::update(cx, |store| {
                 let workspace = store.keep_workspace(&scope, "project", "", false).unwrap();
@@ -35,8 +29,42 @@ fn close_workspace_shortcut_works_after_the_last_tab_closes(cx: &mut TestAppCont
         assert!(view.read(cx).core_terminals.focused(window, cx));
         workspace
     });
+    (view, cx, workspace)
+}
+
+#[gpui::test]
+fn a_shell_exiting_in_the_last_tab_leaves_sidebar_search_focused(cx: &mut TestAppContext) {
+    let (view, cx, _) = single_tab_workspace(cx);
     cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.command(Command::CloseTab, window, cx));
+        let search = view.read(cx).sidebar_search.focus(cx);
+        window.focus(&search, cx);
+        full_draw(window, cx).clear(cx);
+        view.update(cx, |view, cx| {
+            assert!(view.chrome_region.is_none());
+            let tab = view.browser_tab_ids(cx)[0];
+            view.close_browser_tab(tab, window, cx);
+            assert!(view.open_workspace_tabs(cx).is_empty());
+        });
+        full_draw(window, cx).clear(cx);
+        assert!(search.is_focused(window));
+    });
+}
+
+#[gpui::test]
+fn close_workspace_shortcut_works_after_the_last_tab_closes(cx: &mut TestAppContext) {
+    let (view, cx, workspace) = single_tab_workspace(cx);
+    cx.update(|window, cx| {
+        cx.bind_keys([KeyBinding::new(
+            "cmd-shift-w",
+            RunCommand {
+                command: Command::CloseWorkspace,
+            },
+            None,
+        )]);
+        view.update(cx, |view, cx| {
+            view.config.confirm_close_workspace = false;
+            view.command(Command::CloseTab, window, cx);
+        });
         full_draw(window, cx).clear(cx);
         let view = view.read(cx);
         assert_eq!(view.kept_in_front(), Some(workspace.as_str()));

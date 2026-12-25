@@ -856,7 +856,8 @@ impl SheprdWindow {
             let split = self.is_split();
             let focus_elsewhere = self.menu.page.is_some()
                 || self.menu.application.is_some()
-                || self.chrome_region.is_some();
+                || self.chrome_region.is_some()
+                || self.sidebar_search.focus(cx).is_focused(window);
             let near = |tab: &Pick| split || matches!(tab, Pick::Page(_));
             match neighbour(&before, &pick, near) {
                 Some(next) => self.show_group_tab(group, next, window, cx),

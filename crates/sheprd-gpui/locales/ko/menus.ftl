@@ -25,6 +25,8 @@ menus-close-tab = 탭 닫기...
 menus-reopen-closed-tab = 닫은 탭 다시 열기
 
 menus-edit = 편집
+menus-undo = 실행 취소
+menus-redo = 실행 복귀
 menus-cut = 오려두기
 menus-copy = 복사하기
 menus-paste = 붙여넣기

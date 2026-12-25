@@ -470,10 +470,7 @@ impl SheprdWindow {
         else {
             return;
         };
-        input.update(cx, |input, cx| {
-            input.clear(cx);
-            input.replace_text_in_range(None, text, window, cx);
-        });
+        input.update(cx, |input, cx| input.set_text_at(text, text.len(), cx));
         let focus = input.read(cx).focus.clone();
         window.focus(&focus, cx);
         cx.notify();

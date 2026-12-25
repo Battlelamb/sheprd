@@ -279,6 +279,8 @@ impl SheprdWindow {
                         pane.draft_seen = Some(*version);
                         pane.shared_draft.restored(text);
                     }
+                    let remember = !super::view::sign_in::wants_code(pane);
+                    composer.update(cx, |input, _| input.reset_history(remember));
                     pane.composer_typed = Some(cx.subscribe_in(
                         &composer,
                         window,
@@ -292,6 +294,7 @@ impl SheprdWindow {
                                     pane.reset_palette_selection();
                                 }
                             }
+                            cx.notify();
                             this.save_chat_draft(&pane_id, cx);
                             this.shared_draft_typed(&pane_id, cx);
                             this.close_chat_menu_on_typing(&pane_id, window, cx);
@@ -784,7 +787,9 @@ impl SheprdWindow {
                 let Some(recalled) = recalled.map(str::to_owned) else {
                     return;
                 };
-                self.set_chat_prompt(&input, &recalled, window, cx);
+                input.update(cx, |field, cx| {
+                    field.set_text_at(&recalled, recalled.len(), cx)
+                });
             }
             _ => {
                 if key != "up" && key != "down" {
@@ -834,9 +839,12 @@ impl SheprdWindow {
         }) {
             return true;
         }
+        // Sign-in accepts text directly. Never turn a pasted key into
+        // an attachment that could outlive the sign-in.
         let Some(input) = self
             .chats
             .pane(pane_id)
+            .filter(|pane| !super::view::sign_in::wants_code(pane))
             .and_then(|pane| pane.composer.clone())
         else {
             return false;
@@ -880,9 +888,7 @@ impl SheprdWindow {
             return false;
         }
         // Newlines paste as newlines into the multi-line field.
-        input.update(cx, |input, cx| {
-            input.replace_text_in_range(None, &text, window, cx)
-        });
+        input.update(cx, |input, cx| input.paste(&text, cx));
         self.redraw_terminal(cx);
         cx.notify();
         true
@@ -902,22 +908,6 @@ impl SheprdWindow {
             }
             None => false,
         }
-    }
-
-    /// Puts `text` in the composer, replacing it; `text` may hold several lines.
-    fn set_chat_prompt(
-        &mut self,
-        input: &Entity<MultilineInput>,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        input.update(cx, |input, cx| {
-            input.clear(cx);
-            input.replace_text_in_range(None, text, window, cx);
-        });
-        self.redraw_terminal(cx);
-        cx.notify();
     }
 
     /// Shows the terminal under the chat over `pane_id`, or the chat again;

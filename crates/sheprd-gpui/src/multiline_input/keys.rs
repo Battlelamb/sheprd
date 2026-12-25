@@ -90,7 +90,6 @@ impl MultilineInput {
         &mut self,
         key: &str,
         modifiers: gpui::Modifiers,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if !cfg!(target_os = "macos")
@@ -115,15 +114,12 @@ impl MultilineInput {
                 self.edit.select_to(offset, false);
             }
             "h" | "d" => {
-                if self.edit.selection().is_empty() {
-                    let offset = if key == "h" {
-                        self.edit.previous()
-                    } else {
-                        self.edit.next()
-                    };
-                    self.edit.select_to(offset, true);
-                }
-                self.replace_text_in_range(None, "", window, cx);
+                let offset = if key == "h" {
+                    self.edit.previous()
+                } else {
+                    self.edit.next()
+                };
+                self.delete_to(offset, cx);
             }
             "k" => {
                 // A selection is cut as it stands; otherwise the line's rest.
@@ -133,9 +129,7 @@ impl MultilineInput {
                 }
                 if !cut.is_empty() {
                     self.killed = self.edit.text[cut.clone()].to_owned();
-                    self.edit.anchor = cut.start;
-                    self.edit.cursor = cut.end;
-                    self.replace_text_in_range(None, "", window, cx);
+                    self.delete_to(cut.end, cx);
                 }
             }
             // With nothing cut yet, a selection stays rather than being
@@ -143,7 +137,7 @@ impl MultilineInput {
             "y" if self.killed.is_empty() => {}
             "y" => {
                 let killed = self.killed.clone();
-                self.replace_text_in_range(None, &killed, window, cx);
+                self.paste(&killed, cx);
             }
             _ => return false,
         }
@@ -164,6 +158,12 @@ impl MultilineInput {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         let previous_cursor = self.edit.cursor;
+        if matches!(key, "up" | "down" | "left" | "right" | "home" | "end")
+            || modifiers.control
+            || modifiers.platform
+        {
+            self.break_typing();
+        }
         if key != "up" && key != "down" {
             self.goal_x = None;
         }
@@ -181,7 +181,7 @@ impl MultilineInput {
         if matches!(key, "enter" | "escape") {
             return;
         }
-        if self.control_key(key, modifiers, window, cx) {
+        if self.control_key(key, modifiers, cx) {
             self.reveal_caret |= self.edit.cursor != previous_cursor;
             cx.stop_propagation();
             window.prevent_default();
@@ -203,16 +203,13 @@ impl MultilineInput {
                     self.edit.select_to(offset, modifiers.shift);
                 }
                 "backspace" | "delete" if !modifiers.shift => {
-                    if self.edit.selection().is_empty() {
-                        let range = line_range(&self.edit.text, self.edit.cursor);
-                        let offset = if key == "backspace" {
-                            range.start
-                        } else {
-                            range.end
-                        };
-                        self.edit.select_to(offset, true);
-                    }
-                    self.replace_text_in_range(None, "", window, cx);
+                    let range = line_range(&self.edit.text, self.edit.cursor);
+                    let offset = if key == "backspace" {
+                        range.start
+                    } else {
+                        range.end
+                    };
+                    self.delete_to(offset, cx);
                 }
                 _ if modifiers.shift && !edit => return,
                 "a" => {
@@ -233,7 +230,7 @@ impl MultilineInput {
                 }
                 "v" => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        self.replace_text_in_range(None, &text, window, cx);
+                        self.paste(&text, cx);
                     }
                 }
                 _ => return,
@@ -241,15 +238,12 @@ impl MultilineInput {
         } else if !modifiers.platform && !modifiers.control && !modifiers.alt {
             match key {
                 "backspace" | "delete" => {
-                    if self.edit.selection().is_empty() {
-                        let offset = if key == "backspace" {
-                            self.edit.previous()
-                        } else {
-                            self.edit.next()
-                        };
-                        self.edit.select_to(offset, true);
-                    }
-                    self.replace_text_in_range(None, "", window, cx);
+                    let offset = if key == "backspace" {
+                        self.edit.previous()
+                    } else {
+                        self.edit.next()
+                    };
+                    self.delete_to(offset, cx);
                 }
                 "left" | "right" | "home" | "end" => {
                     let selection = self.edit.selection();
@@ -284,10 +278,7 @@ impl MultilineInput {
             if matches!(key, "left" | "right") {
                 self.edit.select_to(offset, modifiers.shift);
             } else {
-                if selection.is_empty() {
-                    self.edit.select_to(offset, true);
-                }
-                self.replace_text_in_range(None, "", window, cx);
+                self.delete_to(offset, cx);
             }
         } else {
             // Option/dead-key text also goes through the native input handler.

@@ -109,7 +109,7 @@ impl SheprdWindow {
                 pane.error = None;
                 pane.autopilot.person_sent();
                 crate::chat::autopilot::forget(&pane.chat_target);
-                pane.attachments.clear();
+                let files = std::mem::take(&mut pane.attachments);
                 if matches!(
                     pane.menu,
                     Some(chats::Menu::Shortcuts | chats::Menu::Drafts)
@@ -133,7 +133,7 @@ impl SheprdWindow {
                 pane.long_form.adjust_collapsed_height(empty_field);
                 pane.long_form.close();
                 input.update(cx, |input, cx| {
-                    input.clear(cx);
+                    input.clear_with_files(files, cx);
                     input.set_fill(false, cx);
                 });
                 if !used.is_empty() {

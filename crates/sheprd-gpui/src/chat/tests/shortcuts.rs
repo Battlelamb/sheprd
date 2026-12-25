@@ -288,6 +288,9 @@ fn a_shortcut_joins_a_draft_without_sending(cx: &mut TestAppContext) {
         draft(&view, cx),
         "Look at main.rs. Explain what you changed"
     );
+    cx.simulate_keystrokes(crate::actions::HISTORY_KEYS[0]);
+    assert_eq!(draft(&view, cx), "Look at main.rs.");
+    cx.simulate_keystrokes(crate::actions::HISTORY_KEYS[1]);
     cx.simulate_keystrokes("enter");
     assert_eq!(
         next_command(&mut stream),

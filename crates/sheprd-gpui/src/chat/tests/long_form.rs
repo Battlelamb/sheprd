@@ -118,6 +118,10 @@ fn the_toolbar_writes_markdown_and_preview_renders_it(cx: &mut TestAppContext) {
     cx.simulate_input("plan");
     click("chat-long-form-heading", cx);
     assert_eq!(composer_text(&view, cx), "## plan");
+    cx.simulate_keystrokes(crate::actions::HISTORY_KEYS[0]);
+    assert_eq!(composer_text(&view, cx), "plan");
+    cx.simulate_keystrokes(crate::actions::HISTORY_KEYS[1]);
+    assert_eq!(composer_text(&view, cx), "## plan");
     cx.simulate_keystrokes("enter");
     click("chat-long-form-bold", cx);
     cx.simulate_input("loud");

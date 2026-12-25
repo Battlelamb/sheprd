@@ -205,7 +205,10 @@ fn edit_menu_carries_standard_items_and_shortcut_labels(cx: &mut gpui::TestAppCo
         .unwrap()
         .items;
     let [cut, copy, paste, select_all] = crate::actions::EDIT_KEYS;
+    let [undo, redo] = crate::actions::HISTORY_KEYS;
     let expected = [
+        ("Undo", OsAction::Undo, undo),
+        ("Redo", OsAction::Redo, redo),
         ("Cut", OsAction::Cut, cut),
         ("Copy", OsAction::Copy, copy),
         ("Paste", OsAction::Paste, paste),

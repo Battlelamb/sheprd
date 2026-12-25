@@ -21,6 +21,8 @@ menus-close-tab = 关闭标签页…
 menus-reopen-closed-tab = 重新打开已关闭的标签页
 
 menus-edit = 编辑
+menus-undo = 撤销
+menus-redo = 重做
 menus-cut = 剪切
 menus-copy = 拷贝
 menus-paste = 粘贴

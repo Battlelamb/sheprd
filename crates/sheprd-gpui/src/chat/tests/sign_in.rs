@@ -94,6 +94,7 @@ fn a_code_the_sign_in_asks_for_goes_to_it_not_the_agent(cx: &mut TestAppContext)
             let input = pane.composer.clone().unwrap();
             input.update(cx, |input, cx| {
                 input.replace_text_in_range(None, " sk-test \n", window, cx);
+                assert!(!input.can_restore(false));
             });
             view.send_chat_composer(&pane_id, cx);
         });
@@ -161,6 +162,8 @@ fn a_key_left_when_the_sign_in_stops_asking_is_cleared(cx: &mut TestAppContext) 
             pane.composer.as_ref().unwrap().read(cx).text().is_empty()
         })
     });
+    cx.simulate_keystrokes(crate::actions::HISTORY_KEYS[0]);
+    assert_eq!(composer_text(&view, cx), "");
     view.read_with(cx, |view, _| {
         let pane = view.chats.panes().next().unwrap();
         assert!(

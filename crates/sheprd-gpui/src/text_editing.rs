@@ -42,7 +42,7 @@ pub(crate) fn normalize(text: &str, newlines: Newlines) -> String {
 }
 
 // Internal offsets are UTF-8 boundaries; only the platform input API uses UTF-16.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Editing {
     pub(crate) text: String,
     pub(crate) anchor: usize,

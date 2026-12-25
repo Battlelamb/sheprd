@@ -216,13 +216,13 @@ impl SheprdWindow {
                 let typed = composer.read(cx).text().to_owned();
                 if asking {
                     pane.sign_in.held = Some(typed).filter(|typed| !typed.is_empty());
-                    texts.push((composer, String::new()));
+                    texts.push((composer, String::new(), asking));
                 } else {
                     if !typed.is_empty() {
                         pane.error = Some(fl!("chat-sign-in-cleared"));
                     }
                     let held = pane.sign_in.held.take().unwrap_or_default();
-                    texts.push((composer, held));
+                    texts.push((composer, held, asking));
                 }
             }
             let ChatPane {
@@ -237,8 +237,12 @@ impl SheprdWindow {
             }
             steps.push(step);
         }
-        for (composer, text) in texts {
-            composer.update(cx, |input, cx| input.set_text_at(&text, text.len(), cx));
+        for (composer, text, asking) in texts {
+            composer.update(cx, |input, cx| {
+                input.reset_history(false);
+                input.set_text_at(&text, text.len(), cx);
+                input.reset_history(!asking);
+            });
         }
         for step in steps {
             if let Some(code) = step.copy {

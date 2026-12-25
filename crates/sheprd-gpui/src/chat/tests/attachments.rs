@@ -82,6 +82,14 @@ fn files_show_as_chips_and_go_with_the_prompt(cx: &mut TestAppContext) {
     );
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-attachments").is_none());
+    let [undo, redo] = crate::actions::HISTORY_KEYS;
+    cx.simulate_keystrokes(undo);
+    assert_eq!(attachments(&view, cx), files[1..]);
+    cx.simulate_keystrokes(undo);
+    assert_eq!(attachments(&view, cx), files);
+    cx.simulate_keystrokes(redo);
+    cx.simulate_keystrokes(redo);
+    assert!(attachments(&view, cx).is_empty());
 }
 
 #[gpui::test]

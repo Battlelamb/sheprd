@@ -113,3 +113,48 @@ fn long_pasted_text_attaches_as_a_txt_file(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(file).unwrap(), text);
     std::fs::remove_file(file).unwrap();
 }
+
+#[gpui::test]
+fn undo_uses_the_paste_time_selection_even_after_more_typing(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    let (pane, input) = view.read_with(cx, |view, _| {
+        let pane = view.chats.panes().next().unwrap();
+        (pane.target.pane_id.clone(), pane.composer.clone().unwrap())
+    });
+    let text = format!("log {:?}", std::time::SystemTime::now());
+    cx.update(|window, cx| {
+        input.update(cx, |field, cx| field.rewrite("a😀b", 1..5, cx));
+        view.update(cx, |view, cx| {
+            view.attach_chat_text(&pane, text.clone(), window, cx)
+        });
+        // Edit a different selection before the save callback runs.
+        input.update(cx, |field, cx| {
+            field.rewrite("a😀b", 5..6, cx);
+            field.paste("!", cx);
+        });
+    });
+    cx.run_until_parked();
+    poll(&view, &program, cx);
+    let (_, attached) = pane_state(&view, cx);
+    assert_eq!(attached.len(), 1);
+    std::fs::remove_file(&attached[0]).unwrap();
+    let [undo, redo] = crate::actions::HISTORY_KEYS;
+    let inline = format!("a{text}b");
+    for (key, expected, count) in [
+        (undo, "a😀b", 1),
+        (undo, inline.as_str(), 0),
+        (undo, "a😀b", 0),
+        (redo, inline.as_str(), 0),
+        (redo, "a😀b", 1),
+        (redo, "a😀!", 1),
+    ] {
+        cx.simulate_keystrokes(key);
+        assert_eq!(
+            input.read_with(cx, |field, _| field.text().to_owned()),
+            expected
+        );
+        assert_eq!(pane_state(&view, cx).1.len(), count);
+    }
+}

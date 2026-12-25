@@ -26,6 +26,8 @@ menus-close-tab = Close Tab...
 menus-reopen-closed-tab = Reopen Closed Tab
 
 menus-edit = Edit
+menus-undo = Undo
+menus-redo = Redo
 menus-cut = Cut
 menus-copy = Copy
 menus-paste = Paste

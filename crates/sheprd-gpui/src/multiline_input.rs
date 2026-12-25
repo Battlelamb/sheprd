@@ -25,7 +25,10 @@ use crate::{
 };
 
 mod handler;
+mod history;
 mod keys;
+
+pub(crate) use history::MAX_HISTORY_BYTES;
 
 pub struct MultilineInput {
     pub focus: FocusHandle,
@@ -38,6 +41,7 @@ pub struct MultilineInput {
     /// name it, as when a caption beside the field does.
     label: Option<SharedString>,
     edit: Editing,
+    history: Option<Box<history::History>>,
     font: FontConfig,
     theme: Theme,
     /// The width the last paint wrapped at, for sizing the next frame.
@@ -69,8 +73,7 @@ const MAX_VISIBLE: usize = 8;
 /// The wrapping width assumed before the first paint reports the real one.
 const FALLBACK_WRAP_WIDTH: f32 = 640.;
 
-/// Observer of `Changed`, for owners that want to react to edits. The chat
-/// reads the field live; nothing subscribes to this yet.
+/// Owners use this to persist edits, including undo and redo.
 pub struct Changed;
 
 /// One logical line's shaping: the wrapped rows, and the carets of the
@@ -330,6 +333,7 @@ impl MultilineInput {
             }),
             label: None,
             edit: Editing::default(),
+            history: None,
             font: Config::default().ui,
             theme: Theme::default(),
             wrap_width: None,
@@ -395,6 +399,9 @@ impl MultilineInput {
         };
         let (anchor, cursor) = (snap(selected.start), snap(selected.end));
         let changed = self.edit.text != text;
+        if changed {
+            self.checkpoint(None);
+        }
         self.edit = Editing {
             anchor,
             cursor,
@@ -436,6 +443,9 @@ impl MultilineInput {
             cursor -= 1;
         }
         let changed = emit && self.edit.text != text;
+        if changed {
+            self.checkpoint(None);
+        }
         self.edit = Editing {
             anchor: cursor,
             cursor,
@@ -448,7 +458,18 @@ impl MultilineInput {
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.clear_with_files(Vec::new(), cx);
+    }
+
+    pub(crate) fn clear_with_files(
+        &mut self,
+        files: Vec<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         let changed = !self.edit.text.is_empty();
+        if changed || !files.is_empty() {
+            self.checkpoint((!files.is_empty()).then_some(files));
+        }
         self.edit = Editing::default();
         self.scroll = px(0.);
         self.selecting = false;
@@ -568,6 +589,7 @@ impl MultilineInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.break_typing();
         window.focus(&self.focus, cx);
         cx.stop_propagation();
         if self.is_composing() {

@@ -1406,7 +1406,10 @@ averages, memory in gigabytes, free space on the volume holding the home
 directory, and uptime in its tooltip. With more than one host, each
 host row in the sidebar shows its own: right-aligned gauges after the name in
 compact layouts, and the sparkline and meter on a second line otherwise. This
-machine is read in process; each connected Linux or macOS remote host is read
+machine is read in process. On macOS, each local sample reads the home
+volume's available capacity for important usage, including space macOS can
+reclaim, falling back to ordinary free space when unavailable.
+Each connected Linux or macOS remote host is read
 every two seconds over its own SSH shell, kept open while the host is connected
 (`/proc` on Linux; `vm_stat` and a one-second `iostat` on macOS; `df -Pk
 "$HOME"` on both, with `/proc/uptime` on Linux and `kern.boottime` on macOS).

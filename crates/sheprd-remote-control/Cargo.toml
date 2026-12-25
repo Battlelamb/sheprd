@@ -14,7 +14,7 @@ workspace = true
 # The daemon itself. Sheprd depends on this crate without it, for the
 # control protocol and `app` alone, so Tokio never reaches the GUI.
 default = ["server", "tmux"]
-disk = ["dep:sysinfo"]
+disk = ["dep:objc2", "dep:objc2-foundation", "dep:sysinfo"]
 tmux = ["dep:sheprd-tmux"]
 server = [
     "dep:sheprd-mcp",
@@ -175,6 +175,11 @@ x509-parser    = { optional = true, workspace = true }
 
 # The host name for the CA's name and `HOSTNAME.local`.
 [target.'cfg(unix)'.dependencies]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Read the home volume without reusing cached capacity values.
+objc2 = { optional = true, workspace = true }
+objc2-foundation = { features = ["NSDictionary", "NSValue"], optional = true, workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 # Assigns bot ACP child processes to a Windows Job Object so every descendant

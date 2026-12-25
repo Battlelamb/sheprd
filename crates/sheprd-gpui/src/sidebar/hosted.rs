@@ -288,6 +288,7 @@ fn format_time_label(
 struct AgentRowMeta<'a> {
     status: AgentStatus,
     summary: agent_summary::AgentSummary,
+    pane: Option<String>,
     show_state: bool,
     unread: bool,
     drafted: bool,
@@ -331,7 +332,7 @@ fn agent_state(agent: &Listed<'_>, meta: AgentRowMeta<'_>) -> Value {
         "kind": agent.identity(),
         "name": agent.name(),
         "pane": agent.id(),
-        "pane_name": agent.pane(),
+        "pane_name": meta.pane,
         "project_id": meta.project.map(|p| p.project_id.as_str()),
         "project_name": meta.project.map(|p| p.project_name.as_str()),
         "show_backend": if meta.hide_host {
@@ -527,27 +528,6 @@ impl SheprdWindow {
         stamp
     }
 
-    /// The user-assigned name of a `herdr-core` split pane, if any: first from
-    /// the live tab's `shown.names`, falling back to its saved `Store` entry
-    /// when the tab has not yet been opened in this window.
-    fn hosted_core_pane_label(&self, agent: &Listed<'_>, cx: &App) -> Option<String> {
-        let Listed::Core(core) = agent else {
-            return None;
-        };
-        let tab = crate::browser::TabId::from(core.agent.tab.parse::<u64>().ok()?);
-        let terminal = sheprd_backend::TerminalId::new(core.agent.pane.as_str()).ok()?;
-        if let Some(name) = self.core_terminals.pane_name(tab, &terminal) {
-            return Some(name.to_owned());
-        }
-        let store = cx.try_global::<crate::browser::Store>()?;
-        let Some(crate::browser::Location::CoreTerminal { names, .. }) =
-            store.get(tab)?.location.as_ref()
-        else {
-            return None;
-        };
-        names.get(&terminal).cloned()
-    }
-
     /// Every listed device's agents in the order the agents list paints them,
     /// each with its device, and the device's name when several are listed.
     fn hosted_agents(
@@ -594,7 +574,7 @@ impl SheprdWindow {
                 let project =
                     project_meta.get(&(endpoint.id.clone(), agent.workspace().to_owned()));
                 let status = self.listed_status(index, &agent);
-                let core_label = self.hosted_core_pane_label(&agent, cx);
+                let core_label = self.core_agent_pane_name(&agent, cx);
                 let transcript = self
                     .listed_chat_pane(index, &agent)
                     .filter(|pane| pane.session.synced())
@@ -606,6 +586,7 @@ impl SheprdWindow {
                     AgentRowMeta {
                         status,
                         summary,
+                        pane: agent.pane(core_label),
                         show_state: shows,
                         unread,
                         drafted,

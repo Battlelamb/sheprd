@@ -86,14 +86,14 @@ impl SheprdWindow {
         for (index, agent) in agents {
             // Configured `[sidebar_layout.agents]` rows apply here as in the
             // agents panel, gap included.
-            let Some(lines) = self.configured_agent_lines(index, &agent, row_cx.host) else {
+            let Some(content) = self.agent_row_content(index, &agent, row_cx.host, cx) else {
                 continue;
             };
             if selected && agent.focused() {
                 focused = Some(count);
             }
             let gap = self.agent_row_gap(count);
-            list = list.child(self.agent_cell(index, agent, &row_cx, lines, gap, false, cx));
+            list = list.child(self.agent_cell(index, agent, &row_cx, content, gap, false, cx));
             count += 1;
         }
         if count == 0 {

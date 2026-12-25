@@ -349,7 +349,7 @@ impl SheprdWindow {
         let mut hits = search(query, &devices);
         if hits.len() < RESULT_LIMIT {
             let remaining = RESULT_LIMIT - hits.len();
-            hits.extend(self.sidebar_search_session_hits(query, multi, remaining));
+            hits.extend(self.sidebar_search_session_hits(query, multi, remaining, cx));
         }
         if hits.len() < RESULT_LIMIT {
             let remaining = (RESULT_LIMIT - hits.len()).min(traces::TRACE_LIMIT);

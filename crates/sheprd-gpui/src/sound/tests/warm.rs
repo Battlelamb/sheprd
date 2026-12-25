@@ -145,3 +145,37 @@ fn a_finished_preview_leaves_no_interrupt_for_the_next_sound() {
     }
     hold.store(false, Ordering::Release);
 }
+
+/// Taking a job and queueing a newer play may meet at any point. The older
+/// play must then be skipped or interrupted, and the newest never is.
+#[test]
+fn a_play_queued_while_the_worker_takes_a_job_still_interrupts_it() {
+    for _ in 0..2_000 {
+        let turns = Turns::default();
+        assert!(turns.queue(|_| true));
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                start.wait();
+                assert!(turns.queue(|_| true));
+            });
+            start.wait();
+            turns.take(1);
+        });
+        assert!(turns.interrupt.load(Ordering::Acquire));
+        assert!(turns.take(2));
+        assert!(!turns.interrupt.load(Ordering::Acquire));
+    }
+}
+
+#[test]
+fn a_play_that_could_not_be_queued_interrupts_nothing() {
+    let turns = Turns::default();
+    assert!(turns.queue(|_| true));
+    assert!(turns.take(1));
+    assert!(!turns.queue(|_| false));
+    assert!(!turns.interrupt.load(Ordering::Acquire));
+    // Other sounds leave the plays' order alone.
+    assert!(turns.take(0));
+    assert!(!turns.interrupt.load(Ordering::Acquire));
+}

@@ -81,3 +81,57 @@ fn a_window_that_no_longer_shows_a_tab_keeps_its_old_title_to_itself(cx: &mut Te
     let title = cx.update(|_, cx| cx.global::<Store>().get(tab).unwrap().title.clone());
     assert_eq!(title, "deploy");
 }
+
+#[gpui::test]
+fn background_agent_names_follow_other_windows_and_keep_local_edits(cx: &mut TestAppContext) {
+    let (view, cx, tab) = window_with_split(cx, &["t1", "t2", "t3"]);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let pane = |name| Target::Pane {
+                tab,
+                terminal: id(name),
+            };
+            view.set_core_name(&pane("t1"), Some("Original".into()), cx);
+            view.set_core_name(&pane("t2"), Some("Runner".into()), cx);
+            view.save_core_panes(cx);
+            view.set_core_name(&pane("t2"), None, cx);
+            view.set_core_name(&pane("t3"), Some("Local".into()), cx);
+
+            Store::update(cx, |store| {
+                assert!(store.move_to_workspace(tab, "elsewhere"))
+            });
+            let before = view.hosted_stamp(cx);
+            let mut location = cx.global::<Store>().get(tab).unwrap().location.clone();
+            let Some(Location::CoreTerminal { names, .. }) = &mut location else {
+                panic!("a Herdr 2 tab");
+            };
+            names.insert(id("t1"), "Remote".into());
+            names.insert(id("t2"), "Other runner".into());
+            names.insert(id("t3"), "Other split".into());
+            Store::update(cx, |store| store.visited(tab, location, None));
+            assert!(view.hosted_stamp(cx) != before);
+            view.sync_core_views(cx);
+            assert_eq!(
+                view.core_terminals.pane_name(tab, &id("t1"), cx),
+                Some("Remote")
+            );
+            assert_eq!(view.core_terminals.pane_name(tab, &id("t2"), cx), None);
+            assert_eq!(
+                view.core_terminals.pane_name(tab, &id("t3"), cx),
+                Some("Local")
+            );
+
+            view.save_core_panes(cx);
+            view.forget_core_tabs_for_test();
+            assert_eq!(
+                view.core_terminals.pane_name(tab, &id("t1"), cx),
+                Some("Remote")
+            );
+            assert_eq!(view.core_terminals.pane_name(tab, &id("t2"), cx), None);
+            assert_eq!(
+                view.core_terminals.pane_name(tab, &id("t3"), cx),
+                Some("Local")
+            );
+        })
+    });
+}

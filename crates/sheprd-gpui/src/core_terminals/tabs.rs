@@ -40,7 +40,46 @@ struct Unended {
 
 impl Global for Unended {}
 
+/// Compare against the last location this window read, as TabPanes::refresh
+/// does. An unsaved clear counts as a change, even though it has no value.
+fn pane_name<'a>(
+    shown: Option<&'a TabPanes>,
+    stored: Option<&'a Location>,
+    terminal: &TerminalId,
+) -> Option<&'a String> {
+    let local = shown.and_then(|tab| tab.names.get(terminal));
+    if let Some(shown) = shown {
+        let Some(Location::CoreTerminal { names, .. }) = &shown.saved else {
+            return local;
+        };
+        if local != names.get(terminal) {
+            return local;
+        }
+    }
+    match stored {
+        Some(Location::CoreTerminal { names, .. }) => names.get(terminal),
+        _ => local,
+    }
+}
+
 impl super::CoreTerminals {
+    /// A cached tab outside the current workspace can be older than the
+    /// shared store. Only a local edit to this particular pane takes priority.
+    pub(crate) fn pane_name<'a>(
+        &'a self,
+        tab: TabId,
+        terminal: &TerminalId,
+        cx: &'a App,
+    ) -> Option<&'a str> {
+        let stored = cx.try_global::<Store>().and_then(|store| store.get(tab));
+        pane_name(
+            self.tabs.get(&tab),
+            stored.and_then(|tab| tab.location.as_ref()),
+            terminal,
+        )
+        .map(String::as_str)
+    }
+
     /// A window's herdr-core state, sharing the app's unended kills and
     /// seeded with cached local checkout identities for instant startup.
     pub(crate) fn shared(cx: &mut App) -> Self {
@@ -817,6 +856,24 @@ impl SheprdWindow {
             .iter_mut()
             .filter_map(|(tab, shown)| {
                 std::mem::take(&mut shown.unsaved).then(|| {
+                    // A background tab can have a pending edit when another
+                    // window renames a different split. Keep both on save.
+                    if let Some(stored) = cx
+                        .try_global::<Store>()
+                        .and_then(|store| store.get(*tab))
+                        .and_then(|tab| tab.location.as_ref())
+                        && shown.saved.as_ref() != Some(stored)
+                    {
+                        shown.names = shown
+                            .panes
+                            .terminals()
+                            .into_iter()
+                            .filter_map(|terminal| {
+                                let name = pane_name(Some(shown), Some(stored), terminal)?;
+                                Some((terminal.clone(), name.clone()))
+                            })
+                            .collect();
+                    }
                     let location = shown.location();
                     shown.saved = Some(location.clone());
                     (*tab, location)

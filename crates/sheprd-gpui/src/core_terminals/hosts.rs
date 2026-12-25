@@ -212,26 +212,6 @@ impl CoreTerminals {
         }
     }
 
-    /// A restored tab owns its names, including a clear not yet saved.
-    /// Before restoration, read the names from the saved split layout.
-    pub(crate) fn pane_name<'a>(
-        &'a self,
-        tab: TabId,
-        terminal: &TerminalId,
-        cx: &'a gpui::App,
-    ) -> Option<&'a str> {
-        if let Some(shown) = self.tabs.get(&tab) {
-            return shown.names.get(terminal).map(String::as_str);
-        }
-        let store = cx.try_global::<crate::browser::Store>()?;
-        let crate::browser::Location::CoreTerminal { names, .. } =
-            store.get(tab)?.location.as_ref()?
-        else {
-            return None;
-        };
-        names.get(terminal).map(String::as_str)
-    }
-
     /// Cheap fingerprint of every reported herdr-core terminal title and saved
     /// pane name across local and saved remote hosts, for invalidating hosted
     /// agent summaries.

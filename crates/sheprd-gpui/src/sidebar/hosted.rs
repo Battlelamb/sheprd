@@ -455,7 +455,7 @@ impl SheprdWindow {
     /// Whether a host's state may have changed; see [`Stamp`].
     pub(crate) fn hosted_stamp(&self, cx: &App) -> Stamp {
         Stamp {
-            agent_activity: self.hosted_agent_activity_stamp(),
+            agent_activity: self.hosted_agent_activity_stamp(cx),
             agent_read: self.agent_read.clone(),
             agent_sort: self.agent_sort,
             agents_list: self.hosted_agents_list(),
@@ -512,9 +512,22 @@ impl SheprdWindow {
 
     /// Cheap fingerprint of live chat summaries and herdr-core terminal titles.
     /// Allocates nothing so it is safe to run on every window notification.
-    fn hosted_agent_activity_stamp(&self) -> u64 {
+    fn hosted_agent_activity_stamp(&self, cx: &App) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut stamp = self.core_terminals.titles_stamp();
+        // A rename in another window can change a row without changing
+        // this window's cached tabs, or even restoring the tab here.
+        if let Some(store) = cx.try_global::<crate::browser::Store>() {
+            let mut saved = DefaultHasher::new();
+            for tab in store.tabs() {
+                if let Some(crate::browser::Location::CoreTerminal { names, .. }) = &tab.location
+                    && !names.is_empty()
+                {
+                    (tab.id.number(), names).hash(&mut saved);
+                }
+            }
+            stamp = stamp.wrapping_add(saved.finish());
+        }
         for pane in self.chats.panes() {
             let mut hasher = DefaultHasher::new();
             (

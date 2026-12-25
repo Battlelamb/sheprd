@@ -31,27 +31,44 @@ fn arrows_skip_separators_and_disabled_actions(cx: &mut TestAppContext) {
         })
     });
     draw(cx);
-    view.read_with(cx, |view, _| {
+    let (paste, select_all) = view.read_with(cx, |view, _| {
         let menu = view.menu.application.as_ref().unwrap();
-        // Paste and Select All act on an unselected terminal; a separator
-        // sits between them.
-        assert_eq!(
-            menu.at(0)
+        let items = &menu.at(0).unwrap().items;
+        let index = |action| {
+            items
+                .iter()
+                .position(|item| match item {
+                    OwnedMenuItem::Action { os_action, .. } => *os_action == Some(action),
+                    _ => false,
+                })
                 .unwrap()
-                .items
+        };
+        let paste = index(OsAction::Paste);
+        let select_all = index(OsAction::SelectAll);
+        // Only Paste and Select All act on an unselected terminal.
+        assert_eq!(
+            items
                 .iter()
                 .enumerate()
                 .filter_map(|(i, item)| enabled(item).then_some(i))
                 .collect::<Vec<_>>(),
-            vec![2, 4]
+            [paste, select_all]
         );
-        assert_eq!(menu.panels[0].selected, Some(2));
+        assert!(
+            items[paste + 1..select_all]
+                .iter()
+                .any(|item| matches!(item, OwnedMenuItem::Separator))
+        );
+        assert_eq!(menu.panels[0].selected, Some(paste));
+        (paste, select_all)
     });
-    cx.simulate_keystrokes("down up");
-    view.read_with(cx, |view, _| {
-        let menu = view.menu.application.as_ref().unwrap();
-        assert_eq!(menu.panels[0].selected, Some(2));
-    });
+    for (key, expected) in [("down", select_all), ("up", paste)] {
+        cx.simulate_keystrokes(key);
+        view.read_with(cx, |view, _| {
+            let menu = view.menu.application.as_ref().unwrap();
+            assert_eq!(menu.panels[0].selected, Some(expected));
+        });
+    }
     cx.simulate_keystrokes("escape");
     cx.update(|window, cx| {
         assert!(view.read(cx).menu.page.is_none());

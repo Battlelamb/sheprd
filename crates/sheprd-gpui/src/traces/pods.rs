@@ -159,8 +159,8 @@ impl SheprdWindow {
                 target: agent.target(),
                 endpoint: chat.target.endpoint.clone(),
                 pane: chat.target.pane_id.clone(),
-                title: agent
-                    .pane()
+                title: self
+                    .listed_pane_name(&agent, cx)
                     .or_else(|| agent.place().map(|(place, _)| place.to_owned()))
                     .map(|t| safe_text(&t, 120)),
             };

@@ -268,15 +268,21 @@ fn an_ended_terminal_keeps_its_screen_and_history_until_its_view_goes() {
 
 #[test]
 fn waker_backed_terminal_handles_input_without_waiting_for_idle_poll() {
-    use std::sync::Condvar;
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
-    #[derive(Clone, Default)]
+    const GUARD: Duration = Duration::from_secs(5);
+
+    #[derive(Clone)]
     struct Wakeable {
-        input_seen: Arc<Mutex<Vec<ClientPaneInputEvent>>>,
-        signal: Arc<(Mutex<bool>, Condvar)>,
+        waiting: SyncSender<()>,
+        input_seen: SyncSender<ClientPaneInputEvent>,
     }
 
-    struct WakeableTerminal(Wakeable);
+    struct WakeableTerminal {
+        backend: Wakeable,
+        wake: SyncSender<()>,
+        woken: Receiver<()>,
+    }
 
     impl Backend for Wakeable {
         type Error = Failure;
@@ -291,7 +297,12 @@ fn waker_backed_terminal_handles_input_without_waiting_for_idle_poll() {
         }
 
         fn attach(&self, _: &TerminalId, _: Size, _: Role) -> Result<WakeableTerminal, Failure> {
-            Ok(WakeableTerminal(self.clone()))
+            let (wake, woken) = sync_channel(1);
+            Ok(WakeableTerminal {
+                backend: self.clone(),
+                wake,
+                woken,
+            })
         }
 
         fn kill(&self, _: &TerminalId) -> Result<(), Failure> {
@@ -303,8 +314,10 @@ fn waker_backed_terminal_handles_input_without_waiting_for_idle_poll() {
         type Error = Failure;
 
         fn input(&mut self, input: &ClientPaneInputEvent) -> Result<(), Failure> {
-            self.0.input_seen.lock().unwrap().push(input.clone());
-            Ok(())
+            self.backend
+                .input_seen
+                .try_send(input.clone())
+                .map_err(|_| Failure)
         }
 
         fn resize(&mut self, _: Size) -> Result<(), Failure> {
@@ -319,14 +332,11 @@ fn waker_backed_terminal_handles_input_without_waiting_for_idle_poll() {
             Ok(())
         }
 
-        fn next(&mut self, timeout: Duration) -> Result<Vec<SurfaceUpdate>, Failure> {
-            let (lock, ready) = &*self.0.signal;
-            let mut woken = lock.lock().unwrap();
-            if !*woken {
-                let (guard, _) = ready.wait_timeout(woken, timeout).unwrap();
-                woken = guard;
-            }
-            *woken = false;
+        fn next(&mut self, _: Duration) -> Result<Vec<SurfaceUpdate>, Failure> {
+            // Only a wake releases this simulated idle poll. A timeout fails
+            // the worker so it cannot deliver input by polling instead.
+            let _ = self.backend.waiting.try_send(());
+            self.woken.recv_timeout(GUARD).map_err(|_| Failure)?;
             Ok(Vec::new())
         }
 
@@ -335,33 +345,29 @@ fn waker_backed_terminal_handles_input_without_waiting_for_idle_poll() {
         }
 
         fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
-            let signal = Arc::clone(&self.0.signal);
+            let wake = self.wake.clone();
             Some(Arc::new(move || {
-                let (lock, ready) = &*signal;
-                *lock.lock().unwrap() = true;
-                ready.notify_one();
+                let _ = wake.try_send(());
             }))
         }
     }
 
-    let backend = Wakeable::default();
+    let (waiting, idle) = sync_channel(1);
+    let (input_seen, received) = sync_channel(1);
     let link = worker::spawn(
-        backend.clone(),
+        Wakeable {
+            waiting,
+            input_seen,
+        },
         TerminalId::new("t1").unwrap(),
         size(80, 24),
         Role::Active,
     )
     .unwrap();
-    // Let the worker enter `next(IDLE_POLL)` (50ms).
-    std::thread::sleep(Duration::from_millis(15));
-    let started = Instant::now();
-    link.send(Command::Input(ClientPaneInputEvent::TextCommit("z".into())));
-    until(|| (!backend.input_seen.lock().unwrap().is_empty()).then_some(()));
-    assert!(
-        started.elapsed() < Duration::from_millis(30),
-        "input waited {:?} instead of waking immediately",
-        started.elapsed()
-    );
+    idle.recv_timeout(GUARD).unwrap();
+    let input = ClientPaneInputEvent::TextCommit("z".into());
+    link.send(Command::Input(input.clone()));
+    assert_eq!(received.recv_timeout(GUARD).unwrap(), input);
 }
 
 mod history;

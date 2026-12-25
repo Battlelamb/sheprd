@@ -148,6 +148,7 @@ pub(super) fn agent_rows(
 pub(super) fn core_agent_rows(
     layout: &AgentLayout,
     agent: &super::CoreAgent<'_>,
+    pane_name: Option<&str>,
     machine: Option<&str>,
 ) -> Vec<Vec<ResolvedToken>> {
     let (workspace, tab) = agent.place().unwrap_or(("", None));
@@ -160,7 +161,7 @@ pub(super) fn core_agent_rows(
         name: Some(agent.agent.name.as_str()),
         workspace,
         tab,
-        pane: title,
+        pane: pane_name.or(title),
         status: agent.agent.status,
         state_labels: &[],
         terminal_title: title,

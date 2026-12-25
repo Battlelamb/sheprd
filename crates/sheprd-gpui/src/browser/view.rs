@@ -92,7 +92,7 @@ pub(crate) struct Browser {
     /// The Herdr tabs of the last snapshot, with its boot and revision: one
     /// missing from the next snapshot of the same boot, in a workspace still
     /// open, was closed and can be reopened.
-    pub(super) herdr_tabs: Option<(Scope, String, u64, Vec<super::ClosedHerdrTab>)>,
+    pub(super) herdr_tabs: Option<(Scope, Arc<sheprd_client::protocol::ClientShellSnapshot>)>,
     pub(super) annotations: Annotations,
     /// Pending `sheprd.send` result from a local page opened in the system
     /// browser, mirrored from [`super::loopback::Loopback`] so `notice_shown`

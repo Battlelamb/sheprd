@@ -6,7 +6,7 @@
 //! [`super::hidden`]), and Herdr is asked to close it only once the undo
 //! window passes. Reopen Closed Tab within it lists the tab again, its
 //! programs and scrollback as they were. After it, the tab is recorded like
-//! any other close, so Reopen Closed Tab opens a new shell where it stood.
+//! any other close, so Reopen Closed Tab opens a new shell or chat.
 //!
 //! Only this window hides the tab: Herdr's other clients list it until it
 //! closes. One focused again in this window, as by Next Tab, is listed

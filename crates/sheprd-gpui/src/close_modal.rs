@@ -298,9 +298,10 @@ impl SheprdWindow {
                         .filter(|p| p.tab_id == close.tab && p.workspace_id == close.workspace)
                         .count()
                         <= 1;
-                    (close.pane.is_none() || last_pane)
-                        .then(|| crate::browser::ClosedHerdrTab::capture(snapshot, &close.tab))
-                        .flatten()
+                    if close.pane.is_some() && !last_pane {
+                        return None;
+                    }
+                    crate::browser::ClosedHerdrTab::capture(snapshot, &close.tab, &self.chats)
                 });
                 // With undo on, the tab hides and closes later instead.
                 let deferred = closing_tab

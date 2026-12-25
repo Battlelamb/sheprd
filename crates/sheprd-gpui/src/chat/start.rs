@@ -286,9 +286,13 @@ pub(crate) struct Starting {
     request: String,
 }
 
-enum TabLocation<'a> {
+pub(super) enum TabLocation<'a> {
     Beside(Option<&'a str>),
-    Checkout { workspace: &'a str, cwd: &'a str },
+    Workspace {
+        workspace: &'a str,
+        cwd: Option<&'a str>,
+        label: Option<&'a str>,
+    },
 }
 
 impl SheprdWindow {
@@ -531,10 +535,19 @@ impl SheprdWindow {
         if cwd.trim().is_empty() {
             return Err(Error::NoWorkspace);
         }
-        self.start_chat_at(agent, TabLocation::Checkout { workspace, cwd }, None, true)
+        self.start_chat_at(
+            agent,
+            TabLocation::Workspace {
+                workspace,
+                cwd: Some(cwd),
+                label: None,
+            },
+            None,
+            true,
+        )
     }
 
-    fn start_chat_at(
+    pub(super) fn start_chat_at(
         &mut self,
         agent: Agent,
         location: TabLocation<'_>,
@@ -577,8 +590,12 @@ impl SheprdWindow {
             .as_deref()
             .filter(|_| self.live.status.is_connected())
             .ok_or(Error::NotConnected)?;
-        let (workspace, cwd) = match location {
-            TabLocation::Checkout { workspace, cwd } => (workspace, Some(Cow::Borrowed(cwd))),
+        let (workspace, cwd, label) = match location {
+            TabLocation::Workspace {
+                workspace,
+                cwd,
+                label,
+            } => (workspace, cwd.map(Cow::Borrowed), label),
             TabLocation::Beside(beside) => {
                 let pane = beside
                     .or(snapshot.focused_pane_id.as_deref())
@@ -594,11 +611,11 @@ impl SheprdWindow {
                         .and_then(|pane| pane.foreground_cwd.as_deref().or(pane.cwd.as_deref()))
                         .map(Cow::Borrowed),
                 };
-                (workspace, cwd)
+                (workspace, cwd, None)
             }
         };
         let boot = snapshot.boot_id.clone();
-        let params = tab_params(
+        let mut params = tab_params(
             workspace,
             cwd.as_deref(),
             agent,
@@ -606,6 +623,9 @@ impl SheprdWindow {
             &self.chat_env(carry),
             focus,
         );
+        if let Some(label) = label {
+            params["label"] = json!(label);
+        }
         let endpoint = &self.endpoints[self.selected_endpoint];
         let request = endpoint
             .connection

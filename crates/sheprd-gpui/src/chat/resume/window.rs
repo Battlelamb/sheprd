@@ -12,7 +12,7 @@ use gpui::{App, Context, Global, Task, Window};
 use sheprd_chat_protocol::Agent;
 use sheprd_traces::StoreReadPool;
 
-use super::{Resumable, Resume, Scope, asked, lookup, runs};
+use super::{ClosedChat, Resumable, Resume, Scope, asked, lookup, runs};
 use crate::{
     SheprdWindow,
     chat::{
@@ -190,7 +190,16 @@ impl SheprdWindow {
         window: &Window,
         cx: &App,
     ) -> Option<Running> {
-        if let Some(pane_id) = self.chat_running(session) {
+        self.find_running_chat(window, cx, |view| view.chat_running(session))
+    }
+
+    fn find_running_chat(
+        &self,
+        window: &Window,
+        cx: &App,
+        find: impl Fn(&Self) -> Option<String>,
+    ) -> Option<Running> {
+        if let Some(pane_id) = find(self) {
             return Some(Running {
                 window: None,
                 pane_id,
@@ -201,7 +210,7 @@ impl SheprdWindow {
             .into_iter()
             .filter(|other| other.window_id() != here)
             .find_map(|other| {
-                let pane_id = other.read(cx).ok()?.chat_running(session)?;
+                let pane_id = find(other.read(cx).ok()?)?;
                 Some(Running {
                     window: Some(other),
                     pane_id,
@@ -226,23 +235,11 @@ impl SheprdWindow {
             self.toggle_chat_menu(pane_id, Menu::Resume, window, cx);
         }
         match self.chat_running_anywhere(&row.session, window, cx) {
-            Some(Running {
-                window: None,
-                pane_id: open,
-            }) => {
-                if open != pane_id {
-                    self.focus_chat_pane_by_id(&open, cx);
+            Some(running) => {
+                if running.window.is_some() || running.pane_id != pane_id {
+                    self.show_running_chat(running, window, cx);
                 }
             }
-            Some(Running {
-                window: Some(other),
-                pane_id: open,
-            }) => cx.defer(move |cx| {
-                let _ = other.update(cx, |view, window, cx| {
-                    window.activate_window();
-                    view.focus_chat_pane_by_id(&open, cx);
-                });
-            }),
             None => {
                 let resume = Resume {
                     session: row.session,
@@ -258,6 +255,90 @@ impl SheprdWindow {
         cx.notify();
     }
 
+    fn show_running_chat(
+        &mut self,
+        running: Running,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Running {
+            window: other,
+            pane_id,
+        } = running;
+        let Some(other) = other else {
+            return self.reveal_chat_pane(&pane_id, window, cx);
+        };
+        cx.defer(move |cx| {
+            let _ = other.update(cx, |view, window, cx| {
+                window.activate_window();
+                view.reveal_chat_pane(&pane_id, window, cx);
+            });
+        });
+        true
+    }
+
+    fn reveal_chat_pane(
+        &mut self,
+        pane_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match crate::chat::core_pane::terminal_of(pane_id) {
+            Some(terminal) => self.show_local_core_terminal(&terminal, window, cx),
+            None => self.navigate(crate::NavigationTarget::Pane(pane_id), cx),
+        }
+    }
+
+    /// Reopen on Herdr 1 even if a herdr-core tab now has focus.
+    pub(crate) fn reopen_herdr_chat(
+        &mut self,
+        tab: &crate::browser::ClosedHerdrTab,
+        chat: &ClosedChat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let location = crate::chat::start::TabLocation::Workspace {
+            workspace: &tab.workspace_id,
+            cwd: tab.cwd.as_deref(),
+            label: tab.label.as_deref(),
+        };
+        let start = |view: &mut Self| view.start_chat_at(chat.agent, location, None, true);
+        let started = if let (Some(session), Some(cwd)) = (&chat.session, &tab.cwd) {
+            // The closing pane can still be present in every window. Only
+            // another program running the session should take focus.
+            if let Some(running) = self.find_running_chat(window, cx, |view| {
+                view.chats
+                    .origin_candidates()
+                    .find(|pane| {
+                        pane.target.is_local()
+                            && pane.target.endpoint != chat.endpoint
+                            && runs(pane.session.transcript(), session)
+                    })
+                    .map(|pane| pane.target.pane_id.clone())
+            }) {
+                return self.show_running_chat(running, window, cx);
+            }
+            let resume = Resume {
+                session: session.clone(),
+                cwd: PathBuf::from(cwd),
+            };
+            self.with_resume(resume, cx, |view, _| start(view))
+        } else {
+            start(self)
+        };
+        if let Err(error) = started {
+            self.flash_chat_error(&error, cx);
+            return false;
+        }
+        if let Some(group) = self.active_group() {
+            self.expect_new_tab_in(group);
+        }
+        self.discard_composition(cx);
+        window.focus(&self.focus, cx);
+        cx.notify();
+        true
+    }
+
     /// Starts a chat with `agent` that continues `resume`, in a new tab
     /// beside the pane `beside`, else the focused one; shown at once when
     /// `focus`, else left in the background, as `sheprd chat new` does.
@@ -271,6 +352,33 @@ impl SheprdWindow {
         focus: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), StartError> {
+        self.with_resume(resume, cx, |this, cx| {
+            let core_key =
+                beside.filter(|key| key.starts_with("core:") || key.starts_with("core@"));
+            if let Some(key) = core_key.filter(|_| !focus) {
+                this.start_core_chat_beside(agent, key, None, cx)
+            } else if let Some(tab) = this.core_chat_group_tab(None, cx) {
+                if focus {
+                    this.start_core_chat_in_tab(agent, tab, None, cx)
+                } else {
+                    this.start_core_chat(agent, tab, None, cx)
+                }
+            } else if this.kept_in_front().is_some() {
+                this.start_kept_core_chat(agent, None, None, focus, cx)
+            } else {
+                let beside = beside.filter(|_| core_key.is_none());
+                this.start_chat_with_focus(agent, beside, None, focus)
+            }
+        })
+    }
+
+    /// Hold a session across windows until its new chat attaches.
+    fn with_resume(
+        &mut self,
+        resume: Resume,
+        cx: &mut Context<Self>,
+        start: impl FnOnce(&mut Self, &mut Context<Self>) -> Result<(), StartError>,
+    ) -> Result<(), StartError> {
         let now = Instant::now();
         let claims = cx.default_global::<Claims>();
         claims.0.retain(|_, at| now.duration_since(*at) < CLAIM);
@@ -278,22 +386,8 @@ impl SheprdWindow {
             return Err(StartError::ResumeStarting);
         }
         let session = resume.session.clone();
-        let core_key = beside.filter(|key| key.starts_with("core:") || key.starts_with("core@"));
         self.chats.resume = Some(resume);
-        let started = if let Some(key) = core_key.filter(|_| !focus) {
-            self.start_core_chat_beside(agent, key, None, cx)
-        } else if let Some(tab) = self.core_chat_group_tab(None, cx) {
-            if focus {
-                self.start_core_chat_in_tab(agent, tab, None, cx)
-            } else {
-                self.start_core_chat(agent, tab, None, cx)
-            }
-        } else if self.kept_in_front().is_some() {
-            self.start_kept_core_chat(agent, None, None, focus, cx)
-        } else {
-            let beside = beside.filter(|_| core_key.is_none());
-            self.start_chat_with_focus(agent, beside, None, focus)
-        };
+        let started = start(self, cx);
         self.chats.resume = None;
         if started.is_ok() {
             cx.default_global::<Claims>().0.insert(session, now);

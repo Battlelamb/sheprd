@@ -241,11 +241,11 @@ pub(crate) fn verify_fleet_targets(
         return Vec::new();
     }
     let Some(state_dir) = state_dir else {
-        log_unchecked(pending_targets, "no state directory");
+        log_unchecked(pending_targets, Unchecked::NoStateDir);
         return Vec::new();
     };
     let Some(saved_user) = saved_user else {
-        log_unchecked(pending_targets, "saved SSH user did not resolve");
+        log_unchecked(pending_targets, Unchecked::UserUnresolved);
         return Vec::new();
     };
     verify_fleet_targets_with(
@@ -283,13 +283,26 @@ pub(crate) fn verify_fleet_targets(
     )
 }
 
+/// Why fleet routes were left out before any of them was checked.
+#[derive(Clone, Copy, Debug)]
+enum Unchecked {
+    /// No state directory to pin a verified key in.
+    NoStateDir,
+    /// The saved host's SSH user did not resolve.
+    UserUnresolved,
+    /// The saved host's SSH user is empty.
+    UserEmpty,
+    /// No trusted host key is known for the saved host.
+    NoTrustedKey,
+}
+
 /// Logs that `targets` were left out before any of them was checked.
-fn log_unchecked(targets: &[String], reason: &str) {
+fn log_unchecked(targets: &[String], reason: Unchecked) {
     for target in targets {
         tracing::warn!(
             category = "host_route",
             host = %sheprd_client::target_host_name(target),
-            reason,
+            ?reason,
             "Fleet route not checked"
         );
     }
@@ -310,9 +323,9 @@ pub(super) fn verify_fleet_targets_with(
         log_unchecked(
             pending_targets,
             if host_keys.is_empty() {
-                "no trusted host key for this host"
+                Unchecked::NoTrustedKey
             } else {
-                "saved SSH user is empty"
+                Unchecked::UserEmpty
             },
         );
         return Vec::new();

@@ -9,7 +9,7 @@ use crate::i18n::fl;
 use sheprd_chat_protocol::{
     Author, EntryId, EntryKind, Status, Transcript, TurnEnd,
     directive::{self, Directive},
-    next_step::{YES, collect, next_line, question},
+    next_step::{Question, YES, collect, next_line},
 };
 use sheprd_remote_control::control::recommendations::{Hint, Recommendations};
 use sheprd_remote_control::control::shortcuts::TextShortcuts;
@@ -97,32 +97,36 @@ pub(crate) fn steps(text: &str) -> Vec<String> {
     }))
 }
 
-/// Whether `text`, an agent's reply, ends with a question: its last prose
-/// line outside code asks one ([`question`]), and no code block follows.
+/// Whether `text`, an agent's reply, ends with a question ([`Question`]),
+/// skipping code fences, including one opened beside a bubble's name.
 pub(crate) fn asks(text: &str) -> bool {
     if !text.contains(['?', '\u{ff1f}']) {
         return false;
     }
     let mut fence: Option<Fence<'_>> = None;
-    let mut asks = false;
+    let mut question = Question::default();
     for line in text.lines() {
-        match &fence {
-            Some(open) => {
-                if open.closes(line) {
-                    fence = None;
-                }
+        if let Some(open) = &fence {
+            if open.closes(line) {
+                fence = None;
             }
-            None => {
-                fence = Fence::open(line);
-                if fence.is_some() {
-                    asks = false;
-                } else if let Some(line) = question(line) {
-                    asks = line;
-                }
-            }
+            question.code();
+            continue;
+        }
+        fence = Fence::open(line);
+        if fence.is_none()
+            && let Some(Directive::Bubble(opening)) = directive::line(line)
+            && !opening.closed
+        {
+            fence = Fence::open(opening.text);
+        }
+        if fence.is_some() {
+            question.code();
+        } else {
+            question.line(line);
         }
     }
-    asks
+    question.asks()
 }
 
 /// The suggestions `transcript` offers: the last agent message's, when

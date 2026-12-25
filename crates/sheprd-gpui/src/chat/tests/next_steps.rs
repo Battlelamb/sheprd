@@ -521,6 +521,9 @@ fn a_reply_ending_with_a_question_offers_yes() {
     assert!(!asks("Is that right? It is.\n"));
     assert!(!asks("Does this compile?\n```rust\nfn main() {}\n```"));
     assert!(!asks("```\nwhy?\n```"));
+    assert!(asks(":::loud Ship it? :::"));
+    assert!(!asks("Example:\n\n    Continue?"));
+    assert!(!asks(":::slam ```text\nwhy?\n```\n:::"));
 
     let question = agent(4, "Plan ready.\nWant me to start?");
     let offered = offer(&idle(vec![question.clone()]), None).expect("offered");

@@ -1,4 +1,4 @@
-use crate::next_step::{MAX_NEXT_CHARS, collect, next_line, offered, question};
+use crate::next_step::{MAX_NEXT_CHARS, Question, collect, next_line, offered, question};
 
 #[test]
 fn a_next_line_holds_its_trimmed_suggestion() {
@@ -62,4 +62,47 @@ fn a_line_asks_when_its_last_mark_is_a_question_mark() {
     assert_eq!(question("::wizz"), None);
     // Indented four spaces, it is prose (or code), not a directive.
     assert_eq!(question("    ::next Is it?"), Some(true));
+}
+
+fn asks(lines: &[&str]) -> bool {
+    let mut question = Question::default();
+    for line in lines {
+        question.line(line);
+    }
+    question.asks()
+}
+
+#[test]
+fn a_reply_asks_when_its_last_prose_line_does() {
+    assert!(asks(&[
+        "Plan ready.",
+        "",
+        "Want me to start?",
+        "",
+        "::wizz"
+    ]));
+    assert!(!asks(&["Is it right?", "It is."]));
+    // A bubble's text is prose, without its closing `:::`.
+    assert!(asks(&[":::loud Ship it? :::"]));
+    assert!(asks(&[":::slam", "Ship it? :::"]));
+    assert!(asks(&[":::slam", "Ship it?", ":::"]));
+    assert!(!asks(&[":::slam Done. :::"]));
+    // Indented code after a blank line is not prose; a paragraph's
+    // indented continuation is.
+    assert!(!asks(&["Example:", "", "    Continue?"]));
+    assert!(!asks(&["Example:", "", "\tContinue?"]));
+    assert!(asks(&["Want me to", "    start?"]));
+    // An interaction block is the question's own form.
+    assert!(!asks(&[
+        "Pick one.",
+        ":::modal Deploy?",
+        "Which host?",
+        ":::"
+    ]));
+    assert!(asks(&[":::modal Deploy", "Which host", ":::", "Go ahead?"]));
+    // A fenced code block after the question cancels it.
+    let mut question = Question::default();
+    question.line("Does this compile?");
+    question.code();
+    assert!(!question.asks());
 }

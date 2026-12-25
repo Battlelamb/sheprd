@@ -55,25 +55,31 @@ extension AgentMessage {
         return next
     }
 
-    /// Whether `text` ends with a question: its last prose line outside
-    /// code asks one (`NextStep.question`), and no code block follows.
-    /// Agrees with `next_steps::asks` on the computer.
+    /// Whether `text` ends with a question (`NextStep.Question`), skipping
+    /// code fences, including one opened beside a bubble's name. Agrees with
+    /// `next_steps::asks` on the computer.
     public static func asks(_ text: String) -> Bool {
         guard text.contains("?") || text.contains("\u{FF1F}") else { return false }
         var fence: OpenFence?
-        var asks = false
+        var question = NextStep.Question()
         for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : String(raw)
             if let open = fence {
                 if open.closes(line) { fence = nil }
-            } else if let open = OpenFence(opening: line) {
-                fence = open
-                asks = false
-            } else if let question = NextStep.question(line) {
-                asks = question
+                question.code()
+                continue
+            }
+            fence = OpenFence(opening: line)
+            if fence == nil, case let .bubble(_, rest, closed)? = ChatDirective(line: line), !closed {
+                fence = OpenFence(opening: rest)
+            }
+            if fence != nil {
+                question.code()
+            } else {
+                question.line(line)
             }
         }
-        return asks
+        return question.asks
     }
 }
 
@@ -87,18 +93,83 @@ public enum NextStep {
     /// Closing marks that may follow a question's mark at a line's end.
     private static let closers: Set<Character> = ["*", "_", ")", "\"", "'", "\u{201D}", "\u{2019}", "\u{BB}"]
 
-    /// How `line` of a reply, outside code, bears on whether the reply ends
-    /// with a question (`next_step::question` on the computer): `true` for
-    /// prose whose last mark is `?` or `？`, perhaps inside emphasis,
-    /// parentheses or quotes, `false` for other prose, and `nil` for a
-    /// blank line or a directive, which leave the answer to the lines before.
-    static func question(_ line: String) -> Bool? {
-        let text = line.trimmingCharacters(in: .whitespaces)
-        let unindented = line.drop { $0 == " " }
-        if text.isEmpty || (line.count - unindented.count <= 3 && unindented.hasPrefix("::")) { return nil }
-        var end = Substring(text)
+    /// How `text`, one line of prose, bears on whether a reply ends with a
+    /// question (`next_step::question` on the computer): `true` when its
+    /// last mark is `?` or `？`, perhaps inside emphasis, parentheses or
+    /// quotes, `false` for other prose, and `nil` for a blank line or one
+    /// starting with `::`, which leave the answer to the lines before.
+    static func question(_ text: String) -> Bool? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let unindented = text.drop { $0 == " " }
+        if trimmed.isEmpty || (text.count - unindented.count <= 3 && unindented.hasPrefix("::")) { return nil }
+        var end = Substring(trimmed)
         while let last = end.last, last.isWhitespace || closers.contains(last) { end = end.dropLast() }
         return end.last == "?" || end.last == "\u{FF1F}"
+    }
+
+    /// Reads a reply line by line to tell whether it ends with a question
+    /// (`next_step::Question` on the computer): its last line of prose asks
+    /// one, and no code or interaction block follows. A bubble's text counts
+    /// as prose, without its `:::`. The reader skips code fences itself and
+    /// gives each of their lines to `code()`; `line(_:)` also tells indented
+    /// code (four columns after a blank line) from prose.
+    struct Question {
+        private(set) var asks = false
+        private var blank = true
+        private var indented = false
+        private var form = false
+
+        mutating func line(_ line: String) {
+            if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                blank = true
+                return
+            }
+            if !form, blank || indented, Self.columns(line) >= 4 {
+                code()
+                indented = true
+                return
+            }
+            blank = false
+            indented = false
+            if form {
+                form = !ChatDirective.closes(line)
+                return
+            }
+            let answer: Bool?
+            switch ChatDirective(line: line) {
+            case .interaction?:
+                form = true
+                answer = false
+            case let .bubble(_, text, _)?:
+                answer = NextStep.question(text)
+            case .some:
+                answer = nil
+            case .none:
+                answer = NextStep.question(ChatDirective.bubbleEnd(line) ?? line)
+            }
+            if let answer { asks = answer }
+        }
+
+        mutating func code() {
+            asks = false
+            blank = false
+            indented = false
+        }
+
+        /// How far `line` is indented, a tab reaching the next multiple of four.
+        private static func columns(_ line: String) -> Int {
+            var width = 0
+            for character in line {
+                if character == " " {
+                    width += 1
+                } else if character == "\t" {
+                    width += 4 - width % 4
+                } else {
+                    break
+                }
+            }
+            return width
+        }
     }
 
     public struct Recommendations: Codable, Hashable, Sendable {

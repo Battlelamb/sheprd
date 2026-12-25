@@ -1332,8 +1332,10 @@ list row's excerpt, and a push's text. The rule for a line
 A reply that has no `::next` lines and ends with a question offers **Yes**,
 with a thumbs-up, so answering takes one tap. The question counts when the
 reply's last line of prose outside code ends with `?` (or `？`), perhaps
-inside emphasis, parentheses or quotes. Blank lines and directive lines such
-as `::wizz` after it do not matter, and a code block after it does. Yes
+inside emphasis, parentheses or quotes. A bubble's text counts, without its
+closing `:::`. Blank lines and directive lines such as `::wizz` after it do
+not matter, but a fenced or indented code block or an interaction block
+after it means no Yes. Yes
 comes before the computer's live suggestions, and dismissing it works like
 any other suggestion. The agent's own `::next` lines replace it, so an agent
 asking "A or B?" should offer those choices. [Auto](#auto) never sends Yes

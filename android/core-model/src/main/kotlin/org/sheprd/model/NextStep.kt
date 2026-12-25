@@ -46,6 +46,68 @@ data class NextStep(
     /** The main suggestion. */
     val text: String get() = suggestions.first()
 
+    /**
+     * Reads a reply line by line to tell whether it ends with a question (`next_step::Question`
+     * on the computer): its last line of prose asks one, and no code or interaction block follows.
+     * A bubble's text counts as prose, without its `:::`. The reader skips code fences itself and
+     * gives each of their lines to [code]; [line] also tells indented code (four columns after a
+     * blank line) from prose.
+     */
+    class Question {
+        var asks = false
+            private set
+        private var blank = true
+        private var indented = false
+        private var form = false
+
+        fun line(line: String) {
+            if (line.isBlank()) {
+                blank = true
+                return
+            }
+            if (!form && (blank || indented) && columns(line) >= 4) {
+                code()
+                indented = true
+                return
+            }
+            blank = false
+            indented = false
+            if (form) {
+                form = !ChatDirective.closes(line)
+                return
+            }
+            val answer = when (val directive = ChatDirective.of(line)) {
+                is ChatDirective.Interaction -> {
+                    form = true
+                    false
+                }
+                is ChatDirective.Bubble -> NextStep.question(directive.text)
+                null -> NextStep.question(ChatDirective.bubbleEnd(line) ?: line)
+                else -> null
+            }
+            if (answer != null) asks = answer
+        }
+
+        fun code() {
+            asks = false
+            blank = false
+            indented = false
+        }
+
+        /** How far [line] is indented, a tab reaching the next multiple of four. */
+        private fun columns(line: String): Int {
+            var width = 0
+            for (c in line) {
+                when (c) {
+                    ' ' -> width += 1
+                    '\t' -> width += 4 - width % 4
+                    else -> return width
+                }
+            }
+            return width
+        }
+    }
+
     companion object {
         const val DIRECTIVE = "::next"
 
@@ -56,47 +118,47 @@ data class NextStep(
         private val CLOSERS = setOf('*', '_', ')', '"', '\'', '\u201D', '\u2019', '\u00BB')
 
         /**
-         * How [line] of a reply, outside code, bears on whether the reply ends with a question
-         * (`next_step::question` on the computer): true for prose whose last mark is `?` or `？`,
+         * How [text], one line of prose, bears on whether a reply ends with a question
+         * (`next_step::question` on the computer): true when its last mark is `?` or `？`,
          * perhaps inside emphasis, parentheses or quotes, false for other prose, and null for a
-         * blank line or a directive, which leave the answer to the lines before.
+         * blank line or one starting with `::`, which leave the answer to the lines before.
          */
-        fun question(line: String): Boolean? {
-            val text = line.trim()
-            val unindented = line.trimStart(' ')
-            if (text.isEmpty() || (line.length - unindented.length <= 3 && unindented.startsWith("::"))) return null
-            val end = text.trimEnd { it.isWhitespace() || it in CLOSERS }
+        fun question(text: String): Boolean? {
+            val trimmed = text.trim()
+            val unindented = text.trimStart(' ')
+            if (trimmed.isEmpty() || (text.length - unindented.length <= 3 && unindented.startsWith("::"))) return null
+            val end = trimmed.trimEnd { it.isWhitespace() || it in CLOSERS }
             return end.endsWith('?') || end.endsWith('\uFF1F')
         }
 
-        /** Whether [text], an agent's reply, ends with a question: its last prose line outside code asks one. */
+        /**
+         * Whether [text], an agent's reply, ends with a question ([Question]), skipping code
+         * fences, including one opened beside a bubble's name.
+         */
         fun asks(text: String): Boolean {
             if ('?' !in text && '\uFF1F' !in text) return false
             var fence: Pair<Char, Int>? = null
-            var asks = false
+            val question = Question()
             for (raw in text.split('\n')) {
                 val line = raw.removeSuffix("\r")
                 val open = fence
                 if (open != null) {
                     if (MarkdownBlock.closesFence(line, open.first, open.second)) fence = null
+                    question.code()
                     continue
                 }
-                val opening = MarkdownBlock.parseFence(line)
+                var opening = MarkdownBlock.parseFence(line)
+                val bubble = ChatDirective.of(line) as? ChatDirective.Bubble
+                if (opening == null && bubble != null && !bubble.closed) opening = MarkdownBlock.parseFence(bubble.text)
                 if (opening != null) {
                     fence = opening.first to opening.second
-                    asks = false
-                    continue
+                    question.code()
+                } else {
+                    question.line(line)
                 }
-                question(line)?.let { asks = it }
             }
-            return asks
+            return question.asks
         }
-
-        /** The most characters (Unicode code points) a suggestion may have; a longer one is dropped, not cut. */
-        const val MAX_CHARS = 200
-
-        /** The most suggestions a reply offers: its first distinct ones. */
-        const val MAX_SUGGESTIONS = 3
 
         /**
          * Adds [suggestion] to [offered] when it is a valid suggestion (1 to [MAX_CHARS]

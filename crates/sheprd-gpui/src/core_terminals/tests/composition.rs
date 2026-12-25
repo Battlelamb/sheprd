@@ -181,6 +181,40 @@ fn composing_in_the_history_returns_to_the_live_screen(cx: &mut TestAppContext) 
     compose(&view, cx, "に");
     let asked = requests(&backend, 1).pop().unwrap();
     assert_eq!(asked, History::ScrollTo { offset: 0 });
+    assert!(cx.debug_bounds(DRAWN).is_none());
+
+    // The live screen the terminal answers with has the cursor again.
+    let mut live = frame(10, 3);
+    live.cursor = Some(CursorState {
+        x: 4,
+        y: 1,
+        visible: true,
+        shape: 0,
+    });
+    backend.push(vec![
+        SurfaceUpdate::Frame(live),
+        SurfaceUpdate::Scroll {
+            metrics: ScrollMetrics {
+                offset: 0,
+                history: 7,
+                rows: 3,
+                full: false,
+            },
+            revision: 4,
+        },
+    ]);
+    let candidates = until(|| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.poll(window, cx);
+                let candidates = view.composition_range(0..1, window, cx)?;
+                Some(candidates.origin - view.bounds()?.origin)
+            })
+        })
+    });
+    assert_eq!(candidates, point(px(4. * 8.5), px(17.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(DRAWN).is_some());
 }
 
 /// The cells slide into place after a scroll with the composition on the

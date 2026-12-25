@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +54,8 @@ internal object NextStepDismissals {
  * several show under a "Suggested next" header with one ✕ dismissing them all, the main
  * one filled and the others outlined, each sending its own text on tap and editing it in
  * the composer on long-press. A suggested text shortcut shows its label and sends its text.
+ * When [asks], the reply ended with a question and the main suggestion is its answer, Yes,
+ * shown with a thumbs-up.
  */
 @Composable
 internal fun NextStepSuggestions(
@@ -61,11 +64,19 @@ internal fun NextStepSuggestions(
     onEdit: (NextSuggestion) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    asks: Boolean = false,
 ) {
     if (suggestions.isEmpty()) return
     if (suggestions.size == 1) {
         val step = suggestions.first()
-        NextStepPill(step.label, onSend = { onSend(step) }, onEdit = { onEdit(step) }, onDismiss = onDismiss, modifier = modifier)
+        NextStepPill(
+            step.label,
+            onSend = { onSend(step) },
+            onEdit = { onEdit(step) },
+            onDismiss = onDismiss,
+            modifier = modifier,
+            answer = asks,
+        )
         return
     }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -82,7 +93,13 @@ internal fun NextStepSuggestions(
             }
         }
         suggestions.forEachIndexed { index, step ->
-            NextStepRow(step.label, main = index == 0, onSend = { onSend(step) }, onEdit = { onEdit(step) })
+            NextStepRow(
+                step.label,
+                main = index == 0,
+                answer = asks && index == 0,
+                onSend = { onSend(step) },
+                onEdit = { onEdit(step) },
+            )
         }
     }
 }
@@ -90,7 +107,7 @@ internal fun NextStepSuggestions(
 /** One of several suggestions: the main one filled with a filled ↑, another outlined with a plain ↑. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NextStepRow(text: String, main: Boolean, onSend: () -> Unit, onEdit: () -> Unit) {
+private fun NextStepRow(text: String, main: Boolean, answer: Boolean, onSend: () -> Unit, onEdit: () -> Unit) {
     val label = "Send suggested next message: $text"
     val shape = RoundedCornerShape(24.dp)
     Surface(
@@ -114,6 +131,7 @@ private fun NextStepRow(text: String, main: Boolean, onSend: () -> Unit, onEdit:
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (answer) AnswerMark()
             // Whole, never ellipsized: a tap sends every word, so every word shows.
             Text(
                 text,
@@ -135,7 +153,8 @@ private fun NextStepRow(text: String, main: Boolean, onSend: () -> Unit, onEdit:
 
 /**
  * The agent's suggested next message as a pill above the composer row: tap it or ↑ to send
- * it, long-press to edit it in the composer, ✕ to dismiss it.
+ * it, long-press to edit it in the composer, ✕ to dismiss it. The [answer] to the reply's
+ * question, Yes, wears a thumbs-up.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -145,6 +164,7 @@ internal fun NextStepPill(
     onEdit: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    answer: Boolean = false,
 ) {
     val label = "Send suggested next message: $text"
     val shape = RoundedCornerShape(28.dp)
@@ -175,11 +195,14 @@ internal fun NextStepPill(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
                 )
-                // Whole, never ellipsized: a tap sends every word, so every word shows.
-                Text(
-                    text,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (answer) AnswerMark()
+                    // Whole, never ellipsized: a tap sends every word, so every word shows.
+                    Text(
+                        text,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
             IconButton(onClick = onDismiss) {
                 Icon(Icons.Default.Close, contentDescription = "Dismiss suggestion", modifier = Modifier.size(18.dp))
@@ -189,4 +212,10 @@ internal fun NextStepPill(
             }
         }
     }
+}
+
+/** The thumbs-up beside Yes, the answer to the reply's question; the row's label already says it. */
+@Composable
+private fun AnswerMark() {
+    Icon(Icons.Outlined.ThumbUp, contentDescription = null, modifier = Modifier.size(16.dp))
 }

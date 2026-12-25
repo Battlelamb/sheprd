@@ -143,8 +143,9 @@ struct CatalogControls: View {
                 QuestionFileRow(name: "map.csv", status: "Uploading…") {}
                 QuestionFileRow(name: "notes.txt", status: "Not uploaded") {}
             }
-            CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit. A suggested text shortcut shows its label and sends its text.") {
+            CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit. A suggested text shortcut shows its label and sends its text. A reply that ends with a question and suggests nothing offers Yes, with a thumbs-up.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
+                NextStepPill(text: NextStep.yes, answer: true, send: {}, edit: {}, dismiss: {})
                 NextStepPill(text: TextShortcut.proceed.label, shortcut: true, send: {}, edit: {}, dismiss: {})
                 NextStepCard(
                     suggestions: ["Commit and open a PR", "shortcut:\(TextShortcut.proceed.id)", "Apply the fix to iOS too"]

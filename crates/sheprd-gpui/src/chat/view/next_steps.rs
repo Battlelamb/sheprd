@@ -2,7 +2,9 @@
 //! composer: a click sends one as a prompt, an Option-click puts it in the
 //! composer to edit, and ✕ puts them all away until the next reply. The
 //! one chip to continue with has no ✕: typing puts it away. A suggestion
-//! naming a text shortcut shows its title and sends its text.
+//! naming a text shortcut shows its title and sends its text. A reply
+//! that suggests nothing and ends with a question offers Yes, with a
+//! thumbs-up, ahead of the rest.
 
 mod hover;
 
@@ -101,6 +103,7 @@ impl SheprdWindow {
         let dismissed_in = pane_id.clone();
         let entry = offer.entry;
         let continues = offer.continues;
+        let asks = offer.asks;
         let switch = (auto == Phase::Off).then(|| self.render_chat_autopilot_switch(chat, cx));
         let chips = chips.into_iter().enumerate().map(|(index, chip)| {
             let main = index == 0;
@@ -126,6 +129,17 @@ impl SheprdWindow {
                 .text_size(small)
                 .text_color(rgb(ink))
                 .cursor_pointer()
+                // The answer to the reply's question, Yes, wears a thumbs-up.
+                .when(asks && main, |button| {
+                    button.child(
+                        svg()
+                            .path("icons/thumbs-up.svg")
+                            .debug_selector(|| "chat-next-yes".into())
+                            .flex_none()
+                            .size(small)
+                            .text_color(rgb(ink)),
+                    )
+                })
                 .when(chip.shortcut.is_some(), |button| {
                     button.child(
                         svg()

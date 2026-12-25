@@ -1,4 +1,4 @@
-use crate::chat::next_steps::{Chip, chips, offer, steps};
+use crate::chat::next_steps::{Chip, asks, chips, offer, steps};
 use sheprd_chat_protocol::{Entry, EntryId, EntryKind, Status, Transcript};
 use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
 
@@ -510,4 +510,72 @@ fn live_recommendations_follow_the_checkout_without_a_new_reply() {
     pr.state = State::Closed;
     checkout.pr = PrFacts::of(&pr);
     assert!(checkout.suggest(&rail).hints.is_empty());
+}
+
+#[test]
+fn a_reply_ending_with_a_question_offers_yes() {
+    assert!(asks(
+        "Step 1 plus step 2 is a first PR.\n\nWant me to start on step 1 + 2?"
+    ));
+    assert!(asks("**Ship it?**\n\n::wizz"));
+    assert!(!asks("Is that right? It is.\n"));
+    assert!(!asks("Does this compile?\n```rust\nfn main() {}\n```"));
+    assert!(!asks("```\nwhy?\n```"));
+    assert!(asks(":::loud Ship it? :::"));
+    assert!(!asks("Example:\n\n    Continue?"));
+    assert!(!asks(":::slam ```text\nwhy?\n```\n:::"));
+
+    let question = agent(4, "Plan ready.\nWant me to start?");
+    let offered = offer(&idle(vec![question.clone()]), None).expect("offered");
+    assert_eq!(offered.steps, ["Yes"]);
+    assert!(offered.asks);
+    // Dismissed, it offers nothing.
+    assert_eq!(offer(&idle(vec![question]), Some(EntryId(4))), None);
+    // The agent's own suggestions win over Yes.
+    let own = offer(&idle(vec![agent(5, "Which one?\n::next The first")]), None).expect("own");
+    assert_eq!(
+        (own.steps.as_slice(), own.asks),
+        (&["The first".to_owned()][..], false)
+    );
+}
+
+#[test]
+fn yes_comes_before_the_live_recommendations() {
+    use crate::chat::next_steps::current;
+    use sheprd_remote_control::control::recommendations::{Hint, Recommendations};
+
+    let live = Recommendations {
+        hints: vec![Hint {
+            key: "commit".into(),
+            label: "Commit".into(),
+            shortcut: None,
+            step: Default::default(),
+        }],
+        ..Default::default()
+    };
+    let transcript = idle(vec![agent(1, "Want me to push it too?")]);
+    let (offer, chips) =
+        current(&transcript, None, &[], &live, &TextShortcuts::default()).expect("offered");
+    assert!(offer.asks);
+    assert_eq!(
+        chips.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+        ["Yes", "Commit"]
+    );
+    // Still three at most, as on the phones.
+    let hint = |key: &str| Hint {
+        key: key.into(),
+        label: key.into(),
+        shortcut: None,
+        step: Default::default(),
+    };
+    let full = Recommendations {
+        hints: vec![hint("A"), hint("B"), hint("C")],
+        ..Default::default()
+    };
+    let (_, chips) =
+        current(&transcript, None, &[], &full, &TextShortcuts::default()).expect("offered");
+    assert_eq!(
+        chips.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+        ["Yes", "A", "B"]
+    );
 }

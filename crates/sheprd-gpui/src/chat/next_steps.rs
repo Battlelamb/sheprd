@@ -9,7 +9,7 @@ use crate::i18n::fl;
 use sheprd_chat_protocol::{
     Author, EntryId, EntryKind, Status, Transcript, TurnEnd,
     directive::{self, Directive},
-    next_step::{collect, next_line},
+    next_step::{Question, YES, collect, next_line},
 };
 use sheprd_remote_control::control::recommendations::{Hint, Recommendations};
 use sheprd_remote_control::control::shortcuts::TextShortcuts;
@@ -21,6 +21,10 @@ pub(crate) struct Offer {
     /// The offer is the one chip to continue with, drawn over the send
     /// button rather than as the agent's suggestions.
     pub(crate) continues: bool,
+    /// The reply suggests nothing and ends with a question, so the offer
+    /// is the answer [`YES`], drawn with a thumbs-up and ahead of the live
+    /// suggestions.
+    pub(crate) asks: bool,
     pub(crate) entry: EntryId,
     pub(crate) steps: Vec<String>,
 }
@@ -93,12 +97,45 @@ pub(crate) fn steps(text: &str) -> Vec<String> {
     }))
 }
 
+/// Whether `text`, an agent's reply, ends with a question ([`Question`]),
+/// skipping code fences, including one opened beside a bubble's name.
+pub(crate) fn asks(text: &str) -> bool {
+    if !text.contains(['?', '\u{ff1f}']) {
+        return false;
+    }
+    let mut fence: Option<Fence<'_>> = None;
+    let mut question = Question::default();
+    for line in text.lines() {
+        if let Some(open) = &fence {
+            if open.closes(line) {
+                fence = None;
+            }
+            question.code();
+            continue;
+        }
+        fence = Fence::open(line);
+        if fence.is_none()
+            && let Some(Directive::Bubble(opening)) = directive::line(line)
+            && !opening.closed
+        {
+            fence = Fence::open(opening.text);
+        }
+        if fence.is_some() {
+            question.code();
+        } else {
+            question.line(line);
+        }
+    }
+    question.asks()
+}
+
 /// The suggestions `transcript` offers: the last agent message's, when
 /// nothing was said after it, the turn is over with nothing waiting on the
 /// person, and it is not the one `dismissed`. An agent that took over
 /// and has not had a prompt since offers one to continue with, as it is
 /// handed the conversation only with a prompt, and so does a turn the
-/// person stopped, in case they did not mean to. The composer offers them
+/// person stopped, in case they did not mean to. A reply that suggests
+/// nothing and ends with a question offers [`YES`]. The composer offers them
 /// only while empty.
 #[cfg(test)]
 pub(crate) fn offer(transcript: &Transcript, dismissed: Option<EntryId>) -> Option<Offer> {
@@ -122,13 +159,18 @@ fn eligible(transcript: &Transcript, dismissed: Option<EntryId>, live: bool) -> 
                 ..
             } => return None,
             EntryKind::Agent { text } => {
-                let steps = if Some(entry.id) == dismissed {
+                let mut steps = if Some(entry.id) == dismissed {
                     Vec::new()
                 } else {
                     steps(text)
                 };
+                let asks = steps.is_empty() && Some(entry.id) != dismissed && asks(text);
+                if asks {
+                    steps.push(YES.to_owned());
+                }
                 return (live || !steps.is_empty()).then_some(Offer {
                     continues: false,
+                    asks,
                     entry: entry.id,
                     steps,
                 });
@@ -157,6 +199,7 @@ fn eligible(transcript: &Transcript, dismissed: Option<EntryId>, live: bool) -> 
 fn continuing(entry: EntryId, dismissed: Option<EntryId>) -> Option<Offer> {
     (Some(entry) != dismissed).then(|| Offer {
         continues: true,
+        asks: false,
         entry,
         steps: vec![fl!("chat-next-continue")],
     })
@@ -228,7 +271,14 @@ pub(crate) fn current(
     if offer.continues {
         return Some((offer, agent));
     }
-    let mut result = live_chips(live, hidden, shortcuts);
+    // The answer to the reply's question comes first: the agent waits on it.
+    let mut result = Vec::new();
+    let mut agent = agent.into_iter();
+    if offer.asks {
+        result.extend(agent.next());
+    }
+    result.extend(live_chips(live, hidden, shortcuts));
+    result.truncate(sheprd_chat_protocol::next_step::MAX_NEXT_STEPS);
     for chip in agent {
         if result.len() == sheprd_chat_protocol::next_step::MAX_NEXT_STEPS {
             break;

@@ -374,6 +374,7 @@ embedded_icons! {
     "teleport.svg",
     "terminal.svg",
     "theme.svg",
+    "thumbs-up.svg",
     "trash.svg",
     "user.svg",
     "vscode.svg",

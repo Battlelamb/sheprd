@@ -37,12 +37,128 @@ data class NextStep(
     val entry: Long,
     /** One to [MAX_SUGGESTIONS] distinct suggestions, in the order written; the first is the main one. */
     val suggestions: List<String>,
+    /**
+     * The reply suggests nothing and ends with a question, so the main suggestion is the
+     * answer [YES], shown with a thumbs-up.
+     */
+    val asks: Boolean = false,
 ) {
     /** The main suggestion. */
     val text: String get() = suggestions.first()
 
+    /**
+     * Reads a reply line by line to tell whether it ends with a question (`next_step::Question`
+     * on the computer): its last line of prose asks one, and no code or interaction block follows.
+     * A bubble's text counts as prose, without its `:::`. The reader skips code fences itself and
+     * gives each of their lines to [code]; [line] also tells indented code (four columns after a
+     * blank line) from prose.
+     */
+    class Question {
+        var asks = false
+            private set
+        private var blank = true
+        private var indented = false
+        private var form = false
+
+        fun line(line: String) {
+            if (line.isBlank()) {
+                blank = true
+                return
+            }
+            if (!form && (blank || indented) && columns(line) >= 4) {
+                code()
+                indented = true
+                return
+            }
+            blank = false
+            indented = false
+            if (form) {
+                form = !ChatDirective.closes(line)
+                return
+            }
+            val answer = when (val directive = ChatDirective.of(line)) {
+                is ChatDirective.Interaction -> {
+                    form = true
+                    false
+                }
+                is ChatDirective.Bubble -> NextStep.question(directive.text)
+                null -> NextStep.question(ChatDirective.bubbleEnd(line) ?: line)
+                else -> null
+            }
+            if (answer != null) asks = answer
+        }
+
+        fun code() {
+            asks = false
+            blank = false
+            indented = false
+        }
+
+        /** How far [line] is indented, a tab reaching the next multiple of four. */
+        private fun columns(line: String): Int {
+            var width = 0
+            for (c in line) {
+                when (c) {
+                    ' ' -> width += 1
+                    '\t' -> width += 4 - width % 4
+                    else -> return width
+                }
+            }
+            return width
+        }
+    }
+
     companion object {
         const val DIRECTIVE = "::next"
+
+        /** What a reply offers when it suggests nothing itself and ends with a question (`next_step::YES`). */
+        const val YES = "Yes"
+
+        /** Closing marks that may follow a question's mark at a line's end. */
+        private val CLOSERS = setOf('*', '_', ')', '"', '\'', '\u201D', '\u2019', '\u00BB')
+
+        /**
+         * How [text], one line of prose, bears on whether a reply ends with a question
+         * (`next_step::question` on the computer): true when its last mark is `?` or `？`,
+         * perhaps inside emphasis, parentheses or quotes, false for other prose, and null for a
+         * blank line or one starting with `::`, which leave the answer to the lines before.
+         */
+        fun question(text: String): Boolean? {
+            val trimmed = text.trim()
+            val unindented = text.trimStart(' ')
+            if (trimmed.isEmpty() || (text.length - unindented.length <= 3 && unindented.startsWith("::"))) return null
+            val end = trimmed.trimEnd { it.isWhitespace() || it in CLOSERS }
+            return end.endsWith('?') || end.endsWith('\uFF1F')
+        }
+
+        /**
+         * Whether [text], an agent's reply, ends with a question ([Question]), skipping code
+         * fences, including one opened beside a bubble's name.
+         */
+        fun asks(text: String): Boolean {
+            if ('?' !in text && '\uFF1F' !in text) return false
+            var fence: Pair<Char, Int>? = null
+            val question = Question()
+            for (raw in text.split('\n')) {
+                val line = raw.removeSuffix("\r")
+                val open = fence
+                if (open != null) {
+                    if (MarkdownBlock.closesFence(line, open.first, open.second)) fence = null
+                    question.code()
+                    continue
+                }
+                var opening = MarkdownBlock.parseFence(line)
+                val bubble = ChatDirective.of(line) as? ChatDirective.Bubble
+                if (opening == null && bubble != null && !bubble.closed) opening = MarkdownBlock.parseFence(bubble.text)
+                if (opening != null) {
+                    fence = opening.first to opening.second
+                    question.code()
+                } else {
+                    question.line(line)
+                }
+            }
+            return question.asks
+        }
 
         /** The most characters (Unicode code points) a suggestion may have; a longer one is dropped, not cut. */
         const val MAX_CHARS = 200
@@ -92,8 +208,10 @@ data class NextStep(
                 when (val kind = entry.kind) {
                     is EntryKind.User -> return null
                     is EntryKind.Image -> if (kind.author == Author.USER) return null
-                    is EntryKind.Agent ->
-                        return NextStep(entry.id, AgentMessage.parse(kind.text).nextSteps)
+                    is EntryKind.Agent -> {
+                        val steps = AgentMessage.parse(kind.text).nextSteps
+                        return NextStep(entry.id, steps, asks = steps.isEmpty() && asks(kind.text))
+                    }
                     else -> Unit
                 }
             }
@@ -103,7 +221,8 @@ data class NextStep(
         /**
          * The suggestions the chat shows above its composer, or null: only when the turn ended
          * (idle, nothing asked, nothing queued), the chat takes prompts, the composer is empty
-         * and not dictating, and the person has not dismissed this entry's suggestion.
+         * and not dictating, and the person has not dismissed this entry's suggestion. A reply
+         * that suggests nothing and ends with a question offers [YES], ahead of [live]'s.
          */
         fun shown(
             transcript: Transcript?,
@@ -118,8 +237,11 @@ data class NextStep(
             if (!transcript.isTurnEnded || transcript.readOnly) return null
             val reply = lastReply(transcript.entries) ?: return null
             val agent = if (reply.entry == dismissedEntry) emptyList() else reply.suggestions
-            val steps = live?.merge(agent, hidden, shortcuts) ?: agent
-            return if (steps.isEmpty()) null else NextStep(reply.entry, steps)
+            val asks = reply.asks && reply.entry != dismissedEntry
+            val steps = mutableListOf<String>()
+            if (asks) offer(steps, YES)
+            (live?.merge(agent, hidden, shortcuts) ?: agent).forEach { offer(steps, it) }
+            return if (steps.isEmpty()) null else NextStep(reply.entry, steps, asks)
         }
 
         /** The most characters a notification action's title shows before it would be cut. */

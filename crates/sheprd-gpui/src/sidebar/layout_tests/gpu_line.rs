@@ -3,7 +3,8 @@ use crate::{system_load::Sample, usage::Host};
 
 fn gpu_sample() -> Sample {
     Sample {
-        cpu: Some(12.),
+        cpu: Some(10.),
+        cores: Some(32),
         memory: Some(crate::system_load::Memory {
             used: 4 << 30,
             total: 16 << 30,
@@ -28,6 +29,7 @@ fn a_host_with_a_gpu_adds_a_line_and_a_status_item_once_shown(cx: &mut gpui::Tes
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
         view.live.snapshot = Some(Arc::new(snapshot(1)));
+        view.sidebar_width = Some(350.);
         view.config.show_system_load = true;
         view.config.show_gpu_load = true;
         view.config.show_sidebar_gpu_load = true;
@@ -71,6 +73,9 @@ fn a_host_with_a_gpu_adds_a_line_and_a_status_item_once_shown(cx: &mut gpui::Tes
         (memory.left() - vram.left()).abs() < px(1.),
         "columns align"
     );
+    let ratio = cx.debug_bounds("system-load-cpu-ratio").unwrap();
+    assert!(ratio.left() >= cpu.left() && ratio.right() <= memory.left());
+    assert!(memory.right() <= header.right());
     let with_gpu = header.size.height;
 
     cx.update(|window, cx| {
@@ -140,10 +145,12 @@ fn two_hosts(
     density: crate::config::Density,
     system_load: bool,
     sample: Sample,
+    width: f32,
 ) -> &mut gpui::VisualTestContext {
     let (_view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
         view.live.snapshot = Some(Arc::new(snapshot(1)));
+        view.sidebar_width = Some(width);
         view.config.show_system_load = system_load;
         view.config.show_sidebar_gpu_load = true;
         view.config.layout.mode = crate::config::LayoutMode::from(density);
@@ -168,6 +175,33 @@ fn two_hosts(
     cx
 }
 
+#[gpui::test]
+fn cpu_count_keeps_gpu_label_aligned_in_rtl(cx: &mut gpui::TestAppContext) {
+    use sheprd_i18n::{Locale, Pseudo};
+
+    crate::i18n::show(&Pseudo::Bidi.locale());
+    let cx = two_hosts(
+        cx,
+        crate::config::Density::Comfortable,
+        true,
+        gpu_sample(),
+        420.,
+    );
+    crate::i18n::show(&Locale::FALLBACK);
+
+    // The outer columns can line up even when padding shifts their contents.
+    assert!(cx.debug_bounds("system-load-cpu-ratio").is_some());
+    let cpu = cx.debug_bounds("system-load-cpu-label").unwrap();
+    let gpu = cx.debug_bounds("system-load-gpu-label").unwrap();
+    assert!((cpu.left() - gpu.left()).abs() < px(1.), "{cpu:?}, {gpu:?}");
+    let memory = cx.debug_bounds("system-load-memory").unwrap();
+    let vram = cx.debug_bounds("system-load-vram").unwrap();
+    assert!(
+        (memory.left() - vram.left()).abs() < px(1.),
+        "{memory:?}, {vram:?}"
+    );
+}
+
 /// `nvidia-smi` prints `[N/A]` for utilization on some cards while still
 /// reporting memory; VRAM stays under memory rather than moving under CPU.
 #[gpui::test]
@@ -176,7 +210,7 @@ fn video_memory_without_utilization_stays_in_its_column(cx: &mut gpui::TestAppCo
     if let Some(gpu) = sample.gpu.as_mut() {
         gpu.busy = None;
     }
-    let cx = two_hosts(cx, crate::config::Density::Comfortable, true, sample);
+    let cx = two_hosts(cx, crate::config::Density::Comfortable, true, sample, 350.);
     assert!(cx.debug_bounds("system-load-gpu").is_none());
     let (memory, vram) = (
         cx.debug_bounds("system-load-memory").unwrap(),
@@ -192,7 +226,13 @@ fn video_memory_without_utilization_stays_in_its_column(cx: &mut gpui::TestAppCo
 /// name instead, even with CPU and memory hidden, so its tooltip has a target.
 #[gpui::test]
 fn compact_rows_show_a_gpu_gauge_without_cpu_and_memory(cx: &mut gpui::TestAppContext) {
-    let cx = two_hosts(cx, crate::config::Density::Compact, false, gpu_sample());
+    let cx = two_hosts(
+        cx,
+        crate::config::Density::Compact,
+        false,
+        gpu_sample(),
+        350.,
+    );
     assert!(
         cx.debug_bounds("host-gpu-local").is_none(),
         "no second line"
@@ -202,4 +242,23 @@ fn compact_rows_show_a_gpu_gauge_without_cpu_and_memory(cx: &mut gpui::TestAppCo
         "a tooltip target"
     );
     assert!(cx.debug_bounds("system-load-gpu-gauge").is_some());
+    assert!(cx.debug_bounds("system-load-cpu-ratio").is_none());
+}
+
+#[gpui::test]
+fn compact_cpu_count_yields_to_the_host_name(cx: &mut gpui::TestAppContext) {
+    for (width, fits) in [(350., true), (200., false)] {
+        let cx = two_hosts(
+            cx,
+            crate::config::Density::Compact,
+            true,
+            gpu_sample(),
+            width,
+        );
+        assert_eq!(cx.debug_bounds("system-load-cpu-ratio").is_some(), fits);
+        let label = cx.debug_bounds("host-label-local").unwrap();
+        let gauges = cx.debug_bounds("system-load-gauges").unwrap();
+        assert!(label.right() <= gauges.left());
+        assert!(gauges.right() <= cx.debug_bounds("host-status-local").unwrap().left());
+    }
 }

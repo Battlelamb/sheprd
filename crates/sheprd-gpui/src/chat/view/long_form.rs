@@ -431,13 +431,13 @@ impl SheprdWindow {
                     }
                 })
         } else {
-            div()
+            parts
+                .draft
                 .id("chat-long-form-field")
                 .debug_selector(|| "chat-long-form-field".into())
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
-                .children(chat.composer.clone())
         };
         let animating = progress < 1.;
         let chrome = crate::chat::long_form::chrome_opacity(progress);

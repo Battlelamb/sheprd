@@ -47,6 +47,14 @@ final class FleetSignals {
     private(set) var recapItems: [MorningRecap.Item] = []
     private(set) var waiting = 0
     private(set) var connections: [MachineConnection] = []
+    /// Use the last confirmed state during retries, just as the account sheet does.
+    var offlineDevices: Set<String> {
+        Set(connections.compactMap { connection in
+            if case .offline = connection.presentedStatus { return connection.id }
+            return nil
+        })
+    }
+
     /// The GitHub accounts each computer offers (`github_hosts`), for the
     /// avatar, which changes without the links changing.
     private(set) var gitHubAccounts: [[Home.GitHubAccount]] = []

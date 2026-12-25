@@ -24,6 +24,7 @@ indirect enum MenuEntry: Equatable {
 /// at a time.
 struct MenuAction: Equatable {
     var title: String
+    var accessibilityLabel: String?
     var systemImage: String?
     var isOn = false
     var isDisabled = false
@@ -31,7 +32,7 @@ struct MenuAction: Equatable {
     var perform: () -> Void
 
     static func == (a: Self, b: Self) -> Bool {
-        a.title == b.title && a.systemImage == b.systemImage && a.isOn == b.isOn
+        a.title == b.title && a.accessibilityLabel == b.accessibilityLabel && a.systemImage == b.systemImage && a.isOn == b.isOn
             && a.isDisabled == b.isDisabled && a.keepsMenuOpen == b.keepsMenuOpen
     }
 }
@@ -43,10 +44,10 @@ extension MenuEntry {
         .action(MenuAction(title: title, systemImage: systemImage, isOn: isOn, isDisabled: isDisabled, perform: perform))
     }
 
-    static func toggle(_ title: String, systemImage: String? = nil, isOn: Bool, isDisabled: Bool = false,
+    static func toggle(_ title: String, systemImage: String? = nil, accessibilityLabel: String? = nil, isOn: Bool, isDisabled: Bool = false,
                        keepsMenuOpen: Bool = false, set: @escaping (Bool) -> Void) -> Self {
-        .action(MenuAction(title: title, systemImage: systemImage, isOn: isOn, isDisabled: isDisabled,
-                           keepsMenuOpen: keepsMenuOpen) { set(!isOn) })
+        .action(MenuAction(title: title, accessibilityLabel: accessibilityLabel, systemImage: systemImage,
+                           isOn: isOn, isDisabled: isDisabled, keepsMenuOpen: keepsMenuOpen) { set(!isOn) })
     }
 }
 
@@ -157,13 +158,15 @@ struct StableMenu: UIViewRepresentable {
                 var attributes: UIMenuElement.Attributes = []
                 if action.isDisabled { attributes.insert(.disabled) }
                 if action.keepsMenuOpen { attributes.insert(.keepsMenuPresented) }
-                return UIAction(
+                let element = UIAction(
                     title: action.title,
                     image: action.systemImage.flatMap { UIImage(systemName: $0) },
                     identifier: UIAction.Identifier(id),
                     attributes: attributes,
                     state: action.isOn ? .on : .off
                 ) { [weak coordinator] _ in coordinator?.actions[id]?() }
+                if let label = action.accessibilityLabel { element.accessibilityLabel = label }
+                return element
             case let .section(title, children):
                 return UIMenu(title: title ?? "", options: .displayInline,
                               children: elements(children, path: id + ".", coordinator: coordinator))

@@ -28,7 +28,7 @@ struct AccountStatusTests {
     @Test func theDotIsSpokenNotOnlyColored() {
         #expect(AccountLink.attention.label == "A computer needs a look")
         #expect(AccountLink.connecting.label == "Connecting to a computer")
-        #expect(AccountLink.connected.label == "All computers connected")
+        #expect(AccountLink.connected.label == "Connected")
         #expect(AccountLink.offline.label == "Every computer offline")
     }
 

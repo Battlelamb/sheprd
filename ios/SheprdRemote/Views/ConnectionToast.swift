@@ -15,6 +15,7 @@ struct ConnectionToast: View {
     @Environment(AppModel.self) private var model
     @Environment(WindowState.self) private var window: WindowState?
     @Binding var pairing: Bool
+    let skipping: Set<LinkNotice.Kind>
     /// Whether connecting has lasted long enough to mention.
     @State private var patient = false
     @State private var keyboard = false
@@ -31,7 +32,7 @@ struct ConnectionToast: View {
             patient: patient,
             dismissed: model.dismissedNotices,
             // Home's cards ask about unpaired computers instead.
-            skipping: window?.home == true ? [.revoked] : []
+            skipping: window?.home == true ? skipping.union([.revoked]) : skipping
         )
         Group {
             if let notice {
@@ -122,8 +123,8 @@ extension View {
     /// Says at the bottom which computers are not live, on this view and
     /// on every screen a navigation stack it wraps pushes. Those screens
     /// make room for it with `makesRoomForConnectionToast`.
-    func connectionToast(pairing: Binding<Bool>) -> some View {
-        modifier(ConnectionToastHost(pairing: pairing))
+    func connectionToast(pairing: Binding<Bool>, skipping: Set<LinkNotice.Kind> = []) -> some View {
+        modifier(ConnectionToastHost(pairing: pairing, skipping: skipping))
     }
 
     /// Lets this screen scroll its last rows above the connection toast.
@@ -143,6 +144,7 @@ extension View {
 private struct ConnectionToastHost: ViewModifier {
     @Environment(WindowState.self) private var window: WindowState?
     @Binding var pairing: Bool
+    let skipping: Set<LinkNotice.Kind>
     @State private var space = ConnectionToastSpace()
 
     func body(content: Content) -> some View {
@@ -158,7 +160,7 @@ private struct ConnectionToastHost: ViewModifier {
                         AnnouncementToast()
                         CreationToast()
                     }
-                    ConnectionToast(pairing: $pairing)
+                    ConnectionToast(pairing: $pairing, skipping: skipping)
                 }
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { space.height = $0 }
             }

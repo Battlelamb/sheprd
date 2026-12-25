@@ -180,6 +180,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
         }
         let agents = terminals.filter { $0.agent != nil }
         let shells = terminals.filter { $0.agent == nil }
+        let offline = model.fleet.signals.offlineDevices
         let now = Date.now
 
         var nextSections: [SectionModel] = []
@@ -194,7 +195,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
                 case let .agent(item): GitHubDirect.shared.badge(for: item.workspace)
                 }
                 let content = HomeRowContent.make(
-                    row, grouped: sort == .workspace && !row.favorite, pullRequest: pr, now: now
+                    row, grouped: sort == .workspace && !row.favorite, pullRequest: pr, now: now, offline: offline.contains(row.device)
                 )
                 ids.append(content.id)
                 nextItems[content.id] = .agent(content)

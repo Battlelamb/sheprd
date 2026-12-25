@@ -13,7 +13,6 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SyncAlt
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,8 +52,6 @@ import org.sheprd.remote.ui.design.SettingsExpressiveGroup
 import org.sheprd.remote.ui.design.SettingsItemPosition
 import org.sheprd.remote.ui.design.SettingsNavRow
 import org.sheprd.remote.ui.design.SettingsSwitchRow
-import org.sheprd.remote.ui.design.Toast
-import org.sheprd.remote.ui.design.ToastLead
 import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.design.current
 import org.sheprd.remote.ui.design.settingsItemShape
@@ -115,7 +112,6 @@ internal fun SpecimenHome() {
             }
         }
     }
-    Toast("MacBook Air is offline", ToastLead.Glyph(Icons.Rounded.WifiOff, Tokens.Tone.held.current), detail = "Last seen 4 min ago")
 }
 
 /** Settings from catalog parts: a banner, grouped navigation, toggle and choice rows. */

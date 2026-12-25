@@ -48,6 +48,18 @@ struct LinkNoticeTests {
         #expect(LinkNotice.cleared(dismissed, online: ["a"]) == [.init(device: "b", kind: .offline)])
     }
 
+    @Test func agentListLeavesRoutineConnectionChangesToSettings() {
+        let links: [(String, LinkStatus)] = [("a", offline), ("b", .connecting)]
+        let skips = LinkNotice.agentListSkips
+        #expect(LinkNotice.worst(links, patient: true, dismissed: [], skipping: skips) == nil)
+        #expect(LinkNotice.worst(links, patient: true, dismissed: [])?.kind == .offline)
+        let unpaired = links + [("c", LinkStatus.revoked)]
+        #expect(LinkNotice.worst(unpaired, patient: true, dismissed: [], skipping: skips)?.kind == .revoked)
+        let phone = skips.union([.revoked])
+        #expect(LinkNotice.worst(unpaired, patient: true, dismissed: [], skipping: phone) == nil)
+        #expect(LinkNotice.worst(unpaired + [("d", .outdated)], patient: true, dismissed: [], skipping: phone)?.kind == .outdated)
+    }
+
     @Test func skippedKindsShowElsewhere() {
         let notice = LinkNotice.worst([("a", .revoked), ("b", offline)], patient: true, dismissed: [], skipping: [.revoked])
         #expect(notice == LinkNotice(kind: .offline, devices: ["b"]))

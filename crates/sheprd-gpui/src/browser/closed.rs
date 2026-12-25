@@ -13,7 +13,7 @@ use super::{
     Location, Pick, Scope, Store, Tab, TabId,
     view::{scope, store},
 };
-use crate::chat::{Chats, resume::ClosedChat};
+use crate::chat::{Chats, chats::ChatPane, resume::ClosedChat};
 use crate::i18n::fl;
 use crate::{SheprdWindow, window::Flash};
 use gpui::{Context, Window};
@@ -44,10 +44,14 @@ impl ClosedHerdrTab {
         chats: &Chats,
     ) -> Option<Self> {
         let tab = snapshot.tabs.iter().find(|tab| tab.tab_id == tab_id)?;
-        Some(Self::from_tab(snapshot, tab, chats))
+        Some(Self::from_tab(snapshot, tab, |id| chats.launching_chat(id)))
     }
 
-    fn from_tab(snapshot: &ClientShellSnapshot, tab: &ClientShellTab, chats: &Chats) -> Self {
+    pub(super) fn from_tab<'a>(
+        snapshot: &ClientShellSnapshot,
+        tab: &ClientShellTab,
+        chat_for: impl Fn(&str) -> Option<&'a ChatPane>,
+    ) -> Self {
         let label = tab
             .custom_label
             .then(|| tab.label.trim().to_owned())
@@ -67,6 +71,7 @@ impl ClosedHerdrTab {
         let mut preferred = focused.into_iter().chain(panes);
         // Prefer the chat in use, then another chat in this split tab.
         let chat = preferred.clone().find_map(|pane| {
+            let chat = chat_for(&pane.pane_id)?;
             let (chat, folder) = snapshot
                 .agents
                 .iter()
@@ -75,7 +80,7 @@ impl ClosedHerdrTab {
                         && agent.tab_id == tab.tab_id
                         && agent.workspace_id == tab.workspace_id
                 })
-                .find_map(|agent| ClosedChat::capture(chats, agent))?;
+                .find_map(|agent| ClosedChat::capture(chat, agent))?;
             Some((chat, folder.or_else(|| pane_cwd(pane))))
         });
         let (chat, cwd) = match chat {
@@ -406,7 +411,7 @@ impl SheprdWindow {
                 !open_tabs.contains(tab.tab_id.as_str())
                     && open_workspaces.contains(tab.workspace_id.as_str())
             })
-            .map(|tab| ClosedHerdrTab::from_tab(&seen, tab, &self.chats))
+            .map(|tab| ClosedHerdrTab::from_tab(&seen, tab, |id| self.chats.launching_chat(id)))
             .collect();
         if closed.is_empty() {
             return;

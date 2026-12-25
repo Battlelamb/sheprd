@@ -33,6 +33,21 @@ struct Claims(HashMap<String, Instant>);
 
 impl Global for Claims {}
 
+impl Resume {
+    /// A stalled window may notice its timeout only after another window
+    /// claimed the session. Never release that newer start's claim.
+    pub(in crate::chat) fn release_claim(&self, deadline: Instant, cx: &mut App) {
+        let claims = cx.default_global::<Claims>();
+        if claims
+            .0
+            .get(&self.session)
+            .is_some_and(|at| *at <= deadline)
+        {
+            claims.0.remove(&self.session);
+        }
+    }
+}
+
 /// What a chat's picker read of its project's sessions.
 #[derive(Default)]
 pub(crate) struct Picker {
@@ -297,11 +312,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let location = crate::chat::start::TabLocation::Workspace {
-            workspace: &tab.workspace_id,
-            cwd: tab.cwd.as_deref(),
-            label: tab.label.as_deref(),
-        };
+        let location = crate::chat::start::TabLocation::Reopen(tab);
         let start = |view: &mut Self| view.start_chat_at(chat.agent, location, None, true);
         let started = if let (Some(session), Some(cwd)) = (&chat.session, &tab.cwd) {
             // The closing pane can still be present in every window. Only

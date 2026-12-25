@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     SheprdWindow,
-    browser::Store,
+    browser::{ClosedHerdrTab, Store},
     chat::{discovery, start::PROGRAM_ENV},
     sidebar::layout_tests::fixture_window,
     window::MockPeer,
@@ -142,8 +142,7 @@ fn an_already_resumed_chat_gets_focus_instead_of_a_second_writer(cx: &mut TestAp
             view.endpoints[0].request_surface_for_test();
             chat(view, SESSION);
             let snapshot = view.live.snapshot.as_ref().unwrap();
-            let closed =
-                crate::browser::ClosedHerdrTab::capture(snapshot, "w1:t1", &view.chats).unwrap();
+            let closed = ClosedHerdrTab::capture(snapshot, "w1:t1", &view.chats).unwrap();
             view.record_closed_herdr_tab(closed, cx);
 
             // A different program has since loaded the same conversation.
@@ -157,4 +156,79 @@ fn an_already_resumed_chat_gets_focus_instead_of_a_second_writer(cx: &mut TestAp
     let request = peer.request();
     assert_eq!(request["method"], "pane.focus");
     assert_eq!(request["params"]["pane_id"], "w1:p2");
+}
+
+#[gpui::test]
+fn a_delayed_close_records_the_session_that_arrived_while_hidden(cx: &mut TestAppContext) {
+    let peer = MockPeer::advertising(&["tab.close"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update(cx, |view, cx| {
+        start::local_window(view, &peer, cx);
+        view.config.undo_close_tab = crate::config::UndoCloseTab {
+            enabled: true,
+            window: Duration::ZERO,
+        };
+        chat(view, "");
+        // The chat is in a background tab with a neighbour to show.
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let mut tab = snapshot.tabs[0].clone();
+        tab.tab_id = "w1:t2".into();
+        tab.focused = false;
+        snapshot.tabs.push(tab);
+        snapshot.panes[0].tab_id = "w1:t2".into();
+        snapshot.agents[0].tab_id = "w1:t2".into();
+        let initial = ClosedHerdrTab::capture(snapshot, "w1:t2", &view.chats).unwrap();
+        assert!(view.defer_tab_close(&initial, cx));
+        chat(view, SESSION);
+        let snapshot = view.live.snapshot.as_ref().unwrap();
+        let latest = ClosedHerdrTab::capture(snapshot, "w1:t2", &view.chats).unwrap();
+        assert_ne!(initial, latest);
+        let (scope, workspace) = view.browser_key().unwrap();
+        let mut expected = Store::default();
+        expected.record_closed_herdr_tab(scope.clone(), latest);
+        view.poll_undo_close(cx);
+        assert!(!view.undo_waits("w1:t2"));
+        assert_eq!(
+            cx.global::<Store>().peek_closed(&scope, &workspace),
+            expected.peek_closed(&scope, &workspace)
+        );
+    });
+}
+
+#[gpui::test]
+fn a_rejected_tab_creation_returns_the_chat_and_releases_its_session(cx: &mut TestAppContext) {
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            start::local_window(view, &peer, cx);
+            view.endpoints[0].request_surface_for_test();
+            chat(view, SESSION);
+            let snapshot = view.live.snapshot.as_ref().unwrap();
+            let closed = ClosedHerdrTab::capture(snapshot, "w1:t1", &view.chats).unwrap();
+            view.record_closed_herdr_tab(closed, cx);
+            let (scope, workspace) = view.browser_key().unwrap();
+            let expected = cx
+                .global::<Store>()
+                .peek_closed(&scope, &workspace)
+                .cloned();
+            view.reopen_closed_tab(window, cx);
+            assert!(view.chat_starting());
+            let request = peer.request();
+            let id = request["id"].as_str().unwrap().to_owned();
+            view.live.script_response = Some((id, Some(Err(Arc::new(crate::Error::NotConnected)))));
+            view.poll_chat_start(cx);
+            assert!(!view.chat_starting());
+            assert!(view.flash.is_some());
+            assert_eq!(
+                cx.global::<Store>().peek_closed(&scope, &workspace),
+                expected.as_ref()
+            );
+            view.reopen_closed_tab(window, cx);
+            assert!(
+                view.chat_starting(),
+                "the failed launch still owns the session"
+            );
+        })
+    });
 }

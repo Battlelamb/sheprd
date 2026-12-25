@@ -50,11 +50,10 @@ pub(crate) struct ClosedChat {
 
 impl ClosedChat {
     pub(crate) fn capture(
-        chats: &super::Chats,
+        pane: &super::chats::ChatPane,
         reported: &sheprd_client::protocol::ClientShellAgent,
     ) -> Option<(Self, Option<String>)> {
         let endpoint = super::discovery::endpoint(&reported.tokens)?;
-        let pane = chats.launching_chat(&reported.pane_id)?;
         if pane.target.endpoint != endpoint || pane.target.existing.is_some() {
             return None;
         }

@@ -409,8 +409,8 @@ impl Job {
         {
             return;
         }
-        input.update(cx, |input, cx| input.clear(cx));
-        pane.attachments.clear();
+        let files = std::mem::take(&mut pane.attachments);
+        input.update(cx, |input, cx| input.clear_with_files(files, cx));
         pane.place = pane.place.as_ref().map(|_| Default::default());
         let used = std::mem::take(&mut pane.pending_shortcut_uses);
         if !used.is_empty() {

@@ -22,6 +22,7 @@ impl SheprdWindow {
         pane_id: &str,
         host: sheprd_client::ConnectTarget,
         paths: Vec<PathBuf>,
+        paste: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -98,9 +99,9 @@ impl SheprdWindow {
                             }
                             let remote = remote.iter().map(PathBuf::from).collect();
                             if attached {
-                                this.add_chat_files(&pane_id, remote, window, cx);
+                                this.add_chat_files(&pane_id, remote, paste, window, cx);
                             } else {
-                                pane.take_files(remote);
+                                pane.receive_files(remote, paste, cx);
                             }
                             true
                         }

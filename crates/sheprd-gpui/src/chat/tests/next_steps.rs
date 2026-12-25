@@ -330,6 +330,32 @@ mod window {
         poll(&view, &program, cx);
         assert!(cx.debug_bounds("chat-next-1").is_some());
         let chip = cx.debug_bounds("chat-next-1").unwrap();
+        cx.simulate_click(
+            chip.center(),
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        );
+        let draft = |cx: &gpui::VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                view.chats
+                    .panes()
+                    .next()
+                    .unwrap()
+                    .composer
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .text()
+                    .to_owned()
+            })
+        };
+        assert_eq!(draft(cx), "Run it");
+        cx.simulate_keystrokes(crate::actions::HISTORY_KEYS[0]);
+        assert_eq!(draft(cx), "");
+        poll(&view, &program, cx);
+        let chip = cx.debug_bounds("chat-next-1").unwrap();
         cx.simulate_click(chip.center(), Modifiers::default());
         match read(&mut stream) {
             Some(ClientMessage::Command {

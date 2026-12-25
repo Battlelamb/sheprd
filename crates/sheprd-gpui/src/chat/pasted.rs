@@ -70,10 +70,19 @@ impl SheprdWindow {
         let target = pane.target.clone();
         let cursor = pane.session.since();
         let is_image = matches!(paste, Paste::Image(_));
-        let save = cx.background_spawn(async move { save(paste) });
+        let save = cx.background_spawn(async move {
+            match paste {
+                Paste::Image(image) => (save_image(image), None),
+                Paste::Text(text) => {
+                    let saved = save("pastes", "pasted-", "txt", text.as_bytes());
+                    let keep = text.len() <= crate::multiline_input::MAX_HISTORY_BYTES;
+                    (saved, keep.then_some(text))
+                }
+            }
+        });
         let pane_id = pane_id.to_owned();
         cx.spawn_in(window, async move |this, cx| {
-            let saved = save.await;
+            let (saved, text) = save.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let attached = this
                     .chats
@@ -93,10 +102,18 @@ impl SheprdWindow {
                 }
                 let error = match saved {
                     Ok(path) if attached => {
-                        return this.attach_chat_files(&pane_id, vec![path], window, cx);
+                        return this.attach_chat_files_with_paste(
+                            &pane_id,
+                            vec![path],
+                            text,
+                            window,
+                            cx,
+                        );
                     }
                     // Nothing to copy to this computer's own chat.
-                    Ok(path) if target.is_local() => return pane.take_files(vec![path]),
+                    Ok(path) if target.is_local() => {
+                        return pane.receive_files(vec![path], text, cx);
+                    }
                     // Its host is away: the file cannot be copied there yet.
                     Ok(_) => fl!("chat-reconnecting"),
                     Err(error) => error.localize(),
@@ -115,20 +132,18 @@ impl SheprdWindow {
 }
 
 /// Blocking: for a picture decodes and may transcode; writes the file.
-fn save(paste: Paste) -> crate::Result<PathBuf> {
-    let (kind, prefix, extension, bytes) = match paste {
-        Paste::Image(image) => {
-            let PreparedImage {
-                bytes, extension, ..
-            } = Source::Clipboard(image).prepare()?;
-            ("images", "", extension, bytes)
-        }
-        Paste::Text(text) => ("pastes", "pasted-", "txt", text.into_bytes()),
-    };
+fn save_image(image: Image) -> crate::Result<PathBuf> {
+    let PreparedImage {
+        bytes, extension, ..
+    } = Source::Clipboard(image).prepare()?;
+    save("images", "", extension, &bytes)
+}
+
+fn save(kind: &str, prefix: &str, extension: &str, bytes: &[u8]) -> crate::Result<PathBuf> {
     let root = super::page::private_folder(kind)
         .ok_or(Error::Folder)
         .map_err(super::Error::from)?;
-    Ok(write(&root, prefix, extension, &bytes).map_err(super::Error::from)?)
+    Ok(write(&root, prefix, extension, bytes).map_err(super::Error::from)?)
 }
 
 fn write(root: &Path, prefix: &str, extension: &str, bytes: &[u8]) -> Result<PathBuf, Error> {

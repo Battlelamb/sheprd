@@ -437,7 +437,7 @@ impl SheprdWindow {
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
-                .children(chat.composer.clone())
+                .map(|field| Self::composer_field(field, chat, cx))
         };
         let animating = progress < 1.;
         let chrome = crate::chat::long_form::chrome_opacity(progress);

@@ -10,6 +10,8 @@ use gpui::{ClipboardItem, Modifiers, TestAppContext};
 use sheprd_chat_protocol::Command;
 use sheprd_client::ConnectTarget;
 
+mod undo;
+
 fn idle() -> ServerMessage {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Idle;
@@ -118,17 +120,30 @@ fn a_long_paste_attaches_as_a_txt_file_and_leaves_the_field(cx: &mut TestAppCont
     cx.simulate_keystrokes(paste_key());
     cx.run_until_parked();
     poll(&view, &program, cx);
-    let (draft, attached) = view.read_with(cx, |view, cx| {
-        let pane = view.chats.panes().next().unwrap();
-        let draft = pane.composer.as_ref().unwrap().read(cx).text().to_string();
-        (draft, pane.attachments.clone())
-    });
+    let state = |cx: &gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let pane = view.chats.panes().next().unwrap();
+            (
+                pane.composer.as_ref().unwrap().read(cx).text().to_owned(),
+                pane.attachments.clone(),
+            )
+        })
+    };
+    let (draft, attached) = state(cx);
     assert_eq!(draft, "see: ");
     let [file] = attached.as_slice() else {
         panic!("one attachment, got {attached:?}");
     };
     assert_eq!(file.extension().unwrap(), "txt");
     assert_eq!(std::fs::read_to_string(file).unwrap(), text);
+    let [undo, redo] = crate::actions::HISTORY_KEYS;
+    cx.simulate_keystrokes(undo);
+    assert_eq!(state(cx), (format!("see: {text}"), vec![]));
+    cx.simulate_keystrokes(undo);
+    assert_eq!(state(cx), ("see: ".into(), vec![]));
+    cx.simulate_keystrokes(redo);
+    cx.simulate_keystrokes(redo);
+    assert_eq!(state(cx), ("see: ".into(), attached.clone()));
     std::fs::remove_file(file).unwrap();
 }
 

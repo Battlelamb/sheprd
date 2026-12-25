@@ -34,7 +34,13 @@ actions!(
 
 // Edit menu items. Each element registers only the ones it can perform, so
 // GPUI disables the rest while that element has focus.
-actions!(edit, [Cut, Copy, Paste, SelectAll]);
+actions!(edit, [Cut, Copy, Paste, SelectAll, Undo, Redo]);
+
+pub(crate) const HISTORY_KEYS: [&str; 2] = if CTRL_SHORTCUTS {
+    ["ctrl-z", "ctrl-shift-z"]
+} else {
+    ["cmd-z", "cmd-shift-z"]
+};
 
 /// No element sets this context, so these bindings never match a keystroke.
 /// They exist only so the Edit menu shows its standard shortcuts. The focused
@@ -159,6 +165,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys(crate::menu::devices::add_device_key_bindings());
     let [cut, copy, paste, select_all] = EDIT_KEYS;
     cx.bind_keys([
+        KeyBinding::new(HISTORY_KEYS[0], Undo, Some(EDIT_MENU_LABELS)),
+        KeyBinding::new(HISTORY_KEYS[1], Redo, Some(EDIT_MENU_LABELS)),
         KeyBinding::new(cut, Cut, Some(EDIT_MENU_LABELS)),
         KeyBinding::new(copy, Copy, Some(EDIT_MENU_LABELS)),
         KeyBinding::new(paste, Paste, Some(EDIT_MENU_LABELS)),

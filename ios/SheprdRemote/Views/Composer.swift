@@ -160,8 +160,23 @@ struct Composer: View {
         model.hiddenHints[key] = Set(liveSteps?.hints.map(\.key) ?? [])
     }
 
+    // Pictures and context hide the card before submission. Keep the offer
+    // that supplied the words, even if live recommendations change meanwhile.
+    private var suggestedDraft: NextStep.Draft? {
+        nextDraft?.text == draft ? nextDraft : nil
+    }
+
+    private func dismissSubmitted(_ submitted: NextStep.Draft?) {
+        if let submitted {
+            model.spentNextSteps[key] = submitted.entry
+            model.hiddenHints[key] = submitted.hintKeys
+        } else if let offer = NextStep.offer(in: transcript) {
+            model.spentNextSteps[key] = offer.entry
+        }
+    }
+
     private var nextStep: NextStep.Offer? {
-        guard destination == .chat, draft.isEmpty || nextDraft?.text == draft,
+        guard destination == .chat, draft.isEmpty || suggestedDraft != nil,
               pictures.isEmpty, contexts.isEmpty, !dictation.active, !composing, !saving else { return nil }
         return NextStep.offer(
             in: transcript, dismissed: model.spentNextSteps[key], live: liveSteps,
@@ -652,7 +667,7 @@ struct Composer: View {
         guard choices.allSatisfy({ available.contains($0) }) else { return }
         var combined = NextStep.Draft(entry: offer.entry)
         if !draft.isEmpty, let nextDraft { combined = nextDraft }
-        combined.add(choices)
+        combined.add(choices, live: liveSteps)
         nextDraft = combined
         draft = combined.text
         insertion = draft.utf16.count
@@ -669,6 +684,7 @@ struct Composer: View {
             }
         }
         let sent = contexts
+        let submitted = suggestedDraft
         let words = draft
         let photos = pictures
         let message = DraftContext.message(words, sent)
@@ -701,6 +717,7 @@ struct Composer: View {
                 let failure = await model.fleet.send(.prompt(text: message, attachments: ids, shortcuts: model.shortcuts.hints), to: key, contextEpoch: scope.epoch)
                 store.sent(outgoing, failed: failure != nil)
                 if let failure { problem = failure; return }
+                dismissSubmitted(submitted)
                 sends += 1
                 if draft.hasPrefix(words) { draft.removeFirst(words.count) }
                 pictures.removeAll { picture in photos.contains { $0.id == picture.id } }
@@ -731,13 +748,7 @@ struct Composer: View {
             sendToTerminal(text, pictures: sentPictures)
             return
         }
-        // Answered: the suggestion does not come back while the chat has
-        // yet to show the prompt.
-        if let offer = nextStep, nextDraft?.entry == offer.entry {
-            dismissNext(offer)
-        } else if let offer = NextStep.offer(in: transcript) {
-            model.spentNextSteps[key] = offer.entry
-        }
+        let submitted = suggestedDraft
         if !model.fleet.demo, let machine = model.fleet.machines.first(where: { $0.id == key.device }) {
             let outbox = model.fleet.outbox
             let pin = machine.computer.fingerprint
@@ -761,6 +772,7 @@ struct Composer: View {
                 let previousDraft = draftSend
                 Task {
                     guard await outbox.enqueue(item) else { saving = false; return }
+                    dismissSubmitted(submitted)
                     recent = typed && !direct && !waiting ? item.id : nil
                     if draft.hasPrefix(text) { draft.removeFirst(text.count) }
                     pictures.removeAll { picture in sentPictures.contains { $0.id == picture.id } }
@@ -777,6 +789,7 @@ struct Composer: View {
                 return
             }
         }
+        dismissSubmitted(submitted)
         draft = ""
         pictures = []
         dictation.reset()

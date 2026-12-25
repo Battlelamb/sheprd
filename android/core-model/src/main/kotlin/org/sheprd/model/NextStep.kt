@@ -44,10 +44,18 @@ data class NextStep(
     val asks: Boolean = false,
 ) {
     /** Keep offering the other rows only while this reply's draft is unchanged. */
-    data class Draft(val entry: Long, private val picked: List<String> = emptyList()) {
+    data class Draft(
+        val entry: Long,
+        private val picked: List<String> = emptyList(),
+        val hintKeys: Set<String> = emptySet(),
+    ) {
         val text = picked.joinToString("\n")
 
-        fun add(choices: List<NextSuggestion>) = Draft(entry, (picked + choices.map { it.text }).distinct())
+        fun add(choices: List<NextSuggestion>, live: Recommendations? = null) = Draft(
+            entry,
+            (picked + choices.map { it.text }).distinct(),
+            hintKeys + live?.hints.orEmpty().map { it.key },
+        )
 
         fun remaining(offer: NextStep, suggestions: List<NextSuggestion>): List<NextSuggestion> =
             if (entry != offer.entry) emptyList() else suggestions.filterNot { it.text in picked }

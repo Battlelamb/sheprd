@@ -789,7 +789,7 @@ fun ChatScreen(
                             onEdit = { choices ->
                                 val unchanged = adding?.let { it.text == draft } ?: draft.isBlank()
                                 if (sending || !unchanged) return@NextStepSuggestions
-                                val combined = (adding ?: NextStep.Draft(shownNext.entry)).add(choices)
+                                val combined = (adding ?: NextStep.Draft(shownNext.entry)).add(choices, liveSteps)
                                 nextDraft = combined
                                 draft = combined.text
                                 composerFocus.requestFocus()
@@ -859,8 +859,9 @@ fun ChatScreen(
                                     val sentImages = pickedImages
                                     submit(if (contexts.isEmpty()) sentDraft.trim() else sentDraft, sentImages, includeContext = contexts.isNotEmpty(), typed = true) {
                                         if (contexts.isNotEmpty()) ChatDrafts.update(key) { it.copy(context = it.context - contexts.toSet()) }
-                                        if (adding != null && adding.entry == nextStep?.entry) {
-                                            NextStepDismissals.dismiss(key, adding.entry, liveSteps?.hints.orEmpty().map { it.key }.toSet())
+                                        // Attachments can hide the card before submission.
+                                        if (adding != null) {
+                                            NextStepDismissals.dismiss(key, adding.entry, adding.hintKeys)
                                         }
                                         nextDraft = null
                                         draft = draft.removePrefix(sentDraft)

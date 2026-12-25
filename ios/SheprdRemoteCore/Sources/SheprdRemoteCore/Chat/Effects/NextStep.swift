@@ -232,12 +232,14 @@ public enum NextStep {
     /// Keep the remaining rows available while composing from this reply.
     public struct Draft: Sendable {
         public let entry: EntryId
+        public private(set) var hintKeys: Set<String> = []
         private var picked: [String] = []
         public private(set) var text = ""
 
         public init(entry: EntryId) { self.entry = entry }
 
-        public mutating func add(_ choices: [Suggestion]) {
+        public mutating func add(_ choices: [Suggestion], live: Recommendations? = nil) {
+            if let live { hintKeys.formUnion(live.hints.map(\.key)) }
             for choice in choices where !picked.contains(choice.text) {
                 picked.append(choice.text)
             }

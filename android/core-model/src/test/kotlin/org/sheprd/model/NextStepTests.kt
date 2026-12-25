@@ -143,6 +143,18 @@ class NextStepTests {
     }
 
     @Test
+    fun submittingWithAPhotoDismissesTheOriginalHints() {
+        val chat = idle(agent(2, "Done."))
+        val live = Recommendations(listOf(Recommendations.Hint("job", "Fix CI")), false)
+        val offer = requireNotNull(NextStep.shown(chat, true, live = live))
+        val draft = NextStep.Draft(offer.entry).add(NextSuggestion.resolve(offer.suggestions, TextShortcuts()), live)
+        assertNull(NextStep.shown(chat, false, live = live))
+        assertNull(NextStep.shown(chat, true, dismissedEntry = draft.entry, live = live, hidden = draft.hintKeys))
+        val fresh = Recommendations(listOf(Recommendations.Hint("new", "Review")), true)
+        assertEquals("Review", NextStep.shown(chat, true, dismissedEntry = draft.entry, live = fresh, hidden = draft.hintKeys)?.text)
+    }
+
+    @Test
     fun liveHintsChangeWithoutAnotherReply() {
         val chat = idle(agent(2, "Done."))
         val failed = Recommendations(listOf(Recommendations.Hint("job", "Fix CI", "Fix CI")), false)

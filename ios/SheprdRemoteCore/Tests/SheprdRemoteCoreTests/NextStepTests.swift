@@ -108,6 +108,18 @@ import Testing
         return transcript
     }
 
+    @Test func submittingWithAPhotoDismissesTheOriginalHints() throws {
+        let chat = finished([Entry(id: 2, kind: .agent(text: "Done."))])
+        let live = NextStep.Recommendations(hints: [.init(key: "job", label: "Fix CI", shortcut: nil)], passed: false)
+        let offer = try #require(NextStep.offer(in: chat, live: live))
+        var draft = NextStep.Draft(entry: offer.entry)
+        draft.add(offer.suggestions(shortcuts: []), live: live)
+        // During upload the composer clears before the transcript changes.
+        #expect(NextStep.offer(in: chat, dismissed: draft.entry, live: live, hidden: draft.hintKeys) == nil)
+        let fresh = NextStep.Recommendations(hints: [.init(key: "new", label: "Review", shortcut: nil)], passed: true)
+        #expect(NextStep.offer(in: chat, dismissed: draft.entry, live: fresh, hidden: draft.hintKeys)?.texts == ["Review"])
+    }
+
     @Test func liveSuggestionsChangeWithoutAnotherReply() {
         let transcript = finished([Entry(id: 2, kind: .agent(text: "Done."))])
         let failed = NextStep.Recommendations(hints: [.init(key: "job", label: "Fix CI", shortcut: "Fix CI")], passed: false)

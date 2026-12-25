@@ -869,23 +869,9 @@ impl SheprdWindow {
         if agents {
             return self.step_agents(command, window, cx);
         }
-        let workspaces = self.stepping_workspaces(cx);
-        let rows: Vec<(usize, &str)> = workspaces
-            .iter()
-            .map(|(host, id)| (*host, id.as_str()))
-            .collect();
-        let selected = self.selected_endpoint;
-        // The workspace in front may be one the app keeps for Herdr 2.
-        let front = self.browser_key().map(|(_, workspace)| workspace);
-        let current = rows
-            .iter()
-            .position(|&(host, id)| host == selected && Some(id) == front.as_deref());
-        let Some(&(host, id)) = crate::sidebar::sidebar_step(&rows, current, selected, command)
-            .and_then(|index| rows.get(index))
-        else {
+        let Some((host, id)) = self.workspace_step(command, cx) else {
             return false;
         };
-        let id = id.to_owned();
         let endpoint = self.endpoints[host].id.clone();
         self.activate_sidebar_workspace(&endpoint, &id, window, cx);
         false

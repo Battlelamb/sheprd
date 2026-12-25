@@ -255,12 +255,28 @@ impl SheprdWindow {
                 || !self.panel_agents().is_empty())
     }
 
-    /// The rows a workspace step lands on: the sidebar's rows less retained
-    /// projects, whose activation reopens a folder as a new space.
-    pub(crate) fn stepping_workspaces(&self, cx: &App) -> Vec<WorkspaceRow> {
-        let mut rows = self.sidebar_workspaces(cx);
-        rows.retain(|(host, id)| !self.is_closed_project_row(&self.endpoints[*host].id, id, cx));
-        rows
+    /// The row a workspace command lands on. Previous and next pass over
+    /// retained projects, whose activation reopens a folder as a new space;
+    /// numbers count every row, as the compact rail shows them.
+    pub(crate) fn workspace_step(&self, command: Command, cx: &App) -> Option<WorkspaceRow> {
+        let mut listed = self.sidebar_workspaces(cx);
+        if !matches!(command, Command::WorkspaceNumber(_)) {
+            listed.retain(|(host, id)| {
+                !self.is_closed_project_row(&self.endpoints[*host].id, id, cx)
+            });
+        }
+        let rows: Vec<(usize, &str)> = listed
+            .iter()
+            .map(|(host, id)| (*host, id.as_str()))
+            .collect();
+        let selected = self.selected_endpoint;
+        // The workspace in front may be one the app keeps for Herdr 2.
+        let front = self.browser_key().map(|(_, workspace)| workspace);
+        let current = rows
+            .iter()
+            .position(|&(host, id)| host == selected && Some(id) == front.as_deref());
+        let index = step(&rows, current, selected, command)?;
+        listed.into_iter().nth(index)
     }
 
     /// The agents the panel paints, by host index, in its order: every

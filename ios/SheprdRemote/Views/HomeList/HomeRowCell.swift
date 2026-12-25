@@ -41,6 +41,7 @@ final class HomeRowCell: UITableViewCell {
     private let detail = UILabel()
     private let place = UILabel()
     private let hostname = UILabel()
+    private let offline = UIImageView()
     private var button: CardPillButton?
 
     private(set) var content: HomeRowContent?
@@ -69,6 +70,8 @@ final class HomeRowCell: UITableViewCell {
         for label in [title, time, status, detail, place, hostname] {
             contentView.addSubview(label)
         }
+        offline.contentMode = .scaleAspectFit
+        contentView.addSubview(offline)
         isAccessibilityElement = true
         accessibilityTraits = .button
     }
@@ -141,6 +144,7 @@ final class HomeRowCell: UITableViewCell {
         hostname.font = style.captionSemibold
         hostname.text = face.hostname
         hostname.isHidden = face.hostname == nil
+        offline.image = face.offline ? style.offlineImage : nil
         draft.isHidden = !face.drafted
         if face.drafted { draft.contents = style.art.painted("pencil.circle.fill", font: style.footnote, color: tintColor)?.cgImage }
         time.font = HomeRowLayout.timeFont(face, style)
@@ -278,6 +282,7 @@ final class HomeRowCell: UITableViewCell {
         detail.frame = layout.detail
         place.frame = layout.place
         hostname.frame = layout.hostname
+        offline.frame = layout.offline
         pill.frame = layout.pill
         labels.place(layout.tags)
         disclosure.frame = layout.accessory

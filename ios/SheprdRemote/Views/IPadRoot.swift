@@ -194,7 +194,7 @@ struct IPadRoot: View {
         TabView(selection: $tab) {
             Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: SidebarTab.chats) {
                 NavigationStack { chats.makesRoomForConnectionToast() }
-                    .connectionToast(pairing: $pairing)
+                    .connectionToast(pairing: $pairing, skipping: query.isEmpty && !searching ? LinkNotice.agentListSkips : [])
             }
             .badge(model.fleet.signals.waiting)
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: SidebarTab.workspaces) {

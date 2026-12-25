@@ -126,8 +126,16 @@ struct AgentFilterMenu: View {
             }))
         }
         if choices.hosts.count > 1 {
+            let offline = model.fleet.signals.offlineDevices
             entries.append(.section("Computers", choices.hosts.map { host in
-                toggle(host.name, on: host.device == choices.device) { model.tagFilter.device = $0 ? host.device : nil }
+                let disconnected = offline.contains(host.device)
+                return .toggle(
+                    host.name, systemImage: disconnected ? "wifi.slash" : nil,
+                    accessibilityLabel: disconnected ? "\(host.name), \(String(localized: "Offline"))" : nil,
+                    isOn: host.device == choices.device
+                ) { selected in
+                    withAnimation(.snappy) { model.tagFilter.device = selected ? host.device : nil }
+                }
             }))
         }
         if !choices.repositories.isEmpty {

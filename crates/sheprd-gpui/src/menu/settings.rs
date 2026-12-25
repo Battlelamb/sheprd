@@ -213,6 +213,9 @@ impl SheprdWindow {
                         if config.show_menu_bar != this.config.show_menu_bar {
                             this.menu_bar_visible = config.show_menu_bar;
                         }
+                        if config.chat.device_view != this.config.chat.device_view {
+                            this.reset_automatic_displays(cx);
+                        }
                         this.config = config.clone();
                         // i18n: data
                         if this.config.theme != "Follow Herdr" {

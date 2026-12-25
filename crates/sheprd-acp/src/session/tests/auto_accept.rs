@@ -118,3 +118,43 @@ fn a_question_only_a_person_answers_still_waits() {
     );
     assert!(asked.allow_option().is_none());
 }
+
+#[test]
+fn manual_grants_keep_their_kinds_and_wait_even_when_auto_accept_is_toggled() {
+    use sheprd_chat_protocol::PermissionKind;
+
+    let mut harness = ready();
+    prompt(&mut harness, 0, "check an app");
+    harness.command(0, Command::SetAutoAccept { on: true });
+    harness.input(Input::Agent(
+        HarnessId::default(),
+        Inbound::Request {
+            id: wire::RequestId::Number(14),
+            method: "session/request_permission".to_owned(),
+            params: json!({
+                "sessionId": "s1", "_meta": {"herdr.manual": true},
+                "toolCall": {"toolCallId": "call-14", "title": "Allow Computer Use?"},
+                "options": [
+                    {"optionId": "accept", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "always", "name": "Always allow", "kind": "allow_always"}
+                ]
+            }),
+        },
+    ));
+    assert_eq!(answer_to(&harness, 14), None);
+    harness.command(0, Command::SetAutoAccept { on: false });
+    harness.command(0, Command::SetAutoAccept { on: true });
+    assert_eq!(answer_to(&harness, 14), None);
+    let asked = &harness.transcript().permissions[0];
+    assert_eq!(asked.options[0].kind, PermissionKind::AllowOnce);
+    assert_eq!(asked.options[1].kind, PermissionKind::AllowAlways);
+    let permission = asked.id;
+    harness.command(
+        0,
+        Command::Answer {
+            permission,
+            option: "always".into(),
+        },
+    );
+    assert_eq!(answer_to(&harness, 14), Some(selected("always")));
+}

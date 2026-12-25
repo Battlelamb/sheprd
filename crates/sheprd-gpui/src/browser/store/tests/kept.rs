@@ -309,6 +309,7 @@ fn promoting_a_herdr_workspace_moves_tabs_without_ending_terminals() {
     store.record_closed_herdr_tab(
         scope.clone(),
         crate::browser::ClosedHerdrTab {
+            chat: None,
             workspace_id: "w1".into(),
             tab_id: "w1:t1".into(),
             label: Some("1".into()),

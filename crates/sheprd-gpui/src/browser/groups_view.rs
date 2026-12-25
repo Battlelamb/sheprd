@@ -835,37 +835,37 @@ impl SheprdWindow {
         };
         self.keep_core_workspace_folders(&tab.scope, cx);
         let pick = Pick::Page(id);
-        let key = (tab.scope.clone(), tab.workspace_id.clone());
+        let key = (tab.scope, tab.workspace_id);
         // Only the focused workspace's strips are known here; another
         // workspace's group is given a tab when it is next shown.
         let focused = self.browser_key().as_ref() == Some(&key);
-        let group = self
-            .browser
-            .layouts
-            .get(&key)
-            .filter(|_| focused)
-            .map(|layout| layout.owner(&pick));
+        let layout = self.browser.layouts.get(&key);
+        let group = layout.filter(|_| focused).map(|layout| layout.owner(&pick));
         let before = group.map_or_else(Vec::new, |group| self.group_tabs(group, cx));
-        let shown = self
-            .browser
-            .layouts
-            .get_mut(&key)
-            .and_then(|layout| layout.forget(&pick));
+        let layout = self.browser.layouts.get_mut(&key);
+        let shown = layout.and_then(|layout| layout.forget(&pick));
         crate::browser::Store::update(cx, |store| store.close(id));
         self.forget_browser_tabs(|tab| tab == id);
         if !focused {
             self.browser.emptied.extend(shown);
-        }
-        if let (Some(group), Some(shown)) = (group, shown)
-            && group == shown
+        } else if let Some(group) = group
+            && shown == Some(group)
         {
             // Alone, a group moves among its browser tabs and otherwise
             // follows the terminal again, wherever the daemon's focus is.
             let split = self.is_split();
+            let focus_elsewhere = self.menu.page.is_some()
+                || self.menu.application.is_some()
+                || self.chrome_region.is_some()
+                || self.sidebar_search.focus(cx).is_focused(window);
             let near = |tab: &Pick| split || matches!(tab, Pick::Page(_));
             match neighbour(&before, &pick, near) {
                 Some(next) => self.show_group_tab(group, next, window, cx),
                 None if split => self.close_group(group, window, cx),
+                None if !focus_elsewhere && self.group_shown(group, cx) == Shown::Empty => {
+                    // The empty workspace carries window shortcuts once the tab is gone.
+                    window.focus(&self.focus, cx);
+                }
                 None => {}
             }
         }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::pull_request::{
-    batch::{Batch, ask, matching_number, prepare, query},
+    batch::{Batch, answer_for, ask, matching_number, prepare, query},
     fetch::{Ask, Head, Target},
 };
 
@@ -53,6 +53,7 @@ fn one_query_asks_each_checkout_under_its_own_alias_and_variables() {
         ]
     );
     assert!(text.contains("p0: repository(owner: $o0, name: $r0)"));
+    assert_eq!(text.matches("defaultBranchRef { name }").count(), 2);
     assert!(text.contains("pullRequests(first: $l1, headRefName: $b1"));
     assert!(text.contains("p2: repository(owner: $o2, name: $r2) { mergeCommitAllowed"));
     assert!(text.contains("pullRequest(number: $n2)"));
@@ -81,10 +82,69 @@ fn each_alias_parses_as_a_single_lookup() {
         "squashMergeAllowed": true,
         "pullRequests": {"pageInfo": {"hasNextPage": false}, "nodes": nodes},
     }}});
-    let pr = crate::pull_request::batch::parse(answer, &target, &crate::Server::GitHub)
+    assert_eq!(lookup(answer, &target), Some(8));
+}
+
+fn lookup(answer: serde_json::Value, target: &Target) -> Option<u64> {
+    let token = crate::ServerToken::github(Arc::new("fixture-token".into()));
+    // No follow-up request is available, even for a crowded branch.
+    answer_for(answer, target, &token, &|| false, None)
         .unwrap()
-        .unwrap();
-    assert_eq!(pr.number, 8);
+        .unwrap()
+        .map(|pr| pr.number)
+}
+
+fn tracked(owner: &str) -> Target {
+    let head = Head {
+        owner: owner.into(),
+        repo: "project".into(),
+        branch: "development".into(),
+    };
+    target(
+        "example",
+        Ask::Branch {
+            branch: head.branch.clone(),
+            head: Some(head),
+        },
+    )
+    .1
+}
+
+fn closed_pr(owner: &str, default: &str) -> serde_json::Value {
+    let mut nodes = response();
+    nodes[0]["headRefName"] = "development".into();
+    nodes[0]["baseRefName"] = "staging".into();
+    nodes[0]["state"] = "CLOSED".into();
+    nodes[0]["headRepositoryOwner"]["login"] = owner.into();
+    nodes[0]["headRepository"] = serde_json::json!({"name": "project"});
+    serde_json::json!({"data": {"repository": {
+        "defaultBranchRef": {"name": default},
+        "pullRequests": {"nodes": nodes},
+    }}})
+}
+
+#[test]
+fn the_default_branch_has_no_own_pull_request() {
+    let mut answer = closed_pr("example", "development");
+    assert_eq!(lookup(answer.clone(), &branch("development").1), None);
+    assert_eq!(lookup(answer.clone(), &tracked("Example")), None);
+
+    let listing = &mut answer["data"]["repository"]["pullRequests"];
+    listing["nodes"][0]["state"] = "OPEN".into();
+    listing["pageInfo"] = serde_json::json!({"hasNextPage": true});
+    assert_eq!(lookup(answer, &tracked("example")), None);
+}
+
+#[test]
+fn other_branches_and_same_named_forks_keep_their_closed_pull_request() {
+    assert_eq!(
+        lookup(closed_pr("example", "main"), &tracked("example")),
+        Some(8)
+    );
+    assert_eq!(
+        lookup(closed_pr("fork", "development"), &tracked("fork")),
+        Some(8)
+    );
 }
 
 fn branch(name: &str) -> (Input, Target) {

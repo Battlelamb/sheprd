@@ -22,6 +22,7 @@ pub(crate) enum Preference {
     ChatCodeLineNumbers(bool),
     /// `[chat] code_stripes`: whether code blocks alternate line backgrounds.
     ChatCodeStripes(bool),
+    ChatDeviceView(chat::DeviceView),
     /// `[chat] link_previews`: whether shared links' social cards are fetched.
     ChatLinkPreviews(bool),
     /// `[chat] glide`: whether chats scroll smoothly to new output.
@@ -58,6 +59,8 @@ pub(crate) enum Preference {
     ChatRail(ChatRailMode),
     /// `[chat] render_html`: how an agent's HTML fence starts out.
     ChatRenderHtml(HtmlRender),
+    /// `[chat] usage_suggestions`: let plan usage guide agent selection.
+    ChatUsageSuggestions(bool),
     /// `[chat] wrap_code`: whether code blocks wrap long lines.
     ChatWrapCode(bool),
     /// `[chat] wizz_shake`: how far a wizz shakes the chat, in percent.
@@ -337,8 +340,14 @@ impl Config {
                     (Some("chat"), "component_look", Some(look.name().into()))
                 }
                 Preference::ChatRail(mode) => (Some("chat"), "rail", Some(mode.name().into())),
+                Preference::ChatDeviceView(mode) => {
+                    (Some("chat"), "device_view", Some(mode.name().into()))
+                }
                 Preference::ChatRenderHtml(mode) => {
                     (Some("chat"), "render_html", Some(mode.name().into()))
+                }
+                Preference::ChatUsageSuggestions(value) => {
+                    (Some("chat"), "usage_suggestions", Some(value.into()))
                 }
                 Preference::ChatWrapCode(value) => (Some("chat"), "wrap_code", Some(value.into())),
                 Preference::ChatWizzShake(value) => {

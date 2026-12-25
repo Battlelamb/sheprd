@@ -110,7 +110,7 @@ final class HomeListBuilder {
 
     func state(
         _ sections: [AgentSort.Section<HomeRow>], sort: AgentSort, folded: (String) -> Bool,
-        unpaired: [Computer], announcement: Announcement.Message? = nil, now: Date,
+        unpaired: [Computer], offlineDevices: Set<String> = [], announcement: Announcement.Message? = nil, now: Date,
         pullRequest: (Home.Workspace) -> Home.PullRequest?
     ) -> HomeListState {
         // Observe layout changes even when every row is cached.
@@ -130,12 +130,13 @@ final class HomeListBuilder {
                 for row in section.items {
                     let grouped = sort == .workspace && !row.favorite
                     let pull = pullRequest(row.workspace)
+                    let offline = offlineDevices.contains(row.device)
                     let entry: Entry
                     if let old = entries[row.id], old.minute == minute, old.grouped == grouped,
-                       old.pullRequest == pull, old.row == row {
+                       old.content.face.offline == offline, old.pullRequest == pull, old.row == row {
                         entry = old
                     } else {
-                        let content = HomeRowContent.make(row, grouped: grouped, pullRequest: pull, now: now, luau: luau)
+                        let content = HomeRowContent.make(row, grouped: grouped, pullRequest: pull, now: now, offline: offline, luau: luau)
                         entry = Entry(row: row, grouped: grouped, pullRequest: pull, minute: minute, content: content)
                     }
                     kept[row.id] = entry

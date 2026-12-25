@@ -1,7 +1,7 @@
 //! The agent a new chat starts with, by plan usage on the selected host.
 //!
 //! The one Agent button starts the agent the person last started or picked,
-//! unless its plan is spent or close to its limit and another installed
+//! unless usage suggestions are on, its plan is short and another installed
 //! agent's is not ([`sheprd_usage::pick`]). Usage is read every few minutes
 //! by the status bar's worker, so this only looks at what it last read and
 //! never reads anything itself.
@@ -58,13 +58,23 @@ impl SheprdWindow {
     }
 
     /// The agent a chat that names none starts with, among `agents`: the
-    /// one last started or picked, unless its plan is short.
+    /// one last started or picked, unless usage suggestions favor another.
     pub(crate) fn suggested_chat_agent(
         &self,
         agents: &[Agent],
         now: SystemTime,
     ) -> Option<Pick<Agent>> {
-        pick(&self.chat_agent_rooms(agents, now), self.chats.last_started)
+        let preferred = self.chats.last_started;
+        if !self.config.chat.usage_suggestions {
+            let chosen = preferred
+                .filter(|agent| agents.contains(agent))
+                .or_else(|| agents.first().copied())?;
+            return Some(Pick {
+                chosen,
+                instead_of: None,
+            });
+        }
+        pick(&self.chat_agent_rooms(agents, now), preferred)
     }
 }
 

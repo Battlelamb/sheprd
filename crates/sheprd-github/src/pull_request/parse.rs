@@ -21,6 +21,24 @@ fn current_name<'a>(
         .unwrap_or(asked)
 }
 
+fn head_on(head: &super::fetch::Head, (owner, repo): (&str, &str)) -> bool {
+    head.owner.eq_ignore_ascii_case(owner) && head.repo.eq_ignore_ascii_case(repo)
+}
+
+/// A fork may use the base's default branch name for its own pull request.
+/// Without a configured head the lookup is for the base repository itself.
+pub(super) fn is_default_head(
+    repository: &serde_json::Value,
+    asked: (&str, &str),
+    branch: &str,
+    head: Option<&super::fetch::Head>,
+) -> bool {
+    repository["defaultBranchRef"]["name"].as_str() == Some(branch)
+        && head.is_none_or(|head| {
+            head_on(head, asked) || head_on(head, current_name(repository, asked))
+        })
+}
+
 /// `head` under the name its repository has now. A head on the repository
 /// asked about moved with it; a fork's head is another repository, whose name
 /// only its own remote knows.
@@ -29,8 +47,7 @@ pub(super) fn moved_head(
     asked: (&str, &str),
     head: &super::fetch::Head,
 ) -> super::fetch::Head {
-    let same = head.owner.eq_ignore_ascii_case(asked.0) && head.repo.eq_ignore_ascii_case(asked.1);
-    let (owner, repo) = if same {
+    let (owner, repo) = if head_on(head, asked) {
         current_name(repository, asked)
     } else {
         (head.owner.as_str(), head.repo.as_str())

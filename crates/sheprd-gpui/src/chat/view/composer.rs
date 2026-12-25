@@ -64,7 +64,7 @@ pub(super) fn submenu_max_height(
 impl SheprdWindow {
     /// Scope the Edit menu and shortcuts to the field, including when
     /// expanded. The transcript, search boxes and terminal keep their keys.
-    pub(super) fn composer_field<E: ParentElement + InteractiveElement + IntoElement>(
+    fn composer_field<E: ParentElement + InteractiveElement + IntoElement>(
         field: E,
         chat: &ChatPane,
         cx: &mut Context<Self>,
@@ -449,15 +449,23 @@ impl SheprdWindow {
             .child(send);
         let long_form = long_form_shown > 0.;
         let draft = div()
-            .relative()
-            .debug_selector(|| "chat-composer".into())
-            .min_h(px(self.chat_text_size() * 1.6))
-            .flex()
-            .items_center()
+            // MultilineInput consumes the press to place its caret. Activate
+            // the pane before that, without intercepting selection or dragging.
+            .capture_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                if event.button == MouseButton::Left {
+                    this.focus_chat_surface(&pane_id, cx);
+                }
+            }))
             .when(!long_form, |draft| {
-                draft.child(super::long_form::measure_height(
-                    chat.long_form.collapsed_field_height(),
-                ))
+                draft
+                    .relative()
+                    .debug_selector(|| "chat-composer".into())
+                    .min_h(px(self.chat_text_size() * 1.6))
+                    .flex()
+                    .items_center()
+                    .child(super::long_form::measure_height(
+                        chat.long_form.collapsed_field_height(),
+                    ))
             })
             .map(|field| Self::composer_field(field, chat, cx));
         let settings = self

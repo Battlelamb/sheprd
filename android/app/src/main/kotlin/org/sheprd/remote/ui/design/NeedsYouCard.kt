@@ -47,6 +47,8 @@ import org.sheprd.model.PermissionKind
 import org.sheprd.model.PermissionOption
 import org.sheprd.model.RowText
 import org.sheprd.remote.system.BiometricGuard
+import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.ui.components.MachineStatusBadge
 import org.sheprd.remote.ui.components.rememberRowMarkdown
 import org.sheprd.remote.ui.theme.SheprdColors
 
@@ -66,6 +68,7 @@ fun AnswerCard(
     onAnswer: suspend (PermissionOption) -> String?,
     onAnswerQuestion: suspend (List<String>) -> String? = { "This question cannot be answered here." },
     showsComputer: Boolean = true,
+    offline: Boolean = false,
     fileFleet: org.sheprd.remote.data.FleetController? = null,
     onManageLabels: (() -> Unit)? = null,
     onFilterLabel: ((String) -> Unit)? = null,
@@ -139,7 +142,10 @@ fun AnswerCard(
                             maxLines = 1,
                         )
                     }
-                    PlaceText(parts = placeParts)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+                        PlaceText(parts = placeParts, modifier = Modifier.weight(1f, fill = false))
+                        if (offline) MachineStatusBadge(MachineLinkState.OFFLINE)
+                    }
                     if (onManageLabels != null) {
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             ManageLabelsItem { menuOpen = false; onManageLabels() }

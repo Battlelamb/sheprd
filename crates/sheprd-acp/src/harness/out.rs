@@ -179,7 +179,7 @@ pub(crate) fn command_title(command: &str) -> String {
     }
 }
 
-/// The `_meta` key that marks an option only a person may choose.
+/// The `_meta` key that marks a request or option only a person may answer.
 pub(crate) const MANUAL: &str = "herdr.manual";
 
 /// The `_meta` key of a permission request that asks a question with

@@ -68,6 +68,8 @@ import org.sheprd.model.Home
 import org.sheprd.model.PlacePart
 import org.sheprd.model.RowText
 import org.sheprd.model.TerminalItem
+import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.ui.components.MachineStatusBadge
 import org.sheprd.remote.ui.components.relativeTimeLabel
 import org.sheprd.remote.ui.components.rememberRowMarkdown
 import org.sheprd.remote.ui.theme.SheprdColors
@@ -112,6 +114,7 @@ fun AgentRowFooter(
     workspace: Home.Workspace,
     tags: List<String>,
     showsComputer: Boolean,
+    offline: Boolean,
     showsWorkspace: Boolean,
     showsPullRequest: Boolean,
     chat: Home.ChatRow? = null,
@@ -123,21 +126,27 @@ fun AgentRowFooter(
     val unopened = if (showsPullRequest && pr == null) workspace.unopenedCommits?.takeIf { it > 0 } else null
     val hasBadge = pr != null || unopened != null
 
-    if (placeParts.isNotEmpty() || hasBadge || chat != null) {
+    if (placeParts.isNotEmpty() || offline || hasBadge || chat != null) {
         val labelSize = MaterialTheme.typography.labelSmall.fontSize
         Layout(
             modifier = Modifier.fillMaxWidth().padding(top = Tokens.Space.xxs),
             content = {
                 Box { PlaceText(parts = placeParts.take(1)) }
-                Box {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     if (placeParts.size == 2) {
                         Text(
+                            modifier = Modifier.weight(1f, fill = false),
                             text = " · ${placeParts.last().text}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    if (offline) {
+                        Box(Modifier.padding(start = if (placeParts.isEmpty()) 0.dp else Tokens.Space.s)) {
+                            MachineStatusBadge(MachineLinkState.OFFLINE)
+                        }
                     }
                 }
                 Box {
@@ -152,7 +161,7 @@ fun AgentRowFooter(
             val width = constraints.maxWidth
             val status = children[3].measure(loose)
             val badge = children[2].measure(loose)
-            val badgeSpace = badge.width + if (hasBadge && placeParts.isNotEmpty()) gap else 0
+            val badgeSpace = badge.width + if (hasBadge && (placeParts.isNotEmpty() || offline)) gap else 0
             val host = children[1].measure(loose.copy(maxWidth = (width - badgeSpace).coerceAtLeast(0)))
             val minimumName = if (placeParts.isEmpty()) 0 else (labelSize * 3).roundToPx()
             val room = footerRoom(width, status.width, badgeSpace, host.width, minimumName, gap)
@@ -367,6 +376,7 @@ fun ChatAgentRow(
     modifier: Modifier = Modifier,
     /** Applied to the clickable card itself, which TalkBack reads as the row. */
     cardModifier: Modifier = Modifier,
+    offline: Boolean = false,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val hasMenu = onSelect != null || onManageLabels != null || onToggleFavorite != null || onSummarize != null || onToggleRead != null || (showsWorkspace && onOpenWorkspace != null)
@@ -437,6 +447,7 @@ fun ChatAgentRow(
                 onFilterLabel = onFilterLabel,
                 tags = item.workspace.rowLabels(item.chat.labels),
                 showsComputer = showsComputer,
+                offline = offline,
                 showsWorkspace = showsWorkspace,
                 showsPullRequest = showsPullRequest,
                 chat = item.chat,
@@ -539,6 +550,7 @@ fun TerminalAgentRow(
     modifier: Modifier = Modifier,
     /** Applied to the clickable card itself, which TalkBack reads as the row. */
     cardModifier: Modifier = Modifier,
+    offline: Boolean = false,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val hasMenu = onManageLabels != null || onToggleFavorite != null || (showsWorkspace && onOpenWorkspace != null)
@@ -609,6 +621,7 @@ fun TerminalAgentRow(
                 onFilterLabel = onFilterLabel,
                 tags = item.workspace.rowLabels(item.agent?.labels),
                 showsComputer = showsComputer,
+                offline = offline,
                 showsWorkspace = showsWorkspace,
                 showsPullRequest = showsPullRequest,
             )

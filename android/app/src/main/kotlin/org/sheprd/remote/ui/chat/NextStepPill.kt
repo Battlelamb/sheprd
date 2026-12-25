@@ -55,7 +55,7 @@ internal object NextStepDismissals {
  * one filled and the others outlined, each sending its own text on tap and editing it in
  * the composer on long-press. A suggested text shortcut shows its label and sends its text.
  * When [asks], the reply ended with a question and the main suggestion is its answer, Yes,
- * shown with a thumbs-up.
+ * shown with a thumbs-up and without the header text.
  */
 @Composable
 internal fun NextStepSuggestions(
@@ -81,8 +81,10 @@ internal fun NextStepSuggestions(
     }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // Led by Yes, the answer to the reply's question, the list needs no header text;
+            // its ✕ stays.
             Text(
-                "Suggested next",
+                if (asks) "" else "Suggested next",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -189,12 +191,15 @@ internal fun NextStepPill(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Column(modifier = Modifier.weight(1f).clearAndSetSemantics {}) {
-                Text(
-                    "Next",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
-                )
+                // Yes answers the reply's question: it needs no "Next".
+                if (!answer) {
+                    Text(
+                        "Next",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (answer) AnswerMark()
                     // Whole, never ellipsized: a tap sends every word, so every word shows.

@@ -47,7 +47,7 @@ public enum AccountLink: Equatable, Sendable {
     /// Read with the avatar, so the dot never speaks by color alone.
     public var label: String {
         switch self {
-        case .connected: "All computers connected"
+        case .connected: "Connected"
         case .connecting: "Connecting to a computer"
         case .offline: "Every computer offline"
         case .attention: "A computer needs a look"

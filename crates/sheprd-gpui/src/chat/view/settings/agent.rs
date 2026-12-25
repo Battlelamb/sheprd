@@ -3,7 +3,13 @@
 //! running and opens a menu of the others installed where the chat runs.
 
 use super::super::super::chats::{ChatPane, Menu};
-use crate::{SheprdWindow, chat::short_text, config::ChatAgents, i18n::fl, icons::AgentIcon};
+use crate::{
+    SheprdWindow,
+    chat::short_text,
+    config::{ChatAgents, Config, preferences::Preference},
+    i18n::fl,
+    icons::AgentIcon,
+};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Agent, Command, Status, Transcript};
 use sheprd_usage::pick::pick;
@@ -160,14 +166,12 @@ impl SheprdWindow {
         size: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
+        if !self.config.chat.usage_suggestions {
+            return None;
+        }
         let (agents, current) = offered(chat.session.transcript(), self.chat_agents_allowed(chat))?;
         let current = current?;
         let rooms = self.chat_agent_rooms(&agents, std::time::SystemTime::now());
-        let line = div()
-            .id("chat-agent-advice")
-            .debug_selector(|| "chat-agent-advice".into())
-            .text_size(size)
-            .text_color(rgb(self.theme.subtext()));
         let transcript = chat.session.transcript();
         // Trimming may drop every prompt of a long conversation, which a
         // truncated transcript still had.
@@ -178,38 +182,78 @@ impl SheprdWindow {
                 .any(|entry| matches!(entry.kind, sheprd_chat_protocol::EntryKind::User { .. }));
         // The Agent button started this agent in place of the one last used.
         let launched = pick(&rooms, self.chats.last_started)?;
-        if fresh
+        let (reason, switch) = if fresh
             && launched.chosen == current
             && let Some((from, room)) = launched.instead_of
             && from != current
         {
             let why = short_text(from, &room)?;
-            return Some(line.child(fl!(
-                "chat-pick-started-instead",
-                agent = current.display_name(),
-                why = why
-            )));
-        }
-        // This chat's own agent is short: offer one with more room, judged
-        // against it rather than against the agent last used elsewhere.
-        let (other, (_, room)) = pick(&rooms, Some(current))
-            .and_then(|switch| Some((switch.chosen, switch.instead_of?)))?;
-        let why = short_text(current, &room)?;
-        let pane = chat.target.pane_id.clone();
+            (
+                fl!(
+                    "chat-pick-started-instead",
+                    agent = current.display_name(),
+                    why = why
+                ),
+                None,
+            )
+        } else {
+            // Compare against this chat's agent, even if another was used elsewhere.
+            let pick = pick(&rooms, Some(current))?;
+            let (_, room) = pick.instead_of?;
+            (short_text(current, &room)?, Some(pick.chosen))
+        };
         Some(
-            line.cursor_pointer()
-                .hover(|line| line.text_color(rgb(self.theme.foreground)))
-                .child(fl!(
-                    "chat-pick-suggest",
-                    why = why,
-                    other = other.display_name()
-                ))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.choose_chat_agent(&pane, other, cx);
-                })),
+            div()
+                .id("chat-agent-advice")
+                .debug_selector(|| "chat-agent-advice".into())
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .text_size(size)
+                .text_color(rgb(self.theme.subtext()))
+                .child(
+                    div()
+                        .debug_selector(|| "chat-agent-reason".into())
+                        .child(reason),
+                )
+                .when_some(switch, |line, other| {
+                    let pane = chat.target.pane_id.clone();
+                    line.child(
+                        self.chat_header_button("chat-agent-switch".into())
+                            .child(fl!("chat-pick-switch", other = other.display_name()))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.choose_chat_agent(&pane, other, cx);
+                            })),
+                    )
+                })
+                .child(
+                    self.chat_header_button("chat-agent-disable-suggestions".into())
+                        .child(fl!("chat-pick-disable"))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.disable_usage_suggestions(Config::save_preference, cx);
+                        })),
+                ),
         )
+    }
+
+    pub(in crate::chat) fn disable_usage_suggestions(
+        &mut self,
+        save: impl FnOnce(Preference) -> crate::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.config.chat.usage_suggestions {
+            return;
+        }
+        self.config.chat.usage_suggestions = false;
+        cx.notify();
+        self.write_preference_with_rollback(
+            move || save(Preference::ChatUsageSuggestions(false)),
+            |this| this.config.chat.usage_suggestions = true,
+            cx,
+        );
     }
 
     /// Switches the chat in `pane_id` to `agent`, which the launcher then

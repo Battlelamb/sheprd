@@ -363,7 +363,7 @@ struct RootView: View {
                 .pushesRoutes(onto: $homePath)
                 // No tabs until there is something to show in them.
                 .slidesTabBar(hidden: !homePath.isEmpty || !showsTabs)
-                .connectionToast(pairing: $window.pairing)
+                .connectionToast(pairing: $window.pairing, skipping: homePath.isEmpty ? LinkNotice.agentListSkips : [])
             }
             .badge(model.fleet.signals.waiting)
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {

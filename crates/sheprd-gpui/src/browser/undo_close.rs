@@ -6,7 +6,7 @@
 //! [`super::hidden`]), and Herdr is asked to close it only once the undo
 //! window passes. Reopen Closed Tab within it lists the tab again, its
 //! programs and scrollback as they were. After it, the tab is recorded like
-//! any other close, so Reopen Closed Tab opens a new shell where it stood.
+//! any other close, so Reopen Closed Tab opens a new shell or chat.
 //!
 //! Only this window hides the tab: Herdr's other clients list it until it
 //! closes. One focused again in this window, as by Next Tab, is listed
@@ -222,9 +222,13 @@ impl SheprdWindow {
             return Outcome::Restore;
         }
         let tab = entry.closed.tab_id.as_str();
-        if !snapshot.tabs.iter().any(|open| open.tab_id == tab) {
+        let Some(open) = snapshot
+            .tabs
+            .iter()
+            .find(|open| open.tab_id == tab && open.workspace_id == entry.closed.workspace_id)
+        else {
             return Outcome::Done;
-        }
+        };
         if index == self.selected_endpoint
             && self.browser_key() == Some(entry.key())
             && self.group_shows(&entry.pick())
@@ -239,24 +243,30 @@ impl SheprdWindow {
         };
         match handle.request(&entry.boot, Method::TabClose, json!({ "tab_id": tab })) {
             Ok(_) => {
-                let (scope, boot, closed) = (
-                    entry.scope.clone(),
-                    entry.boot.clone(),
-                    entry.closed.clone(),
-                );
+                // A hidden chat can receive its first prompt or switch sessions
+                // during the grace period. Look up the tab on its own host,
+                // retaining the original capture if the chat has detached.
+                let current = ClosedHerdrTab::from_tab(snapshot, open, |id| {
+                    if index == self.selected_endpoint {
+                        self.chats.launching_chat(id)
+                    } else {
+                        self.host_chat(index, id)
+                    }
+                });
+                let closed = if current.chat.is_some() {
+                    current
+                } else {
+                    entry.closed.clone()
+                };
                 Store::update(cx, |store| {
                     store.unmark_archiving_herdr_tab(
-                        &scope,
-                        &boot,
+                        &entry.scope,
+                        &entry.boot,
                         &closed.workspace_id,
                         &closed.tab_id,
                     );
+                    store.record_closed_herdr_tab(entry.scope.clone(), closed);
                 });
-                if index == self.selected_endpoint {
-                    self.record_closed_herdr_tab(closed, cx);
-                } else {
-                    Store::update(cx, |store| store.record_closed_herdr_tab(scope, closed));
-                }
                 Outcome::Done
             }
             // The queue is momentarily full: the next tick tries again.

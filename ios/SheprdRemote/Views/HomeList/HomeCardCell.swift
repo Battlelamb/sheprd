@@ -55,6 +55,7 @@ final class HomeCardCell: UITableViewCell {
     private let title = UILabel()
     private let status = UILabel()
     private let subtitle = UILabel()
+    private let offline = UIImageView()
     private let question = UILabel()
     private let opener = UIControl()
     private let problem = UILabel()
@@ -78,6 +79,7 @@ final class HomeCardCell: UITableViewCell {
         status.text = Home.AgentStatus.blocked.label
         status.textAlignment = .right
         subtitle.textColor = .secondaryLabel
+        offline.contentMode = .scaleAspectFit
         question.numberOfLines = 0
         question.textColor = .label
         problem.numberOfLines = 0
@@ -88,7 +90,7 @@ final class HomeCardCell: UITableViewCell {
         opener.accessibilityHint = String(localized: "Opens the chat")
         contentView.addSubview(back)
         contentView.layer.addSublayer(rail)
-        for view in [title, status, subtitle, question, problem, opener] {
+        for view in [title, status, subtitle, offline, question, problem, opener] {
             contentView.addSubview(view)
         }
     }
@@ -115,7 +117,10 @@ final class HomeCardCell: UITableViewCell {
         problem.font = style.footnote
         problem.text = state.problem
         problem.isHidden = state.problem == nil
-        opener.accessibilityLabel = [item.chat.title, HomeCardLayout.subtitle(item), asked.title].joined(separator: ", ")
+        offline.image = layout.offline.isEmpty ? nil : style.offlineImage
+        var place = HomeCardLayout.subtitle(item)
+        if !layout.offline.isEmpty { place += ", " + String(localized: "Offline") }
+        opener.accessibilityLabel = [item.chat.title, place, asked.title].joined(separator: ", ")
 
         labels.show(HomeCardLayout.tags(item), in: contentView, style: style)
 
@@ -150,6 +155,7 @@ final class HomeCardCell: UITableViewCell {
         title.frame = layout.title
         status.frame = layout.status
         subtitle.frame = layout.subtitle
+        offline.frame = layout.offline
         question.frame = layout.question
         opener.frame = layout.opener
         problem.frame = layout.problem
@@ -181,6 +187,7 @@ struct HomeCardLayout {
     var title = CGRect.zero
     var status = CGRect.zero
     var subtitle = CGRect.zero
+    var offline = CGRect.zero
     var tags: [CGRect] = []
     var question = CGRect.zero
     /// What a tap opens the chat from: the title down to the question.
@@ -199,7 +206,7 @@ struct HomeCardLayout {
     private static let outside: CGFloat = 4
 
     @MainActor
-    init(_ item: ChatItem, asked: Permission, style: HomeRowStyle, width: CGFloat, problem: String?) {
+    init(_ item: ChatItem, asked: Permission, style: HomeRowStyle, width: CGFloat, problem: String?, offline: Bool) {
         let pad = Self.padding
         let lead = Self.leadingPadding
         let inner = max(width - lead - pad, 0)
@@ -214,6 +221,11 @@ struct HomeCardLayout {
         let statusY = round(y + style.cardTitle.ascender - style.captionSemibold.ascender)
         status = CGRect(x: lead + inner - statusWidth, y: statusY, width: statusWidth, height: statusHeight)
         subtitle = CGRect(x: lead, y: title.maxY + 2, width: inner, height: subtitleHeight)
+        if offline {
+            let textWidth = TextMeasure.width(Self.subtitle(item), font: style.caption)
+            subtitle.size.width = min(inner, textWidth + HomeRowStyle.glyphGap + style.offlineWidth)
+            self.offline = style.reserveOfflineIcon(in: &subtitle)
+        }
         y = subtitle.maxY + Self.spacing
 
         var origin = CGPoint.zero
@@ -326,7 +338,7 @@ extension HomeRowContent {
     func cardLayout(_ style: HomeRowStyle, width: CGFloat, problem: String?) -> HomeCardLayout? {
         guard let card, let asked = card.question else { return nil }
         return cachedCard(style, width: width, problem: problem) {
-            HomeCardLayout(card, asked: asked, style: style, width: width, problem: problem)
+            HomeCardLayout(card, asked: asked, style: style, width: width, problem: problem, offline: face.offline)
         }
     }
 }

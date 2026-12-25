@@ -1,6 +1,7 @@
 use super::{
     SheprdWindow,
     terminal::{input_area, input_cursor_bounds},
+    text_editing::{composition_selection, utf16_slice},
 };
 use gpui::*;
 use sheprd_client::protocol::ClientPaneInputEvent;
@@ -36,7 +37,7 @@ pub(crate) fn held_option_keys() -> crate::config::OptionKeys {
 /// that dropped the window's own has finished: the input method may call
 /// back into the window, which must not be in use then.
 #[cfg(target_os = "macos")]
-fn discard_platform_composition(cx: &mut Context<SheprdWindow>) {
+pub(crate) fn discard_platform_composition<T: 'static>(cx: &mut Context<T>) {
     cx.spawn(async move |_, _| {
         if let Some(mtm) = objc2::MainThreadMarker::new()
             && let Some(input) = objc2_app_kit::NSTextInputContext::currentInputContext(mtm)
@@ -49,7 +50,7 @@ fn discard_platform_composition(cx: &mut Context<SheprdWindow>) {
 
 /// Elsewhere the platform keeps no composition the window must end.
 #[cfg(not(target_os = "macos"))]
-fn discard_platform_composition(_: &mut Context<SheprdWindow>) {}
+pub(crate) fn discard_platform_composition<T: 'static>(_: &mut Context<T>) {}
 
 impl SheprdWindow {
     /// Drops the terminal's composition, here and in the platform's input
@@ -89,10 +90,9 @@ impl EntityInputHandler for SheprdWindow {
             *adjusted = Some(input.to_utf16(range.clone()));
             return Some(input.text[range].to_owned());
         }
-        let text: Vec<u16> = self.marked.encode_utf16().collect();
-        let range = range.start.min(text.len())..range.end.min(text.len());
-        *adjusted = Some(range.clone());
-        Some(String::from_utf16_lossy(&text[range]))
+        let (text, range) = utf16_slice(&self.marked, range);
+        *adjusted = Some(range);
+        Some(text.to_owned())
     }
     fn selected_text_range(
         &mut self,
@@ -107,14 +107,8 @@ impl EntityInputHandler for SheprdWindow {
                 reversed: input.reversed,
             });
         }
-        let end = self.marked.encode_utf16().count();
-        let range = self
-            .marked_selection
-            .clone()
-            .filter(|range| range.start <= range.end && range.end <= end)
-            .unwrap_or(end..end);
         Some(UTF16Selection {
-            range,
+            range: composition_selection(&self.marked, self.marked_selection.as_ref()),
             reversed: false,
         })
     }

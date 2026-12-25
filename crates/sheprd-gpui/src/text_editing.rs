@@ -70,6 +70,24 @@ pub(crate) fn byte_range(text: &str, range: Range<usize>) -> Range<usize> {
     from_utf16(text, range.start.min(range.end))..from_utf16(text, range.start.max(range.end))
 }
 
+/// The text `range` (UTF-16) covers once it fits `text`, and that range, as
+/// an input method asks for it.
+pub(crate) fn utf16_slice(text: &str, range: Range<usize>) -> (&str, Range<usize>) {
+    let range = byte_range(text, range);
+    let adjusted = to_utf16(text, range.start)..to_utf16(text, range.end);
+    (&text[range], adjusted)
+}
+
+/// The caret or converted clause (UTF-16) an input method gave for the text
+/// it is composing, or the text's end when it gave none that fits.
+pub(crate) fn composition_selection(text: &str, selected: Option<&Range<usize>>) -> Range<usize> {
+    let end = to_utf16(text, text.len());
+    selected
+        .filter(|range| range.start <= range.end && range.end <= end)
+        .cloned()
+        .unwrap_or(end..end)
+}
+
 impl Editing {
     pub(crate) fn selection(&self) -> Range<usize> {
         self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
@@ -141,5 +159,29 @@ impl Editing {
             self.cursor = range.start + upto(selection.end);
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_methods_read_text_in_utf16_units() {
+        // One character of two UTF-16 units between two of one.
+        let text = "a😀に";
+        assert_eq!(utf16_slice(text, 1..3), ("😀", 1..3));
+        assert_eq!(utf16_slice(text, 3..99), ("に", 3..4));
+        assert_eq!(utf16_slice(text, 9..12), ("", 4..4));
+        // Half a character rounds to the whole one.
+        assert_eq!(utf16_slice(text, 0..2), ("a😀", 0..3));
+        assert_eq!(utf16_slice("", 0..1), ("", 0..0));
+    }
+
+    #[test]
+    fn a_composition_selection_that_does_not_fit_is_the_end() {
+        assert_eq!(composition_selection("a😀", Some(&(1..3))), 1..3);
+        assert_eq!(composition_selection("a😀", Some(&(1..4))), 3..3);
+        assert_eq!(composition_selection("a😀", None), 3..3);
     }
 }

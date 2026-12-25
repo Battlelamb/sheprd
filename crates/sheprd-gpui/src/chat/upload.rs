@@ -10,7 +10,7 @@ use crate::{
 };
 use gpui::{AppContext as _, Context, Window};
 use sheprd_chat_protocol::MAX_ATTACHMENTS;
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 /// How often the chips catch up with the bytes sent, while any are.
 const REFRESH: Duration = Duration::from_millis(100);
@@ -22,7 +22,7 @@ impl SheprdWindow {
         pane_id: &str,
         host: sheprd_client::ConnectTarget,
         paths: Vec<PathBuf>,
-        paste: Option<String>,
+        paste: Option<Arc<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

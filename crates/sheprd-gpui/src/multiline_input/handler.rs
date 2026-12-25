@@ -1,6 +1,11 @@
 //! The platform text input boundary and the focus handle for the field.
 
-use std::{ops::Range, path::PathBuf, time::Instant};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
 
 use gpui::{
     App, Bounds, Context, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Pixels, Point,
@@ -48,20 +53,20 @@ impl MultilineInput {
         }
     }
 
+    pub(crate) fn begin_paste(&mut self, text: &Arc<String>) {
+        if let Some(history) = &mut self.history {
+            history.begin_paste(&self.edit, text);
+        }
+    }
+
     pub(crate) fn files_changed(
         &mut self,
         files: Vec<PathBuf>,
-        paste: Option<String>,
+        paste: Option<(Arc<String>, &Path)>,
         cx: &mut Context<Self>,
     ) {
-        if !self.is_composing()
-            && let Some(history) = &mut self.history
-        {
-            if let Some(text) = paste {
-                history.converted(&self.edit, text, files);
-            } else {
-                history.record(self.edit.clone(), Some(files));
-            }
+        if let Some(history) = &mut self.history {
+            history.files_changed(files, paste);
             cx.notify();
         }
     }

@@ -7,13 +7,13 @@ use crate::{
     i18n::fl,
 };
 use gpui::{App, Context, PathPromptOptions, Window};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 impl crate::chat::chats::ChatPane {
     pub(in crate::chat) fn receive_files(
         &mut self,
         paths: Vec<PathBuf>,
-        paste: Option<String>,
+        paste: Option<Arc<String>>,
         cx: &mut App,
     ) {
         let before = self.attachments.clone();
@@ -21,6 +21,7 @@ impl crate::chat::chats::ChatPane {
         if before != self.attachments
             && let Some(input) = &self.composer
         {
+            let paste = paste.zip(self.attachments.last().map(PathBuf::as_path));
             input.update(cx, |field, cx| field.files_changed(before, paste, cx));
         }
     }
@@ -44,7 +45,7 @@ impl SheprdWindow {
         &mut self,
         pane_id: &str,
         paths: Vec<PathBuf>,
-        paste: Option<String>,
+        paste: Option<Arc<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -77,7 +78,7 @@ impl SheprdWindow {
         &mut self,
         pane_id: &str,
         paths: Vec<PathBuf>,
-        paste: Option<String>,
+        paste: Option<Arc<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

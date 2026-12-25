@@ -15,6 +15,7 @@ use gpui::{AppContext as _, Context, Image, Window};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// Whether pasted `text` meets `[chat]`'s rule for attaching as a `.txt`
@@ -26,7 +27,7 @@ pub(crate) fn is_long_text(text: &str, chat: &crate::config::chat::ChatConfig) -
 /// What was pasted, to be saved as a file.
 enum Paste {
     Image(Image),
-    Text(String),
+    Text(Arc<String>),
 }
 
 impl SheprdWindow {
@@ -51,7 +52,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.attach_pasted(pane_id, Paste::Text(text), window, cx);
+        self.attach_pasted(pane_id, Paste::Text(Arc::new(text)), window, cx);
     }
 
     /// Until it is saved the paste is pending, so a prompt sent meanwhile
@@ -70,6 +71,11 @@ impl SheprdWindow {
         let target = pane.target.clone();
         let cursor = pane.session.since();
         let is_image = matches!(paste, Paste::Image(_));
+        if let Paste::Text(text) = &paste
+            && let Some(input) = &pane.composer
+        {
+            input.update(cx, |field, _| field.begin_paste(text));
+        }
         let save = cx.background_spawn(async move {
             match paste {
                 Paste::Image(image) => (save_image(image), None),

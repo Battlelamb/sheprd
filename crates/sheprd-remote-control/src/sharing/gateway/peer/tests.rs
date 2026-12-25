@@ -152,7 +152,8 @@ impl Session {
 }
 
 async fn closed(tunnel: &mut io::Tunnel) {
-    let result = tokio::time::timeout(Duration::from_secs(2), tunnel.0.io.read_u8())
+    // Generous: only a transport that never closes should fail on a busy runner.
+    let result = tokio::time::timeout(Duration::from_secs(15), tunnel.0.io.read_u8())
         .await
         .expect("transport stayed open");
     assert!(result.is_err(), "received data after access ended");

@@ -21,7 +21,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -231,13 +231,45 @@ struct Job {
 /// short, and older plays still queued behind it are skipped.
 #[derive(Default)]
 struct Turns {
-    /// The last turn handed out.
-    issued: AtomicU64,
-    /// The newest turn whose job is queued.
-    queued: AtomicU64,
-    /// Set before an explicit play is queued; the worker clears it when it
-    /// takes a job and sets it again while a newer play waits.
+    /// Held while a play is queued and while the worker takes a job, so
+    /// neither sees the other half done. Never held while a sound plays.
+    state: Mutex<TurnState>,
+    /// Whether a play newer than the job the worker last took is queued.
+    /// Written only with `state` held.
     interrupt: AtomicBool,
+}
+
+#[derive(Default)]
+struct TurnState {
+    /// The newest turn whose job is queued.
+    queued: u64,
+    /// The newest turn the worker took.
+    served: u64,
+}
+
+impl Turns {
+    /// Queues an explicit play through `send`, which must not block, and cuts
+    /// the playing sound short. A play that is not queued interrupts nothing.
+    fn queue(&self, send: impl FnOnce(u64) -> bool) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let turn = state.queued + 1;
+        if !send(turn) {
+            return false;
+        }
+        state.queued = turn;
+        self.interrupt.store(true, Ordering::Release);
+        true
+    }
+
+    /// Records that the worker took the job of `turn`, zero for one that is
+    /// not an explicit play. False when a newer play replaces it.
+    fn take(&self, turn: u64) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.served = state.served.max(turn);
+        self.interrupt
+            .store(state.served < state.queued, Ordering::Release);
+        turn == 0 || turn == state.queued
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -410,7 +442,6 @@ impl Service {
         let result = std::thread::Builder::new()
             .name("herdr-sound".into())
             .spawn(move || {
-                let mut served = 0;
                 let mut current = Arc::new(Settings::default());
                 let mut recent = Recent::default();
                 reload.store(true, Ordering::Release);
@@ -439,16 +470,8 @@ impl Service {
                         backend.warm();
                         continue;
                     }
-                    // Clear first, then look for a newer play: one queued
-                    // after this check sets the flag again itself.
-                    turns.interrupt.store(false, Ordering::Release);
-                    let newest = turns.queued.load(Ordering::Acquire);
-                    served = served.max(job.turn);
-                    if job.turn != 0 && job.turn < newest {
+                    if !turns.take(job.turn) {
                         continue;
-                    }
-                    if served < newest {
-                        turns.interrupt.store(true, Ordering::Release);
                     }
                     if job.cancel.load(Ordering::Acquire)
                         || job.connection_cancel.load(Ordering::Acquire)
@@ -591,27 +614,22 @@ impl Service {
         let Some(sender) = &self.sender else {
             return false;
         };
-        let turn = if explicit {
-            // Interrupt before sending: the worker clears the flag when it
-            // takes a job, so the new sound itself is never cut short.
-            self.turns.interrupt.store(true, Ordering::Release);
-            self.turns.issued.fetch_add(1, Ordering::AcqRel) + 1
-        } else {
-            0
+        let send = |turn| {
+            sender
+                .try_send(Job {
+                    request,
+                    cancel: self.stop.clone(),
+                    connection_cancel: self.stop.clone(),
+                    queued: Instant::now(),
+                    turn,
+                })
+                .is_ok()
         };
-        let sent = sender
-            .try_send(Job {
-                request,
-                cancel: self.stop.clone(),
-                connection_cancel: self.stop.clone(),
-                queued: Instant::now(),
-                turn,
-            })
-            .is_ok();
-        if sent && explicit {
-            self.turns.queued.fetch_max(turn, Ordering::AcqRel);
+        if explicit {
+            self.turns.queue(send)
+        } else {
+            send(0)
         }
-        sent
     }
 
     #[cfg(test)]

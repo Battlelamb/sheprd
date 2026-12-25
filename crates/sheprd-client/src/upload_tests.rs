@@ -363,7 +363,6 @@ fn remote_trap_owns_created_file_before_acknowledgement() {
 fn fake_ssh_requires_exit_success_and_redacts_stderr() {
     let temp = Temp::new();
     let fake = temp.file("fake-ssh", b"#!/bin/sh\nfor arg do remote=$arg; done\n/bin/sh -c \"$remote\"\nprintf 'SECRET\\033[31m' >&2\nexit 17\n");
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
     let path = temp.file("one.iso", b"abc");
     let mut calls = 0;
     let error = upload(
@@ -377,13 +376,20 @@ fn fake_ssh_requires_exit_success_and_redacts_stderr() {
             }
             // Exercise the real policy arguments with an injected executable, not PATH.
             let policy = ssh::command("host", script);
-            let mut cmd = Command::new(&fake);
-            cmd.args(policy.get_args()).env("TMPDIR", &temp.0);
+            // sh reads the script: executing a file this process just wrote can
+            // fail with ETXTBSY while another test's fork holds it open.
+            let mut cmd = Command::new("/bin/sh");
+            cmd.arg(&fake)
+                .args(policy.get_args())
+                .env("TMPDIR", &temp.0);
             cmd
         },
     )
     .unwrap_err();
-    assert!(matches!(error, Error::UploadExit { status } if status.code() == Some(17)));
+    assert!(
+        matches!(error, Error::UploadExit { status } if status.code() == Some(17)),
+        "{error:?}"
+    );
     assert!(!format!("{error:?} {error}").contains("SECRET"));
     assert_eq!(calls, 2);
     assert!(temp.staged().is_empty());

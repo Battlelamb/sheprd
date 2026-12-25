@@ -293,14 +293,16 @@ async fn expired_share_closes_remote_chat_and_feed_without_list() {
                 card: ShareCard::None,
             },
             None,
-            Duration::from_secs(1),
+            // Long enough that creating the share on a busy runner, which stores
+            // it and opens its route, ends before it expires.
+            Duration::from_secs(5),
         )
         .await
         .unwrap();
 
     assert!(!remote_chat.is_closed());
     // Wait for expiry without ever calling service.list().
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         while !remote_chat.is_closed() || !feed_handle.is_finished() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

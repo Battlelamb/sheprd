@@ -42,6 +42,16 @@ pub(crate) const HISTORY_KEYS: [&str; 2] = if CTRL_SHORTCUTS {
     ["cmd-z", "cmd-shift-z"]
 };
 
+/// The focused composer owns Undo and Redo even when the daemon
+/// assigns their shortcuts to a custom command elsewhere.
+pub(crate) fn history_key(key: &Keystroke) -> bool {
+    key.key == "z"
+        && edit_modifiers(Modifiers {
+            shift: false,
+            ..key.modifiers
+        })
+}
+
 /// No element sets this context, so these bindings never match a keystroke.
 /// They exist only so the Edit menu shows its standard shortcuts. The focused
 /// element's key handler keeps owning the Edit keys, as it did before the menu.

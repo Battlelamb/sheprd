@@ -115,3 +115,32 @@ fn recalling_each_queued_prompt_is_one_local_edit(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(HISTORY_KEYS[0]);
     assert_eq!(draft(&view, cx), "");
 }
+
+#[gpui::test]
+fn focused_composer_keeps_history_keys_bound_to_daemon_commands(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    cx.simulate_input("keep this");
+    view.update(cx, |view, _| {
+        let commands = &mut Arc::make_mut(view.live.snapshot.as_mut().unwrap()).commands;
+        commands[0].binding_labels = HISTORY_KEYS
+            .iter()
+            .map(|key| key.replace('-', "+"))
+            .collect();
+        // The custom command remains reachable outside the composer.
+        for key in HISTORY_KEYS {
+            let key = crate::keymap::parse_keystroke(key).unwrap();
+            assert!(
+                view.keymap()
+                    .custom_command(&view.live.snapshot.as_ref().unwrap().commands, &key, false)
+                    .is_some()
+            );
+        }
+    });
+    let [undo, redo] = HISTORY_KEYS;
+    cx.simulate_keystrokes(undo);
+    assert_eq!(draft(&view, cx), "");
+    cx.simulate_keystrokes(redo);
+    assert_eq!(draft(&view, cx), "keep this");
+}

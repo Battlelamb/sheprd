@@ -89,12 +89,7 @@ impl SheprdWindow {
             })
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
-                let modifiers = Modifiers {
-                    shift: false,
-                    ..key.modifiers
-                };
-                if key.key == "z"
-                    && crate::actions::edit_modifiers(modifiers)
+                if crate::actions::history_key(key)
                     && this.restore_composer(&keys, key.modifiers.shift, cx)
                 {
                     window.prevent_default();

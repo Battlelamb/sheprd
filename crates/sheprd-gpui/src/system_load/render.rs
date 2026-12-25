@@ -3,13 +3,17 @@
 //! video memory meter on a line of their own, two small gauges after a
 //! compact host's name, and the details in a tooltip.
 
+mod cpu;
+
 use super::{HISTORY, Reading, sample::Memory};
 use crate::{
     config::{Theme, status_bar::Detail},
+    direction::Logical,
     i18n::fl,
     usage::Host,
     window::SheprdWindow,
 };
+use cpu::CpuRatio;
 use gpui::{prelude::*, *};
 
 const BAR_WIDTH: f32 = 2.;
@@ -18,6 +22,7 @@ const GRAPH_HEIGHT: f32 = 11.;
 const METER_WIDTH: f32 = 32.;
 const GAUGE_WIDTH: f32 = 3.;
 const ITEM_GAP: f32 = 5.;
+const COLUMN_GAP: f32 = 10.;
 /// Glyphs a share takes at most: `100%`.
 const SHARE_GLYPHS: f32 = 4.;
 pub(crate) const CPU_WARN: f32 = 75.;
@@ -142,10 +147,54 @@ pub(crate) fn tooltip(
     }
 }
 
-/// `CPU ▁▃▂▅ 12%  MEM ━━─ 61%`, or `CPU 12%  MEM 61%` when compact. `glyph`
-/// fixes each share's width so a row's columns do not shift as numbers
-/// change; None lets them size.
-pub(crate) fn line(reading: &Reading, theme: &Theme, glyph: Option<f32>, detail: Detail) -> Div {
+/// Shared widths for the host's CPU and GPU lines. Keep memory and VRAM
+/// aligned, giving the numbers priority over graphs on narrow sidebars.
+#[derive(Clone, Copy)]
+pub(crate) struct SidebarColumns {
+    glyph: f32,
+    ratio: Option<CpuRatio>,
+    history: bool,
+    meter: bool,
+}
+
+impl SidebarColumns {
+    pub(crate) fn new(load: Option<&Reading>, glyph: f32, width: f32) -> Self {
+        // CPU, MEM (or VRAM), two percentages, two label gaps and the column gap.
+        let room =
+            width - (3. + LABEL_GLYPHS + 2. * SHARE_GLYPHS) * glyph - 2. * ITEM_GAP - COLUMN_GAP;
+        let ratio = load
+            .and_then(Reading::latest)
+            .and_then(|sample| CpuRatio::fitting(sample.cpu, sample.cores, glyph, room));
+        let remaining = room - ratio.map_or(0., |ratio| ratio.width);
+        let spark = HISTORY as f32 * (BAR_WIDTH + BAR_GAP) - BAR_GAP + ITEM_GAP;
+        Self {
+            glyph,
+            ratio,
+            history: remaining >= spark,
+            meter: remaining >= spark + METER_WIDTH + ITEM_GAP,
+        }
+    }
+}
+
+fn cpu_ratio(ratio: CpuRatio, theme: &Theme) -> Div {
+    div()
+        .debug_selector(|| "system-load-cpu-ratio".into())
+        .flex_none()
+        .w(px(ratio.width))
+        .whitespace_nowrap()
+        .text_color(rgb(theme.muted))
+        .child(ratio.label())
+}
+
+/// The sidebar adds the rounded CPU count. The status bar sizes itself
+/// to the percentages alone.
+pub(crate) fn line(
+    reading: &Reading,
+    theme: &Theme,
+    sidebar: Option<SidebarColumns>,
+    detail: Detail,
+) -> Div {
+    let glyph = sidebar.map(|columns| columns.glyph);
     let graphs = detail == Detail::Detailed;
     let Some(sample) = reading.latest() else {
         return div()
@@ -168,11 +217,20 @@ pub(crate) fn line(reading: &Reading, theme: &Theme, glyph: Option<f32>, detail:
         .items_center()
         .gap(px(ITEM_GAP))
         .child(label(fl!("system-load-cpu")))
-        .when(graphs, |cpu| {
+        .when(graphs && sidebar.is_none_or(|c| c.history), |cpu| {
             cpu.child(sparkline(reading.history(), CPU_WARN, theme))
         });
     if let Some(value) = sample.cpu {
-        cpu = cpu.child(share(value, CPU_WARN, stale, theme, glyph));
+        let percent = share(value, CPU_WARN, stale, theme, glyph);
+        cpu = cpu.child(if let Some(ratio) = sidebar.and_then(|c| c.ratio) {
+            div()
+                .flex()
+                .flex_none()
+                .child(percent)
+                .child(cpu_ratio(ratio, theme))
+        } else {
+            percent
+        });
     }
     let memory = sample.memory.map(|memory| {
         div()
@@ -182,13 +240,15 @@ pub(crate) fn line(reading: &Reading, theme: &Theme, glyph: Option<f32>, detail:
             .items_center()
             .gap(px(ITEM_GAP))
             .child(wide(fl!("system-load-memory")))
-            .when(graphs, |row| row.child(meter(memory, MEMORY_WARN, theme)))
+            .when(graphs && sidebar.is_none_or(|c| c.meter), |row| {
+                row.child(meter(memory, MEMORY_WARN, theme))
+            })
             .child(share(memory.percent(), MEMORY_WARN, stale, theme, glyph))
     });
     div()
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(COLUMN_GAP))
         .overflow_hidden()
         .child(cpu)
         .children(memory)
@@ -199,9 +259,10 @@ pub(crate) fn line(reading: &Reading, theme: &Theme, glyph: Option<f32>, detail:
 pub(crate) fn gpu_line(
     reading: &Reading,
     theme: &Theme,
-    glyph: Option<f32>,
+    sidebar: Option<SidebarColumns>,
     detail: Detail,
 ) -> Option<Div> {
+    let glyph = sidebar.map(|columns| columns.glyph);
     let gpu = reading.latest()?.gpu?;
     let graphs = detail == Detail::Detailed;
     let stale = reading.error().is_some();
@@ -213,10 +274,13 @@ pub(crate) fn gpu_line(
             .items_center()
             .gap(px(ITEM_GAP))
             .child(label(fl!("system-load-gpu")))
-            .when(graphs, |row| {
+            .when(graphs && sidebar.is_none_or(|c| c.history), |row| {
                 row.child(sparkline(reading.gpu_history(), GPU_WARN, theme))
             })
             .child(share(busy, GPU_WARN, stale, theme, glyph))
+            .when_some(sidebar.and_then(|c| c.ratio), |row, ratio| {
+                row.pe(px(ratio.width))
+            })
     };
     let busy = match gpu.busy {
         Some(busy) => Some(column(busy).debug_selector(|| "system-load-gpu".into())),
@@ -239,7 +303,9 @@ pub(crate) fn gpu_line(
                 }
                 None => label(fl!("system-load-video-memory")),
             })
-            .when(graphs, |row| row.child(meter(memory, VRAM_WARN, theme)))
+            .when(graphs && sidebar.is_none_or(|c| c.meter), |row| {
+                row.child(meter(memory, VRAM_WARN, theme))
+            })
             .child(share(memory.percent(), VRAM_WARN, stale, theme, glyph))
     });
     if busy.is_none() && memory.is_none() {
@@ -249,7 +315,7 @@ pub(crate) fn gpu_line(
         div()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(COLUMN_GAP))
             .overflow_hidden()
             .children(busy)
             .children(memory),
@@ -304,27 +370,26 @@ pub(crate) fn disk_line(
 }
 
 /// Vertical gauges with their shares, for a host row with no room for a
-/// second line, and the width they take: CPU and memory when `load`, the
-/// GPU's busy share when `gpu` and the host reports one, and disk usage when
-/// `disk` and the host reports its home volume.
+/// second line, and the width they take. Include the CPU count only when
+/// the room left after all enabled gauges can hold it at full load.
 pub(crate) fn gauges(
     reading: &Reading,
     theme: &Theme,
     glyph: f32,
     height: f32,
-    load: bool,
-    gpu: bool,
-    disk: bool,
+    available: f32,
+    config: &crate::config::Config,
 ) -> (f32, Div) {
+    let load = config.show_system_load;
     let item_width = GAUGE_WIDTH + 2. + glyph * SHARE_GLYPHS;
     let sample = reading.latest();
     let busy = sample
         .and_then(|sample| sample.gpu)
         .and_then(|card| card.busy)
-        .filter(|_| gpu);
+        .filter(|_| config.show_sidebar_gpu_load);
     let disk_used = sample
         .and_then(|sample| sample.disk)
-        .filter(|_| disk)
+        .filter(|_| config.show_sidebar_disk_space)
         .map(|disk| disk.used_percent());
     let items = if load { 2. } else { 0. }
         + if busy.is_some() { 1. } else { 0. }
@@ -333,6 +398,13 @@ pub(crate) fn gauges(
     let Some(sample) = sample else {
         return (width, div().w(px(width)).flex_none());
     };
+    let ratio = CpuRatio::fitting(
+        sample.cpu.filter(|_| load),
+        sample.cores,
+        glyph,
+        available - width,
+    );
+    let width = width + ratio.map_or(0., |ratio| ratio.width);
     let stale = reading.error().is_some();
     let item = |value: f32, warn: f32| {
         div()
@@ -352,7 +424,13 @@ pub(crate) fn gauges(
         .items_center()
         .gap(px(ITEM_GAP));
     if let Some(cpu) = sample.cpu.filter(|_| load) {
-        row = row.child(item(cpu, CPU_WARN));
+        row = row.child(
+            div()
+                .flex()
+                .flex_none()
+                .child(item(cpu, CPU_WARN))
+                .when_some(ratio, |row, ratio| row.child(cpu_ratio(ratio, theme))),
+        );
     }
     if let Some(memory) = sample.memory.filter(|_| load) {
         row = row.child(item(memory.percent(), MEMORY_WARN));

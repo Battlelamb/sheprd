@@ -28,8 +28,8 @@ use crate::{
     windows_host::Session as WindowsSession,
 };
 pub(crate) use render::{
-    CPU_WARN, DISK_WARN, GPU_WARN, MEMORY_WARN, VRAM_WARN, disk_line, gauges, gpu_line, line,
-    severity, storage, tooltip, uptime,
+    CPU_WARN, DISK_WARN, GPU_WARN, MEMORY_WARN, SidebarColumns, VRAM_WARN, disk_line, gauges,
+    gpu_line, line, severity, storage, tooltip, uptime,
 };
 // The control socket reads samples too.
 pub(crate) use sample::Sample;

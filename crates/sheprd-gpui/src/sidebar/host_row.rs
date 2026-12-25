@@ -99,21 +99,6 @@ impl SheprdWindow {
             && reading.is_some_and(|reading| {
                 reading.latest().is_some_and(|sample| sample.disk.is_some())
             });
-        let gauges = reading
-            .filter(|_| !layout.workspace_details())
-            .filter(|_| self.config.show_system_load || gpu_gauge || disk_gauge)
-            .map(|reading| {
-                let (width, gauges) = crate::system_load::gauges(
-                    reading,
-                    theme,
-                    super::metrics::glyph_width(font),
-                    (font.size * 0.8).round(),
-                    self.config.show_system_load,
-                    self.config.show_sidebar_gpu_load,
-                    self.config.show_sidebar_disk_space,
-                );
-                (width, gauges, reading)
-            });
         // The Devices layout counts the agents listed under the header; a
         // paused device says so instead, as it has none to count.
         let working = if endpoint.enabled {
@@ -142,41 +127,8 @@ impl SheprdWindow {
                 0.
             }
             - update.as_ref().map_or(0., |(width, _)| width + host_gap)
-            - working_width
-            - gauges.as_ref().map_or(0., |(width, ..)| width + host_gap))
-        .max(0.);
-        // A host with a GPU adds its own line under CPU and memory, in the
-        // densities that have detail lines.
-        let gpu_line = host
-            .as_ref()
-            .filter(|_| self.config.show_sidebar_gpu_load && layout.workspace_details())
-            .and_then(|host| {
-                let reading = self.system_load.get(host)?;
-                let line = crate::system_load::gpu_line(
-                    reading,
-                    theme,
-                    Some(super::metrics::glyph_width(font)),
-                    crate::config::status_bar::Detail::Detailed,
-                )?;
-                Some((line, reading, host.clone()))
-            });
-        let disk_line = host
-            .as_ref()
-            .filter(|_| self.config.show_sidebar_disk_space && layout.workspace_details())
-            .and_then(|host| {
-                let reading = self.system_load.get(host)?;
-                let line = crate::system_load::disk_line(
-                    reading,
-                    theme,
-                    Some(super::metrics::glyph_width(font)),
-                    crate::config::status_bar::Detail::Detailed,
-                )?;
-                Some((line, reading, host.clone()))
-            });
-        let lines = 1.
-            + if load_line.is_some() { 1. } else { 0. }
-            + if gpu_line.is_some() { 1. } else { 0. }
-            + if disk_line.is_some() { 1. } else { 0. };
+            - working_width)
+            .max(0.);
         // The layout decides whether headers have a mark; the setting turns it off.
         let origin = (self.config.show_device_icons && self.config.layout.mode.device_icons())
             .then(|| crate::endpoint::origin::Origin::of_endpoint(endpoint));
@@ -191,6 +143,62 @@ impl SheprdWindow {
             .as_ref()
             .map_or(0., |(width, _)| width + host_gap);
         let label_width = (label_width - icon_room - drop_room).max(0.);
+        let glyph = super::metrics::glyph_width(font);
+        let gauges = reading
+            .filter(|_| !layout.workspace_details())
+            .filter(|_| self.config.show_system_load || gpu_gauge || disk_gauge)
+            .map(|reading| {
+                let (width, gauges) = crate::system_load::gauges(
+                    reading,
+                    theme,
+                    glyph,
+                    (font.size * 0.8).round(),
+                    // Leave at least four glyphs for the host name.
+                    label_width - host_gap - 4. * glyph,
+                    &self.config,
+                );
+                (width, gauges, reading)
+            });
+        let label_width =
+            (label_width - gauges.as_ref().map_or(0., |(width, ..)| width + host_gap)).max(0.);
+        let load_indent = arrow_width + host_gap + icon_room;
+        let columns = crate::system_load::SidebarColumns::new(
+            load_line,
+            glyph,
+            look.content_width(width) - look.group_indent - load_indent,
+        );
+        // A host with a GPU adds its own line under CPU and memory, in the
+        // densities that have detail lines.
+        let gpu_line = host
+            .as_ref()
+            .filter(|_| self.config.show_sidebar_gpu_load && layout.workspace_details())
+            .and_then(|host| {
+                let reading = self.system_load.get(host)?;
+                let line = crate::system_load::gpu_line(
+                    reading,
+                    theme,
+                    Some(columns),
+                    crate::config::status_bar::Detail::Detailed,
+                )?;
+                Some((line, reading, host.clone()))
+            });
+        let disk_line = host
+            .as_ref()
+            .filter(|_| self.config.show_sidebar_disk_space && layout.workspace_details())
+            .and_then(|host| {
+                let reading = self.system_load.get(host)?;
+                let line = crate::system_load::disk_line(
+                    reading,
+                    theme,
+                    Some(glyph),
+                    crate::config::status_bar::Detail::Detailed,
+                )?;
+                Some((line, reading, host.clone()))
+            });
+        let lines = 1.
+            + if load_line.is_some() { 1. } else { 0. }
+            + if gpu_line.is_some() { 1. } else { 0. }
+            + if disk_line.is_some() { 1. } else { 0. };
         div()
             .id(SharedString::from(format!("{prefix}host-{endpoint_id}")))
             .debug_selector(|| format!("{prefix}host-{endpoint_id}"))
@@ -452,12 +460,12 @@ impl SheprdWindow {
                         .h(px(line_height(font)))
                         .row()
                         .items_center()
-                        .ps(px(arrow_width + host_gap + icon_room))
+                        .ps(px(load_indent))
                         .overflow_hidden()
                         .child(crate::system_load::line(
                             reading,
                             theme,
-                            Some(super::metrics::glyph_width(font)),
+                            Some(columns),
                             crate::config::status_bar::Detail::Detailed,
                         ))
                         .tooltip(crate::system_load::tooltip(reading, &host, theme)),
@@ -473,7 +481,7 @@ impl SheprdWindow {
                         .h(px(line_height(font)))
                         .row()
                         .items_center()
-                        .ps(px(arrow_width + host_gap + icon_room))
+                        .ps(px(load_indent))
                         .overflow_hidden()
                         .child(line)
                         .tooltip(crate::system_load::tooltip(reading, &host, theme)),
@@ -489,7 +497,7 @@ impl SheprdWindow {
                         .h(px(line_height(font)))
                         .row()
                         .items_center()
-                        .ps(px(arrow_width + host_gap + icon_room))
+                        .ps(px(load_indent))
                         .overflow_hidden()
                         .child(line)
                         .tooltip(crate::system_load::tooltip(reading, &host, theme)),

@@ -138,6 +138,7 @@ internal fun AgentSectionHeader(
 internal fun ChatListCard(
     item: ChatItem,
     showsComputer: Boolean,
+    offline: Boolean,
     showsWorkspace: Boolean,
     position: GroupRowPosition,
     titleLines: Int,
@@ -166,6 +167,7 @@ internal fun ChatListCard(
             titleLines = titleLines,
             detailLines = detailLines,
             showsComputer = showsComputer,
+            offline = offline,
             showsWorkspace = showsWorkspace,
             showsPullRequest = true,
             onClick = onClick,
@@ -188,6 +190,7 @@ internal fun ChatListCard(
 internal fun AgentTerminalCard(
     item: TerminalItem,
     showsComputer: Boolean,
+    offline: Boolean,
     showsWorkspace: Boolean,
     position: GroupRowPosition,
     titleLines: Int,
@@ -213,6 +216,7 @@ internal fun AgentTerminalCard(
             titleLines = titleLines,
             detailLines = detailLines,
             showsComputer = showsComputer,
+            offline = offline,
             showsWorkspace = showsWorkspace,
             showsPullRequest = true,
             onClick = onClick,

@@ -97,6 +97,7 @@ import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.account.LocalTabChrome
 import org.sheprd.remote.ui.account.TabAccountButton
+import org.sheprd.remote.ui.components.MachineStatusBadge
 import org.sheprd.remote.ui.components.jsonSaver
 import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.components.EmptyStateView
@@ -133,6 +134,10 @@ private data class RepoFilterChoice(
     val label: String,
     val workspaces: List<Triple<String, String, String>>, // (device, wsId, title)
 )
+
+/** The filter and the cached rows show the same confirmed outages. */
+internal fun FleetUiState.offlineDevices(): Set<String> =
+    machines.filter { it.presentedStatus == MachineLinkState.OFFLINE }.mapTo(mutableSetOf()) { it.computer.device }
 
 /** Limit Home's rows and unread actions without changing the paired fleet or its cached homes. */
 internal fun FleetUiState.agentListing(onlineOnly: Boolean): FleetUiState {
@@ -239,6 +244,7 @@ fun HomeScreen(
     var inbox by remember { mutableStateOf<InboxRequest?>(null) }
     var refreshing by remember { mutableStateOf(false) }
 
+    val offlineDevices = remember(state.machines) { state.offlineDevices() }
     val allTags = remember(state.machines) { ComputerTags.all(state.machines.map { it.computer }) }
     val repoChoices = remember(state.machines, selectedTag, selectedDevice) {
         val map = linkedMapOf<String, MutableList<Triple<String, String, String>>>()
@@ -469,7 +475,10 @@ fun HomeScreen(
                                 state.machines.forEach { m ->
                                     DropdownMenuItem(
                                         text = { Text(m.computer.name) },
-                                        leadingIcon = { Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        leadingIcon = {
+                                            if (m.computer.device in offlineDevices) MachineStatusBadge(MachineLinkState.OFFLINE)
+                                            else Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
                                         trailingIcon = {
                                             if (selectedDevice == m.computer.device) Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                         },
@@ -666,6 +675,9 @@ fun HomeScreen(
                                         selected = selectedDevice == m.computer.device,
                                         onClick = { selectedDevice = if (selectedDevice == m.computer.device) null else m.computer.device },
                                         label = { Text(m.computer.name) },
+                                        leadingIcon = if (m.computer.device in offlineDevices) {
+                                            { MachineStatusBadge(MachineLinkState.OFFLINE) }
+                                        } else null,
                                     )
                                 }
                             }
@@ -780,6 +792,7 @@ fun HomeScreen(
                                     machineCount = state.machines.size,
                                     filteredByDevice = selectedDevice != null,
                                 )
+                                val offline = row.computer.device in offlineDevices
                                 val inStarred = section.id == "starred"
                                 val showsWorkspace = inStarred || placeVisibility.showsWorkspace
                                 val showsComputer = if (inStarred) {
@@ -818,12 +831,14 @@ fun HomeScreen(
                                                             fleet.sendChatCommand(row.item.key, ChatCommand.AnswerQuestion(question.id, answers))
                                                         },
                                                         showsComputer = showsComputer,
+                                                        offline = offline,
                                                     )
                                                 }
                                             } else {
                                                 ChatListCard(
                                                     item = row.item,
                                                     showsComputer = showsComputer,
+                                                    offline = offline,
                                                     showsWorkspace = showsWorkspace,
                                                     position = position,
                                                     titleLines = RowLines.clamp(settings.titleLines),
@@ -847,6 +862,7 @@ fun HomeScreen(
                                             AgentTerminalCard(
                                                 item = row.item,
                                                 showsComputer = showsComputer,
+                                                offline = offline,
                                                 showsWorkspace = showsWorkspace,
                                                 position = position,
                                                 titleLines = RowLines.clamp(settings.titleLines),

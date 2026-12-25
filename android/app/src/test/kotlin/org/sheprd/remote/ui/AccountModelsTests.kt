@@ -39,7 +39,9 @@ class AccountModelsTests {
 
     @Test
     fun `a computer merely offline needs no look`() {
-        assertEquals(AccountLink.CONNECTED, accountLink(machines(MachineLinkState.ONLINE, MachineLinkState.OFFLINE, MachineLinkState.OFFLINE)))
+        val mixed = accountLink(machines(MachineLinkState.ONLINE, MachineLinkState.OFFLINE, MachineLinkState.OFFLINE))
+        assertEquals(AccountLink.CONNECTED, mixed)
+        assertEquals("Connected", mixed.label)
         assertEquals(AccountLink.CONNECTING, accountLink(machines(MachineLinkState.CONNECTING, MachineLinkState.OFFLINE)))
         assertEquals(AccountLink.OFFLINE, accountLink(machines(MachineLinkState.OFFLINE, MachineLinkState.OFFLINE)))
         assertEquals(AccountLink.ATTENTION, accountLink(machines(MachineLinkState.OFFLINE, MachineLinkState.REVOKED)))

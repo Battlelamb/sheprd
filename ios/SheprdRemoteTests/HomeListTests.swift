@@ -29,6 +29,8 @@ final class HomeListTests: XCTestCase {
         let online = try XCTUnwrap(model.fleet.machines.first?.status)
         model.fleet.updateDemo { $0[0].status = .offline(reason: "Disconnected") }
         XCTAssertEqual(rows(), all)
+        let device = try XCTUnwrap(model.fleet.machines.first?.id)
+        XCTAssertTrue(model.fleet.signals.offlineDevices.contains(device))
         store.onlineOnly = true
         XCTAssertTrue(AgentScopeStore().onlineOnly)
         let remaining = rows()
@@ -38,7 +40,42 @@ final class HomeListTests: XCTestCase {
         model.fleet.updateDemo { $0[0].status = .connecting }
         XCTAssertEqual(rows(), remaining)
         model.fleet.updateDemo { $0[0].status = online }
+        XCTAssertFalse(model.fleet.signals.offlineDevices.contains(device))
         XCTAssertEqual(rows(), all)
+    }
+
+    func testOfflineIconFollowsTheComputerWithoutChangingTheList() throws {
+        let items = rows()
+        let device = try XCTUnwrap(items.first?.device)
+        let builder = HomeListBuilder()
+        let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .large), titleLines: 1, detailLines: 1)
+        let online = state(builder, items)
+        let offline = builder.state(
+            sections(items), sort: .recent, folded: { _ in false }, unpaired: [], offlineDevices: [device],
+            now: now, pullRequest: { _ in nil }
+        )
+        XCTAssertEqual(online.arrangement, offline.arrangement)
+        let recovered = state(builder, items)
+        for row in items {
+            let content = try XCTUnwrap(offline.contents[row.id])
+            let previous = try XCTUnwrap(online.contents[row.id])
+            guard row.device == device else {
+                XCTAssertTrue(content === previous)
+                continue
+            }
+            XCTAssertFalse(previous.looks(like: content))
+            XCTAssertTrue(content.face.accessibility.contains(String(localized: "Offline")))
+            let layout = content.layout(style, width: 180, leading: 20, trailing: 20)
+            XCTAssertGreaterThan(layout.offline.width, 0)
+            XCTAssertGreaterThan(layout.offline.minX, layout.hostname.maxX)
+            XCTAssertFalse(layout.offline.intersects(layout.glyph))
+            if let card = content.cardLayout(style, width: 180, problem: nil) {
+                XCTAssertGreaterThan(card.offline.minX, card.subtitle.maxX)
+            }
+            let restored = try XCTUnwrap(recovered.contents[row.id])
+            XCTAssertTrue(previous.looks(like: restored))
+            XCTAssertTrue(restored.layout(style, width: 180, leading: 20, trailing: 20).offline.isEmpty)
+        }
     }
 
     func testLabelTapsFollowReusedButtonsAndToggleOnlyThatFilter() throws {

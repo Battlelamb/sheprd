@@ -31,6 +31,7 @@ class OnlineAgentsTests {
         val all = fleet.agentListing(UserSettings().onlineOnly)
         assertTrue(all.chatItems.any { it.computer == studio })
         assertEquals(1, all.agentTerminals.size)
+        assertEquals(setOf(studio.device), all.offlineDevices())
 
         val shown = fleet.agentListing(true)
         assertFalse(shown.chatItems.isEmpty())
@@ -38,8 +39,10 @@ class OnlineAgentsTests {
         assertTrue(shown.agentTerminals.isEmpty())
 
         val connecting = fleet.copy(machines = listOf(offline.copy(status = MachineLinkState.CONNECTING)))
+        assertTrue(connecting.offlineDevices().isEmpty())
         assertTrue(connecting.agentListing(true).chatItems.isEmpty())
         val recovered = fleet.copy(machines = listOf(offline.copy(status = MachineLinkState.ONLINE), online))
+        assertTrue(recovered.offlineDevices().isEmpty())
         assertEquals(all.chatItems, recovered.agentListing(true).chatItems)
         assertEquals(all.agentTerminals, recovered.agentListing(true).agentTerminals)
     }

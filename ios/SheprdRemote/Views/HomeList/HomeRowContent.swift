@@ -34,6 +34,7 @@ final class HomeRowContent {
         /// The section already names the worktree when grouped.
         var place: Part?
         var hostname: String?
+        var offline = false
         /// The preview is in the text's own color, not dimmed.
         var detailPrimary = false
         var pill: Pill?
@@ -143,13 +144,13 @@ final class HomeRowContent {
     /// `row` as Home lists it: `grouped` under its workspace's section,
     /// which names it, with `pullRequest` the badge GitHub gave its
     /// workspace, at `now`.
-    static func make(_ row: HomeRow, grouped: Bool, pullRequest: Home.PullRequest?, now: Date, luau: LuauAgents? = nil) -> HomeRowContent {
+    static func make(_ row: HomeRow, grouped: Bool, pullRequest: Home.PullRequest?, now: Date, offline: Bool = false, luau: LuauAgents? = nil) -> HomeRowContent {
         let pill: Pill? = pullRequest.map { .pullRequest($0.number, $0.tone) } ?? unopened(row.workspace)
         switch row {
         case let .chat(item):
-            return chat(item, id: row.id, grouped: grouped, pill: pill, row: row, now: now, luau: luau)
+            return chat(item, id: row.id, grouped: grouped, pill: pill, row: row, now: now, offline: offline, luau: luau)
         case let .agent(item):
-            return agent(item, id: row.id, grouped: grouped, pill: pill, row: row, now: now, luau: luau)
+            return agent(item, id: row.id, grouped: grouped, pill: pill, row: row, now: now, offline: offline, luau: luau)
         }
     }
 
@@ -157,7 +158,7 @@ final class HomeRowContent {
         workspace.unopenedCommits != nil ? .unopened : nil
     }
 
-    private static func chat(_ item: ChatItem, id: String, grouped: Bool, pill: Pill?, row: HomeRow, now: Date, luau: LuauAgents?) -> HomeRowContent {
+    private static func chat(_ item: ChatItem, id: String, grouped: Bool, pill: Pill?, row: HomeRow, now: Date, offline: Bool, luau: LuauAgents?) -> HomeRowContent {
         let title = RowText.title(of: item)
         let (symbol, said) = RowText.detail(of: item)
         let detail = said ?? RowText.emptyLine(item)
@@ -172,7 +173,7 @@ final class HomeRowContent {
             title: title, unread: item.unread, rail: (line.rail ?? .idle).unreadRail(unread: item.unread),
             dashedRail: item.unread && line.dashedRail, line: line,
             drafted: item.drafted, trailing: trailing, symbol: symbol, detail: detail, place: place,
-            hostname: item.computer.name, detailPrimary: item.unread, pill: pill, tags: tags, markdown: true
+            hostname: item.computer.name, offline: offline, detailPrimary: item.unread, pill: pill, tags: tags, markdown: true
         )
         luau?.bind(&face, terminal: false)
         face.accessibility = spoken(face, status: line.spoken, lastAnswer: item.lastAnswer)
@@ -183,7 +184,7 @@ final class HomeRowContent {
         )
     }
 
-    private static func agent(_ item: TerminalItem, id: String, grouped: Bool, pill: Pill?, row: HomeRow, now: Date, luau: LuauAgents?) -> HomeRowContent {
+    private static func agent(_ item: TerminalItem, id: String, grouped: Bool, pill: Pill?, row: HomeRow, now: Date, offline: Bool, luau: LuauAgents?) -> HomeRowContent {
         let detail = RowText.terminalPreview(of: item, showsWorkspace: !grouped)
         let place = grouped ? nil : Part(item.workspace)
         let status = item.agent?.status ?? .unknown
@@ -197,7 +198,7 @@ final class HomeRowContent {
         var face = Face(
             title: item.title, unread: item.unread, rail: status.unreadRail(unread: item.unread),
             trailing: trailing, symbol: terminalSymbol, detail: detail, place: place,
-            hostname: item.computer.name, detailPrimary: item.unread, pill: pill, tags: tags
+            hostname: item.computer.name, offline: offline, detailPrimary: item.unread, pill: pill, tags: tags
         )
         luau?.bind(&face, terminal: true)
         face.accessibility = spoken(face, status: status == .idle || status == .unknown ? nil : status.label, lastAnswer: item.changed)
@@ -220,6 +221,7 @@ final class HomeRowContent {
         words.append(face.markdown ? RowMarkdown.plain(face.detail) : String(localized: "Terminal: \(face.detail)"))
         if let place = face.place { words.append(place.text) }
         if let hostname = face.hostname { words.append(hostname) }
+        if face.offline { words.append(String(localized: "Offline")) }
         switch face.pill {
         case let .pullRequest(number, tone)?: words.append(String(localized: "Pull request \(number), \(tone.label)"))
         case .unopened?: words.append(String(localized: "No pull request"))
@@ -309,6 +311,7 @@ struct HomeRowLayout {
     var detail = CGRect.zero
     var place = CGRect.zero
     var hostname = CGRect.zero
+    var offline = CGRect.zero
     var pill = CGRect.zero
     var tags: [CGRect] = []
     /// The button last in the row, empty without one.
@@ -407,6 +410,7 @@ struct HomeRowLayout {
             }
             place = position(footer.place)
             hostname = position(footer.hostname)
+            offline = position(footer.offline)
             pill = position(footer.pill)
             glyph = position(footer.glyph)
             if face.line == nil {
@@ -455,6 +459,7 @@ private struct HomeRowFooter {
     var height: CGFloat
     var place = CGRect.zero
     var hostname = CGRect.zero
+    var offline = CGRect.zero
     var pill = CGRect.zero
     var glyph = CGRect.zero
     var status = CGRect.zero
@@ -477,7 +482,8 @@ private struct HomeRowFooter {
             place = CGRect(x: 0, y: y, width: nameWidth, height: nameHeight)
         }
 
-        let hostWidth = face.hostname.map { TextMeasure.width($0, font: style.captionSemibold) } ?? 0
+        let name = face.hostname.map { TextMeasure.width($0, font: style.captionSemibold) } ?? 0
+        let hostWidth = name + (face.offline ? style.offlineWidth + (name > 0 ? HomeRowStyle.glyphGap : 0) : 0)
         let lineWidth = face.line.map {
             style.glyphSide + HomeRowStyle.glyphGap + Self.wordsWidth($0, style.status)
         } ?? terminalWidth
@@ -491,6 +497,7 @@ private struct HomeRowFooter {
         if hostWidth > 0 {
             hostname = CGRect(x: 0, y: height + round((rowHeight - caption) / 2),
                               width: min(hostWidth, wrap ? width : room), height: caption)
+            if face.offline { offline = style.reserveOfflineIcon(in: &hostname) }
         }
         height += rowHeight
         guard lineWidth > 0 else { return }

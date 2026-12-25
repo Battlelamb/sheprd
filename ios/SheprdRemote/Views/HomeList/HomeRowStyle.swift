@@ -25,6 +25,17 @@ final class HomeRowStyle {
     let chevron: UIImage?
     /// The chevron painted in its color, for a layer.
     let chevronImage: UIImage?
+    /// Keep the symbol visible even when the name truncates.
+    var offlineWidth: CGFloat { max(Tokens.Icon.sm, glyphSide) }
+    var offlineImage: UIImage? { art.painted("wifi.slash", font: footnote, color: .secondaryLabel) }
+
+    func reserveOfflineIcon(in label: inout CGRect) -> CGRect {
+        let width = min(offlineWidth, label.width)
+        let icon = CGRect(x: label.maxX - width, y: label.minY, width: width, height: label.height)
+        label.size.width = max(0, label.width - width - Self.glyphGap)
+        return icon
+    }
+
     /// A question card's title, place, status, and problem.
     let cardTitle: UIFont
     let caption: UIFont

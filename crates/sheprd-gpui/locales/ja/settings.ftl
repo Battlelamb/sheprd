@@ -153,11 +153,16 @@ settings-sidebar-host-colours = ホストの色
 settings-sidebar-host-colours-description = ホストのヘッダー、ワークスペース、ワークツリー、エージェントに色を付けます。
 settings-indicators-edge-rail = 端のバー
 settings-indicators-edge-rail-description = 作業中、ブロック中、完了の各行の先頭側の端にバーを表示します。どのアイコンを選んでも表示されます。
+settings-indicators-motion = アニメーションを止める
+settings-indicators-motion-description = 動くアイコンはフレームごとにウィンドウを再描画します。「常に」を選ぶと CPU 使用量が減り、遅いコンピューターで役立ちます。「自動」はバッテリー駆動中か省電力モードのときだけ止めます。
+settings-indicators-motion-auto = 自動
+settings-indicators-motion-always = 常に
+settings-indicators-motion-never = しない
 settings-indicators-still = インジケーターが動いていません
 settings-indicators-still-system = システムで動きを減らす設定がオンのため、作業中のスピナーとエッジライトは静止しています。
-settings-indicators-still-always = 省電力が常時に設定されているため、作業中のスピナーとエッジライトは静止しています。動かすには、設定の [power] で still_motion を "auto" か "never" にしてください。
-settings-indicators-still-low-power = 省電力モードがオンのため、作業中のスピナーとエッジライトは静止しています。動かすには、省電力モードを切るか、設定の [power] で still_motion = "never" にしてください。
-settings-indicators-still-battery = バッテリー駆動中のため、電力を節約して作業中のスピナーとエッジライトは静止しています。動かすには、電源につなぐか、設定の [power] で still_motion = "never" にしてください。
+settings-indicators-still-always = 省電力が常時に設定されているため、作業中のスピナーとエッジライトは静止しています。動かすには、「アニメーションを止める」を「自動」か「しない」にしてください。
+settings-indicators-still-low-power = 省電力モードがオンのため、作業中のスピナーとエッジライトは静止しています。動かすには、省電力モードを切るか、「アニメーションを止める」を「しない」にしてください。
+settings-indicators-still-battery = バッテリー駆動中のため、電力を節約して作業中のスピナーとエッジライトは静止しています。動かすには、電源につなぐか、「アニメーションを止める」を「しない」にしてください。
 settings-indicators-sets = アイコン
 settings-indicators-sets-description = 「ドット」「塗りつぶし」「アウトライン」「タイル」「ウェーブ」「点字」「Orca」のステータスアイコンです。作業中のアイコンは常に動きます。
 settings-fonts-terminal = ターミナル

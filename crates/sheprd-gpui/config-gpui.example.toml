@@ -262,6 +262,7 @@ color = "auto"
 width = 5
 trail = 16
 
+# Settings > Indicators: Stop animations.
 [power]
 # When working spinners, pulses and the edge light stand still, as under the
 # system's Reduce Motion, to save power: "auto" on battery or in macOS Low

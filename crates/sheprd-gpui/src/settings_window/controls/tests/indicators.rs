@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::{StatusIcons, preferences::Preference};
+use crate::config::{StatusIcons, StillMotion, preferences::Preference};
 use crate::settings_window::controls::preferences::PreferenceIo;
 use std::sync::{Arc, Mutex};
 
@@ -155,10 +155,10 @@ fn the_page_says_when_power_saving_stills_the_marks(cx: &mut TestAppContext) {
         cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     };
     assert!(cx.debug_bounds("indicators-still").is_none(), "moving");
-    cx.update(|_, cx| crate::motion::set_power_policy(crate::config::StillMotion::Always, cx));
+    cx.update(|_, cx| crate::motion::set_power_policy(StillMotion::Always, cx));
     redraw(cx);
     assert!(cx.debug_bounds("indicators-still").is_some(), "held still");
-    cx.update(|_, cx| crate::motion::set_power_policy(crate::config::StillMotion::Never, cx));
+    cx.update(|_, cx| crate::motion::set_power_policy(StillMotion::Never, cx));
     redraw(cx);
     assert!(
         cx.debug_bounds("indicators-still").is_none(),
@@ -171,7 +171,7 @@ fn the_page_says_when_power_saving_stills_the_marks(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_note_follows_a_new_reason_while_motion_stays_still(cx: &mut TestAppContext) {
     let (_, cx, _) = indicators_page(cx);
-    cx.update(|_, cx| crate::motion::set_power_policy(crate::config::StillMotion::Always, cx));
+    cx.update(|_, cx| crate::motion::set_power_policy(StillMotion::Always, cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("indicators-still-always").is_some());
     // Motion was already still: only the reason changes, with no draw asked.
@@ -182,4 +182,26 @@ fn the_note_follows_a_new_reason_while_motion_stays_still(cx: &mut TestAppContex
         "stale"
     );
     assert!(cx.debug_bounds("indicators-still-system").is_some());
+}
+
+/// Stopping animations is one click on the page, for computers where drawing
+/// them costs too much, and Automatic stays the default.
+#[gpui::test]
+fn animations_can_be_stopped_from_the_page(cx: &mut TestAppContext) {
+    let (view, cx, edits) = indicators_page(cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.config.power.still_motion, StillMotion::Auto);
+    });
+    for (segment, value) in [
+        ("indicators-still-motion-control-1", StillMotion::Always),
+        ("indicators-still-motion-control-2", StillMotion::Never),
+    ] {
+        let bounds = cx.debug_bounds(segment).unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(
+            std::mem::take(&mut *edits.lock().unwrap()),
+            [Preference::StillMotion(value)]
+        );
+    }
 }

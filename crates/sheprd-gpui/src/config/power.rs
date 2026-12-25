@@ -24,6 +24,15 @@ pub enum StillMotion {
 }
 
 impl StillMotion {
+    /// The name `still_motion` takes in the config.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Always => "always",
+            Self::Never => "never",
+        }
+    }
+
     /// Whether motion stands still on this power.
     pub(crate) fn applies(self, on_battery: bool, low_power: bool) -> bool {
         match self {
@@ -53,5 +62,10 @@ mod tests {
         let power: Power = toml::from_str("still_motion = \"always\"").unwrap();
         assert_eq!(power.still_motion, StillMotion::Always);
         assert_eq!(Power::default().still_motion, StillMotion::Auto);
+        for value in [StillMotion::Auto, StillMotion::Always, StillMotion::Never] {
+            let power: Power =
+                toml::from_str(&format!("still_motion = \"{}\"", value.as_str())).unwrap();
+            assert_eq!(power.still_motion, value);
+        }
     }
 }

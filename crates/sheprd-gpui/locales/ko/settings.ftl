@@ -173,11 +173,16 @@ settings-sidebar-host-colours = 호스트 색
 settings-sidebar-host-colours-description = 호스트의 제목, 워크스페이스, 워크트리, 에이전트에 색을 입힙니다.
 settings-indicators-edge-rail = 가장자리 막대
 settings-indicators-edge-rail-description = 작업 중, 입력 대기, 완료 행의 앞쪽 가장자리에 막대를 그립니다. 어떤 아이콘을 골라도 적용됩니다.
+settings-indicators-motion = 애니메이션 멈추기
+settings-indicators-motion-description = 움직이는 아이콘은 프레임마다 창을 다시 그립니다. 항상을 고르면 CPU를 덜 써서 느린 컴퓨터에 도움이 됩니다. 자동은 배터리로 실행 중이거나 절전 모드일 때만 멈춥니다.
+settings-indicators-motion-auto = 자동
+settings-indicators-motion-always = 항상
+settings-indicators-motion-never = 안 함
 settings-indicators-still = 표시기가 움직이지 않습니다
 settings-indicators-still-system = 시스템에서 동작 줄이기가 켜져 있어 작업 중 스피너와 가장자리 조명이 멈춰 있습니다.
-settings-indicators-still-always = 절전이 항상으로 설정되어 작업 중 스피너와 가장자리 조명이 멈춰 있습니다. 움직이게 하려면 설정의 [power]에서 still_motion을 "auto" 또는 "never"로 바꾸세요.
-settings-indicators-still-low-power = 절전 모드가 켜져 있어 작업 중 스피너와 가장자리 조명이 멈춰 있습니다. 움직이게 하려면 절전 모드를 끄거나 설정의 [power]에서 still_motion = "never"로 바꾸세요.
-settings-indicators-still-battery = 배터리로 실행 중이라 전력을 아끼려고 작업 중 스피너와 가장자리 조명이 멈춰 있습니다. 움직이게 하려면 전원을 연결하거나 설정의 [power]에서 still_motion = "never"로 바꾸세요.
+settings-indicators-still-always = 절전이 항상으로 설정되어 작업 중 스피너와 가장자리 조명이 멈춰 있습니다. 움직이게 하려면 애니메이션 멈추기를 자동 또는 안 함으로 바꾸세요.
+settings-indicators-still-low-power = 절전 모드가 켜져 있어 작업 중 스피너와 가장자리 조명이 멈춰 있습니다. 움직이게 하려면 절전 모드를 끄거나 애니메이션 멈추기를 안 함으로 바꾸세요.
+settings-indicators-still-battery = 배터리로 실행 중이라 전력을 아끼려고 작업 중 스피너와 가장자리 조명이 멈춰 있습니다. 움직이게 하려면 전원을 연결하거나 애니메이션 멈추기를 안 함으로 바꾸세요.
 settings-indicators-sets = 아이콘
 settings-indicators-sets-description = Dots, Solid, Outline, Tiles, Wave, Braille, Orca 상태 아이콘입니다. 작업 중 표시는 늘 움직입니다.
 settings-fonts-terminal = 터미널

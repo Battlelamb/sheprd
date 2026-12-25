@@ -113,6 +113,8 @@ pub(crate) enum Preference {
     EdgeLightTrail(u8),
     /// `edge_rail`: the bar on busy and finished rows.
     EdgeRail(bool),
+    /// `[power] still_motion`: when animations stand still to save power.
+    StillMotion(StillMotion),
     ShowDeviceIcons(bool),
     SmoothScroll(bool),
     FocusFollowsMouse(bool),
@@ -447,6 +449,9 @@ impl Config {
                     (Some("edge_light"), "trail", Some(i64::from(value).into()))
                 }
                 Preference::EdgeRail(value) => (None, "edge_rail", Some(value.into())),
+                Preference::StillMotion(value) => {
+                    (Some("power"), "still_motion", Some(value.as_str().into()))
+                }
                 Preference::TabAgentTitle(value) => {
                     (Some("tab_labels"), "agent_title", Some(value.into()))
                 }

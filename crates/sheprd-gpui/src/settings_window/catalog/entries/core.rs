@@ -212,6 +212,12 @@ pub(super) const CORE: &[Entry] = &[
     ),
     entry(
         Section::Indicators,
+        "indicators-still-motion",
+        "settings-indicators-motion",
+        "settings-indicators-motion-description",
+    ),
+    entry(
+        Section::Indicators,
         "indicators-edge-rail",
         "settings-indicators-edge-rail",
         "settings-indicators-edge-rail-description",

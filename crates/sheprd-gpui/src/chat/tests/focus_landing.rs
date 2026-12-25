@@ -31,7 +31,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<SheprdWindow>, MockPeer, &mut Visual
     let (view, peer, cx) = overlay::open(cx, ConnectTarget::Local);
     cx.simulate_resize(size(px(1600.), px(860.)));
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
-    super::selection::acknowledge_size(&view, cx);
+    selection::acknowledge_size(&view, cx);
     view.update(cx, |view, cx| {
         let targets = vec![
             target("w1:p1", "0123456789abcdef0123456789abcdef"),

@@ -1,6 +1,6 @@
 use super::{
-    DisplayWatch, PENDING_TRIGGER_TTL, auto_target_matches, device_action, hold_trigger,
-    note_trigger, take_trigger, update_trigger, used_device,
+    ChatDisplayWatches, DisplayWatch, PENDING_TRIGGER_TTL, auto_target_matches, device_action,
+    hold_trigger, note_trigger, take_trigger, update_trigger, used_device,
 };
 use crate::{chat::Route, config::chat::DeviceView};
 use gpui::TestAppContext;
@@ -73,21 +73,50 @@ fn device_view_auto_never_substitutes_a_different_phone_or_desktop() -> anyhow::
 }
 
 #[gpui::test]
-fn device_view_change_cancels_pending_discovery_without_replaying_history(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        for mode in [DeviceView::Button, DeviceView::Off] {
-            let pane = mode.name();
-            update_trigger(pane, DeviceView::Auto, true, None, cx);
-            update_trigger(pane, DeviceView::Auto, true, Some(1), cx);
-            assert!(!take_trigger(pane, false, cx));
-            update_trigger(pane, mode, true, Some(2), cx);
-            assert!(!take_trigger(pane, true, cx));
-            update_trigger(pane, DeviceView::Auto, true, Some(3), cx);
-            assert!(!take_trigger(pane, true, cx));
-            update_trigger(pane, DeviceView::Auto, true, Some(4), cx);
-            assert!(take_trigger(pane, true, cx));
+fn device_view_reload_resets_hidden_chats_without_closing_manual_views(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    for disabled in [DeviceView::Button, DeviceView::Off] {
+        view.update(cx, |view, cx| {
+            view.config.chat.device_view = DeviceView::Auto;
+            for (pane, explicit) in [("automatic", false), ("manual", true)] {
+                let mut watch = DisplayWatch::new(Route::Local, "android:one".into(), explicit);
+                watch.open = true;
+                cx.default_global::<ChatDisplayWatches>()
+                    .watches
+                    .insert(pane.into(), watch);
+            }
+            update_trigger("pending", DeviceView::Auto, true, None, cx);
+            update_trigger("pending", DeviceView::Auto, true, Some(1), cx);
+            update_trigger("hidden", DeviceView::Auto, true, Some(1), cx);
+        });
+        // No chat renders between the two successful reloads.
+        for mode in [disabled, DeviceView::Auto] {
+            view.update(cx, |view, cx| {
+                view.load_gui_config_with(
+                    move || {
+                        let mut config = crate::config::Config::default();
+                        config.chat.device_view = mode;
+                        Ok((config, Default::default()))
+                    },
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+            view.update(cx, |view, cx| {
+                assert_eq!(view.config.chat.device_view, mode);
+                assert!(!take_trigger("pending", true, cx));
+                let displays = cx.default_global::<ChatDisplayWatches>();
+                assert!(!displays.watches["automatic"].open);
+                assert!(displays.watches["manual"].open);
+            });
         }
-    });
+        view.update(cx, |_, cx| {
+            update_trigger("hidden", DeviceView::Auto, true, Some(2), cx);
+            assert!(!take_trigger("hidden", true, cx));
+            update_trigger("hidden", DeviceView::Auto, true, Some(3), cx);
+            assert!(take_trigger("hidden", true, cx));
+        });
+    }
 }
 
 #[gpui::test]

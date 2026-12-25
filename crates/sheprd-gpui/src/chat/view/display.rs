@@ -255,8 +255,6 @@ fn note_trigger(pane_id: &str, synced: bool, latest: Option<u64>, cx: &mut App) 
     }
 }
 
-/// A settings change invalidates pending discovery and the old baseline.
-/// Enabling Auto later must not replay calls made in Button or Off mode.
 fn update_trigger(
     pane_id: &str,
     mode: DeviceView,
@@ -264,11 +262,7 @@ fn update_trigger(
     latest: Option<u64>,
     cx: &mut App,
 ) {
-    if mode != DeviceView::Auto {
-        let watches = cx.default_global::<ChatDisplayWatches>();
-        watches.seen.remove(pane_id);
-        watches.pending.remove(pane_id);
-    } else if note_trigger(pane_id, synced, latest, cx).is_some() {
+    if mode == DeviceView::Auto && note_trigger(pane_id, synced, latest, cx).is_some() {
         hold_trigger(pane_id, Instant::now(), cx);
     }
 }
@@ -366,6 +360,23 @@ impl SheprdWindow {
     /// Programmatically closes the inline display viewer for `pane_id` (used by `sheprd display close`).
     pub(crate) fn close_chat_display_panel(&self, pane_id: &str, cx: &mut Context<Self>) {
         self.stop_chat_display(pane_id, true, cx);
+    }
+
+    /// Hidden chats can miss an entire interval with Auto disabled. Reset
+    /// their baselines and pending calls at reload, before any chat renders.
+    pub(crate) fn reset_automatic_displays(&self, cx: &mut Context<Self>) {
+        let displays = cx.default_global::<ChatDisplayWatches>();
+        displays.seen.clear();
+        displays.pending.clear();
+        let automatic: Vec<_> = displays
+            .watches
+            .iter()
+            .filter(|(_, watch)| watch.open && !watch.explicit)
+            .map(|(pane_id, _)| pane_id.clone())
+            .collect();
+        for pane_id in automatic {
+            self.stop_chat_display(&pane_id, false, cx);
+        }
     }
 
     fn stop_chat_display(&self, pane_id: &str, dismissed: bool, cx: &mut Context<Self>) {
@@ -537,9 +548,6 @@ impl SheprdWindow {
     ) -> Option<(Route, Vec<DisplayDescriptor>, DisplayDescriptor)> {
         let pane_id = &chat.target.pane_id;
         let mode = self.config.chat.device_view;
-        if mode != DeviceView::Auto && watch(pane_id, cx).is_some_and(|w| w.open && !w.explicit) {
-            self.stop_chat_display(pane_id, false, cx);
-        }
         let transcript = chat.session.transcript();
         let detected = device_action(mode, transcript);
         let latest = detected.as_ref().map(|action| action.entry_seq);

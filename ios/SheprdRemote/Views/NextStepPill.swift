@@ -19,7 +19,10 @@ struct NextStepPill: View {
         HStack(spacing: 8) {
             Button(action: send) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    // Yes answers the reply's question: it needs no "Next".
+                    if !answer {
+                        Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    }
                     SuggestionText(text: text, shortcut: shortcut, answer: answer)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -81,7 +84,11 @@ struct NextStepCard: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                // Led by Yes, the answer to the reply's question, the card
+                // needs no "Next": its ✕ stays.
+                if !asks {
+                    Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button(action: dismiss) {
                     Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)

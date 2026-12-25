@@ -96,6 +96,15 @@ fn core_split_agents_use_saved_pane_names_and_open_core_context_menu(cx: &mut Te
                 .find(|a| a["pane"] == "t2")
                 .unwrap();
             assert_eq!(second["title"], "Migration check");
+            let (_, listed) = view
+                .panel_agents()
+                .into_iter()
+                .find(|(_, agent)| agent.id() == "t2")
+                .unwrap();
+            assert_eq!(
+                view.listed_pane_name(&listed, cx).as_deref(),
+                Some("Migration check")
+            );
 
             // Right-clicking a core agent routes to `open_core_agent_menu` (Page::CoreMenu).
             view.hosted_action(

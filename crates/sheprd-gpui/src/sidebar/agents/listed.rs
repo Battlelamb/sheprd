@@ -166,6 +166,11 @@ pub(crate) enum Target {
 }
 
 impl crate::SheprdWindow {
+    /// The pane caption shown in the agents list, also used in search and pods.
+    pub(crate) fn listed_pane_name(&self, agent: &Listed<'_>, cx: &gpui::App) -> Option<String> {
+        agent.pane(self.core_agent_pane_name(agent, cx))
+    }
+
     /// The explicit name belongs to one terminal in a split, independently
     /// of the tab label and the title reported by the program.
     pub(in crate::sidebar) fn core_agent_pane_name(

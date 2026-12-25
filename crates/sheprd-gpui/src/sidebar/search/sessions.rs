@@ -206,7 +206,7 @@ impl SheprdWindow {
                     host_label: &endpoint.label,
                     name: agent.name(),
                     titles: agent_titles(&agent),
-                    pane: agent.pane(self.core_agent_pane_name(&agent, cx)),
+                    pane: self.listed_pane_name(&agent, cx),
                     identity: agent.identity(),
                     workspace,
                     tab,

@@ -262,7 +262,7 @@ pub(crate) fn verify_fleet_targets(
                 tracing::warn!(
                     category = "host_route",
                     host = %sheprd_client::target_host_name(target),
-                    %error,
+                    ?error,
                     "Could not check a fleet route's host key"
                 );
                 false
@@ -274,7 +274,7 @@ pub(crate) fn verify_fleet_targets(
                     tracing::warn!(
                         category = "host_route",
                         host = %sheprd_client::target_host_name(target),
-                        %error,
+                        ?error,
                         "Could not pin a verified fleet route's host key"
                     );
                 })

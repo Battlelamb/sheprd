@@ -192,7 +192,7 @@ fn run_host_probe(
             Err(error) if !request.pending_fleet_targets.is_empty() => tracing::warn!(
                 category = "host_route",
                 id = request.endpoint_id,
-                %error,
+                ?error,
                 "Could not read the saved host's known host keys"
             ),
             Err(_) => {}

@@ -189,12 +189,15 @@ internal fun NextStepPill(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Column(modifier = Modifier.weight(1f).clearAndSetSemantics {}) {
-                Text(
-                    "Next",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
-                )
+                // Yes answers the reply's question: it needs no "Next".
+                if (!answer) {
+                    Text(
+                        "Next",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f),
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (answer) AnswerMark()
                     // Whole, never ellipsized: a tap sends every word, so every word shows.

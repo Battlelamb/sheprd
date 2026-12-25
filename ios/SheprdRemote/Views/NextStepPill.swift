@@ -19,7 +19,10 @@ struct NextStepPill: View {
         HStack(spacing: 8) {
             Button(action: send) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    // Yes answers the reply's question: it needs no "Next".
+                    if !answer {
+                        Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    }
                     SuggestionText(text: text, shortcut: shortcut, answer: answer)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

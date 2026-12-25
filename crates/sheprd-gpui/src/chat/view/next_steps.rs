@@ -211,12 +211,15 @@ impl SheprdWindow {
         }
         Some(
             row.children(switch)
-                .child(
-                    div()
-                        .text_size(small)
-                        .text_color(rgb(theme.subtext()))
-                        .child(fl!("chat-next-label")),
-                )
+                // Yes answers the reply's question: it needs no "Next".
+                .when(!asks, |row| {
+                    row.child(
+                        div()
+                            .text_size(small)
+                            .text_color(rgb(theme.subtext()))
+                            .child(fl!("chat-next-label")),
+                    )
+                })
                 .children(chips)
                 .child(dismiss)
                 .child(

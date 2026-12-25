@@ -47,6 +47,12 @@ pub(super) const TOOLS: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-usage-suggestions",
+        "settings-chat-usage-suggestions",
+        "settings-chat-usage-suggestions-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-auto-convert",
         "settings-chat-auto-convert",
         "settings-chat-auto-convert-description",

@@ -710,12 +710,19 @@ message_effects = true
 # auto_convert = false
 #
 # Where tab strips offer a one-click chat with each installed agent; "+" keeps
-# opening a terminal tab in every placement. "plus" (the agents slide out
+# opening a terminal tab in every placement. "agent" (the default, a single
+# Agent button after "+"), "plus" (the agents slide out
 # beside "+" under the pointer), "beside" (right after "+"), "leading" (before
 # the tabs), "trailing" (at the strip's right end), "button" (one button for
 # the agent last started, the others sliding out beside it), or "off".
-# Settings > General edits this while ACP chats are on.
-# launcher = "plus"
+# Settings > Chat edits this while ACP chats are on.
+# launcher = "agent"
+#
+# When an agent nears its plan limit, suggest a switch in the composer and
+# let the Agent button start new chats with another agent. Turn this off to
+# keep the last agent without hiding usage in the status bar. Settings > Chat.
+# Command line: sheprd config set chat.usage_suggestions false
+usage_suggestions = true
 #
 # The installed agents local chats offer, by name: "antigravity", "claude",
 # "codex", "copilot", "gemini", "kimi", "muse", "opencode", or "pi". Left out

@@ -10,9 +10,8 @@ chat-pick-running-out = { $agent } is { $percent }% used and runs out in { $time
 # The composer, after the Agent button started another agent; $why is one
 # of the reasons above.
 chat-pick-started-instead = Started with { $agent }: { $why }
-# The composer, while the chat runs an agent whose plan is short; clicking
-# switches to $other.
-chat-pick-suggest = { $why }. Switch to { $other }
+chat-pick-switch = Switch to { $other }
+chat-pick-disable = Don’t suggest again
 # The composer's Agent button, under the agent picked while a turn runs:
 # the chat switches to it once the turn ends.
 chat-pick-next-prompt = next prompt

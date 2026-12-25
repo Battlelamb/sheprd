@@ -17,6 +17,7 @@
 //! link_previews = true # fetch the social card of links an agent shares, for the rail
 //! component_look = "auto" # or "quiet", "card", "tiles", "instrument" for every agent card
 //! render_html = "always" # "always", "never", or "default" (a card)
+//! usage_suggestions = true
 //! wrap_code = false
 //! wizz_shake = 30 # percent; 0 holds the chat still when an agent asks for attention
 //! long_paste_as_file = true
@@ -155,6 +156,8 @@ pub struct ChatConfig {
     pub render_existing: bool,
     /// How an agent's HTML fence starts out.
     pub render_html: HtmlRender,
+    /// Use plan usage to pick a new chat's agent and suggest switches in the composer.
+    pub usage_suggestions: bool,
     /// Code blocks wrap long lines unless a block's own button says otherwise.
     pub wrap_code: bool,
     /// How far a `::wizz` shakes the chat, in percent of the widest shake.
@@ -219,6 +222,7 @@ impl Default for ChatConfig {
             rail_starts_open: true,
             render_existing: false,
             render_html: HtmlRender::default(),
+            usage_suggestions: true,
             wrap_code: false,
             wizz_shake: DEFAULT_WIZZ_SHAKE,
             long_paste_as_file: true,

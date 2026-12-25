@@ -50,12 +50,23 @@ impl SheprdWindow {
         save: impl FnOnce() -> crate::Result<()> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.write_preference_with_rollback(save, |_| {}, cx);
+    }
+
+    /// Undo an immediate UI change if the preference cannot be saved.
+    pub(crate) fn write_preference_with_rollback(
+        &mut self,
+        save: impl FnOnce() -> crate::Result<()> + Send + 'static,
+        rollback: impl FnOnce(&mut Self) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let saved = cx.background_executor().spawn(async move { save() });
         cx.spawn(async move |this, cx| {
             let result = saved.await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => this.load_gui_config(cx),
                 Err(error) => {
+                    rollback(this);
                     tracing::warn!(%error, "Could not save GUI preference");
                     this.local_error = Some(format!("Save GUI config: {error}"));
                     cx.notify();

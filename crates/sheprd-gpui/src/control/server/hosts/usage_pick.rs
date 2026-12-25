@@ -29,6 +29,8 @@ pub(super) fn pick(view: &SheprdWindow, now: SystemTime) -> Response {
             "Usage is turned off ([usage] show in the settings), so the agent last used is kept"
                 .to_owned(),
         )
+    } else if !view.config.chat.usage_suggestions {
+        Some("Agent selection ignores plan usage (chat.usage_suggestions is off)".to_owned())
     } else {
         None
     };

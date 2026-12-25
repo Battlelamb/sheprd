@@ -83,12 +83,18 @@ ANTHROPIC_BASE_URL = "https://llm.example.com"
 ## Starting a chat
 
 - **From a group's menu.** A group's **…** menu lists **New Chat** with one row per agent. A row opens a tab named after the agent in the focused workspace, in the focused pane's folder.
-- **With one click.** Each tab strip offers a button per installed agent that starts its chat in a new tab; **+** still opens a terminal tab. `[chat] launcher` places the buttons: `plus` (the default, sliding out from under **+**), `beside`, `leading`, `trailing`, `button` (one button for the agent last started), or `off`.
+- **With one click.** By default, the **Agent** button beside **+** starts a chat with the last agent you used. If that agent is near its plan limit, Sheprd can start another agent with more capacity. The `[chat] launcher` setting controls which buttons appear. Options include `agent` (the default), `plus` (agents slide out from under **+**), `beside`, `leading`, `trailing`, `button` (one button for the last agent), and `off`. **+** still opens a terminal tab.
 - **From the command line.** `sheprd chat new AGENT` does the same from a pane, and `sheprd-acp claude` starts a chat by hand in any pane. Run by a chat's agent, `sheprd chat new` with no agent starts one like that chat: the same agent, model, thinking level, and permission mode. The chat tells its agent so, so asking it to start an agent in a new workspace gets a chat rather than a terminal agent.
 
 The rows and buttons show once the app has found `sheprd-acp`, first beside its own executable and then on the login shell's `PATH`.
 
 In a Herdr 2 tab, starting a chat splits the pane in use and runs the chat beside it, so a tab can hold several chats along with plain terminals. The chat view comes back after a restart and shows in every window that shows the pane. A chat in a terminal on another machine keeps its terminal view, as does a `sheprd-acp` started by hand in a Herdr 2 pane.
+
+### Plan usage and agent suggestions
+
+When your agent nears its limit, the composer can suggest another agent. Click **Switch to** beside the usage text to switch. Choose **Don’t suggest again** to hide suggestions and stop Sheprd from choosing another agent for new chats based on usage. You can still see usage in the status bar and switch agents manually.
+
+You can also turn **Choose agents by plan usage** on or off in **Settings > Chat**. To turn it off from the command line, run `sheprd config set chat.usage_suggestions false`.
 
 ## Idle chats
 

@@ -131,6 +131,20 @@ impl SettingsWindow {
             .child(
                 ui::row(
                     theme,
+                    "chat-usage-suggestions",
+                    fl!("settings-chat-usage-suggestions"),
+                )
+                .description(fl!("settings-chat-usage-suggestions-description"))
+                .switch(self.preference_toggle(
+                    "chat-usage-suggestions-toggle",
+                    chat.usage_suggestions,
+                    Preference::ChatUsageSuggestions(!chat.usage_suggestions),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
                     "chat-auto-convert",
                     fl!("settings-chat-auto-convert"),
                 )

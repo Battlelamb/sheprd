@@ -16,9 +16,12 @@ render_existing = true
 ```
 
 `[chat] auto_accept = true` opts into auto-accepting permission requests once per session when writable chats attach in this window (default off); later manual toggles win, and read-only observers are skipped.
-When Codex asks for permission to run an MCP tool, Sheprd shows the tool
-and server names. Choose **Allow once** or **Decline** for that call.
-These confirmations always wait for your answer, even with auto-accept on.
+When Codex asks for permission to run an MCP tool, Sheprd shows the question
+with the tool and server names in the details. Choose **Allow once** or
+**Decline** for that call. When Codex offers them, **Allow for this session**
+and **Always allow** let Codex remember your choice for the session or for
+future requests. These confirmations wait for your answer even with
+auto-accept on.
 
 `render_existing` opts into discovery of running Codex and Claude sessions.
 It is disabled by default. The chat header cycles

@@ -47,6 +47,12 @@ pub(super) const TOOLS: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-usage-suggestions",
+        "settings-chat-usage-suggestions",
+        "settings-chat-usage-suggestions-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-auto-convert",
         "settings-chat-auto-convert",
         "settings-chat-auto-convert-description",
@@ -56,6 +62,12 @@ pub(super) const TOOLS: &[Entry] = &[
         "chat-auto-rename-spaces",
         "settings-chat-auto-rename-spaces",
         "settings-chat-auto-rename-spaces-description",
+    ),
+    entry(
+        Section::Chat,
+        "chat-device-view",
+        "settings-chat-device-view",
+        "settings-chat-device-view-description",
     ),
     entry(
         Section::Chat,

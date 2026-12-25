@@ -24,6 +24,10 @@ fn chat_code_rows_save_their_defaults(cx: &mut TestAppContext) {
     // The segment's selector is its index in the order Settings lists them.
     assert_eq!(HtmlRender::ALL[1], HtmlRender::Never);
     for (selector, edit) in [
+        (
+            "chat-device-view-control-2",
+            Preference::ChatDeviceView(crate::config::chat::DeviceView::Off),
+        ),
         ("chat-wrap-code-toggle", Preference::ChatWrapCode(true)),
         (
             "chat-code-line-numbers-toggle",

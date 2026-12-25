@@ -2,7 +2,8 @@
 //! tell apart. `state-waiting` is a turn stopped on a permission request; the
 //! others are an idle agent after a turn that ended one way or another;
 //! `state-next` ends with three `::next` suggestions; `state-next-shortcut`
-//! suggests a sample text shortcut first, shown by its title; `state-handoff`
+//! suggests a sample text shortcut first, shown by its title;
+//! `state-question` ends with a question, which offers Yes; `state-handoff`
 //! is a stopped turn after which another agent took over the conversation.
 
 use sheprd_chat_protocol::{
@@ -29,7 +30,9 @@ fn ended(end: TurnEnd, ended_ms: u64) -> Entry {
 
 pub(super) fn apply(case: &str, transcript: &mut Transcript, now_ms: u64) {
     let end = match case {
-        "state-completed" | "state-next" | "state-next-shortcut" => TurnEnd::Done,
+        "state-completed" | "state-next" | "state-next-shortcut" | "state-question" => {
+            TurnEnd::Done
+        }
         "state-failed" => TurnEnd::Failed,
         "state-stopped" | "state-handoff" => TurnEnd::Cancelled,
         _ => {

@@ -4,8 +4,6 @@
 //! project's folders or the session's id, so an older project's sessions
 //! are found however many newer ones other projects have; the project's
 //! worktrees are asked of Git, and the index read, off the UI thread.
-//! Only agents whose histories the index reads are listed: Claude and
-//! Codex today.
 //!
 //! A session opens in a new chat tab beside the chat it was picked from,
 //! running `sheprd-acp --resume` in the session's own folder. A session
@@ -18,8 +16,8 @@ pub(crate) use window::{Listed, Picker, Running, traces_pool};
 
 use std::path::{Path, PathBuf};
 
-use sheprd_chat_protocol::{Agent, Transcript, restore};
-use sheprd_client::herdr::convert::convertible;
+use sheprd_chat_protocol::{Agent, EndpointId, Transcript, restore};
+use sheprd_client::herdr::{AgentKind, convert::convertible};
 use sheprd_traces::{MAX_LIMIT, Session, StoreReadPool};
 
 /// The built-in slash command that opens the picker.
@@ -39,6 +37,52 @@ pub(crate) struct Resumable {
     pub(crate) messages: i64,
     /// Unix milliseconds.
     pub(crate) updated_at: Option<i64>,
+}
+
+/// A closed Herdr 1 chat. Its old endpoint may still be attached when
+/// Reopen Closed Tab runs ahead of the daemon's close notification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClosedChat {
+    agent: Agent,
+    endpoint: EndpointId,
+    session: Option<String>,
+}
+
+impl ClosedChat {
+    /// A second window may already know the session of the same program.
+    pub(crate) fn adds_session_to(&self, earlier: &Self) -> bool {
+        self.endpoint == earlier.endpoint && self.session.is_some() && earlier.session.is_none()
+    }
+
+    pub(crate) fn capture(
+        pane: &super::chats::ChatPane,
+        reported: &sheprd_client::protocol::ClientShellAgent,
+    ) -> Option<(Self, Option<String>)> {
+        let endpoint = super::discovery::endpoint(&reported.tokens)?;
+        if pane.target.endpoint != endpoint || pane.target.existing.is_some() {
+            return None;
+        }
+        let transcript = pane.session.transcript();
+        let agent = crate::SheprdWindow::home_agent(transcript)?;
+        let info = transcript.session.as_ref();
+        let session = info
+            .filter(|_| {
+                pane.target.is_local() && convertible(agent) && !transcript.entries.is_empty()
+            })
+            .filter(|info| restore::session_id_is_plain(&info.id))
+            .map(|info| info.id.clone());
+        let cwd = info
+            .and_then(|info| info.cwd.clone())
+            .filter(|cwd| !cwd.is_empty());
+        Some((
+            Self {
+                agent,
+                endpoint,
+                session,
+            },
+            cwd,
+        ))
+    }
 }
 
 /// What a chat starts with to continue a session: `--resume` and the
@@ -97,10 +141,18 @@ pub(crate) fn resumable(
         .iter()
         .filter(|session| session.host_id == local_host)
         .filter_map(|session| {
-            let agent: Agent = session.agent.name().parse().ok()?;
+            // A saved session only needs --resume. Moving a live terminal
+            // also requires replaying its history, which Pi cannot do yet.
+            let agent = match session.agent {
+                AgentKind::Claude => Agent::Claude,
+                AgentKind::Codex => Agent::Codex,
+                AgentKind::Copilot => Agent::Copilot,
+                AgentKind::Opencode => Agent::Opencode,
+                AgentKind::Pi => Agent::Pi,
+                _ => return None,
+            };
             let cwd = session.cwd.as_deref()?;
-            (convertible(agent)
-                && restore::session_id_is_plain(&session.native_id)
+            (restore::session_id_is_plain(&session.native_id)
                 && folders.is_none_or(|folders| within(Path::new(cwd), folders)))
             .then(|| Resumable {
                 agent,

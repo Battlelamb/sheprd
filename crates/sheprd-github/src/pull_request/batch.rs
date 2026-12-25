@@ -6,10 +6,10 @@
 use super::{
     Input, Origin, Origins, Result,
     fetch::{Ask, FIELDS, Head, NUMBER_QUERY, TIMEOUT, Target, target},
-    parse::{current, moved_head},
+    parse::{current, is_default_head, moved_head},
     parse_graphql, parse_numbered,
 };
-use crate::{Error, Server, ServerToken, Tokens};
+use crate::{Error, ServerToken, Tokens};
 use serde_json::{Value, json};
 use std::{
     fmt::Write as _,
@@ -250,22 +250,33 @@ pub(super) fn ask(
 
 /// One alias's pull request, looked up again when its branch name is
 /// crowded, which `network` (`None` while paused) must allow.
-fn answer_for(
+pub(super) fn answer_for(
     response: Value,
     target: &Target,
     token: &ServerToken,
     cancelled: &impl Fn() -> bool,
     network: Option<&mut Option<Duration>>,
 ) -> Option<Result> {
-    if let Ask::Branch {
-        branch,
-        head: Some(head),
-    } = &target.ask
-        && response["data"]["repository"]["pullRequests"]["pageInfo"]["hasNextPage"] == true
-    {
-        return network.map(|cooldown| crowded(target, branch, head, token, cancelled, cooldown));
-    }
-    Some(parse(response, target, &token.server))
+    let (owner, repo) = (target.owner.as_str(), target.repo.as_str());
+    let server = &token.server;
+    Some(match &target.ask {
+        Ask::Branch { branch, head } => {
+            let repository = &response["data"]["repository"];
+            // The default branch has no own PR, even if it once targeted a
+            // release branch. Settle this before following a crowded listing.
+            if is_default_head(repository, (owner, repo), branch, head.as_ref()) {
+                return Some(Ok(None));
+            }
+            if let Some(head) = head
+                && repository["pullRequests"]["pageInfo"]["hasNextPage"] == true
+            {
+                return network
+                    .map(|cooldown| crowded(target, branch, head, token, cancelled, cooldown));
+            }
+            parse_graphql(response, server, owner, repo, branch, head.as_ref())
+        }
+        Ask::Number(number) => parse_numbered(response, server, owner, repo, *number),
+    })
 }
 
 /// A branch name more than [`HEAD_LIMIT`] pull requests share across forks:
@@ -340,18 +351,6 @@ pub(super) fn matching_number(heads: &Value, head: &Head) -> crate::Result<Optio
     Ok(current(heads, |pr| pr["state"] == "OPEN")?.and_then(|pr| pr["number"].as_u64()))
 }
 
-/// `target`'s answer, read from `server`, the server its account signed in
-/// to.
-pub(super) fn parse(response: Value, target: &Target, server: &Server) -> Result {
-    let (owner, repo) = (target.owner.as_str(), target.repo.as_str());
-    match &target.ask {
-        Ask::Branch { branch, head } => {
-            parse_graphql(response, server, owner, repo, branch, head.as_ref())
-        }
-        Ask::Number(number) => parse_numbered(response, server, owner, repo, *number),
-    }
-}
-
 /// The query, its variables, and each alias with the `owner/repo` it reads.
 /// Names and branches travel only as variables, never in the query text.
 pub(super) fn query(targets: &[(Input, Target)]) -> (String, Value, Vec<(String, String)>) {
@@ -374,7 +373,7 @@ pub(super) fn query(targets: &[(Input, Target)]) -> (String, Value, Vec<(String,
                 let limit = if head.is_some() { HEAD_LIMIT } else { 2 };
                 variables.insert(format!("l{index}"), limit.into());
                 format!(
-                    "pullRequests(first: $l{index}, headRefName: $b{index}, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{ pageInfo {{ hasNextPage }} nodes {{ ...PullRequestFields }} }}"
+                    "defaultBranchRef {{ name }} pullRequests(first: $l{index}, headRefName: $b{index}, orderBy: {{field: UPDATED_AT, direction: DESC}}) {{ pageInfo {{ hasNextPage }} nodes {{ ...PullRequestFields }} }}"
                 )
             }
             Ask::Number(number) => {

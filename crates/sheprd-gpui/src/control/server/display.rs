@@ -166,7 +166,7 @@ pub(super) fn serve(
                         format!("Display `{target}` was not found on this host"),
                     );
                 }
-                view.open_chat_display_panel(&pane_id, route, target.clone(), true, cx);
+                view.open_chat_display_panel(&pane_id, route, target.clone(), cx);
                 Response::Display {
                     reply: Reply::Opened {
                         pane: pane_id,

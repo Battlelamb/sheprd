@@ -122,10 +122,10 @@ impl<'a> Listed<'a> {
     }
 
     /// Its pane's name, never the agent's name again.
-    pub(crate) fn pane(&self) -> Option<String> {
+    pub(in crate::sidebar) fn pane(&self, core_name: Option<String>) -> Option<String> {
         match self {
             Self::Herdr1 { agent, snapshot } => super::pane_name(agent, snapshot, self.name()),
-            Self::Core(core) => core.pane(),
+            Self::Core(core) => core.pane(core_name),
         }
     }
 
@@ -166,6 +166,26 @@ pub(crate) enum Target {
 }
 
 impl crate::SheprdWindow {
+    /// The pane caption shown in the agents list, also used in search and pods.
+    pub(crate) fn listed_pane_name(&self, agent: &Listed<'_>, cx: &gpui::App) -> Option<String> {
+        agent.pane(self.core_agent_pane_name(agent, cx))
+    }
+
+    /// The explicit name belongs to one terminal in a split, independently
+    /// of the tab label and the title reported by the program.
+    pub(in crate::sidebar) fn core_agent_pane_name(
+        &self,
+        agent: &Listed<'_>,
+        cx: &gpui::App,
+    ) -> Option<String> {
+        let Listed::Core(core) = agent else {
+            return None;
+        };
+        let tab = crate::browser::TabId::from(core.agent.tab.parse::<u64>().ok()?);
+        let terminal = sheprd_backend::TerminalId::new(core.agent.pane.as_str()).ok()?;
+        super::safe_caption(self.core_terminals.pane_name(tab, &terminal, cx))
+    }
+
     /// Shows the agent `target` names, on the host `endpoint`, with the
     /// keyboard in its pane.
     pub(crate) fn open_listed_agent(
@@ -223,15 +243,10 @@ impl<'a> CoreAgent<'a> {
             .map(|(name, value)| (name.as_str(), value.as_str()))
     }
 
-    /// The terminal's own title, when it says more than the agent's name:
-    /// untrusted text, made safe and bounded.
-    pub(crate) fn pane(&self) -> Option<String> {
-        let title = self.info?.title.as_deref()?;
-        let title = sheprd_client::text::caption(title)?;
-        let title = crate::notifications::safe_text(title, super::PANE_CAPTION_LIMIT)
-            .trim()
-            .to_owned();
-        (!title.is_empty() && title != self.agent.name.trim()).then_some(title)
+    fn pane(&self, renamed: Option<String>) -> Option<String> {
+        renamed
+            .or_else(|| super::safe_caption(self.info?.title.as_deref()))
+            .filter(|pane| pane != self.agent.name.trim())
     }
 }
 

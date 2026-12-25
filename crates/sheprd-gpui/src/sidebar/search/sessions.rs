@@ -186,6 +186,7 @@ impl SheprdWindow {
         query: &str,
         multi: bool,
         limit: usize,
+        cx: &gpui::App,
     ) -> Vec<Hit> {
         let lives: Vec<_> = self.listed_lives().collect();
         let cores: Vec<_> = lives
@@ -205,7 +206,7 @@ impl SheprdWindow {
                     host_label: &endpoint.label,
                     name: agent.name(),
                     titles: agent_titles(&agent),
-                    pane: agent.pane(),
+                    pane: self.listed_pane_name(&agent, cx),
                     identity: agent.identity(),
                     workspace,
                     tab,

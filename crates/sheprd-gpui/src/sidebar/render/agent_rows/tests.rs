@@ -1,6 +1,9 @@
 use super::*;
 use core::prelude::v1::test;
 
+#[allow(clippy::unwrap_used)]
+mod core_panes;
+
 fn marks(rows: &[bool]) -> Vec<Option<Mark>> {
     let mut favorites = Favorites::default();
     rows.iter()

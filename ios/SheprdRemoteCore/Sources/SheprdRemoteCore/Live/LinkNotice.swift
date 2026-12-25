@@ -23,6 +23,10 @@ public struct LinkNotice: Hashable, Sendable {
         }
     }
 
+    /// Routine connection changes belong in the account sheet or Settings.
+    /// Never replace a hidden offline notice with another computer's progress.
+    public static let agentListSkips: Set<Kind> = [.offline, .connecting]
+
     /// One computer under one kind of notice, as closing it remembers.
     public struct Key: Hashable, Sendable {
         public var device: String

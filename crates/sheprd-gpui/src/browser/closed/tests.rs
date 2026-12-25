@@ -15,6 +15,7 @@ fn herdr(tab: &str, workspace: &str) -> ClosedHerdrTab {
         workspace_id: workspace.into(),
         label: None,
         cwd: None,
+        chat: None,
     }
 }
 
@@ -162,18 +163,19 @@ fn a_terminal_tab_reopens_with_its_label_and_folder() {
         pane("p2", "t1", Some("/repo"), Some("/repo/web"), true),
         pane("p3", "t2", Some("/home"), None, false),
     ];
-    let named = ClosedHerdrTab::capture(&snapshot, "t1").unwrap();
+    let chats = Chats::default();
+    let named = ClosedHerdrTab::capture(&snapshot, "t1", &chats).unwrap();
     assert_eq!(
         named.create_params(),
         json!({"workspace_id": "w", "focus": true, "cwd": "/repo/web", "label": "build"})
     );
     // A tab Herdr numbered itself gets a new number, not the old one.
-    let numbered = ClosedHerdrTab::capture(&snapshot, "t2").unwrap();
+    let numbered = ClosedHerdrTab::capture(&snapshot, "t2", &chats).unwrap();
     assert_eq!(
         numbered.create_params(),
         json!({"workspace_id": "w", "focus": true, "cwd": "/home"})
     );
-    assert!(ClosedHerdrTab::capture(&snapshot, "gone").is_none());
+    assert!(ClosedHerdrTab::capture(&snapshot, "gone", &chats).is_none());
 }
 
 #[test]

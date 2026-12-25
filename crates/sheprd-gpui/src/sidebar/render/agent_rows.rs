@@ -71,6 +71,11 @@ fn trailing_word<'a>(
     )
 }
 
+pub(super) struct AgentContent {
+    pane: Option<String>,
+    lines: Vec<Vec<tokens::ResolvedToken>>,
+}
+
 impl SheprdWindow {
     /// Appends a row for each agent `panel_agents` lists, in that order, and
     /// returns the list with how many rows it painted and where the selected
@@ -112,7 +117,7 @@ impl SheprdWindow {
                 host: (multi && endpoint.id != crate::endpoint::LOCAL)
                     .then_some(endpoint.label.as_str()),
             };
-            let Some(lines) = self.configured_agent_lines(index, &agent, row_cx.host) else {
+            let Some(content) = self.agent_row_content(index, &agent, row_cx.host, cx) else {
                 continue;
             };
             match favorites.next(self.favorite_agent(index, &agent)) {
@@ -126,7 +131,7 @@ impl SheprdWindow {
             }
             let gap = self.agent_row_gap(count);
             count += 1;
-            list = list.child(self.agent_cell(index, agent, &row_cx, lines, gap, false, cx));
+            list = list.child(self.agent_cell(index, agent, &row_cx, content, gap, false, cx));
         }
         (list, count, focused)
     }
@@ -137,12 +142,30 @@ impl SheprdWindow {
             && self.config.sidebar_layout.agents != crate::config::AgentLayout::default()
     }
 
-    /// The lines a configured agent row shows, empty for Herdr's own row, or
-    /// None when the configured rows leave this agent out.
-    pub(super) fn configured_agent_lines(
+    /// Read the rename once for both the configured tokens and the built-in
+    /// caption, which also supplies the accessible name.
+    pub(super) fn agent_row_content(
         &self,
         index: usize,
         agent: &Listed<'_>,
+        host: Option<&str>,
+        cx: &App,
+    ) -> Option<AgentContent> {
+        let name = self.core_agent_pane_name(agent, cx);
+        let lines = self.configured_agent_lines(index, agent, name.as_deref(), host)?;
+        Some(AgentContent {
+            pane: agent.pane(name),
+            lines,
+        })
+    }
+
+    /// The lines a configured agent row shows, empty for Herdr's own row, or
+    /// None when the configured rows leave this agent out.
+    fn configured_agent_lines(
+        &self,
+        index: usize,
+        agent: &Listed<'_>,
+        core_name: Option<&str>,
         host: Option<&str>,
     ) -> Option<Vec<Vec<tokens::ResolvedToken>>> {
         if !self.custom_agent_rows() {
@@ -164,7 +187,7 @@ impl SheprdWindow {
                     agent: &agent,
                     ..*core
                 };
-                Some(tokens::core_agent_rows(layout, &core, host))
+                Some(tokens::core_agent_rows(layout, &core, core_name, host))
             }
         }
     }
@@ -189,7 +212,7 @@ impl SheprdWindow {
         index: usize,
         agent: Listed<'_>,
         row_cx: &RowContext,
-        lines: Vec<Vec<tokens::ResolvedToken>>,
+        content: AgentContent,
         gap: f32,
         nested: bool,
         cx: &mut Context<Self>,
@@ -221,7 +244,7 @@ impl SheprdWindow {
             None
         };
         let name = tab_name.as_deref().unwrap_or(agent_name);
-        let pane = agent.pane().filter(|pane| pane != name);
+        let pane = content.pane.filter(|pane| pane != name);
         let place = (!nested).then(|| agent.place()).flatten();
         // Working while its chat still runs something after the turn; the
         // integration's own words name the status the daemon reported.
@@ -308,7 +331,7 @@ impl SheprdWindow {
                 place,
                 pane,
                 status_text,
-                lines,
+                lines: content.lines,
             }),
             row_cx,
         )

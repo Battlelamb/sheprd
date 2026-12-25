@@ -285,7 +285,9 @@ mod agents;
 mod auto_accept;
 mod auto_rename_spaces;
 mod code;
+mod device_view;
 mod launcher;
+mod usage_suggestions;
 
 #[test]
 fn new_agents_stay_in_their_terminals_unless_auto_convert_is_on() {

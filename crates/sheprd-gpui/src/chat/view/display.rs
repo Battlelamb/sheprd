@@ -16,7 +16,7 @@ mod viewer;
 use crate::{
     SheprdWindow,
     chat::{Route, chats::ChatPane},
-    config::corners,
+    config::{chat::DeviceView, corners},
     display::{
         actions::{self, DetectedDisplayAction},
         discovery, live, stream,
@@ -30,7 +30,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{
-    EntryId,
+    EntryId, Transcript,
     screen::{DisplayDescriptor, DisplayKind},
 };
 use std::{
@@ -205,6 +205,31 @@ fn target_icon(kind: DisplayKind) -> &'static str {
     }
 }
 
+fn device_action(mode: DeviceView, transcript: &Transcript) -> Option<DetectedDisplayAction> {
+    if mode == DeviceView::Off {
+        return None;
+    }
+    actions::latest_from_transcript(transcript)
+}
+
+/// Discovery can suggest a fallback for the button. Auto must never stream
+/// a fallback phone or a remote desktop for an Android command.
+fn auto_target_matches(
+    action: &DetectedDisplayAction,
+    active: &DisplayDescriptor,
+    available: &[DisplayDescriptor],
+) -> bool {
+    if !active.online || active.kind != DisplayKind::AndroidDevice {
+        return false;
+    }
+    if let Some(serial) = &action.serial {
+        return active.serial.as_ref() == Some(serial);
+    }
+    !available.iter().any(|other| {
+        other.kind == DisplayKind::AndroidDevice && other.online && other.id != active.id
+    })
+}
+
 /// Records the latest device-using entry of `pane_id` and returns it when it
 /// is new since the chat loaded. Nothing counts until the chat has synced, so
 /// opening an old conversation never pops its viewer open.
@@ -230,6 +255,18 @@ fn note_trigger(pane_id: &str, synced: bool, latest: Option<u64>, cx: &mut App) 
     }
 }
 
+fn update_trigger(
+    pane_id: &str,
+    mode: DeviceView,
+    synced: bool,
+    latest: Option<u64>,
+    cx: &mut App,
+) {
+    if mode == DeviceView::Auto && note_trigger(pane_id, synced, latest, cx).is_some() {
+        hold_trigger(pane_id, Instant::now(), cx);
+    }
+}
+
 /// Holds a new device call of `pane_id` until its display is found.
 fn hold_trigger(pane_id: &str, at: Instant, cx: &mut App) {
     cx.default_global::<ChatDisplayWatches>()
@@ -240,8 +277,8 @@ fn hold_trigger(pane_id: &str, at: Instant, cx: &mut App) {
 /// Whether a held device call of `pane_id` should open the viewer now: only
 /// once its display is online, and only within `PENDING_TRIGGER_TTL`. A call
 /// whose display is still being discovered stays held.
-fn take_trigger(pane_id: &str, online: bool, cx: &mut App) -> bool {
-    if !online {
+fn take_trigger(pane_id: &str, ready: bool, cx: &mut App) -> bool {
+    if !ready {
         return false;
     }
     cx.default_global::<ChatDisplayWatches>()
@@ -276,15 +313,13 @@ impl SheprdWindow {
         }
     }
 
-    /// Programmatically opens the inline display viewer for `pane_id` (used by `sheprd display open`
-    /// and target switcher clicks). Pass `explicit = true` whenever a specific `(route, target_id)`
-    /// was chosen so discovery never silently substitutes another device or route.
+    /// The header button, target switcher and CLI all select a specific screen.
+    /// Later device calls must never redirect that stream to a different phone.
     pub(crate) fn open_chat_display_panel(
         &mut self,
         pane_id: &str,
         route: Route,
         target_id: String,
-        explicit: bool,
         cx: &mut Context<Self>,
     ) {
         let prev = watch(pane_id, cx).map(|w| (w.route.clone(), w.target_id.clone()));
@@ -296,7 +331,7 @@ impl SheprdWindow {
         // Under the last call that used a device, else under the latest entry.
         let latest = self.chats.pane(pane_id).and_then(|chat| {
             let transcript = chat.session.transcript();
-            actions::latest_from_transcript(transcript)
+            device_action(self.config.chat.device_view, transcript)
                 .map(|action| EntryId(action.entry_seq))
                 .or_else(|| transcript.entries.last().map(|entry| entry.id))
         });
@@ -304,8 +339,8 @@ impl SheprdWindow {
         let watch = watches
             .watches
             .entry(pane_id.to_owned())
-            .or_insert_with(|| DisplayWatch::new(route.clone(), target_id.clone(), explicit));
-        let released = watch.switch_target(route, target_id, explicit);
+            .or_insert_with(|| DisplayWatch::new(route.clone(), target_id.clone(), true));
+        let released = watch.switch_target(route, target_id, true);
         let before = watch.open.then_some(watch.anchor).flatten();
         if !watch.open || watch.anchor.is_none() {
             watch.anchor = latest;
@@ -323,12 +358,33 @@ impl SheprdWindow {
     }
 
     /// Programmatically closes the inline display viewer for `pane_id` (used by `sheprd display close`).
-    pub(crate) fn close_chat_display_panel(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn close_chat_display_panel(&self, pane_id: &str, cx: &mut Context<Self>) {
+        self.stop_chat_display(pane_id, true, cx);
+    }
+
+    /// Hidden chats can miss an entire interval with Auto disabled. Reset
+    /// their baselines and pending calls at reload, before any chat renders.
+    pub(crate) fn reset_automatic_displays(&self, cx: &mut Context<Self>) {
+        let displays = cx.default_global::<ChatDisplayWatches>();
+        displays.seen.clear();
+        displays.pending.clear();
+        let automatic: Vec<_> = displays
+            .watches
+            .iter()
+            .filter(|(_, watch)| watch.open && !watch.explicit)
+            .map(|(pane_id, _)| pane_id.clone())
+            .collect();
+        for pane_id in automatic {
+            self.stop_chat_display(&pane_id, false, cx);
+        }
+    }
+
+    fn stop_chat_display(&self, pane_id: &str, dismissed: bool, cx: &mut Context<Self>) {
         let closed = watch_mut(pane_id, cx).map(|w| {
             let anchor = w.open.then_some(w.anchor).flatten();
             w.recorder.bind(None);
             w.open = false;
-            w.dismissed = true;
+            w.dismissed = dismissed;
             w.explicit = false;
             w.lease_task_running = false;
             (w.route.clone(), w.target_id.clone(), anchor)
@@ -416,14 +472,16 @@ impl SheprdWindow {
     ) -> Option<(Route, Vec<DisplayDescriptor>, DisplayDescriptor)> {
         let pane_id = &chat.target.pane_id;
         let watch_state =
-            watch(pane_id, cx).map(|w| (w.explicit, w.open, w.route.clone(), w.target_id.clone()));
+            watch(pane_id, cx).map(|w| (w.open, w.route.clone(), w.target_id.clone()));
         if !used && detected.is_none() && watch_state.is_none() {
             live::unbind_pane(pane_id, cx);
             return None;
         }
 
+        // Keep an open stream on one device even when discovery changes order
+        // or the command that selected it scrolls out of the recent history.
         let effective_route = match watch_state.as_ref() {
-            Some((true, _, route, _)) => route.clone(),
+            Some((true, route, _)) => route.clone(),
             _ => chat.target.route.clone(),
         };
         let rkey = discovery::route_key(&effective_route);
@@ -431,12 +489,10 @@ impl SheprdWindow {
         let probed = discovery::has_probed_route(&rkey, cx);
 
         let active = match watch_state {
-            Some((true, open, _, target_id))
-                if open || available.iter().any(|d| d.id == target_id) =>
-            {
+            Some((true, _, target_id)) => {
                 live::resolve_explicit_descriptor(&effective_route, &target_id, &available, probed)
             }
-            Some((false, _, old_route, old_target)) => {
+            Some((false, old_route, old_target)) => {
                 if available.is_empty() {
                     if let Some(watch) = watch(pane_id, cx) {
                         watch.recorder.bind(None);
@@ -482,8 +538,8 @@ impl SheprdWindow {
         Some((effective_route, available, active))
     }
 
-    /// Resolves this chat's display and opens its viewer when the chat has
-    /// just used the device, moving it under the newest such call. Runs from
+    /// Resolves this chat's button and moves an open viewer under the newest
+    /// device call. Only Auto may open a viewer on its own. Runs from
     /// the header, outside the transcript list, so it may remeasure rows.
     fn sync_chat_display(
         &self,
@@ -491,16 +547,24 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<(Route, Vec<DisplayDescriptor>, DisplayDescriptor)> {
         let pane_id = &chat.target.pane_id;
-        let detected = actions::latest_from_transcript(chat.session.transcript());
+        let mode = self.config.chat.device_view;
+        let transcript = chat.session.transcript();
+        let detected = device_action(mode, transcript);
         let latest = detected.as_ref().map(|action| action.entry_seq);
-        if note_trigger(pane_id, chat.session.synced(), latest, cx).is_some() {
-            hold_trigger(pane_id, Instant::now(), cx);
+        update_trigger(pane_id, mode, chat.session.synced(), latest, cx);
+        if mode == DeviceView::Off && !watch(pane_id, cx).is_some_and(|w| w.open) {
+            live::unbind_pane(pane_id, cx);
+            return None;
         }
-        let used = used_device(pane_id, &chat.session.transcript().entries, cx);
+        let used = mode != DeviceView::Off && used_device(pane_id, &transcript.entries, cx);
         // A call made before discovery found its display stays pending.
         let resolved = self.resolve_chat_displays(chat, detected.as_ref(), used, cx)?;
-        let (route, _, active) = &resolved;
-        let fresh = take_trigger(pane_id, active.online, cx);
+        let (route, available, active) = &resolved;
+        let ready = mode == DeviceView::Auto
+            && detected
+                .as_ref()
+                .is_some_and(|action| auto_target_matches(action, active, available));
+        let fresh = take_trigger(pane_id, ready, cx);
         let watches = cx.default_global::<ChatDisplayWatches>();
         if fresh && !watches.watches.contains_key(pane_id) {
             watches.watches.insert(
@@ -590,7 +654,6 @@ impl SheprdWindow {
                             &pane_id,
                             route.clone(),
                             target_id.clone(),
-                            false,
                             cx,
                         );
                     }

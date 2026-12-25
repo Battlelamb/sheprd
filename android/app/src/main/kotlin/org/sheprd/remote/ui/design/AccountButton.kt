@@ -39,7 +39,7 @@ import org.sheprd.remote.ui.theme.SheprdTheme
 
 /** What the dot on the person's avatar says of their computers; [label] is read with it. */
 enum class AccountLink(val label: String) {
-    CONNECTED("All computers connected"),
+    CONNECTED("Connected"),
     CONNECTING("Connecting to a computer"),
     OFFLINE("Every computer offline"),
     ATTENTION("A computer needs a look"),

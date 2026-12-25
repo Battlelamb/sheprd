@@ -62,8 +62,14 @@ fn a_short_agent_offers_one_with_room(cx: &mut TestAppContext) {
     claude_short(&view, cx);
     let program = Program::new();
     let mut stream = attach_with(&view, &program, running(Agent::Claude), cx);
-    let advice = cx.debug_bounds("chat-agent-advice").unwrap();
-    cx.simulate_click(advice.center(), Modifiers::default());
+    let reason = cx.debug_bounds("chat-agent-reason").unwrap();
+    cx.simulate_click(reason.center(), Modifiers::default());
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.chats.last_started, Some(Agent::Claude));
+    });
+    assert!(cx.debug_bounds("chat-agent-disable-suggestions").is_some());
+    let switch = cx.debug_bounds("chat-agent-switch").unwrap();
+    cx.simulate_click(switch.center(), Modifiers::default());
     poll(&view, &program, cx);
     match read(&mut stream) {
         Some(ClientMessage::Command { command, .. }) => assert_eq!(
@@ -85,6 +91,12 @@ fn a_chat_started_instead_says_why(cx: &mut TestAppContext) {
     let program = Program::new();
     let _stream = attach_with(&view, &program, running(Agent::Codex), cx);
     assert!(cx.debug_bounds("chat-agent-advice").is_some());
+    assert!(cx.debug_bounds("chat-agent-switch").is_none());
+    assert!(cx.debug_bounds("chat-agent-disable-suggestions").is_some());
+
+    view.update(cx, |view, _| view.config.chat.usage_suggestions = false);
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-agent-advice").is_none());
 }
 
 /// [`running`], once the user has said something.
@@ -175,6 +187,40 @@ fn advice_weighs_the_chats_own_agent_not_the_last_one_used(cx: &mut TestAppConte
     let program = Program::new();
     let _stream = attach_with(&view, &program, running(Agent::Claude), cx);
     assert!(cx.debug_bounds("chat-agent-advice").is_none());
+}
+
+#[gpui::test]
+fn disabling_suggestions_keeps_the_manual_agent_picker(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    claude_short(&view, cx);
+    view.update(cx, |view, _| view.config.chat.usage_suggestions = false);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, talking(Agent::Claude), cx);
+    assert!(cx.debug_bounds("chat-agent-advice").is_none());
+    assert!(cx.debug_bounds("chat-agent-picker").is_some());
+}
+
+#[gpui::test]
+fn opting_out_takes_effect_immediately_and_rolls_back_on_failure(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, cx| {
+        view.disable_usage_suggestions(
+            |edit| {
+                assert_eq!(
+                    edit,
+                    crate::config::preferences::Preference::ChatUsageSuggestions(false)
+                );
+                Err(crate::Error::MissingHome)
+            },
+            cx,
+        );
+        assert!(!view.config.chat.usage_suggestions);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert!(view.config.chat.usage_suggestions);
+        assert!(view.local_error.is_some());
+    });
 }
 
 #[gpui::test]

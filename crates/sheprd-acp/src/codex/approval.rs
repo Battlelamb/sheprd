@@ -145,11 +145,15 @@ pub(super) fn ask(
 }
 
 impl Ask {
-    /// The permission request's `_meta`: the question in full, when it is
-    /// one a client may answer itself, as Claude's are.
+    /// Standalone MCP confirmations always wait for a person. Mark the
+    /// request so clients still see which choices grant lasting access.
     pub(super) fn meta(&self) -> Option<wire::Meta> {
-        let (question, _) = self.shown.as_ref()?;
         let mut meta = wire::Meta::new();
+        if self.standalone.is_some() {
+            meta.insert(out::MANUAL.to_owned(), Value::Bool(true));
+            return Some(meta);
+        }
+        let (question, _) = self.shown.as_ref()?;
         meta.insert(
             out::QUESTION.to_owned(),
             serde_json::to_value(question).ok()?,
@@ -236,9 +240,17 @@ fn mcp_tool(
     }
     let server = name(params.get("serverName")?)?;
     let tool = name(meta.get("tool_name")?)?;
-    let title = format!("Allow MCP tool {tool} on {server}?");
-    let message = params.get("message")?.as_str()?;
-    content.push(out::text(&super::items::bounded_text(message)));
+    let message = params.get("message")?.as_str()?.trim();
+    let title =
+        if message.is_empty() || message.len() > 400 || message.chars().any(char::is_control) {
+            if !message.is_empty() {
+                content.push(out::text(&super::items::bounded_text(message)));
+            }
+            format!("Allow MCP tool {tool} on {server}?")
+        } else {
+            content.push(out::text(&format!("MCP tool {tool} on {server}")));
+            message.to_owned()
+        };
     // Prefer the parameters Codex prepared for display to raw arguments.
     if let Some(args) = meta
         .get("tool_params_display")
@@ -247,22 +259,38 @@ fn mcp_tool(
     {
         content.push(out::text(&compact(args)));
     }
-    // A tool may act on an external account. Only a person can grant this
-    // call, and no persistence metadata goes back even if Codex offers it.
-    let options = vec![
-        manual(
-            "accept",
-            "Allow once",
-            wire::PermissionOptionKind::AllowOnce,
-            json!({"action": "accept", "content": {}}),
-        ),
-        choice(
-            "decline",
-            "Decline",
-            wire::PermissionOptionKind::RejectOnce,
-            json!({"action": "decline"}),
-        ),
-    ];
+    let mut options = vec![choice(
+        "accept",
+        "Allow once",
+        wire::PermissionOptionKind::AllowOnce,
+        json!({"action": "accept", "content": {}}),
+    )];
+    // Codex advertises a single scope or a list. Only return the one
+    // selected for this request. Codex owns the grant and its lifetime.
+    for (scope, label) in [
+        ("session", "Allow for this session"),
+        ("always", "Always allow"),
+    ] {
+        let persist = &meta["persist"];
+        if persist == scope
+            || persist
+                .as_array()
+                .is_some_and(|values| values.iter().any(|value| value == scope))
+        {
+            options.push(choice(
+                scope,
+                label,
+                wire::PermissionOptionKind::AllowAlways,
+                json!({"action": "accept", "content": {}, "_meta": {"persist": scope}}),
+            ));
+        }
+    }
+    options.push(choice(
+        "decline",
+        "Decline",
+        wire::PermissionOptionKind::RejectOnce,
+        json!({"action": "decline"}),
+    ));
     Some((title, options, json!({"action": "cancel"})))
 }
 

@@ -326,16 +326,19 @@ impl SheprdWindow {
         }
         Some(
             row.children(switch)
-                .child(
-                    div()
-                        .text_size(small)
-                        .text_color(rgb(theme.subtext()))
-                        .child(if adding {
-                            fl!("chat-next-add")
-                        } else {
-                            fl!("chat-next-label")
-                        }),
-                )
+                // Yes answers the reply's question and needs no "Next".
+                .when(adding || !asks, |row| {
+                    row.child(
+                        div()
+                            .text_size(small)
+                            .text_color(rgb(theme.subtext()))
+                            .child(if adding {
+                                fl!("chat-next-add")
+                            } else {
+                                fl!("chat-next-label")
+                            }),
+                    )
+                })
                 .children(chips)
                 .children(all)
                 .child(dismiss)

@@ -671,6 +671,9 @@ impl<R: FnMut(Update)> Session<R> {
         self.asked.insert(
             permission,
             Asked {
+                manual: request.meta.as_ref().is_some_and(|meta| {
+                    meta.get(crate::harness::out::MANUAL) == Some(&Value::Bool(true))
+                }),
                 options: options.iter().map(|option| option.id.clone()).collect(),
                 request: id,
             },

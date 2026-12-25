@@ -212,11 +212,6 @@ impl CoreTerminals {
         }
     }
 
-    /// The user-assigned name of `terminal` in `tab`, if any.
-    pub(crate) fn pane_name(&self, tab: TabId, terminal: &TerminalId) -> Option<&str> {
-        self.tabs.get(&tab)?.names.get(terminal).map(String::as_str)
-    }
-
     /// Cheap fingerprint of every reported herdr-core terminal title and saved
     /// pane name across local and saved remote hosts, for invalidating hosted
     /// agent summaries.

@@ -678,6 +678,11 @@ message_effects = true
 # ::wizz, in percent of the widest shake (0-100). 0 keeps the chat still.
 # Settings > Chat edits this.
 # wizz_shake = 30
+# When a chat uses Android tools such as adb, show a device button ("button"),
+# open the live screen automatically ("auto"), or skip detection ("off").
+# An explicit sheprd display open works in every mode.
+device_view = "button"
+
 # Opt in to auto-accept permission requests when writable chats attach (default off).
 # Applied once per session in this window; later manual toggles win. Read-only chats are skipped.
 # auto_accept = false
@@ -710,12 +715,19 @@ message_effects = true
 # auto_convert = false
 #
 # Where tab strips offer a one-click chat with each installed agent; "+" keeps
-# opening a terminal tab in every placement. "plus" (the agents slide out
+# opening a terminal tab in every placement. "agent" (the default, a single
+# Agent button after "+"), "plus" (the agents slide out
 # beside "+" under the pointer), "beside" (right after "+"), "leading" (before
 # the tabs), "trailing" (at the strip's right end), "button" (one button for
 # the agent last started, the others sliding out beside it), or "off".
-# Settings > General edits this while ACP chats are on.
-# launcher = "plus"
+# Settings > Chat edits this while ACP chats are on.
+# launcher = "agent"
+#
+# When an agent nears its plan limit, suggest a switch in the composer and
+# let the Agent button start new chats with another agent. Turn this off to
+# keep the last agent without hiding usage in the status bar. Settings > Chat.
+# Command line: sheprd config set chat.usage_suggestions false
+usage_suggestions = true
 #
 # The installed agents local chats offer, by name: "antigravity", "claude",
 # "codex", "copilot", "gemini", "kimi", "muse", "opencode", or "pi". Left out

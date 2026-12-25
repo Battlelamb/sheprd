@@ -219,7 +219,7 @@ fn plugin_values_leave_out_the_labels_sheprd_sets() {
         agent.plugin_values().collect::<Vec<_>>(),
         [("ticket", "ENG-42")]
     );
-    assert_eq!(agent.pane().as_deref(), Some("Fix the login"));
+    assert_eq!(agent.pane(None).as_deref(), Some("Fix the login"));
     let report = crate::plugin_values::host_report_with_core("Local", None, &listed.agents);
     assert_eq!(report.reported.len(), 1);
     assert_eq!(report.reported[0].name, "ticket");

@@ -16,6 +16,13 @@ enum HomeRow: Identifiable, Equatable {
         }
     }
 
+    var device: String {
+        switch self {
+        case let .chat(item): item.computer.device
+        case let .agent(item): item.computer.device
+        }
+    }
+
     /// `chats` and `agents` together, in `sort`'s order.
     static func sections(_ sort: AgentSort, chats: [ChatItem], agents: [TerminalItem]) -> [AgentSort.Section<HomeRow>] {
         sort.sections(of: chats.map(HomeRow.chat) + agents.map(HomeRow.agent), facts: \.facts)
@@ -61,12 +68,7 @@ extension AgentSort.Section where Item == HomeRow {
     /// Count hosts after filtering and separating Favorites, even when folded.
     var recentCounts: String? {
         guard id == AgentSort.recent.rawValue else { return nil }
-        let hosts = Set(items.lazy.map { row -> String in
-            switch row {
-            case let .chat(item): item.computer.device
-            case let .agent(item): item.computer.device
-            }
-        })
+        let hosts = Set(items.lazy.map(\.device))
         guard hosts.count > 1 else { return nil }
         return String(localized: "\(items.count.formatted()) on \(hosts.count.formatted()) hosts")
     }

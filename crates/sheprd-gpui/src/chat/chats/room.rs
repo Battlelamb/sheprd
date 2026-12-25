@@ -123,6 +123,14 @@ struct Aside {
 }
 
 impl super::Chats {
+    /// A local conversation can still have a writer while the window is
+    /// showing another host and has set the local chat aside.
+    pub(in crate::chat) fn local_chats(&self) -> impl Iterator<Item = &ChatPane> {
+        self.all_panes()
+            .chain(self.resting.panes())
+            .filter(|pane| pane.target.is_local())
+    }
+
     /// A chat can still be running while the window has set its connection
     /// aside. Keep it eligible for origin lookups until discovery drops it.
     pub(crate) fn origin_candidates(&self) -> impl Iterator<Item = &ChatPane> {

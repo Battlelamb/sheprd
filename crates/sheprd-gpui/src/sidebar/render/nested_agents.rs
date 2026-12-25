@@ -161,14 +161,14 @@ impl SheprdWindow {
         let mut groups: Vec<(Option<Pick>, Vec<AnyElement>)> = Vec::new();
         let mut row_count = 0;
         for (index, agent) in agents {
-            let Some(lines) = self.configured_agent_lines(index, &agent, None) else {
+            let Some(content) = self.agent_row_content(index, &agent, None, cx) else {
                 continue;
             };
             let gap = self.agent_row_gap(row_count);
             row_count += 1;
             let pane = agent.id();
             let agent_focused = agent.focused();
-            let mut row = self.agent_cell(index, agent, &row_cx, lines, gap, true, cx);
+            let mut row = self.agent_cell(index, agent, &row_cx, content, gap, true, cx);
             if ordinary
                 && selected
                 && let Some(key) = tab_of(&agent)

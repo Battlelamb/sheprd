@@ -272,6 +272,7 @@ struct Subscriber {
 }
 
 struct Asked {
+    manual: bool,
     options: Vec<String>,
     request: wire::RequestId,
 }

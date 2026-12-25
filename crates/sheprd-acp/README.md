@@ -460,8 +460,12 @@ The same holds for two more agents, each through a translator of its own
   reasoning efforts come from `model/list` and go with each turn, and command,
   file-change, extra-access and MCP tool approvals become permission requests.
   For MCP tools the bridge handles Codex's empty `mcp_tool_call` confirmation
-  forms. Only an explicit **Allow once** approves a call. Dismissing the
-  question cancels it. Forms that request data or a sign-in URL remain
+  forms. In addition to **Allow once** and **Decline**, it offers
+  **Allow for this session** and **Always allow** when Codex advertises
+  those scopes in `_meta.persist`. The bridge returns only the selected
+  scope to Codex, which manages the grant. These requests always wait
+  for a person. Dismissing the question cancels it.
+  Forms that request data or a sign-in URL remain
   unsupported. A configured model the account does not offer gives way to
   Codex's default.
   For new threads, Sheprd sets the Codex sidebar title from the first

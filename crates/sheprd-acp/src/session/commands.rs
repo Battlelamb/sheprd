@@ -869,8 +869,13 @@ impl<R: FnMut(Update)> Session<R> {
     /// Answers `permission` with its allow option while auto-accepting;
     /// one that offers no way to allow it keeps waiting for a person.
     pub(super) fn auto_answer(&mut self, permission: PermissionId) {
-        // Only the person lets a guest's words through.
-        if !self.transcript.auto_accept || self.guests.waits(permission) {
+        if !self.transcript.auto_accept
+            || self.guests.waits(permission)
+            || self
+                .asked
+                .get(&permission)
+                .is_some_and(|asked| asked.manual)
+        {
             return;
         }
         let option = self

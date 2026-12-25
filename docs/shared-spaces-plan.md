@@ -115,6 +115,8 @@ goes in new functions or files, not edits to shared lines.
 - A phone's new workspace or worktree on the core (`hub/new_workspace.rs`)
   writes the workspace and its first tab to the document itself, with the
   title the phone gave, and still labels the terminal for older desktops.
+  A new chat or terminal in a workspace the document keeps gets its tab the
+  same way: a desktop adopts labelled terminals of its own computer only.
 - Tests: the existing fake core (`hub/core/tests.rs`, `socket`) answering
   `doc.get`/`doc.set` for `sheprd.spaces`, including the fallback and a
   conflict.

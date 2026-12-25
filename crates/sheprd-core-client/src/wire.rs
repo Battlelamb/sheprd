@@ -223,6 +223,16 @@ pub struct Read {
     pub text: String,
 }
 
+/// What `machine.exec` answered once its program ended.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Executed {
+    /// `None` when a signal ended it.
+    #[serde(default)]
+    pub code: Option<i32>,
+    /// What it wrote, base64.
+    pub stdout: String,
+}
+
 /// What `terminal.wait` saw: the program stopped working or ended, or the
 /// wait checked in.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

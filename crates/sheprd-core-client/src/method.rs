@@ -33,6 +33,7 @@ methods! {
     DocSet => "doc.set", true;
     EventsSubscribe => "events.subscribe", true;
     Hello => "hello", false;
+    MachineExec => "machine.exec", false;
     TerminalAttach => "terminal.attach", true;
     TerminalKeys => "terminal.keys", false;
     TerminalKill => "terminal.kill", true;

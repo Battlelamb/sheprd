@@ -452,10 +452,14 @@ impl Hub {
         }
         if let Some(core) = self.core_for_work().await? {
             let cwd = cwd.unwrap_or(&folder).to_owned();
-            // Labelled for its workspace, so Sheprd puts it in a tab there.
+            // Labelled for its workspace, so Sheprd puts it in a tab there
+            // when the core's shared document does not keep that workspace.
             let workspace = workspace.to_owned();
             return on_core(move || {
-                core.open_chat(agent, &launcher, &cwd, Some(place(&workspace, &folder)))
+                let place = place(&workspace, &folder);
+                let pane = core.open_chat(agent, &launcher, &cwd, Some(place))?;
+                core.share_tab(&workspace, &pane, agent.display_name());
+                Ok(pane)
             })
             .await;
         }
@@ -549,7 +553,12 @@ impl Hub {
             .workspace(workspace)
             .map_or_else(String::new, |workspace| workspace.cwd.clone());
         let workspace = workspace.to_owned();
-        let pane = on_core(move || core.open_shell(&cwd, Some(place(&workspace, &cwd)))).await?;
+        let pane = on_core(move || {
+            let pane = core.open_shell(&cwd, Some(place(&workspace, &cwd)))?;
+            core.share_tab(&workspace, &pane, new_workspace::SHELL_TITLE);
+            Ok(pane)
+        })
+        .await?;
         let mut layout = self.layout.clone();
         let listed = layout.wait_for(|layout| layout.terminal(&pane).is_some());
         // An unlisted tab is still made: the phone reloads and finds it.

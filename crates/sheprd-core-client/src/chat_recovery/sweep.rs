@@ -110,7 +110,7 @@ fn recover(core: &Core, endpoint: &EndpointId, terminals: &[Terminal]) -> Result
         return Ok(());
     }
     if record.state == State::Live {
-        if !lost(&record, original) {
+        if !lost(&record, original) && !stalled(core, &record, original) {
             if receipts_missing(&record, original, terminals) {
                 publish_mapping(core, &record)?;
             }
@@ -213,15 +213,111 @@ fn lost(record: &Record, terminal: &Terminal) -> bool {
     let Some(front) = terminal.foreground.as_ref() else {
         return false;
     };
-    let shell = front.name.trim_end_matches(".exe");
     // No input is sent to this shell; waiting for a replacement root to be
     // observed ensures core has completed its old process cleanup first.
     terminal.pid == Some(front.pid)
-        && matches!(
-            shell,
-            "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh" | "nu" | "pwsh" | "powershell" | "cmd"
-        )
+        && is_shell(&front.name)
         && (terminal.pid != record.root_pid || terminal.argv != record.root_argv)
+}
+
+/// Whether the shell that replaced a lost chat hangs in its own startup
+/// files, as one waiting on a stuck `gpg-agent` does. Its foreground is then
+/// that startup command, which looks like a program the user runs, and the
+/// chat would never return. Two proofs together tell them apart: the screen
+/// is blank, though a used shell may have been cleared, and the command
+/// started with the shell, before anyone could have typed it. Without both
+/// the shell is left alone.
+fn stalled(core: &Core, record: &Record, terminal: &Terminal) -> bool {
+    may_be_stalled(record, terminal)
+        && core
+            .read(&terminal.address)
+            .is_ok_and(|screen| screen.text.trim().is_empty())
+        && started_with_shell(core, terminal)
+}
+
+/// How much younger than its shell a startup command may be. `ps` counts
+/// whole seconds; a person needs a prompt and then time to type.
+const STARTUP_SECONDS: u64 = 2;
+
+/// Whether `terminal`'s foreground started with its shell, by the age `ps`
+/// gives both on the core's host. A host that cannot say proves nothing.
+fn started_with_shell(core: &Core, terminal: &Terminal) -> bool {
+    use base64::Engine as _;
+    let (Some(shell), Some(front)) = (terminal.pid, terminal.foreground.as_ref()) else {
+        return false;
+    };
+    let pids = format!("{shell},{}", front.pid);
+    let ran = core.exec(
+        &["ps", "-o", "pid=,etime=", "-p", &pids],
+        Duration::from_secs(3),
+    );
+    let Some(output) = ran
+        .ok()
+        .filter(|ran| ran.code == Some(0))
+        .and_then(|ran| {
+            base64::engine::general_purpose::STANDARD
+                .decode(ran.stdout)
+                .ok()
+        })
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+    else {
+        return false;
+    };
+    let age = |pid: i32| {
+        output.lines().find_map(|line| {
+            let (found, elapsed) = line.trim().split_once(char::is_whitespace)?;
+            (found.parse() == Ok(pid)).then(|| elapsed_seconds(elapsed.trim()))?
+        })
+    };
+    matches!((age(shell), age(front.pid)), (Some(shell), Some(front))
+        if shell.saturating_sub(front) <= STARTUP_SECONDS)
+}
+
+/// The seconds in `ps`'s `etime`, `[[days-]hours:]minutes:seconds`.
+fn elapsed_seconds(text: &str) -> Option<u64> {
+    let (days, clock) = match text.split_once('-') {
+        Some((days, clock)) => (days.parse::<u64>().ok()?, clock),
+        None => (0, text),
+    };
+    let parts: Vec<u64> = clock
+        .split(':')
+        .map(|part| part.parse().ok())
+        .collect::<Option<_>>()?;
+    let clock = match parts[..] {
+        [minutes, seconds] => minutes.checked_mul(60)?.checked_add(seconds)?,
+        [hours, minutes, seconds] => hours
+            .checked_mul(60)?
+            .checked_add(minutes)?
+            .checked_mul(60)?
+            .checked_add(seconds)?,
+        _ => return None,
+    };
+    days.checked_mul(24 * 60 * 60)?.checked_add(clock)
+}
+
+/// Whether `terminal` is a replacement shell with something else in front.
+fn may_be_stalled(record: &Record, terminal: &Terminal) -> bool {
+    terminal.state == TerminalState::Live
+        && terminal.keep
+        && !chat_program(terminal)
+        && terminal.pid.is_some()
+        && terminal.pid != record.root_pid
+        && terminal.argv != record.root_argv
+        && terminal
+            .argv
+            .first()
+            .is_some_and(|program| is_shell(program.rsplit(['/', '\\']).next().unwrap_or(program)))
+        && terminal
+            .foreground
+            .as_ref()
+            .is_some_and(|front| terminal.pid != Some(front.pid))
+}
+
+fn is_shell(name: &str) -> bool {
+    matches!(
+        name.trim_end_matches(".exe"),
+        "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh" | "nu" | "pwsh" | "powershell" | "cmd"
+    )
 }
 
 #[cfg(test)]

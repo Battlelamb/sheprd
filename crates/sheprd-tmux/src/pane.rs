@@ -38,40 +38,58 @@ pub struct Captured {
     pub up: usize,
 }
 
+/// How many times a scrolled view is read again while output keeps coming.
+const CAPTURE_RETRIES: usize = 3;
 const DIMENSIONS: &str = "#{history_size} #{pane_height}";
 
 impl Tmux {
     /// Reads `capture` of `id`'s pane, with its colors and attributes as
     /// SGR escapes when `colors` is set.
+    ///
+    /// A scrolled view's lines and the history size they were read at come
+    /// from one `tmux` command, so output cannot land between the two and
+    /// shift the view. When the history grew since the view's last read, the
+    /// lines are read again that much further up.
     pub fn capture(&self, id: &TerminalId, capture: Capture, colors: bool) -> Result<Captured> {
         let pane = format!("{}:", Self::target(id)?);
-        let capture = match capture {
-            Capture::Screen {
-                up,
-                since: Some(since),
-            } if up > 0 => {
-                let mut cmd = self.command();
-                cmd.args(["display-message", "-p", "-t", &pane, "#{history_size}"]);
-                let output = self.run(cmd)?;
-                let history: usize = String::from_utf8_lossy(&output)
-                    .trim()
-                    .parse()
-                    .map_err(|_| Error::Invalid)?;
-                Capture::Screen {
-                    up: up.saturating_add(history.saturating_sub(since)),
-                    since: Some(since),
-                }
-            }
-            capture => capture,
+        let mut read = self.capture_once(&pane, capture, colors)?;
+        let Capture::Screen {
+            up,
+            since: Some(since),
+        } = capture
+        else {
+            return Ok(read);
         };
+        if up == 0 {
+            return Ok(read);
+        }
+        let mut known = since;
+        for _ in 0..CAPTURE_RETRIES {
+            if read.history <= known {
+                return Ok(read);
+            }
+            known = read.history;
+            let capture = Capture::Screen {
+                up: up.saturating_add(known - since),
+                since: None,
+            };
+            read = self.capture_once(&pane, capture, colors)?;
+        }
+        // Output outran every read. The size this one aimed for, not the one
+        // it met, lets the next read find the view's lines again.
+        read.history = read.history.min(known);
+        Ok(read)
+    }
+
+    fn capture_once(&self, pane: &str, capture: Capture, colors: bool) -> Result<Captured> {
         let start = match capture {
             Capture::Screen { up, .. } => up,
             Capture::Recent { lines } => lines,
         }
         .min(MAX_CAPTURE_LINES);
         let mut cmd = self.command();
-        cmd.args(["display-message", "-p", "-t", &pane, DIMENSIONS, ";"]);
-        cmd.args(["capture-pane", "-p", "-t", &pane]);
+        cmd.args(["display-message", "-p", "-t", pane, DIMENSIONS, ";"]);
+        cmd.args(["capture-pane", "-p", "-t", pane]);
         if colors {
             cmd.arg("-e");
         }
@@ -194,6 +212,68 @@ fn parse_capture(output: &str, capture: Capture) -> Result<Captured> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// A pane two rows high that prints a line after each of its first
+    /// `prints` reads.
+    #[cfg(unix)]
+    struct Printing(std::sync::Mutex<(usize, usize)>);
+
+    #[cfg(unix)]
+    impl crate::CommandHost for Printing {
+        fn with_command(
+            &self,
+            script: &str,
+            _persistent: bool,
+            run: crate::CommandTask<'_>,
+        ) -> Result<()> {
+            let script = script.replace('\'', "");
+            let mut state = self.0.lock().unwrap();
+            let (history, prints) = *state;
+            let up = script
+                .split_once("-S -")
+                .and_then(|(_, rest)| rest.split(' ').next()?.parse().ok())
+                .unwrap_or(0);
+            let lines: Vec<String> = (history.saturating_sub(up)..history + 2)
+                .map(|line| format!("line {line}"))
+                .collect();
+            if prints > 0 {
+                *state = (history + 1, prints - 1);
+            }
+            let mut command = sheprd_client::new_command("printf");
+            command.args(["%s", &format!("{history} 2\n{}\n", lines.join("\n"))]);
+            run(command.into())
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_scrolled_view_stays_on_its_lines_while_output_lands_between_reads() {
+        let id = TerminalId::new("tmux-00000000-0000-4000-8000-000000000001").unwrap();
+        // Three lines up from a history of 10: lines 7 and 8.
+        for prints in [0, 1, 2, 3, 9] {
+            let host = Printing(std::sync::Mutex::new((11, prints)));
+            let tmux = Tmux::new(0).on_host(host);
+            let mut at = (3, 10);
+            // Output that outran the first read has the next one catch up.
+            for _ in 0..4 {
+                let capture = Capture::Screen {
+                    up: at.0,
+                    since: Some(at.1),
+                };
+                let read = tmux.capture(&id, capture, false).unwrap();
+                at = (read.up, read.history);
+                if prints < 3 {
+                    assert_eq!(read.text, "line 7\nline 8", "{prints} prints");
+                }
+            }
+            let capture = Capture::Screen {
+                up: at.0,
+                since: Some(at.1),
+            };
+            let read = tmux.capture(&id, capture, false).unwrap();
+            assert_eq!(read.text, "line 7\nline 8", "{prints} prints");
+        }
+    }
 
     #[test]
     fn a_scrolled_capture_keeps_the_screen_height_from_its_top() {

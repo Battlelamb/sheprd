@@ -2,7 +2,9 @@
 //! (`sheprd_session::spaces`) by the daemon itself, so every client lists
 //! it at once with no desktop running to adopt it. Its terminal keeps the
 //! label asking a desktop to keep it (`NEW_WORKSPACE_LABEL`), for desktops
-//! of earlier versions.
+//! of earlier versions. A tab added to a workspace the document keeps is
+//! written the same way: a desktop adopts labelled terminals of its own
+//! computer only, so one showing this core from elsewhere would never list it.
 
 use super::{Error, Result, Source, lock};
 use sheprd_backend::TerminalId;
@@ -77,6 +79,41 @@ impl Source {
             Ok(())
         })?;
         Ok(kept)
+    }
+
+    /// Gives the terminal of `pane` a tab titled `named` in `workspace`, when
+    /// the shared document keeps that workspace. Any other workspace, and a
+    /// write that fails, leaves it to a desktop to adopt from its label: the
+    /// work has started either way.
+    pub(in crate::hub) fn share_tab(&self, workspace: &str, pane: &str, named: &str) {
+        if let Err(error) = self.add_shared_tab(workspace, pane, named) {
+            tracing::warn!(%error, "A phone's new tab waits for Sheprd to keep it");
+        }
+    }
+
+    fn add_shared_tab(&self, workspace: &str, pane: &str, named: &str) -> Result<()> {
+        if lock(&self.poller).shared().is_none() {
+            return Ok(());
+        }
+        let (core, terminal) = self.terminal(pane)?;
+        let address = TerminalId::new(terminal.address.as_str())
+            .map_err(|error| Error::Client(error.into()))?;
+        let tab_id = new_id(TAB_PREFIX)?;
+        spaces::change(&core, |spaces| {
+            if spaces.workspace(workspace).is_some() && spaces.tab_holding(&address).is_none() {
+                spaces.apply(Edit::OpenTab(Tab {
+                    id: tab_id.clone(),
+                    workspace_id: workspace.to_owned(),
+                    title: named.to_owned(),
+                    name: None,
+                    names: BTreeMap::new(),
+                    panes: Panes::single(address.clone()),
+                    zoomed: None,
+                }))?;
+            }
+            Ok(())
+        })?;
+        Ok(())
     }
 }
 

@@ -353,8 +353,7 @@ mod window {
         let mut stream = attach_with(&view, &program, offered(), cx);
         let run = cx.debug_bounds("chat-next-1").unwrap().center();
         cx.simulate_mouse_down(run, gpui::MouseButton::Left, Modifiers::default());
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(500));
+        cx.executor().advance_clock(Duration::from_millis(500));
         cx.simulate_mouse_up(run, gpui::MouseButton::Left, Modifiers::default());
         poll(&view, &program, cx);
         assert!(cx.debug_bounds("chat-next-1").is_none());

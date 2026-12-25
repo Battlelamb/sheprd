@@ -53,7 +53,7 @@ impl CoreTerminalView {
             .map(|cursor| (cursor.x, cursor.y));
         self.leave_copy_mode(window, cx);
         self.selection = None;
-        self.marked.clear();
+        self.discard_composition(cx);
         self.copy_mode = Some(CopyModeState {
             mode: CopyMode::new(&pane, cursor),
             prompt: None,

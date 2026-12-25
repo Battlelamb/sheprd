@@ -384,15 +384,23 @@ impl SheprdWindow {
             .child(send);
         let long_form = long_form_shown > 0.;
         let draft = div()
-            .relative()
-            .debug_selector(|| "chat-composer".into())
-            .min_h(px(self.chat_text_size() * 1.6))
-            .flex()
-            .items_center()
+            // MultilineInput consumes the press to place its caret. Activate
+            // the pane before that, without intercepting selection or dragging.
+            .capture_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                if event.button == MouseButton::Left {
+                    this.focus_chat_surface(&pane_id, cx);
+                }
+            }))
             .when(!long_form, |draft| {
-                draft.child(super::long_form::measure_height(
-                    chat.long_form.collapsed_field_height(),
-                ))
+                draft
+                    .relative()
+                    .debug_selector(|| "chat-composer".into())
+                    .min_h(px(self.chat_text_size() * 1.6))
+                    .flex()
+                    .items_center()
+                    .child(super::long_form::measure_height(
+                        chat.long_form.collapsed_field_height(),
+                    ))
             })
             .children(chat.composer.clone());
         let settings = self

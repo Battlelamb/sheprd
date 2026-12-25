@@ -2,7 +2,9 @@
 //! name and a chip saying it streams above its screen, which a colored ring
 //! marks while live, and a dock of its controls below.
 
-use super::{STREAM_LEASE_TTL, stream_spec, target_icon, viewer_id, watch, watch_mut};
+use super::{
+    STREAM_LEASE_TTL, device_action, stream_spec, target_icon, viewer_id, watch, watch_mut,
+};
 use crate::{
     SheprdWindow,
     chat::{
@@ -12,7 +14,7 @@ use crate::{
             live_screen::{ACTION_PILL_DURATION, CAPTION_HEIGHT, LiveScreen},
         },
     },
-    display::{actions, discovery, live, stream},
+    display::{discovery, live, stream},
     i18n::fl,
     machine::{live::StreamMode, picture, stream::StreamStatus},
     notifications::safe_text,
@@ -82,7 +84,7 @@ impl SheprdWindow {
         chat: &ChatPane,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let detected = actions::latest_from_transcript(chat.session.transcript());
+        let detected = device_action(self.config.chat.device_view, chat.session.transcript());
         let (route, available, active) =
             self.resolve_chat_displays(chat, detected.as_ref(), true, cx)?;
         let pane_id = chat.target.pane_id.clone();
@@ -251,13 +253,7 @@ impl SheprdWindow {
                     .child(safe_text(&item.label, 16))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        this.open_chat_display_panel(
-                            &sw_pane,
-                            sw_route.clone(),
-                            sw_id.clone(),
-                            true,
-                            cx,
-                        );
+                        this.open_chat_display_panel(&sw_pane, sw_route.clone(), sw_id.clone(), cx);
                     }))
                     .into_any_element()
                 })

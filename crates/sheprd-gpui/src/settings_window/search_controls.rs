@@ -148,6 +148,7 @@ impl SettingsWindow {
             "chat-usage-suggestions" => c.chat.usage_suggestions != d.chat.usage_suggestions,
             "chat-auto-convert" => c.chat.auto_convert != d.chat.auto_convert,
             "chat-auto-rename-spaces" => c.chat.auto_rename_spaces != d.chat.auto_rename_spaces,
+            "chat-device-view" => c.chat.device_view != d.chat.device_view,
             "chat-glide" => c.chat.glide != d.chat.glide,
             "chat-message-effects" => c.chat.message_effects != d.chat.message_effects,
             "chat-wizz-shake" => c.chat.wizz_shake != d.chat.wizz_shake,

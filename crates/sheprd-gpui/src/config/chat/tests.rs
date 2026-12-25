@@ -285,6 +285,7 @@ mod agents;
 mod auto_accept;
 mod auto_rename_spaces;
 mod code;
+mod device_view;
 mod launcher;
 mod usage_suggestions;
 

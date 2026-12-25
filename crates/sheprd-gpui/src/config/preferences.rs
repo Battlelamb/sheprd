@@ -22,6 +22,7 @@ pub(crate) enum Preference {
     ChatCodeLineNumbers(bool),
     /// `[chat] code_stripes`: whether code blocks alternate line backgrounds.
     ChatCodeStripes(bool),
+    ChatDeviceView(chat::DeviceView),
     /// `[chat] link_previews`: whether shared links' social cards are fetched.
     ChatLinkPreviews(bool),
     /// `[chat] glide`: whether chats scroll smoothly to new output.
@@ -339,6 +340,9 @@ impl Config {
                     (Some("chat"), "component_look", Some(look.name().into()))
                 }
                 Preference::ChatRail(mode) => (Some("chat"), "rail", Some(mode.name().into())),
+                Preference::ChatDeviceView(mode) => {
+                    (Some("chat"), "device_view", Some(mode.name().into()))
+                }
                 Preference::ChatRenderHtml(mode) => {
                     (Some("chat"), "render_html", Some(mode.name().into()))
                 }

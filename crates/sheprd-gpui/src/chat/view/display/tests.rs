@@ -1,9 +1,10 @@
 use super::{
-    DisplayWatch, PENDING_TRIGGER_TTL, hold_trigger, note_trigger, take_trigger, used_device,
+    ChatDisplayWatches, DisplayWatch, PENDING_TRIGGER_TTL, auto_target_matches, device_action,
+    hold_trigger, note_trigger, take_trigger, update_trigger, used_device,
 };
-use crate::chat::Route;
+use crate::{chat::Route, config::chat::DeviceView};
 use gpui::TestAppContext;
-use sheprd_chat_protocol::{Entry, EntryId, EntryKind, Tool, ToolKind, ToolStatus};
+use sheprd_chat_protocol::{Entry, EntryId, EntryKind, Tool, ToolKind, ToolStatus, Transcript};
 use std::time::Instant;
 
 fn call(id: u64, title: &str) -> Entry {
@@ -19,6 +20,102 @@ fn call(id: u64, title: &str) -> Entry {
             status: ToolStatus::default(),
             title: title.to_owned(),
         }),
+    }
+}
+
+#[gpui::test]
+fn device_view_button_off_and_auto_handle_new_calls(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        for mode in [DeviceView::default(), DeviceView::Off, DeviceView::Auto] {
+            let pane = mode.name();
+            update_trigger(pane, mode, true, None, cx);
+            for (id, command) in [(1, "adb devices"), (2, "flutter run")] {
+                let mut transcript = Transcript::new("agent");
+                transcript.entries.push(call(id, command));
+                let latest = device_action(mode, &transcript).map(|action| action.entry_seq);
+                assert_eq!(latest, (mode != DeviceView::Off).then_some(id));
+                update_trigger(pane, mode, true, latest, cx);
+                assert_eq!(take_trigger(pane, true, cx), mode == DeviceView::Auto);
+            }
+        }
+    });
+}
+
+#[test]
+fn device_view_auto_never_substitutes_a_different_phone_or_desktop() -> anyhow::Result<()> {
+    use crate::display::{actions::parse_command_text, live::resolve_explicit_descriptor};
+    use anyhow::Context;
+    let device = |id| resolve_explicit_descriptor(&Route::Local, id, &[], false);
+    let one = device("android:one");
+    let two = device("android:two");
+    let host = resolve_explicit_descriptor(&Route::Ssh("remote".into()), "host", &[], false);
+    let both = [one.clone(), two.clone()];
+    let named = parse_command_text(1, "adb -s one shell input tap 1 2").context("named device")?;
+    let unnamed = parse_command_text(2, "adb shell input tap 1 2").context("unnamed device")?;
+    assert!(auto_target_matches(&named, &one, &both));
+    assert!(!auto_target_matches(
+        &named,
+        &two,
+        std::slice::from_ref(&two)
+    ));
+    assert!(!auto_target_matches(&unnamed, &one, &both));
+    assert!(auto_target_matches(
+        &unnamed,
+        &one,
+        std::slice::from_ref(&one)
+    ));
+    assert!(!auto_target_matches(
+        &unnamed,
+        &host,
+        std::slice::from_ref(&host)
+    ));
+    Ok(())
+}
+
+#[gpui::test]
+fn device_view_reload_resets_hidden_chats_without_closing_manual_views(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    for disabled in [DeviceView::Button, DeviceView::Off] {
+        view.update(cx, |view, cx| {
+            view.config.chat.device_view = DeviceView::Auto;
+            for (pane, explicit) in [("automatic", false), ("manual", true)] {
+                let mut watch = DisplayWatch::new(Route::Local, "android:one".into(), explicit);
+                watch.open = true;
+                cx.default_global::<ChatDisplayWatches>()
+                    .watches
+                    .insert(pane.into(), watch);
+            }
+            update_trigger("pending", DeviceView::Auto, true, None, cx);
+            update_trigger("pending", DeviceView::Auto, true, Some(1), cx);
+            update_trigger("hidden", DeviceView::Auto, true, Some(1), cx);
+        });
+        // No chat renders between the two successful reloads.
+        for mode in [disabled, DeviceView::Auto] {
+            view.update(cx, |view, cx| {
+                view.load_gui_config_with(
+                    move || {
+                        let mut config = crate::config::Config::default();
+                        config.chat.device_view = mode;
+                        Ok((config, Default::default()))
+                    },
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+            view.update(cx, |view, cx| {
+                assert_eq!(view.config.chat.device_view, mode);
+                assert!(!take_trigger("pending", true, cx));
+                let displays = cx.default_global::<ChatDisplayWatches>();
+                assert!(!displays.watches["automatic"].open);
+                assert!(displays.watches["manual"].open);
+            });
+        }
+        view.update(cx, |_, cx| {
+            update_trigger("hidden", DeviceView::Auto, true, Some(2), cx);
+            assert!(!take_trigger("hidden", true, cx));
+            update_trigger("hidden", DeviceView::Auto, true, Some(3), cx);
+            assert!(take_trigger("hidden", true, cx));
+        });
     }
 }
 

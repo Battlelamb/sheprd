@@ -143,7 +143,7 @@ struct CatalogControls: View {
                 QuestionFileRow(name: "map.csv", status: "Uploading…") {}
                 QuestionFileRow(name: "notes.txt", status: "Not uploaded") {}
             }
-            CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit. A suggested text shortcut shows its label and sends its text. A reply that ends with a question and suggests nothing offers Yes, with a thumbs-up.") {
+            CatalogSection(title: "Next step", note: "Tap to send, hold to start a draft, then tap to add more. A suggested text shortcut shows its label and sends its text. A reply that ends with a question and suggests nothing offers Yes, with a thumbs-up.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
                 NextStepPill(text: NextStep.yes, answer: true, send: {}, edit: {}, dismiss: {})
                 NextStepPill(text: TextShortcut.proceed.label, shortcut: true, send: {}, edit: {}, dismiss: {})
@@ -151,6 +151,10 @@ struct CatalogControls: View {
                     suggestions: ["Commit and open a PR", "shortcut:\(TextShortcut.proceed.id)", "Apply the fix to iOS too"]
                         .compactMap { NextStep.Suggestion(text: $0, shortcuts: [.proceed]) },
                     send: { _ in }, edit: { _ in }, dismiss: {}
+                )
+                NextStepCard(
+                    suggestions: ["Apply the fix to iOS too"].compactMap { NextStep.Suggestion(text: $0, shortcuts: []) },
+                    adding: true, send: { _ in }, edit: { _ in }, dismiss: {}
                 )
             }
             CatalogSection(title: "Plan credit", note: "A model suggested for the draft above the composer, which Use sends and nothing switches on its own; one prompt, the chat, and the last hour under it. The pickers show each other choice's factor: cheaper, dearer, about the same.") {

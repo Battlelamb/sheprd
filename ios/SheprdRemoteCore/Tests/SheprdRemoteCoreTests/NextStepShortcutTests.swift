@@ -9,6 +9,21 @@ import Testing
     private let deploy = TextShortcut(id: "deploy-1", title: "Deploy", text: "Deploy to staging and report back.")
     private let untitled = TextShortcut(id: "ship.it", title: "", text: "Ship it\nthen tag the release.")
 
+    @Test func combineSuggestionsInPickOrderUsingFullShortcutText() {
+        let offer = NextStep.Offer(entry: 7, texts: ["Test", "Review", "shortcut:ship.it"])
+        let rows = offer.suggestions(shortcuts: [untitled])
+        var draft = NextStep.Draft(entry: offer.entry)
+        draft.add([rows[2], rows[0]])
+        #expect(draft.text == "Ship it\nthen tag the release.\nTest")
+        #expect(draft.remaining(in: offer, shortcuts: [untitled]) == [rows[1]])
+        #expect(draft.remaining(in: .init(entry: 8, texts: ["New"]), shortcuts: []).isEmpty)
+        draft.add(rows)
+        #expect(draft.text == "Ship it\nthen tag the release.\nTest\nReview")
+        var all = NextStep.Draft(entry: offer.entry)
+        all.add(rows)
+        #expect(all.text == "Test\nReview\nShip it\nthen tag the release.")
+    }
+
     @Test func aShortcutStepNamesItsID() {
         #expect(ShortcutHint.shortcutID(in: "shortcut:deploy-1") == "deploy-1")
         #expect(ShortcutHint.shortcutID(in: "  shortcut:ship.it \n") == "ship.it")

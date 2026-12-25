@@ -1317,14 +1317,20 @@ Tests pass and the branch is pushed.
 ::next Apply the fix to iOS too
 ```
 
-The iPhone and iPad app and the Android app show them above the composer:
-one suggestion as a single button, several as a card with one row each, the
-first one emphasised. Tapping a row sends it as a prompt; long-pressing puts
-it in the composer to edit; ✕ dismisses them all. The desktop chat shows them
-as chips above an empty composer: a click sends one, Option-click puts it in
-the composer, and ✕ dismisses them. Every client hides the lines: the
-desktop chat, the terminal chat view, the phone web app, voice reading, a
-list row's excerpt, and a push's text. The rule for a line
+On iPhone, iPad and Android, a single suggestion appears as a button above
+the composer. Several appear as a card with a row for each suggestion and
+the first one emphasised. Desktop shows the same choices as chips. A tap
+or click sends one suggestion immediately.
+
+To combine suggestions, hold one with your finger or mouse, or Alt-click
+(Option-click on Mac). It goes into the composer. Tap or click any remaining
+**+** choices to append them, one per line, in the order you pick. **Add all**
+inserts all remaining choices in display order. You can edit the message
+before pressing Send. ✕ hides the remaining suggestions and keeps the draft.
+
+The suggestion lines stay hidden in desktop chat, the terminal chat view,
+the phone web app, voice reading, list excerpts, and push notifications.
+The rule for a line
 (`sheprd_chat_protocol::next_step`) is shared by every Rust reader:
 
 - It sits outside a code fence, indented by three spaces at most and no tab,

@@ -11,6 +11,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NextStepTests {
+    @Test
+    fun suggestionsCombineInPickOrderWithShortcutTextAndNoRepeats() {
+        val offer = NextStep(7, listOf("Test", "Review", "shortcut:ship"))
+        val rows = listOf(NextSuggestion.plain("Test"), NextSuggestion.plain("Review"), NextSuggestion("Ship", "Commit\nPush", "ship"))
+        val first = NextStep.Draft(7).add(listOf(rows.last()))
+        assertEquals(rows.take(2), first.remaining(offer, rows))
+        assertTrue(first.remaining(offer.copy(entry = 8), rows).isEmpty())
+        val pair = first.add(listOf(rows.first()))
+        assertEquals("Commit\nPush\nTest", pair.text)
+        assertEquals(listOf(rows[1]), pair.remaining(offer, rows))
+        assertEquals("Commit\nPush\nTest\nReview", pair.add(rows).text)
+        assertEquals("Test\nReview\nCommit\nPush", NextStep.Draft(7).add(rows).text)
+    }
+
     private fun visibleText(message: AgentMessage): String = message.parts.joinToString("\n") { part ->
         when (part) {
             is AgentMessage.Part.Markdown -> part.blocks.joinToString("\n") { it.toString() }

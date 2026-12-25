@@ -147,8 +147,8 @@ impl SheprdWindow {
         }
         let (offer, chips) = next_steps::current(
             chat.session.transcript(),
-            chat.next_dismissed,
-            &chat.hidden_hints,
+            chat.next.dismissed,
+            &chat.next.hidden_hints,
             &self.chat_recommendations(chat, cx),
             &crate::text_shortcuts::Store::current(cx),
         )?;
@@ -172,7 +172,7 @@ impl SheprdWindow {
             view.chats
                 .pane(pane)
                 .filter(|chat| chat.target == steps.target)
-                .map(|chat| chat.next_dismissed)
+                .map(|chat| chat.next.dismissed)
         };
         let (Some(chip), Some(before)) = (steps.chips.get(index), here(self)) else {
             return false;

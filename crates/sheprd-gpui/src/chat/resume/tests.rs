@@ -1,8 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
-use super::*;
+use crate::chat::resume::*;
 use sheprd_chat_protocol::SessionInfo;
-use sheprd_client::herdr::AgentKind;
 use sheprd_traces::Visibility;
 
 const HOST: &str = "this-mac";
@@ -48,14 +47,16 @@ fn only_this_projects_sessions_are_offered_in_the_index_order() {
     let sessions = [
         session("in-main", AgentKind::Claude, "/code/app"),
         session("in-subfolder", AgentKind::Codex, "/code/app/crates/ui"),
-        session("in-worktree", AgentKind::Claude, "/worktrees/app/feature"),
-        session("elsewhere", AgentKind::Claude, "/code/other"),
+        session("in-worktree", AgentKind::Pi, "/worktrees/app/feature"),
+        session("elsewhere", AgentKind::Pi, "/code/other"),
         session("prefix-only", AgentKind::Claude, "/code/application"),
     ];
     let rows = resumable(&sessions, Some(HOST), Some(&folders()[..]));
     assert_eq!(ids(&rows), ["in-main", "in-subfolder", "in-worktree"]);
     assert_eq!(rows[1].agent, Agent::Codex);
     assert_eq!(rows[1].cwd, "/code/app/crates/ui");
+    assert_eq!(rows[2].agent, Agent::Pi);
+    assert_eq!(rows[2].cwd, "/worktrees/app/feature");
     // Without folders, every project's sessions are offered.
     assert_eq!(resumable(&sessions, Some(HOST), None).len(), sessions.len());
 }
@@ -69,8 +70,8 @@ fn other_hosts_agents_no_chat_continues_and_unsafe_ids_are_left_out() {
     let sessions = [
         replicated,
         no_folder,
-        session("pi-session", AgentKind::Pi, "/code/app"),
-        session("-rf", AgentKind::Claude, "/code/app"),
+        session("omp-session", AgentKind::Omp, "/code/app"),
+        session("-rf", AgentKind::Pi, "/code/app"),
         session("a b", AgentKind::Claude, "/code/app"),
         session("kept", AgentKind::Claude, "/code/app"),
     ];

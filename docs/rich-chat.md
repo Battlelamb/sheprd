@@ -293,10 +293,12 @@ session's own folder, so the current chat keeps running.
 
 A session a chat already runs is marked **Open**, and picking it shows that
 chat, in this window or another, rather than starting a second one on the same
-session; a chat just started for a session holds it until it shows. Claude
-and Codex sessions are listed: the traces index reads only their histories
-(and Pi's, which a chat cannot show yet). The project's sessions are read
-from the whole index, however many newer sessions other projects have.
+session; a chat just started for a session holds it until it shows.
+
+The list includes Claude, Codex, and Pi sessions. Pi continues with the
+session's context, but the new chat doesn't display earlier Pi messages.
+Sheprd searches the whole index for the project's sessions, however many
+newer sessions other projects have.
 Only sessions on this computer are listed, so a chat on an SSH host or
 another machine's Herdr 2 does not offer it.
 

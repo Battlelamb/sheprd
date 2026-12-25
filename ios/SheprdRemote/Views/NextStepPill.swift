@@ -84,7 +84,11 @@ struct NextStepCard: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                // Led by Yes, the answer to the reply's question, the card
+                // needs no "Next": its ✕ stays.
+                if !asks {
+                    Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button(action: dismiss) {
                     Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)

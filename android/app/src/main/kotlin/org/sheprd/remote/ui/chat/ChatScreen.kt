@@ -912,6 +912,7 @@ fun ChatScreen(
                         }
                         NextStepSuggestions(
                             suggestions = nextSuggestions,
+                            asks = shownNext.asks,
                             onSend = { step ->
                                 if (settings.haptics) {
                                     view.performHapticFeedback(

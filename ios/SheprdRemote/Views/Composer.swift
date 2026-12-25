@@ -193,6 +193,7 @@ struct Composer: View {
             if let nextStep, case let suggestions = nextStep.suggestions(shortcuts: model.shortcuts.offered), !suggestions.isEmpty {
                 NextStepCard(
                     suggestions: suggestions,
+                    asks: nextStep.asks,
                     send: { sendNext($0) },
                     edit: { editNext($0, of: nextStep) },
                     dismiss: { dismissNext(nextStep) }

@@ -1329,6 +1329,18 @@ list row's excerpt, and a push's text. The rule for a line
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
 
+A reply that has no `::next` lines and ends with a question offers **Yes**,
+with a thumbs-up, so answering takes one tap. The question counts when the
+reply's last line of prose outside code ends with `?` (or `？`), perhaps
+inside emphasis, parentheses or quotes. Blank lines and directive lines such
+as `::wizz` after it do not matter, and a code block after it does. Yes
+comes before the computer's live suggestions, and dismissing it works like
+any other suggestion. The agent's own `::next` lines replace it, so an agent
+asking "A or B?" should offer those choices. [Auto](#auto) never sends Yes
+on its own, a finished turn's push does not offer it, and `/suggestions`
+does not list it. The rule for a line is `next_step::question`, mirrored by
+the iOS and Android apps.
+
 On desktop, type `/suggestions` and press Enter to revisit up to 100 distinct
 suggestions from this chat's loaded messages, newest replies first. They
 remain available after you pick or dismiss a chip. **Sent** means the next

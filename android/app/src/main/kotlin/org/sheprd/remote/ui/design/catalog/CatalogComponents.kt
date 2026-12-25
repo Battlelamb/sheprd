@@ -448,6 +448,7 @@ internal fun ControlsPage() {
     }
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
+        NextStepPill(org.sheprd.model.NextStep.YES, onSend = {}, onEdit = {}, onDismiss = {}, answer = true)
         NextStepSuggestions(
             listOf("Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too").map(NextSuggestion::plain),
             onSend = {},

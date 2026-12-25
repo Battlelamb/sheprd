@@ -37,12 +37,60 @@ data class NextStep(
     val entry: Long,
     /** One to [MAX_SUGGESTIONS] distinct suggestions, in the order written; the first is the main one. */
     val suggestions: List<String>,
+    /**
+     * The reply suggests nothing and ends with a question, so the main suggestion is the
+     * answer [YES], shown with a thumbs-up.
+     */
+    val asks: Boolean = false,
 ) {
     /** The main suggestion. */
     val text: String get() = suggestions.first()
 
     companion object {
         const val DIRECTIVE = "::next"
+
+        /** What a reply offers when it suggests nothing itself and ends with a question (`next_step::YES`). */
+        const val YES = "Yes"
+
+        /** Closing marks that may follow a question's mark at a line's end. */
+        private val CLOSERS = setOf('*', '_', ')', '"', '\'', '\u201D', '\u2019', '\u00BB')
+
+        /**
+         * How [line] of a reply, outside code, bears on whether the reply ends with a question
+         * (`next_step::question` on the computer): true for prose whose last mark is `?` or `？`,
+         * perhaps inside emphasis, parentheses or quotes, false for other prose, and null for a
+         * blank line or a directive, which leave the answer to the lines before.
+         */
+        fun question(line: String): Boolean? {
+            val text = line.trim()
+            val unindented = line.trimStart(' ')
+            if (text.isEmpty() || (line.length - unindented.length <= 3 && unindented.startsWith("::"))) return null
+            val end = text.trimEnd { it.isWhitespace() || it in CLOSERS }
+            return end.endsWith('?') || end.endsWith('\uFF1F')
+        }
+
+        /** Whether [text], an agent's reply, ends with a question: its last prose line outside code asks one. */
+        fun asks(text: String): Boolean {
+            if ('?' !in text && '\uFF1F' !in text) return false
+            var fence: Pair<Char, Int>? = null
+            var asks = false
+            for (raw in text.split('\n')) {
+                val line = raw.removeSuffix("\r")
+                val open = fence
+                if (open != null) {
+                    if (MarkdownBlock.closesFence(line, open.first, open.second)) fence = null
+                    continue
+                }
+                val opening = MarkdownBlock.parseFence(line)
+                if (opening != null) {
+                    fence = opening.first to opening.second
+                    asks = false
+                    continue
+                }
+                question(line)?.let { asks = it }
+            }
+            return asks
+        }
 
         /** The most characters (Unicode code points) a suggestion may have; a longer one is dropped, not cut. */
         const val MAX_CHARS = 200
@@ -92,8 +140,10 @@ data class NextStep(
                 when (val kind = entry.kind) {
                     is EntryKind.User -> return null
                     is EntryKind.Image -> if (kind.author == Author.USER) return null
-                    is EntryKind.Agent ->
-                        return NextStep(entry.id, AgentMessage.parse(kind.text).nextSteps)
+                    is EntryKind.Agent -> {
+                        val steps = AgentMessage.parse(kind.text).nextSteps
+                        return NextStep(entry.id, steps, asks = steps.isEmpty() && asks(kind.text))
+                    }
                     else -> Unit
                 }
             }
@@ -103,7 +153,8 @@ data class NextStep(
         /**
          * The suggestions the chat shows above its composer, or null: only when the turn ended
          * (idle, nothing asked, nothing queued), the chat takes prompts, the composer is empty
-         * and not dictating, and the person has not dismissed this entry's suggestion.
+         * and not dictating, and the person has not dismissed this entry's suggestion. A reply
+         * that suggests nothing and ends with a question offers [YES], ahead of [live]'s.
          */
         fun shown(
             transcript: Transcript?,
@@ -118,8 +169,11 @@ data class NextStep(
             if (!transcript.isTurnEnded || transcript.readOnly) return null
             val reply = lastReply(transcript.entries) ?: return null
             val agent = if (reply.entry == dismissedEntry) emptyList() else reply.suggestions
-            val steps = live?.merge(agent, hidden, shortcuts) ?: agent
-            return if (steps.isEmpty()) null else NextStep(reply.entry, steps)
+            val asks = reply.asks && reply.entry != dismissedEntry
+            val steps = mutableListOf<String>()
+            if (asks) offer(steps, YES)
+            (live?.merge(agent, hidden, shortcuts) ?: agent).forEach { offer(steps, it) }
+            return if (steps.isEmpty()) null else NextStep(reply.entry, steps, asks)
         }
 
         /** The most characters a notification action's title shows before it would be cut. */

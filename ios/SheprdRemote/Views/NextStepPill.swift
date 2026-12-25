@@ -9,6 +9,8 @@ import SwiftUI
 struct NextStepPill: View {
     let text: String
     var shortcut = false
+    /// It answers the reply's question: Yes, with a thumbs-up.
+    var answer = false
     let send: () -> Void
     let edit: () -> Void
     let dismiss: () -> Void
@@ -18,7 +20,7 @@ struct NextStepPill: View {
             Button(action: send) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    SuggestionText(text: text, shortcut: shortcut)
+                    SuggestionText(text: text, shortcut: shortcut, answer: answer)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
@@ -59,6 +61,8 @@ struct NextStepPill: View {
 /// offers it for editing first; only the first row's ↑ is prominent.
 struct NextStepCard: View {
     let suggestions: [NextStep.Suggestion]
+    /// The first suggestion answers the reply's question (`Offer.asks`).
+    var asks = false
     let send: (NextStep.Suggestion) -> Void
     let edit: (NextStep.Suggestion) -> Void
     let dismiss: () -> Void
@@ -66,7 +70,7 @@ struct NextStepCard: View {
     var body: some View {
         if suggestions.count == 1, let one = suggestions.first {
             NextStepPill(
-                text: one.label, shortcut: one.shortcut != nil,
+                text: one.label, shortcut: one.shortcut != nil, answer: asks,
                 send: { send(one) }, edit: { edit(one) }, dismiss: dismiss
             )
         } else {
@@ -90,17 +94,17 @@ struct NextStepCard: View {
             .padding(.leading, 16).padding(.trailing, 8)
             ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
                 if index > 0 { Divider().padding(.leading, 16) }
-                row(suggestion, main: index == 0)
+                row(suggestion, main: index == 0, answer: asks && index == 0)
             }
         }
         .padding(.top, 2).padding(.bottom, 6)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
-    private func row(_ text: NextStep.Suggestion, main: Bool) -> some View {
+    private func row(_ text: NextStep.Suggestion, main: Bool, answer: Bool) -> some View {
         HStack(spacing: 8) {
             Button { send(text) } label: {
-                SuggestionText(text: text.label, shortcut: text.shortcut != nil)
+                SuggestionText(text: text.label, shortcut: text.shortcut != nil, answer: answer)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }
@@ -138,13 +142,15 @@ struct NextStepCard: View {
 
 /// A suggestion's words, whole and never truncated: a tap sends every word,
 /// so every word shows. One naming a text shortcut shows the shortcut's
-/// label, and VoiceOver says it is a shortcut.
+/// label, and VoiceOver says it is a shortcut. The answer to the reply's
+/// question wears a thumbs-up.
 private struct SuggestionText: View {
     let text: String
     let shortcut: Bool
+    var answer = false
 
     var body: some View {
-        Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+        (answer ? Text("\(Image(systemName: "hand.thumbsup")) \(text)") : Text(text)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
             .multilineTextAlignment(.leading)
     }
 

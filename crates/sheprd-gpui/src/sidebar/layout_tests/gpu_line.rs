@@ -175,6 +175,27 @@ fn two_hosts(
     cx
 }
 
+#[gpui::test]
+fn cpu_count_keeps_gpu_label_aligned_in_rtl(cx: &mut gpui::TestAppContext) {
+    use sheprd_i18n::{Locale, Pseudo};
+
+    crate::i18n::show(&Pseudo::Bidi.locale());
+    let cx = two_hosts(
+        cx,
+        crate::config::Density::Comfortable,
+        true,
+        gpu_sample(),
+        420.,
+    );
+    crate::i18n::show(&Locale::FALLBACK);
+
+    // The outer columns can line up even when padding shifts their contents.
+    assert!(cx.debug_bounds("system-load-cpu-ratio").is_some());
+    let cpu = cx.debug_bounds("system-load-cpu-label").unwrap();
+    let gpu = cx.debug_bounds("system-load-gpu-label").unwrap();
+    assert!((cpu.left() - gpu.left()).abs() < px(1.), "{cpu:?}, {gpu:?}");
+}
+
 /// `nvidia-smi` prints `[N/A]` for utilization on some cards while still
 /// reporting memory; VRAM stays under memory rather than moving under CPU.
 #[gpui::test]

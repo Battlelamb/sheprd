@@ -8,7 +8,6 @@ mod cpu;
 use super::{HISTORY, Reading, sample::Memory};
 use crate::{
     config::{Theme, status_bar::Detail},
-    direction::Logical,
     i18n::fl,
     usage::Host,
     window::SheprdWindow,
@@ -216,7 +215,7 @@ pub(crate) fn line(
         .flex_none()
         .items_center()
         .gap(px(ITEM_GAP))
-        .child(label(fl!("system-load-cpu")))
+        .child(label(fl!("system-load-cpu")).debug_selector(|| "system-load-cpu-label".into()))
         .when(graphs && sidebar.is_none_or(|c| c.history), |cpu| {
             cpu.child(sparkline(reading.history(), CPU_WARN, theme))
         });
@@ -273,13 +272,15 @@ pub(crate) fn gpu_line(
             .flex_none()
             .items_center()
             .gap(px(ITEM_GAP))
-            .child(label(fl!("system-load-gpu")))
+            .child(label(fl!("system-load-gpu")).debug_selector(|| "system-load-gpu-label".into()))
             .when(graphs && sidebar.is_none_or(|c| c.history), |row| {
                 row.child(sparkline(reading.gpu_history(), GPU_WARN, theme))
             })
             .child(share(busy, GPU_WARN, stale, theme, glyph))
             .when_some(sidebar.and_then(|c| c.ratio), |row, ratio| {
-                row.pe(px(ratio.width))
+                // Both numeric rows run left to right even in RTL chrome.
+                // The CPU count always follows the percentage on its right.
+                row.pr(px(ratio.width))
             })
     };
     let busy = match gpu.busy {

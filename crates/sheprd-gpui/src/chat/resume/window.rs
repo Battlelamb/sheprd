@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui::{App, Context, Global, Task, Window};
-use sheprd_chat_protocol::Agent;
+use sheprd_chat_protocol::{Agent, EndpointId};
 use sheprd_traces::StoreReadPool;
 
 use super::{ClosedChat, Resumable, Resume, Scope, asked, lookup, runs};
@@ -192,9 +192,15 @@ impl SheprdWindow {
 
     /// The chat of this window running `session`, by its pane's key.
     pub(crate) fn chat_running(&self, session: &str) -> Option<String> {
+        self.chat_running_except(session, None)
+    }
+
+    fn chat_running_except(&self, session: &str, closing: Option<&EndpointId>) -> Option<String> {
         self.chats
-            .panes()
-            .find(|pane| runs(pane.session.transcript(), session))
+            .local_chats()
+            .find(|pane| {
+                Some(&pane.target.endpoint) != closing && runs(pane.session.transcript(), session)
+            })
             .map(|pane| pane.target.pane_id.clone())
     }
 
@@ -300,6 +306,13 @@ impl SheprdWindow {
     ) -> bool {
         match crate::chat::core_pane::terminal_of(pane_id) {
             Some(terminal) => self.show_local_core_terminal(&terminal, window, cx),
+            // Pane ids repeat across hosts. Return to the local daemon and
+            // let navigation wait for its surface when this window is on SSH.
+            None if self.selected_is_remote() => self.navigate_endpoint(
+                crate::endpoint::LOCAL,
+                crate::NavigationTarget::Pane(pane_id),
+                cx,
+            ),
             None => self.navigate(crate::NavigationTarget::Pane(pane_id), cx),
         }
     }
@@ -318,14 +331,7 @@ impl SheprdWindow {
             // The closing pane can still be present in every window. Only
             // another program running the session should take focus.
             if let Some(running) = self.find_running_chat(window, cx, |view| {
-                view.chats
-                    .origin_candidates()
-                    .find(|pane| {
-                        pane.target.is_local()
-                            && pane.target.endpoint != chat.endpoint
-                            && runs(pane.session.transcript(), session)
-                    })
-                    .map(|pane| pane.target.pane_id.clone())
+                view.chat_running_except(session, Some(&chat.endpoint))
             }) {
                 return self.show_running_chat(running, window, cx);
             }

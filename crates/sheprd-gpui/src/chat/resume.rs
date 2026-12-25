@@ -49,6 +49,11 @@ pub(crate) struct ClosedChat {
 }
 
 impl ClosedChat {
+    /// A second window may already know the session of the same program.
+    pub(crate) fn adds_session_to(&self, earlier: &Self) -> bool {
+        self.endpoint == earlier.endpoint && self.session.is_some() && earlier.session.is_none()
+    }
+
     pub(crate) fn capture(
         pane: &super::chats::ChatPane,
         reported: &sheprd_client::protocol::ClientShellAgent,

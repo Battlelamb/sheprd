@@ -232,3 +232,113 @@ fn a_rejected_tab_creation_returns_the_chat_and_releases_its_session(cx: &mut Te
         })
     });
 }
+
+#[gpui::test]
+fn a_later_window_can_fill_in_a_closed_chat_without_reordering_or_reviving_it(
+    cx: &mut TestAppContext,
+) {
+    let peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update(cx, |view, cx| {
+        start::local_window(view, &peer, cx);
+        let (scope, workspace) = view.browser_key().unwrap();
+        let capture = |view: &SheprdWindow| {
+            ClosedHerdrTab::capture(view.live.snapshot.as_ref().unwrap(), "w1:t1", &view.chats)
+                .unwrap()
+        };
+        let shell = capture(view);
+        assert!(shell.chat.is_none());
+        chat(view, "");
+        let fresh = capture(view);
+        chat(view, SESSION);
+        let resumed = capture(view);
+        let mut newer = shell.clone();
+        newer.tab_id = "w1:t2".into();
+        for first in [shell.clone(), fresh.clone()] {
+            let mut store = Store::default();
+            let mut expected = Store::default();
+            for tab in [
+                first,
+                newer.clone(),
+                resumed.clone(),
+                shell.clone(),
+                fresh.clone(),
+            ] {
+                store.record_closed_herdr_tab(scope.clone(), tab);
+            }
+            for tab in [resumed.clone(), newer.clone()] {
+                expected.record_closed_herdr_tab(scope.clone(), tab);
+            }
+            for _ in 0..2 {
+                assert_eq!(
+                    store.pop_closed(&scope, &workspace),
+                    expected.pop_closed(&scope, &workspace)
+                );
+            }
+            store.record_closed_herdr_tab(scope.clone(), resumed.clone());
+            assert!(store.peek_closed(&scope, &workspace).is_none());
+        }
+    });
+}
+
+#[gpui::test]
+fn reopen_finds_a_resting_local_writer_in_another_window_on_ssh(cx: &mut TestAppContext) {
+    let peer = MockPeer::advertising(&["tab.create"]);
+    let (other, _) = cx.add_window_view(fixture_window);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    other.update(cx, |other, cx| {
+        start::local_window(other, &peer, cx);
+        chat(other, SESSION);
+        let pane = other.chats.pane_mut("w1:p1").unwrap();
+        pane.target.endpoint = "fedcba9876543210fedcba9876543210".parse().unwrap();
+        let known = [pane.target.clone()];
+        let mut remote = crate::endpoint::Endpoint::new(
+            "ssh:test".into(),
+            "test".into(),
+            sheprd_client::ConnectTarget::Ssh {
+                target: "test".into(),
+                session: "default".into(),
+            },
+            true,
+        );
+        remote.never_connect();
+        other.endpoints.push(remote);
+        other.selected_endpoint = 1;
+        // The background local daemon has no active surface until reselected.
+        other.endpoints[0].live.invalidate_surface();
+        other
+            .chats
+            .set_selected_route(Some(Route::Ssh("test".into())));
+        other
+            .chats
+            .reconcile_within(vec![], &known, Instant::now(), &mut |_, _, _| {
+                Err(Error::Closed)
+            });
+        assert!(other.chats.has_resting("w1:p1"));
+        assert!(other.chats.launching_chat("w1:p1").is_none());
+    });
+    let here = MockPeer::advertising(&["tab.create"]);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            start::local_window(view, &here, cx);
+            view.endpoints[0].request_surface_for_test();
+            chat(view, SESSION);
+            let closed =
+                ClosedHerdrTab::capture(view.live.snapshot.as_ref().unwrap(), "w1:t1", &view.chats)
+                    .unwrap();
+            view.record_closed_herdr_tab(closed, cx);
+            view.reopen_closed_tab(window, cx);
+            assert!(!view.chat_starting());
+        });
+    });
+    other.read_with(cx, |other, _| {
+        assert_eq!(other.selected_endpoint, 0);
+        assert!(matches!(
+            other
+                .pending_navigation
+                .as_ref()
+                .map(|target| target.as_deref()),
+            Some(crate::NavigationTarget::Pane("w1:p1"))
+        ));
+    });
+}

@@ -181,6 +181,21 @@ impl ClosedTabs {
         let key = (scope, tab.workspace_id.clone());
         let recorded = self.recorded_herdr_mut(key.clone());
         if recorded.contains(&tab.tab_id) {
+            // Windows observe the same close independently. Enrich an
+            // existing entry in place, never reinsert one already reopened.
+            if let Some(chat) = &tab.chat
+                && let Some((_, entries)) = self.workspaces.iter_mut().find(|(k, _)| k == &key)
+                && let Some(saved) = entries.iter_mut().find_map(|entry| match entry {
+                    ClosedTab::Herdr(saved) if saved.tab_id == tab.tab_id => Some(saved),
+                    _ => None,
+                })
+                && saved
+                    .chat
+                    .as_ref()
+                    .is_none_or(|old| chat.adds_session_to(old))
+            {
+                *saved = tab;
+            }
             return;
         }
         if recorded.len() >= MAX_RECORDED_HERDR {

@@ -16,8 +16,6 @@ def moonframe_root():
         "cargo", "metadata", "--locked", "--format-version", "1",
         "--filter-platform", host, "--features", "sheprd-gpui/moondata",
     ]
-    if "--offline" in sys.argv:
-        command.append("--offline")
     packages = json.loads(subprocess.check_output(command, timeout=60))["packages"]
     package = next(p for p in packages if p["name"] == "moonframe")
     return Path(package["manifest_path"]).parents[2]

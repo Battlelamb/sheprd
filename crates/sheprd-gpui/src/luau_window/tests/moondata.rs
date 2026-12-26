@@ -201,7 +201,7 @@ fn moondata_dashboard_accepts_real_grant_and_revoke_while_open() {
     let python = if cfg!(windows) { "python" } else { "python3" };
     let runtime = sheprd_client::new_command(python)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .args(["-I", "-B", "moonframe/moonframe_root.py", "--offline"])
+        .args(["-I", "-B", "moonframe/moonframe_root.py"])
         .output()
         .unwrap();
     assert!(

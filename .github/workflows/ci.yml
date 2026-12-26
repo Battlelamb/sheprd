@@ -454,11 +454,6 @@ jobs:
       - name: Limit build jobs on hosted Linux all-features
         if: runner.environment != 'self-hosted' && runner.os == 'Linux' && matrix.features == 'all'
         run: echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
-      # A Moondata test runs `cargo metadata --offline`, which needs every locked
-      # crate; a runner without a cache has only the ones the build downloaded.
-      - name: Fetch every locked dependency
-        if: runner.environment != 'self-hosted' && matrix.features == 'all' && env.SCOPE != ''
-        run: cargo fetch --locked
       - name: Test integration-feature build and executable CLI
         if: matrix.features == 'all' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo test --locked "${scope[@]}" --all-features

@@ -191,6 +191,7 @@ fn animations_can_be_stopped_from_the_page(cx: &mut TestAppContext) {
     let (view, cx, edits) = indicators_page(cx);
     view.read_with(cx, |view, _| {
         assert_eq!(view.config.power.still_motion, StillMotion::Auto);
+        assert!(!view.is_modified("indicators-still-motion"));
     });
     for (segment, value) in [
         ("indicators-still-motion-control-1", StillMotion::Always),
@@ -204,4 +205,8 @@ fn animations_can_be_stopped_from_the_page(cx: &mut TestAppContext) {
             [Preference::StillMotion(value)]
         );
     }
+    view.update(cx, |view, _| {
+        view.config.power.still_motion = StillMotion::Always;
+        assert!(view.is_modified("indicators-still-motion"));
+    });
 }

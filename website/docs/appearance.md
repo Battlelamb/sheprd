@@ -115,7 +115,7 @@ Settings > Sidebar also covers spacing sliders, **Show agents**, **Show search**
 
 ### Status indicators
 
-**Settings > Appearance > Indicators** picks how agent status is drawn, with a card previewing each set: **Dots** (the default), **Solid**, **Outline**, **Tiles**, **Wave**, **Braille**, and **Orca**. Working marks move, and hold still when the system asks to reduce motion. **Stop animations** also holds them still to save power: **Automatic** (the default) on battery or in a power-saving mode, **Always**, which uses less CPU on slower computers, or **Never**. **Edge rail** adds a bar on the leading edge of each working, done, or blocked row.
+**Settings > Appearance > Indicators** picks how agent status is drawn, with a card previewing each set: **Dots** (the default), **Solid**, **Outline**, **Tiles**, **Wave**, **Braille**, and **Orca**. Working marks move, and hold still when the system asks to reduce motion. **Stop animations** also holds them still to save power: **Automatic** (the default) on battery or in a power-saving mode (macOS and Linux only), **Always**, which uses less CPU on slower computers, or **Never**. **Edge rail** adds a bar on the leading edge of each working, done, or blocked row.
 
 ```toml
 status_icons = "dots"
